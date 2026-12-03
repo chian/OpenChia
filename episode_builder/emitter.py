@@ -881,6 +881,18 @@ _MODULE_CONTRACT = {
             "*_parameters values are their JSON argument mappings; it returns the "
             "callable(path) factory that build_controller_factory returns"
         ),
+        "compose_accumulation_controller": (
+            "When explicitly selected, numeric_control_library.compose_accumulation_controller "
+            "binds the accumulation yield estimator to one ordered score record per Episode "
+            "path. Its keyword-only arguments are epoch, parameters=<JSON mapping with "
+            "score_resolution, initial_productive and initial_dry, and optionally "
+            "efficiency_fraction, max_score and weigh_outstanding>, and optional initial_score. "
+            "Its observations are AccumulationObservation(score, outstanding=None), or "
+            "AccumulationObservation.failed() for a unit that could not be evaluated. "
+            "It cannot consume CreditObservation or anonymous NumericIncidenceState, and its "
+            "steps commit no Goal identities. Existing Architecture bindings to "
+            "compose_controller remain unchanged."
+        ),
     },
     "library_exports": {
         "rule": (

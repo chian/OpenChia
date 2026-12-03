@@ -40,6 +40,11 @@ its fixed place in the approved tree. Rarefaction measures the predicted value
 of continuing from observed credit; Episodes continue while projected credit
 supports more work and return when the registered numerical rule resolves.
 
+The numerical function library also contains the
+[accumulation yield estimator and controller](docs/openchia/accumulation_yield.md),
+which judges an ordered score record by its own yielding rate and, when stated,
+the credit still outstanding.
+
 ## Start
 
 From this checkout:

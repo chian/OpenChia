@@ -20,13 +20,29 @@ from .credit_assignment import (
     is_stable_id,
 )
 from .rarefaction import PAIRED_INCIDENCE, paired_incidence
+from .accumulation_control import (
+    ACCUMULATION_YIELD,
+    COMPOSE_ACCUMULATION_CONTROLLER,
+    AccumulationObservation,
+    AccumulationYieldController,
+    AccumulationYieldReport,
+    accumulation_curve,
+    accumulation_yield,
+    compose_accumulation_controller,
+    estimate_accumulation_yield,
+)
 
 
 __all__ = [
+    "ACCUMULATION_YIELD",
+    "COMPOSE_ACCUMULATION_CONTROLLER",
     "COMPOSE_INCIDENCE_CONTROLLER",
     "MARGINAL_DOMINATED_HYPERVOLUME",
     "PAIRED_INCIDENCE",
     "PREDICTED_CREDIT_UPPER_BOUND",
+    "AccumulationObservation",
+    "AccumulationYieldController",
+    "AccumulationYieldReport",
     "ComposedIncidenceController",
     "ContinuationDecision",
     "CreditObservation",
@@ -35,7 +51,11 @@ __all__ = [
     "NumericYieldProjection",
     "ResultColumnSchema",
     "is_stable_id",
+    "accumulation_curve",
+    "accumulation_yield",
+    "compose_accumulation_controller",
     "compose_controller",
+    "estimate_accumulation_yield",
     "paired_incidence",
     "predicted_credit_upper_bound",
 ]
