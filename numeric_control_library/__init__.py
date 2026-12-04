@@ -34,9 +34,25 @@ from .preferential_control import (
     compose_preferential_controller,
     joint_preferential_discovery,
 )
+from .value_of_computation import (
+    VALUE_OF_COMPUTATION,
+    BayesianTransitionModel,
+    ComputationReport,
+    value_of_computation,
+)
+from .computation_adapter import (
+    COMPOSE_COMPUTATION_CONTROLLER,
+    ComputationAdvisor,
+    ComputationFeedback,
+    ComputationInput,
+    ComputationObservation,
+    ComputationState,
+    compose_computation_controller,
+)
 
 
 __all__ = [
+    "COMPOSE_COMPUTATION_CONTROLLER",
     "COMPOSE_INCIDENCE_CONTROLLER",
     "COMPOSE_PREFERENTIAL_CONTROLLER",
     "JOINT_PREFERENTIAL_DISCOVERY",
@@ -46,6 +62,14 @@ __all__ = [
     "MARGINAL_DOMINATED_HYPERVOLUME",
     "PAIRED_INCIDENCE",
     "PREDICTED_CREDIT_UPPER_BOUND",
+    "VALUE_OF_COMPUTATION",
+    "BayesianTransitionModel",
+    "ComputationReport",
+    "ComputationAdvisor",
+    "ComputationFeedback",
+    "ComputationInput",
+    "ComputationObservation",
+    "ComputationState",
     "ComposedIncidenceController",
     "ContinuationDecision",
     "CreditObservation",
@@ -62,6 +86,8 @@ __all__ = [
     "compose_controller",
     "compose_preferential_controller",
     "joint_preferential_discovery",
+    "compose_computation_controller",
     "paired_incidence",
     "predicted_credit_upper_bound",
+    "value_of_computation",
 ]

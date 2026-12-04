@@ -356,6 +356,9 @@ def constructor_signatures() -> dict[str, dict[str, list[str]]]:
     for name in ("PreferentialChannelSchema", "PreferentialControllerConfig", "PreferentialIncidenceObservation"):
         for module in ("numeric_control_library", "numeric_control_library.preferential_control"):
             classes[f"{module}.{name}"] = getattr(numeric_control_library, name)
+    for module in ("numeric_control_library", "numeric_control_library.computation_adapter"):
+        for name in ("ComputationState", "ComputationObservation", "ComputationInput"):
+            classes[f"{module}.{name}"] = getattr(numeric_control_library, name)
     signatures: dict[str, dict[str, list[str]]] = {}
     for qualified, cls in classes.items():
         init_fields = [field for field in dataclasses.fields(cls) if field.init]
@@ -388,7 +391,7 @@ def _function_signatures() -> dict[str, dict[str, list[str]]]:
     """
     import inspect
 
-    from numeric_control_library import controller, preferential_control
+    from numeric_control_library import computation_adapter, controller, preferential_control
 
     functions = {
         "numeric_control_library.compose_controller": controller.compose_controller,
@@ -397,6 +400,8 @@ def _function_signatures() -> dict[str, dict[str, list[str]]]:
         "numeric_control_library.preferential_control.joint_preferential_discovery": preferential_control.joint_preferential_discovery,
         "numeric_control_library.compose_preferential_controller": preferential_control.compose_preferential_controller,
         "numeric_control_library.preferential_control.compose_preferential_controller": preferential_control.compose_preferential_controller,
+        "numeric_control_library.compose_computation_controller": computation_adapter.compose_computation_controller,
+        "numeric_control_library.computation_adapter.compose_computation_controller": computation_adapter.compose_computation_controller,
     }
     signatures: dict[str, dict[str, list[str]]] = {}
     for qualified, function in functions.items():
