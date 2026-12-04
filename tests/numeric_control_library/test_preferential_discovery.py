@@ -2,7 +2,9 @@
 
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
+import random
 
 import pytest
 
@@ -208,6 +210,70 @@ def test_bands_do_not_depend_on_the_route_the_search_took():
         # more than that.
         assert stepwise.value == pytest.approx(single.value, rel=1e-4)
         assert stepwise.upper == pytest.approx(single.upper, rel=1e-4)
+
+
+def test_a_band_spreads_by_the_same_ratio_on_both_sides_of_its_floor():
+    band = source.NumericBand.laplace(23.4, 0.09, 0.05, lower_floor=23.0)
+    below, above = band.value - band.lower, band.upper - band.value
+    assert 23.0 < band.lower < band.value < band.upper
+    assert (band.upper - 23.0) / 0.4 == pytest.approx(0.4 / (band.lower - 23.0))
+    # The upper side is the longer one: the quantity cannot go below its floor.
+    assert above > below
+
+
+def _history_from_the_model(rng, attempts, truth):
+    """Draw one ordered history from the estimator's own model."""
+
+    yield_intercept, log_decay, observation_intercept, coupling = truth
+    history = []
+    for rank in range(attempts):
+        potential = yield_intercept - math.exp(log_decay) * rank + rng.gauss(0.0, 1.0)
+        observed = rng.random() < 1.0 / (
+            1.0 + math.exp(-(observation_intercept + coupling * potential))
+        )
+        count = 0
+        if observed:
+            product, limit = rng.random(), math.exp(-math.exp(potential))
+            while product > limit:
+                count += 1
+                product *= rng.random()
+        history.append((observed, count))
+    return history
+
+
+def test_the_true_next_yield_rarely_exceeds_the_upper_bound_the_stop_rule_reads():
+    # A stop is justified by the upper bound, so what matters is how often the
+    # truth lies above it. The band is two-sided at alpha, so 2.5% is intended.
+    rng = random.Random(20261204)
+    attempts, judged, above = 15, 0, 0
+    for run in range(200):
+        truth = (
+            rng.uniform(0.5, 2.0),
+            math.log(rng.uniform(0.02, 0.12)),
+            rng.uniform(1.0, 3.0),
+            rng.uniform(-0.3, 0.3),
+        )
+        estimator = joint_preferential_discovery(scope_path=SCOPE, epoch=f"run:{run}")
+        found = 0
+        for index, (observed, count) in enumerate(
+            _history_from_the_model(rng, attempts, truth)
+        ):
+            estimator.observe(
+                f"attempt:{index}",
+                tuple(f"result:{found + item}" for item in range(count)),
+                observation_status=source.OBSERVATION_OBSERVED
+                if observed
+                else source.OBSERVATION_FAILED,
+            )
+            found += count
+        band = estimator.snapshot().control_statistics["expected_next_discoveries"]
+        if band.status_code != source.STATUS_NORMAL:
+            continue
+        judged += 1
+        above += estimator._metric_discovery(truth, attempts + 1) > band.upper
+    assert judged >= 180
+    # 10 of 200 with this seed. A band symmetric about the estimate gives 38.
+    assert above <= 20
 
 
 def test_attempt_order_affects_forecast_even_with_identical_total_discoveries():

@@ -1,9 +1,10 @@
 """Library bindings for the preferential-discovery model from nano-graphrag.
 
 The implementation lives beside this file in ``preferential_discovery.py``. It
-is nano-graphrag's file with one change: the covariance behind every band is
+is nano-graphrag's file with two changes. The covariance behind every band is
 the inverse curvature of the loss at the fitted parameters, where the source
-returned the search's own working matrix.
+returned the search's own working matrix. And each band is built on the
+logarithm of the amount above its floor, not symmetrically about the estimate.
 Its ordered observation history and warm-start fit cannot be reconstructed from
 the older Chao2 component's anonymous frequency-of-frequencies state.
 """
@@ -125,7 +126,9 @@ _PROVENANCE = {
     "inference": "Full-history warm-start MAP/BFGS; Laplace uncertainty from the measured curvature at the fit.",
     "difference_from_source": (
         "Band covariance is the inverse central-difference Hessian of the loss at "
-        "the fitted parameters. The source returned the BFGS working matrix."
+        "the fitted parameters; the source returned the BFGS working matrix. "
+        "Bands are normal on the log of the amount above the floor; the source's "
+        "were symmetric about the estimate."
     ),
     "parameter_schema": _PARAMETER_SCHEMA,
 }

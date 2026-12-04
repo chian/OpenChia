@@ -17,6 +17,16 @@ and the decisions read from them are not, and the estimator reports
 `preferential_incidence_estimator_v3` to mark that. Where the curvature is not
 positive definite the estimate is reported as unidentifiable.
 
+It differs in a second place that follows from the first. With the covariance
+corrected, a band symmetric about the estimate turned out too narrow on the
+side the stop rule reads: on histories drawn from the model, the true next
+yield lay above the upper end in 13% to 21% of runs, where 2.5% is intended.
+The quantities banded here cannot fall below a floor (zero, or the count
+already observed), so the normal approximation is now applied to the logarithm
+of the amount above that floor. The true value then lies above the upper end in
+about 2% to 5% of runs. The upper end is further from the estimate than before,
+so a drying-out history needs a few more dry attempts before it stops.
+
 The model is `joint_preferential_discovery_v1`, implemented by
 `_IncidenceEstimator`. It jointly fits acquisition-observation status and new
 discovery counts through a shared latent variable, with an exponentially
@@ -123,7 +133,9 @@ source's: fitted parameters, point estimates, counts and status codes. The
 upper ends of the bands and the stop decisions are left out of that comparison
 because they are meant to differ. Two further tests cover them: the reported
 covariance must invert an independently measured curvature of the loss, and the
-bands must be the same whether the fit was reached in one step or many.
+bands must be the same whether the fit was reached in one step or many. A
+fourth draws 200 histories from the model and requires the true next yield to
+exceed the reported upper end in no more than 10% of them.
 Additional behavior tests check order sensitivity, observation/failure separation,
 independent scopes and epochs, the real Episode loop, function-catalog resolution
 and generated-code constructor admission.
