@@ -31,11 +31,27 @@ from .accumulation_control import (
     compose_accumulation_controller,
     estimate_accumulation_yield,
 )
+from .value_of_computation import (
+    VALUE_OF_COMPUTATION,
+    BayesianTransitionModel,
+    ComputationReport,
+    value_of_computation,
+)
+from .computation_adapter import (
+    COMPOSE_COMPUTATION_CONTROLLER,
+    ComputationAdvisor,
+    ComputationFeedback,
+    ComputationInput,
+    ComputationObservation,
+    ComputationState,
+    compose_computation_controller,
+)
 
 
 __all__ = [
     "ACCUMULATION_YIELD",
     "COMPOSE_ACCUMULATION_CONTROLLER",
+    "COMPOSE_COMPUTATION_CONTROLLER",
     "COMPOSE_INCIDENCE_CONTROLLER",
     "MARGINAL_DOMINATED_HYPERVOLUME",
     "PAIRED_INCIDENCE",
@@ -43,6 +59,14 @@ __all__ = [
     "AccumulationObservation",
     "AccumulationYieldController",
     "AccumulationYieldReport",
+    "VALUE_OF_COMPUTATION",
+    "BayesianTransitionModel",
+    "ComputationReport",
+    "ComputationAdvisor",
+    "ComputationFeedback",
+    "ComputationInput",
+    "ComputationObservation",
+    "ComputationState",
     "ComposedIncidenceController",
     "ContinuationDecision",
     "CreditObservation",
@@ -56,6 +80,8 @@ __all__ = [
     "compose_accumulation_controller",
     "compose_controller",
     "estimate_accumulation_yield",
+    "compose_computation_controller",
     "paired_incidence",
     "predicted_credit_upper_bound",
+    "value_of_computation",
 ]

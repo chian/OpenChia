@@ -46,6 +46,12 @@ which fits the curve of an ordered score record from a stated initial
 expectation and stops when the next observation is expected to gain less than
 the score resolution.
 
+The numerical library also includes a modular
+[value-of-computation yield estimator](docs/openchia/value_of_computation.md)
+for adaptive attempts and diagnostic work, with an explicit predictive-model interface.
+Its registered Episode adapter connects measured action outcomes to forecasts
+and credit history available to the next chooser decision.
+
 ## Start
 
 From this checkout:
