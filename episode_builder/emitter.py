@@ -887,8 +887,8 @@ _MODULE_CONTRACT = {
             "arguments are epoch, channel_schema=PreferentialChannelSchema(...), "
             "control=PreferentialControllerConfig(...), with optional window_size, "
             "subsample_size, alpha and threshold_adapter. Its observations are "
-            "PreferentialIncidenceObservation, whose inherited failed(reason, ...) and "
-            "excluded(reason, ...) distinguish failure and exclusion from observed zero yield. "
+            "PreferentialIncidenceObservation, whose inherited failed(note, ...) and "
+            "excluded(note, ...) distinguish failure and exclusion from observed zero yield. "
             "It cannot consume CreditObservation or anonymous NumericIncidenceState. "
             "Existing Architecture bindings to compose_controller remain unchanged."
         ),

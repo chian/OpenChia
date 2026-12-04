@@ -70,8 +70,8 @@ observation = PreferentialIncidenceObservation(("stable-evidence-identity",))
 ```
 
 `PreferentialIncidenceObservation` is the original observation record with
-OpenChia's `ClosedRecord` base. Its inherited `failed(reason, ...)` and
-`excluded(reason, ...)` constructors preserve distinct upstream meanings:
+OpenChia's `ClosedRecord` base. Its inherited `failed(note, ...)` and
+`excluded(note, ...)` constructors preserve distinct upstream meanings:
 
 - **Observed:** an evaluated acquisition, including a genuine zero-discovery result.
 - **Failed:** acquisition did not produce a usable observation; the failure enters
