@@ -27,6 +27,22 @@ def test_catalog_resolves_the_evaluated_estimator_and_composition():
         assert catalog[function.definition_id] == function.as_record()
 
 
+def test_catalog_and_contract_state_the_fitted_parameters():
+    schema = ACCUMULATION_YIELD.as_record()["provenance"]["parameter_schema"]
+    assert schema["required"] == ["score_resolution", "initial_expectation"]
+    assert set(schema["properties"]) == {
+        "score_resolution", "initial_expectation", "max_score", "weigh_outstanding",
+    }
+    assert ACCUMULATION_YIELD.evaluation.as_record()["arguments"] == {
+        "score_resolution": 1.0, "initial_expectation": 4.0,
+    }
+    contract = emitter._MODULE_CONTRACT["method_loop_api"]["compose_accumulation_controller"]
+    for name in schema["properties"]:
+        assert name in contract
+    for removed in ("efficiency_fraction", "initial_productive", "initial_dry"):
+        assert removed not in contract
+
+
 def test_generated_code_gets_matching_records_and_keyword_only_signatures():
     for module in (
         "numeric_control_library",
@@ -36,7 +52,7 @@ def test_generated_code_gets_matching_records_and_keyword_only_signatures():
             f"from {module} import AccumulationObservation, compose_accumulation_controller\n"
             "value = AccumulationObservation(1.0, outstanding=2.0)\n"
             "factory = compose_accumulation_controller(epoch='task', parameters={"
-            "'score_resolution': 1.0, 'initial_productive': 1.0, 'initial_dry': 1.0})\n"
+            "'score_resolution': 1.0, 'initial_expectation': 4.0})\n"
         )
         assert not admission._constructor_argument_deficits(ast.parse(valid))
         invalid = valid + "bad = compose_accumulation_controller('task', {})\n"

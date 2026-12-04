@@ -1,27 +1,40 @@
-"""Accumulation yield estimator: stop when the episode's own record says to expect no more.
+"""Accumulation yield estimator: fit the episode's accumulation curve and stop when it expects no gain.
 
-There is no window and no step count. The estimator reads one accumulation
-curve, one score per observation since the accumulation began:
+The estimator reads the whole accumulation record: the starting score, then one
+score per observation. There is no window, no step count and no tally of
+productive or dry steps; what it uses is how much credit was gained and over
+how much exposure.
 
-* a *productive* observation raised the score by at least the score resolution;
-* the curve starts from ``initial_productive`` productive and ``initial_dry`` dry
-  observations (default 1 and 1); every real observation is added to them, so
-  the start sets the first expectation and the episode's own record takes over
-  as it grows;
-* the *yielding rate* is the productive share of observations up to the last
-  productive one, counting the initial values;
-* the *yield expectation* is the chance that the present dry stretch is only a
-  gap at that rate. Every further dry observation multiplies it down.
+The fitted curve. With the credit still on offer known (``outstanding_history``)
+each observation is taken to find each outstanding credit at one rate, so the
+accumulation is the saturating curve that rate draws against what is on offer.
+The rate is fitted to the record by maximum likelihood:
 
-Without ``outstanding`` the episode stops when the expectation falls below
-``efficiency_fraction / (observations + 1) ** 2``. With ``outstanding`` (the
-credit the goal still offers) the expected further gain is the expectation times
-that credit, and the episode stops when it is below the score resolution, or at
-once when nothing is outstanding. A gain restores the expectation.
+    rate = (initial_expectation + credit gained) / exposure
+    exposure = outstanding at the start + outstanding before each observation
 
-Credit can be withdrawn. ``accumulation_curve`` turns a record whose score may
-fall into the curve the estimator reads: the most credit ever held, or, while
-withdrawn credit is still outstanding, the re-earning since the withdrawal.
+and the yield expectation is what the fitted curve gives the next observation:
+
+    yield_expectation = outstanding now * rate
+
+With nothing known about what is on offer the fitted curve is the line through
+the record, and the yield expectation is its slope:
+
+    yield_expectation = (initial_expectation + credit gained) / (observations + 1)
+
+``initial_expectation`` is the yield expectation before the first observation,
+in credit per observation. It is the starting value of this one number, not a
+multiplier on it: every observation moves it, a gain up by its size and a dry
+observation down, so a record with no gain reads
+``initial_expectation / (observations + 1)``.
+
+The episode stops when the yield expectation falls below the score resolution,
+the smallest credit that counts, or at once when nothing is outstanding or the
+score has reached its ceiling.
+
+Credit can be withdrawn. ``accumulation_curve`` gives the curve to fit for a
+record whose score may fall: the most credit held so far. Credit earned back
+is not a new gain, and the observations it took are still exposure.
 """
 
 from __future__ import annotations
@@ -38,16 +51,14 @@ class AccumulationYieldReport:
     score: float
     max_score: float | None
     observations: int
-    productive_observations: int
-    dry_observations: int
-    yielding_rate: float
+    gained: float
+    exposure: float
+    yield_rate: float
     yield_expectation: float
     stop_below: float
     score_resolution: float
-    efficiency_fraction: float
+    initial_expectation: float
     outstanding: float | None = None
-    initial_productive: float = 1.0
-    initial_dry: float = 1.0
 
     def as_record(self) -> dict:
         return {
@@ -57,61 +68,43 @@ class AccumulationYieldReport:
             "score": self.score,
             "max_score": self.max_score,
             "observations": self.observations,
-            "productive_observations": self.productive_observations,
-            "dry_observations": self.dry_observations,
-            "yielding_rate": self.yielding_rate,
+            "gained": self.gained,
+            "exposure": self.exposure,
+            "yield_rate": self.yield_rate,
             "yield_expectation": self.yield_expectation,
             "stop_below": self.stop_below,
             "score_resolution": self.score_resolution,
-            "efficiency_fraction": self.efficiency_fraction,
+            "initial_expectation": self.initial_expectation,
             "outstanding": self.outstanding,
-            "initial_productive": self.initial_productive,
-            "initial_dry": self.initial_dry,
         }
 
 
-def accumulation_curve(
-    score_record: Iterable[float], *, score_resolution: float = 1.0
-) -> tuple[float, ...]:
-    """Return the non-decreasing curve to judge for a record that may lose credit."""
+def accumulation_curve(score_record: Iterable[float]) -> tuple[float, ...]:
+    """Return the non-decreasing curve to fit for a record that may lose credit."""
 
     scores = tuple(float(score) for score in score_record)
     if not scores:
         raise ValueError("score_record must contain at least one score")
     held = [scores[0]]
-    reearning: list[float] | None = None
     for score in scores[1:]:
         held.append(max(held[-1], score))
-        if held[-1] - score < score_resolution:
-            reearning = None
-        elif reearning is None or score < reearning[-1]:
-            reearning = [score]
-        else:
-            reearning.append(score)
-    return tuple(held if reearning is None else reearning)
+    return tuple(held)
 
 
 def accumulation_yield(
     score_history: Iterable[float],
     *,
+    initial_expectation: float | None = None,
     max_score: float | None = None,
     score_resolution: float = 1.0,
-    efficiency_fraction: float = 0.5,
-    outstanding: float | None = None,
-    initial_productive: float = 1.0,
-    initial_dry: float = 1.0,
+    outstanding_history: Iterable[float] | None = None,
 ) -> AccumulationYieldReport:
-    """Judge one accumulation curve: its starting score, then one score per observation.
+    """Fit one accumulation curve: its starting score, then one score per observation.
 
-    With ``outstanding`` (the credit the goal still offers) the expected further
-    gain is the yield expectation times that credit, and the episode stops when
-    it is below the score resolution: at once when nothing is outstanding.
-
-    ``initial_productive`` and ``initial_dry`` are where the yield curve starts:
-    the productive and dry observations the episode is taken to have before its
-    first unit. Every real observation is added to them, so the start sets the
-    first expectation and how slowly early dry observations lower it, and the
-    episode's own record takes over as it grows.
+    ``outstanding_history`` is the credit the goal still offered at the start
+    and after each observation, one value per score. ``initial_expectation``
+    defaults to ``max_score``: an episode with a ceiling and no stated start
+    expects its whole ceiling from its first observation.
     """
 
     scores = tuple(float(score) for score in score_history)
@@ -121,37 +114,43 @@ def accumulation_yield(
         raise ValueError("max_score must be finite and positive")
     if not math.isfinite(score_resolution) or score_resolution <= 0.0:
         raise ValueError("score_resolution must be finite and positive")
-    if not math.isfinite(efficiency_fraction) or not 0.0 < efficiency_fraction <= 1.0:
-        raise ValueError("efficiency_fraction must be in (0, 1]")
     if any(not math.isfinite(score) or score < 0.0 for score in scores):
         raise ValueError("score_history values must be finite and nonnegative")
     if any(later < earlier for earlier, later in zip(scores, scores[1:])):
         raise ValueError("score_history cannot decrease")
-    if outstanding is not None and (not math.isfinite(outstanding) or outstanding < 0.0):
-        raise ValueError("outstanding must be finite and nonnegative")
-    if any(not math.isfinite(value) or value <= 0.0 for value in (initial_productive, initial_dry)):
-        raise ValueError("the initial yield curve must be finite and positive")
+    if initial_expectation is None:
+        initial_expectation = max_score
+    if initial_expectation is None:
+        raise ValueError("an episode without a ceiling must state its initial expectation")
+    if not math.isfinite(initial_expectation) or initial_expectation <= 0.0:
+        raise ValueError("initial_expectation must be finite and positive")
+    outstanding = None
+    if outstanding_history is not None:
+        offered = tuple(float(value) for value in outstanding_history)
+        if len(offered) != len(scores):
+            raise ValueError("outstanding_history must hold one value per score")
+        if any(not math.isfinite(value) or value < 0.0 for value in offered):
+            raise ValueError("outstanding_history values must be finite and nonnegative")
+        outstanding = offered[-1]
 
-    gains = [later - earlier for earlier, later in zip(scores, scores[1:])]
-    observations = len(gains)
-    productive = [index for index, gain in enumerate(gains) if gain >= score_resolution]
-    dry = observations - (productive[-1] + 1) if productive else observations
-    yielded = len(productive) + initial_productive
-    missed = observations - dry - len(productive) + initial_dry
-    yielding_rate = yielded / (yielded + missed)
+    observations = len(scores) - 1
     score = scores[-1]
+    gained = score - scores[0]
     if outstanding is None:
-        expectation = (1.0 - yielding_rate) ** dry
-        stop_below = efficiency_fraction / (observations + 1) ** 2
-        nothing_left = max_score is not None and score >= max_score
+        exposure = float(observations + 1)
+        yield_rate = (initial_expectation + gained) / exposure
+        expectation = yield_rate
+        nothing_left = False
     else:
-        expectation = math.exp(math.lgamma(missed + dry) - math.lgamma(missed)
-                               - math.lgamma(yielded + missed + dry) + math.lgamma(yielded + missed))
-        nothing_left = outstanding < score_resolution
-        stop_below = math.inf if nothing_left else score_resolution / outstanding
+        exposure = offered[0] + sum(offered[:-1])
+        nothing_left = outstanding < score_resolution or exposure <= 0.0
+        yield_rate = 0.0 if exposure <= 0.0 else (initial_expectation + gained) / exposure
+        expectation = outstanding * yield_rate
+    if max_score is not None and score >= max_score:
+        nothing_left = True
     if nothing_left:
         should_yield, outcome = True, "complete"
-    elif dry and expectation < stop_below:
+    elif observations and expectation < score_resolution:
         should_yield, outcome = True, "saturated"
     else:
         should_yield, outcome = False, "continue"
@@ -161,14 +160,12 @@ def accumulation_yield(
         score=score,
         max_score=max_score,
         observations=observations,
-        productive_observations=len(productive),
-        dry_observations=dry,
-        yielding_rate=yielding_rate,
+        gained=gained,
+        exposure=exposure,
+        yield_rate=yield_rate,
         yield_expectation=expectation,
-        stop_below=stop_below,
+        stop_below=score_resolution,
         score_resolution=score_resolution,
-        efficiency_fraction=efficiency_fraction,
+        initial_expectation=initial_expectation,
         outstanding=outstanding,
-        initial_productive=initial_productive,
-        initial_dry=initial_dry,
     )

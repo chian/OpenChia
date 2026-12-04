@@ -42,8 +42,9 @@ supports more work and return when the registered numerical rule resolves.
 
 The numerical function library also contains the
 [accumulation yield estimator and controller](docs/openchia/accumulation_yield.md),
-which judges an ordered score record by its own yielding rate and, when stated,
-the credit still outstanding.
+which fits the curve of an ordered score record from a stated initial
+expectation and stops when the next observation is expected to gain less than
+the score resolution.
 
 ## Start
 
