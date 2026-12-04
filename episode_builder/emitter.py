@@ -883,7 +883,7 @@ _MODULE_CONTRACT = {
         ),
         "compose_preferential_controller": (
             "When explicitly selected, numeric_control_library.compose_preferential_controller "
-            "binds nano-graphrag's original history-aware numerical component. Its keyword-only "
+            "binds nano-graphrag's history-aware numerical component. Its keyword-only "
             "arguments are epoch, channel_schema=PreferentialChannelSchema(...), "
             "control=PreferentialControllerConfig(...), with optional window_size, "
             "subsample_size, alpha and threshold_adapter. Its observations are "

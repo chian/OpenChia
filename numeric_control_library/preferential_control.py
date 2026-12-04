@@ -1,6 +1,9 @@
-"""Library bindings for nano-graphrag's unchanged preferential-discovery model.
+"""Library bindings for the preferential-discovery model from nano-graphrag.
 
-The implementation lives beside this file in ``preferential_discovery.py``.
+The implementation lives beside this file in ``preferential_discovery.py``. It
+is nano-graphrag's file with one change: the covariance behind every band is
+the inverse curvature of the loss at the fitted parameters, where the source
+returned the search's own working matrix.
 Its ordered observation history and warm-start fit cannot be reconstructed from
 the older Chao2 component's anonymous frequency-of-frequencies state.
 """
@@ -41,7 +44,7 @@ PREFERENTIAL_EXCLUDED = upstream.OBSERVATION_EXCLUDED
 
 @dataclass(frozen=True)
 class PreferentialIncidenceObservation(upstream.IncidenceObservation, ClosedRecord):
-    """The original observation admitted at OpenChia's closed-record boundary.
+    """The source observation admitted at OpenChia's closed-record boundary.
 
     Use inherited ``failed`` and ``excluded`` constructors to distinguish acquisition
     failure from an evaluated zero-discovery attempt and from a non-observation.
@@ -57,7 +60,7 @@ def joint_preferential_discovery(
     subsample_size: int = upstream.DEFAULT_SUBSAMPLE_SIZE,
     alpha: float = upstream.DEFAULT_ALPHA,
 ) -> PreferentialDiscoveryEstimator:
-    """Open the original estimator, retaining ordered attempts and fit state.
+    """Open the estimator, retaining ordered attempts and fit state.
 
     Call ``observe(label, identities, observation_status=...)`` once per completed
     unit and ``snapshot()`` for the fitted report. The two size parameters are
@@ -84,7 +87,7 @@ def compose_preferential_controller(
     alpha: float = upstream.DEFAULT_ALPHA,
     threshold_adapter: upstream.ThresholdAdapter | None = None,
 ) -> ControllerFactory:
-    """Bind the original complete numerical component to ``Grain.controller``.
+    """Bind the complete numerical component to ``Grain.controller``.
 
     Each invocation of the returned factory opens an independent, path-scoped
     estimator/controller, including all per-channel fits and threshold history.
@@ -119,7 +122,11 @@ _PROVENANCE = {
     "formula_version": upstream.RAREFACTION_FORMULA_VERSION,
     "estimator_version": upstream.INCIDENCE_ESTIMATOR_VERSION,
     "input_contract": "Ordered identity discoveries and observed/failed/excluded attempt status.",
-    "inference": "Full-history warm-start MAP/BFGS; approximate Laplace uncertainty.",
+    "inference": "Full-history warm-start MAP/BFGS; Laplace uncertainty from the measured curvature at the fit.",
+    "difference_from_source": (
+        "Band covariance is the inverse central-difference Hessian of the loss at "
+        "the fitted parameters. The source returned the BFGS working matrix."
+    ),
     "parameter_schema": _PARAMETER_SCHEMA,
 }
 _SCENARIOS = (
@@ -223,14 +230,14 @@ COMPOSE_PREFERENTIAL_CONTROLLER = controller_function_library.register(
         library="controller_composition",
         function_id="compose_preferential_controller",
         interface="controller.compose_preferential_incidence",
-        description="Bind nano-graphrag's original estimator, hypervolume credit and numerical continuation per Episode path.",
+        description="Bind the preferential-discovery estimator, hypervolume credit and numerical continuation per Episode path.",
         implementation=FunctionImplementation(
             __name__, "compose_preferential_controller", False
         ),
         input_type="epoch, PreferentialChannelSchema, PreferentialControllerConfig and optional fitting parameters/threshold adapter",
         output_type="ControllerFactory producing PreferentialEstimatorController",
         effect="Opens independent ordered histories at the existing Grain.controller boundary.",
-        failure_contract="Requires original typed observations and valid numerical control; unavailable forecasts do not establish saturation.",
+        failure_contract="Requires PreferentialIncidenceObservation values and valid numerical control; unavailable forecasts do not establish saturation.",
         source_symbols=(
             SourceSymbolReference(
                 SOURCE_REPOSITORY,

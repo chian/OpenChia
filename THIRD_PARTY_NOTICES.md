@@ -10,11 +10,12 @@ Episode collection in `episode_library/` and its numerical components in
 `numeric_control_library/` come from commit
 `546526a77bd34ca79ea16f16549640d22fa86851`.
 
-The complete `numeric_control_library/preferential_discovery.py` is copied
-unchanged from `question_pipeline/utilities/rarefaction.py` at nano-graphrag
-commit `60a167f9eeda0c9ea2ca294724174948947baf3f`, under the same license.
+`numeric_control_library/preferential_discovery.py` is adapted from
+`question_pipeline/utilities/rarefaction.py` at nano-graphrag commit
+`60a167f9eeda0c9ea2ca294724174948947baf3f`, under the same license. It differs
+from that file in how the covariance behind its uncertainty bands is computed.
 `numeric_control_library/preferential_control.py` supplies OpenChia library
-registration and closed-record integration around that original implementation.
+registration and closed-record integration around it.
 
 These remain covered by the nano-graphrag MIT license:
 

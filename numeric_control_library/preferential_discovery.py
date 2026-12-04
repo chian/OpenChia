@@ -34,7 +34,7 @@ UNCERTAINTY_CHEBYSHEV = 1
 UNCERTAINTY_LAPLACE = 2
 
 NUMERIC_BAND_VERSION = "numeric_band_v2"
-INCIDENCE_ESTIMATOR_VERSION = "preferential_incidence_estimator_v2"
+INCIDENCE_ESTIMATOR_VERSION = "preferential_incidence_estimator_v3"
 RAREFACTION_FORMULA_VERSION = "joint_preferential_discovery_v1"
 REACHABLE_TOTAL_FORMULA_VERSION = "integrated_future_discovery_v1"
 CHANNEL_SCHEMA_VERSION = "channel_schema_v2"
@@ -42,6 +42,7 @@ CHANNEL_SCHEMA_VERSION = "channel_schema_v2"
 DEFAULT_WINDOW_SIZE = 8
 DEFAULT_SUBSAMPLE_SIZE = 4
 DEFAULT_ALPHA = 0.05
+_CURVATURE_STEP = 1e-3
 DEFAULT_EPOCH = "epoch-0"
 DEFAULT_CHANNEL = "overall"
 
@@ -1123,8 +1124,13 @@ class _IncidenceEstimator:
         discoveries: Sequence[float],
         *,
         coupling_identifiable: bool,
-    ) -> tuple[list[float], tuple[tuple[float, ...], ...], float]:
-        """Warm-started full-history MAP fit using standard-library BFGS."""
+    ) -> tuple[list[float], Optional[tuple[tuple[float, ...], ...]], float]:
+        """Warm-started full-history MAP fit using standard-library BFGS.
+
+        The covariance returned is the inverse curvature of the loss at the
+        fitted parameters, or None where that point is not a minimum. The
+        search keeps its own matrix for the next warm start only.
+        """
 
         parameters = self._project_parameters(
             self._fit_parameters,
@@ -1210,11 +1216,111 @@ class _IncidenceEstimator:
         self._fit_parameters = parameters.copy()
         self._fit_inverse_hessian = [row.copy() for row in inverse_hessian]
         self._coupling_was_identifiable = coupling_identifiable
+        covariance = self._laplace_covariance(
+            parameters,
+            statuses,
+            discoveries,
+            coupling_identifiable=coupling_identifiable,
+        )
         return (
             parameters,
-            tuple(tuple(value for value in row) for row in inverse_hessian),
+            None
+            if covariance is None
+            else tuple(tuple(value for value in row) for row in covariance),
             objective,
         )
+
+    @classmethod
+    def _laplace_covariance(
+        cls,
+        parameters: Sequence[float],
+        statuses: Sequence[int],
+        discoveries: Sequence[float],
+        *,
+        coupling_identifiable: bool,
+    ) -> Optional[list[list[float]]]:
+        """Invert the curvature of the loss at the fitted parameters.
+
+        The search's inverse-Hessian matrix describes the path the search took:
+        it starts as the identity and returns to it after a short step, which
+        is every step near convergence. It says nothing reliable about how
+        sharply the data fix the parameters, so the curvature is measured here
+        by central differences instead. An unidentifiable coupling is held at
+        zero and carries no variance.
+        """
+
+        active = 4 if coupling_identifiable else 3
+        centre = [float(value) for value in parameters]
+        steps = [_CURVATURE_STEP * (1.0 + abs(value)) for value in centre]
+
+        def loss(*moves: tuple[int, float]) -> float:
+            shifted = centre.copy()
+            for index, direction in moves:
+                shifted[index] += direction * steps[index]
+            return cls._history_loss(shifted, statuses, discoveries)
+
+        base = loss()
+        curvature = [[0.0] * active for _ in range(active)]
+        for row in range(active):
+            curvature[row][row] = (
+                loss((row, 1.0)) - 2.0 * base + loss((row, -1.0))
+            ) / (steps[row] * steps[row])
+            for column in range(row):
+                mixed = (
+                    loss((row, 1.0), (column, 1.0))
+                    - loss((row, 1.0), (column, -1.0))
+                    - loss((row, -1.0), (column, 1.0))
+                    + loss((row, -1.0), (column, -1.0))
+                ) / (4.0 * steps[row] * steps[column])
+                curvature[row][column] = mixed
+                curvature[column][row] = mixed
+        inverse = cls._invert_positive_definite(curvature)
+        if inverse is None:
+            return None
+        covariance = [[0.0] * 4 for _ in range(4)]
+        for row in range(active):
+            for column in range(active):
+                covariance[row][column] = inverse[row][column]
+        return covariance
+
+    @staticmethod
+    def _invert_positive_definite(
+        matrix: Sequence[Sequence[float]],
+    ) -> Optional[list[list[float]]]:
+        """Cholesky inverse, or None when the matrix is not positive definite."""
+
+        size = len(matrix)
+        lower = [[0.0] * size for _ in range(size)]
+        for row in range(size):
+            for column in range(row + 1):
+                remainder = matrix[row][column] - sum(
+                    lower[row][index] * lower[column][index]
+                    for index in range(column)
+                )
+                if row == column:
+                    if not math.isfinite(remainder) or remainder <= 0.0:
+                        return None
+                    lower[row][row] = math.sqrt(remainder)
+                else:
+                    lower[row][column] = remainder / lower[column][column]
+        lower_inverse = [[0.0] * size for _ in range(size)]
+        for column in range(size):
+            lower_inverse[column][column] = 1.0 / lower[column][column]
+            for row in range(column + 1, size):
+                lower_inverse[row][column] = -sum(
+                    lower[row][index] * lower_inverse[index][column]
+                    for index in range(column, row)
+                ) / lower[row][row]
+        return [
+            [
+                sum(
+                    lower_inverse[index][row] * lower_inverse[index][column]
+                    for index in range(max(row, column), size)
+                )
+                for column in range(size)
+            ]
+            for row in range(size)
+        ]
 
     @staticmethod
     def _metric_discovery(parameters: Sequence[float], rank: float) -> float:
@@ -1327,7 +1433,7 @@ class _IncidenceEstimator:
             discoveries,
             coupling_identifiable=coupling_identifiable,
         )
-        if not all(
+        if covariance is None or not all(
             math.isfinite(value)
             for row in covariance
             for value in row

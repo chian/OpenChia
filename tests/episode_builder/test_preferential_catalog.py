@@ -1,4 +1,4 @@
-"""The original estimator is discoverable with its actual history contract."""
+"""The estimator is discoverable with its actual history contract."""
 
 import ast
 
@@ -12,7 +12,7 @@ from numeric_control_library import (
 from numeric_control_library.preferential_control import preferential_function_library
 
 
-def test_catalog_resolves_the_evaluated_original_estimator_and_composition():
+def test_catalog_resolves_the_evaluated_estimator_and_composition():
     catalog = {
         entry["definition_id"]: entry for entry in materializer_function_catalog()
     }
@@ -26,7 +26,10 @@ def test_catalog_resolves_the_evaluated_original_estimator_and_composition():
     estimator = JOINT_PREFERENTIAL_DISCOVERY.load()(
         scope_path=(("scope", "catalog"),), epoch="catalog"
     )
-    assert estimator.snapshot().method_version == "preferential_incidence_estimator_v2"
+    assert (
+        estimator.snapshot().method_version
+        == JOINT_PREFERENTIAL_DISCOVERY.provenance["estimator_version"]
+    )
 
 
 def test_generated_code_gets_matching_records_and_keyword_only_signatures():

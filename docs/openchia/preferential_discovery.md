@@ -1,21 +1,31 @@
 # Joint preferential-discovery yield estimation
 
-`numeric_control_library/preferential_discovery.py` is an unchanged copy of
-[`question_pipeline/utilities/rarefaction.py` from nano-graphrag at
-`60a167f`](https://github.com/chian/nano-graphrag/blob/60a167f9eeda0c9ea2ca294724174948947baf3f/question_pipeline/utilities/rarefaction.py).
-Its SHA256 is
-`02af19652d69f368ee8875d3b27cad0bb2bbc8d1f8274344b72a4437092cdd35`.
+`numeric_control_library/preferential_discovery.py` is adapted from
+[`question_pipeline/utilities/rarefaction.py` in nano-graphrag at
+`60a167f`](https://github.com/chian/nano-graphrag/blob/60a167f9eeda0c9ea2ca294724174948947baf3f/question_pipeline/utilities/rarefaction.py)
+(source SHA256
+`02af19652d69f368ee8875d3b27cad0bb2bbc8d1f8274344b72a4437092cdd35`).
 The MIT notice is retained in `THIRD_PARTY_NOTICES.md`.
 
-The model is `joint_preferential_discovery_v1`, implemented by the original
+It differs from that file in one place. The source took the covariance behind
+every uncertainty band from the BFGS search's working matrix, which starts as
+the identity and returns to it after any short step. Here the covariance is the
+inverse of the loss's curvature at the fitted parameters, measured by central
+differences once the search has ended. The search, and so every fitted value
+and point estimate, is the same as the source's. The upper ends of the bands
+and the decisions read from them are not, and the estimator reports
+`preferential_incidence_estimator_v3` to mark that. Where the curvature is not
+positive definite the estimate is reported as unidentifiable.
+
+The model is `joint_preferential_discovery_v1`, implemented by
 `_IncidenceEstimator`. It jointly fits acquisition-observation status and new
 discovery counts through a shared latent variable, with an exponentially
 declining rank trend. It retains full ordered attempt history and performs a
-warm-start MAP fit using the original standard-library BFGS implementation.
-Forecasts include approximate Laplace uncertainty for next discoveries and
-remaining discoveries.
+warm-start MAP fit using a standard-library BFGS implementation.
+Forecasts include Laplace uncertainty for next discoveries and remaining
+discoveries.
 
-This is the original nano-graphrag adaptation of a joint sampling/outcome model.
+This is nano-graphrag's adaptation of a joint sampling/outcome model.
 It does not implement Diggle et al.'s spatial Gaussian-process/Cox-process model
 or explicitly model selection among alternative search targets. Its uncertainty
 is conditional on its model and approximate numerical fit, not a distribution-free
@@ -98,7 +108,7 @@ The new implementation therefore has its own explicit interface and composition;
 it does not silently substitute different mathematics under an old definition ID.
 
 Use the new composition in an explicitly declared Episode binding that supplies
-its original typed observations. Existing frozen Architecture contracts that
+its typed observations. Existing frozen Architecture contracts that
 select `rarefaction.numeric_incidence`, and the source-backed reference Episodes
 that declare that interface, retain their existing binding. Catalog availability
 does not automatically migrate approved workflows.
@@ -106,9 +116,14 @@ does not automatically migrate approved workflows.
 ## Validation
 
 The test fixture `tests/numeric_control_library/fixtures/preferential_upstream.json`
-was produced by executing the pinned upstream module independently. The transfer
-tests compare every numerical/controller transition for single-channel and
-partitioned-channel histories, including failures, exclusions and repetitions.
+was produced by executing the source module independently. For single-channel
+and partitioned-channel histories, including failures, exclusions and
+repetitions, the tests require every value the search produces to equal the
+source's: fitted parameters, point estimates, counts and status codes. The
+upper ends of the bands and the stop decisions are left out of that comparison
+because they are meant to differ. Two further tests cover them: the reported
+covariance must invert an independently measured curvature of the loss, and the
+bands must be the same whether the fit was reached in one step or many.
 Additional behavior tests check order sensitivity, observation/failure separation,
 independent scopes and epochs, the real Episode loop, function-catalog resolution
 and generated-code constructor admission.
