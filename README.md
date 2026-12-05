@@ -46,6 +46,10 @@ which fits the curve of an ordered score record from a stated initial
 expectation and stops when the next observation is expected to gain less than
 the score resolution.
 
+The numerical function library also contains nano-graphrag's
+[joint preferential-discovery estimator and controller](docs/openchia/preferential_discovery.md),
+with ordered attempt histories and independent fits for each Episode.
+
 The numerical library also includes a modular
 [value-of-computation yield estimator](docs/openchia/value_of_computation.md)
 for adaptive attempts and diagnostic work, with an explicit predictive-model interface.

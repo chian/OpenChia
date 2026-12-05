@@ -355,6 +355,9 @@ def constructor_signatures() -> dict[str, dict[str, list[str]]]:
     }
     for module in ("numeric_control_library", "numeric_control_library.accumulation_control"):
         classes[f"{module}.AccumulationObservation"] = numeric_control_library.AccumulationObservation
+    for name in ("PreferentialChannelSchema", "PreferentialControllerConfig", "PreferentialIncidenceObservation"):
+        for module in ("numeric_control_library", "numeric_control_library.preferential_control"):
+            classes[f"{module}.{name}"] = getattr(numeric_control_library, name)
     for module in ("numeric_control_library", "numeric_control_library.computation_adapter"):
         for name in ("ComputationState", "ComputationObservation", "ComputationInput"):
             classes[f"{module}.{name}"] = getattr(numeric_control_library, name)
@@ -390,13 +393,17 @@ def _function_signatures() -> dict[str, dict[str, list[str]]]:
     """
     import inspect
 
-    from numeric_control_library import accumulation_control, computation_adapter, controller
+    from numeric_control_library import accumulation_control, computation_adapter, controller, preferential_control
 
     functions = {
         "numeric_control_library.compose_controller": controller.compose_controller,
         "numeric_control_library.controller.compose_controller": controller.compose_controller,
         "numeric_control_library.compose_accumulation_controller": accumulation_control.compose_accumulation_controller,
         "numeric_control_library.accumulation_control.compose_accumulation_controller": accumulation_control.compose_accumulation_controller,
+        "numeric_control_library.joint_preferential_discovery": preferential_control.joint_preferential_discovery,
+        "numeric_control_library.preferential_control.joint_preferential_discovery": preferential_control.joint_preferential_discovery,
+        "numeric_control_library.compose_preferential_controller": preferential_control.compose_preferential_controller,
+        "numeric_control_library.preferential_control.compose_preferential_controller": preferential_control.compose_preferential_controller,
         "numeric_control_library.compose_computation_controller": computation_adapter.compose_computation_controller,
         "numeric_control_library.computation_adapter.compose_computation_controller": computation_adapter.compose_computation_controller,
     }

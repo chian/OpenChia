@@ -895,6 +895,17 @@ _MODULE_CONTRACT = {
             "steps commit no Goal identities. Existing Architecture bindings to "
             "compose_controller remain unchanged."
         ),
+        "compose_preferential_controller": (
+            "When explicitly selected, numeric_control_library.compose_preferential_controller "
+            "binds nano-graphrag's history-aware numerical component. Its keyword-only "
+            "arguments are epoch, channel_schema=PreferentialChannelSchema(...), "
+            "control=PreferentialControllerConfig(...), with optional window_size, "
+            "subsample_size, alpha and threshold_adapter. Its observations are "
+            "PreferentialIncidenceObservation, whose inherited failed(note, ...) and "
+            "excluded(note, ...) distinguish failure and exclusion from observed zero yield. "
+            "It cannot consume CreditObservation or anonymous NumericIncidenceState. "
+            "Existing Architecture bindings to compose_controller remain unchanged."
+        ),
     },
     "library_exports": {
         "rule": (
