@@ -20,6 +20,17 @@ from .credit_assignment import (
     is_stable_id,
 )
 from .rarefaction import PAIRED_INCIDENCE, paired_incidence
+from .accumulation_control import (
+    ACCUMULATION_YIELD,
+    COMPOSE_ACCUMULATION_CONTROLLER,
+    AccumulationObservation,
+    AccumulationYieldController,
+    AccumulationYieldReport,
+    accumulation_curve,
+    accumulation_yield,
+    compose_accumulation_controller,
+    estimate_accumulation_yield,
+)
 from .preferential_control import (
     COMPOSE_PREFERENTIAL_CONTROLLER,
     JOINT_PREFERENTIAL_DISCOVERY,
@@ -52,6 +63,8 @@ from .computation_adapter import (
 
 
 __all__ = [
+    "ACCUMULATION_YIELD",
+    "COMPOSE_ACCUMULATION_CONTROLLER",
     "COMPOSE_COMPUTATION_CONTROLLER",
     "COMPOSE_INCIDENCE_CONTROLLER",
     "COMPOSE_PREFERENTIAL_CONTROLLER",
@@ -62,6 +75,9 @@ __all__ = [
     "MARGINAL_DOMINATED_HYPERVOLUME",
     "PAIRED_INCIDENCE",
     "PREDICTED_CREDIT_UPPER_BOUND",
+    "AccumulationObservation",
+    "AccumulationYieldController",
+    "AccumulationYieldReport",
     "VALUE_OF_COMPUTATION",
     "BayesianTransitionModel",
     "ComputationReport",
@@ -83,7 +99,11 @@ __all__ = [
     "PreferentialIncidenceObservation",
     "ResultColumnSchema",
     "is_stable_id",
+    "accumulation_curve",
+    "accumulation_yield",
+    "compose_accumulation_controller",
     "compose_controller",
+    "estimate_accumulation_yield",
     "compose_preferential_controller",
     "joint_preferential_discovery",
     "compose_computation_controller",

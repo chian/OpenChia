@@ -329,6 +329,10 @@ def _admit_plan_payload(value: object) -> dict[str, object]:
 
 
 def _library_functions() -> tuple[LibraryFunction, ...]:
+    from numeric_control_library.accumulation_control import (
+        COMPOSE_ACCUMULATION_CONTROLLER,
+        accumulation_function_library,
+    )
     from numeric_control_library.preferential_control import (
         COMPOSE_PREFERENTIAL_CONTROLLER,
         preferential_function_library,
@@ -348,6 +352,8 @@ def _library_functions() -> tuple[LibraryFunction, ...]:
         ADMIT_CHILD_RESULT,
         ADMIT_DUET_LAUNCH_REQUEST,
         COMPOSE_INCIDENCE_CONTROLLER,
+        COMPOSE_ACCUMULATION_CONTROLLER,
+        *accumulation_function_library.functions(),
         COMPOSE_PREFERENTIAL_CONTROLLER,
         *preferential_function_library.functions(),
         COMPOSE_COMPUTATION_CONTROLLER,
