@@ -212,6 +212,11 @@ def test_the_root_has_a_copier_designed_runs_it_inside_one_go_takes_its_row_coun
     assert designed["taken"]["found"]["episode"] == "copier"
     checks = designed["taken"]["found"]["checks"]
     assert checks and all(check["passed"] for check in checks.values())
+    # It was given the claim the root had named, and so it also checked that the folder's report holds a row for it.
+    (design_message,) = toy.events("message", "root/design_child")
+    given_claims = design_message["message"]["given"]["claims"]
+    assert [(claim["name"], claim["meaning"]) for claim in given_claims] == [(toy.claim["name"], toy.claim["meaning"])]
+    assert checks["reports_rows"]["passed"] is True
     assert toy.built["copier"].parent.is_absolute()
     design_sittings = _tool_calls(toy, "root/design_child", "sitting")
     assert design_sittings and all(call["arguments"]["toolsets"] == ["file"] for call in design_sittings)
@@ -262,6 +267,11 @@ def test_the_root_has_a_copier_designed_runs_it_inside_one_go_takes_its_row_coun
     assert _claim_written(taken, toy.claim["name"]) == []
     ((before, after),) = _credit_around(toy, "root", "run")
     assert after > before
+    # The row reached the root's sheet for the claim, and the root's report shows it there.
+    (claimed,) = done.result["report"]["found"]["claims"]
+    assert claimed["name"] == toy.claim["name"]
+    assert claimed["shown"] == taken["rows"]
+    assert (claimed["stands"]["stands_at"], claimed["stands"]["runs"]) == (len(toy.lines), 1)
 
     # The root chose end and went on being asked until its own stop rule ended it, its script not used up.
     assert _stopped_by_its_own_stop_rule(toy, "root")

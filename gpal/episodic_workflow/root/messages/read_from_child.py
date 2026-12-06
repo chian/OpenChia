@@ -16,11 +16,14 @@ found. A number is reported for a claim when it stands as the value of an
 object ``{"claim": <claim name>, "value": <number>, "go": <go>, "command":
 <command>}`` inside a found piece, where go is the go of that run and command
 which of the commands that go ran through the library's terminal tools, both
-counted from 1. Such a number becomes a row when ``printed_by`` confirms, from
-the recorded calls of the run, that this one command printed it and that the
-command's own text does not hold it. A list of commands the child's own task
-wrote into its outcomes is not looked at: what an Episode's own code returned
-is not a command of the run.
+counted from 1. Such objects, the report's row forms, are found by the
+library's ``row_forms``, so the root counts from the same objects the check of a
+designed folder finds. A number in a row form becomes a row when the claim is
+one the root has named and ``printed_by`` confirms, from the recorded calls of
+the run, that this one command printed it and that the command's own text does
+not hold it. A list of commands the child's own task wrote into its outcomes
+is not looked at: what an Episode's own code returned is not a command of the
+run.
 
 Every other number was only written, by whoever wrote the report, and is listed
 under "written" with where it stood and why it is not a row. What a child
@@ -37,7 +40,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 
-from gpal.episodic_workflow.episode_support.printed_numbers import printed_by
+from gpal.episodic_workflow.episode_support.printed_numbers import printed_by, row_forms
 
 from .msg_to_child import DESIGN_CHILD
 
@@ -69,6 +72,8 @@ def _where(path: Sequence[Any]) -> str:
 
 
 def _is_reported(value: Any) -> bool:
+    """An object that reports a value for a claim, in row form or missing a part of it."""
+
     return isinstance(value, Mapping) and isinstance(value.get("claim"), str) and "value" in value
 
 
@@ -81,11 +86,13 @@ def _run(child: str, summary: Mapping[str, Any]) -> int:
 class _Sorting:
     """The rows and the written numbers of one report of a built Episode, sorted as its found pieces are walked."""
 
-    def __init__(self, child: str, summary: Mapping[str, Any], goes: Any) -> None:
+    def __init__(self, child: str, summary: Mapping[str, Any], goes: Any, found: Mapping[str, Any]) -> None:
         self.child = child
         self.run = _run(child, summary)
         self.claims = {claim["name"] for claim in summary["claims"]}
         self.goes = goes
+        # The report's row forms by where each stands, keyed as the walk's paths are.
+        self.row_forms = {form["at"]: form for form in row_forms(found)}
         self.rows: list[dict[str, Any]] = []
         self.written: list[dict[str, Any]] = []
 
@@ -104,19 +111,20 @@ class _Sorting:
             for position, item in enumerate(value):
                 self.walk(item, path + (position,))
 
-    def _row_or_why(self, reported: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str]:
-        """The row a number reported for a claim makes, or why it makes none."""
+    def _row_or_why(self, reported: Mapping[str, Any], path: tuple[Any, ...]) -> tuple[dict[str, Any] | None, str]:
+        """The row a number reported for a claim at ``path`` makes, or why it makes none."""
 
-        claim, value = reported["claim"], reported["value"]
+        claim = reported["claim"]
         if claim not in self.claims:
             return None, f'the root has named no claim "{claim}"'
-        missing = [part for part in WHERE_TO_LOOK if part not in reported]
-        if missing:
+        form = self.row_forms.get(path)
+        if form is None:
+            missing = [part for part in WHERE_TO_LOOK if part not in reported]
             return None, (
                 f'it is reported for "{claim}" without {" and ".join(missing)}, so nothing names the command that '
                 "printed it"
             )
-        go, command = reported["go"], reported["command"]
+        value, go, command = form["value"], form["go"], form["command"]
         printed = printed_by(value, self.goes, go, command)
         if not printed["printed"]:
             return None, printed["why"]
@@ -140,7 +148,7 @@ class _Sorting:
 
         claim, value = reported["claim"], reported["value"]
         if _is_number(value):
-            row, why = self._row_or_why(reported)
+            row, why = self._row_or_why(reported, path)
             if row is not None:
                 self.rows.append(row)
             else:
@@ -167,7 +175,7 @@ def read_from_child(child: str, report: Mapping[str, Any], summary: Mapping[str,
     taken = {"found": report["found"], "not_settled": report["not_settled"], "needs": report["needs"]}
     if child == DESIGN_CHILD:
         return taken
-    sorting = _Sorting(child, summary, goes)
+    sorting = _Sorting(child, summary, goes, report["found"])
     for piece, value in report["found"].items():
         sorting.walk(value, (piece,))
     return {**taken, "rows": sorting.rows, "written": sorting.written}

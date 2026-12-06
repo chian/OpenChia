@@ -18,7 +18,8 @@ runs the model's one command with the bound run_command, unless that command
 was begun in a cut-off attempt at this go and nothing came back; look_inside
 shows each chosen go by its number with the commands the library's terminal
 tools ran in it; the directory where Episode folders are written is in the
-request to design_child and in nothing the model is shown.
+request to design_child and in nothing the model is shown, and the message to
+design_child carries the claims the root has named, once it has named any.
 """
 
 from __future__ import annotations
@@ -617,6 +618,25 @@ def test_a_design_go_commissions_design_child_with_the_directory_the_model_never
     assert request["directory"] == directory
     assert BUILT_GOAL in scripted.shown[0]
     assert directory not in scripted.shown[0]
+
+
+def _design_message(folder, outcomes, children):
+    """The message the root sends design_child for a design go made on the summary of ``outcomes``."""
+
+    answer = {"choice": "design", "why": "build it", "name": "tally", "settle": "a count", "parent_needs": "the count", "known": "lists/"}
+    request = _commissions(_go(_summary(folder, outcomes), _Scripted(answer), children))["design_child"]
+    return folder.parts["msg_to_child"].msg_to_child("design_child", _summary(folder, outcomes), request)
+
+
+def test_the_message_to_design_child_carries_the_claims_the_root_named_and_none_before_it_names_any(folder, children):
+    with loaded(ROOT / "design_child") as design:
+        named = _design_message(folder, [NAMED], children)
+        unnamed = _design_message(folder, [], children)
+        # design_child takes both messages, and reads the claims of the first as the root named them.
+        assert message_problems(design, named) == [] and message_problems(design, unnamed) == []
+        read = design.parts["read_from_parent"].read_from_parent(named)
+        assert [(claim["name"], claim["meaning"]) for claim in read["claims"]] == [(CLAIM["name"], CLAIM["meaning"])]
+    assert "claims" not in unnamed["given"]
 
 
 def test_what_a_report_needed_is_met_by_what_is_commissioned_next(folder, children):

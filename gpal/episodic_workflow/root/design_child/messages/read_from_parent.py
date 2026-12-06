@@ -16,6 +16,12 @@ ACCEPTS = {
         "name inside the directory."
     ),
     "went_wrong": "Optional: what was wrong with the last run of the Episode being revised.",
+    "claims": (
+        'Optional: the claims the parent counts numbers for, as a list of {"name", "meaning"}. A number for one of '
+        'them is counted only when the report gives it in row form, {"claim": its name, "value": the number, "go": '
+        'the go, "command": the command that printed it}, for example {"claim": "undamaged rows", "value": 240, '
+        '"go": 1, "command": 4}; a plain number such as {"undamaged_rows": 240} is only written.'
+    ),
 }
 
 REQUIRED = ("settle", "parent_needs", "known", "directory", "name")
@@ -29,10 +35,13 @@ def _text(value):
 
 def read_from_parent(message):
     """The pieces it was given, as text (a piece given as JSON stays JSON); an optional piece that was not given or
-    is empty is left out."""
+    is empty is left out. The claims stay a list of {"name", "meaning"}, since code checks the report against their
+    names."""
     given = message["given"]
     read = {piece: _text(given[piece]) for piece in REQUIRED}
     for piece in OPTIONAL:
         if piece in given and _text(given[piece]):
             read[piece] = _text(given[piece])
+    if given.get("claims"):
+        read["claims"] = [{"name": str(claim["name"]), "meaning": str(claim["meaning"])} for claim in given["claims"]]
     return read

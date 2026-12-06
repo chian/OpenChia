@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
+from gpal.episodic_workflow.episode_support.printed_numbers import ROW_KEYS, row_forms
 from gpal.episodic_workflow.episode_support.sitting import sitting
 from method_loop.episode_folder import EpisodeFolder, EpisodeFolderError, folder_paths_in, loaded
 # The same rules a run applies to a message, a report and a fit result, so a
@@ -41,6 +42,7 @@ __all__ = [
     "estimator_behaviour",
     "folder_loads",
     "report_is_a_report",
+    "reports_rows",
     "runs_its_own_chain",
 ]
 
@@ -359,7 +361,8 @@ def _walk(folder: EpisodeFolder, record: list[Any]) -> dict[str, Any]:
         try:
             fit_result = _fit_on(folder, record[:count])
         except EpisodeFolderError as error:
-            walked["wrong"] = f"at go {count}: " + " ".join(error.problems)
+            # Each sentence wrongly put ends with a full stop; the messages that quote it add their own.
+            walked["wrong"] = f"at go {count}: " + " ".join(error.problems).rstrip(".")
             return walked
         stop = None
         if fit_result["fitted"]:
@@ -380,12 +383,123 @@ def _walk(folder: EpisodeFolder, record: list[Any]) -> dict[str, Any]:
     return walked
 
 
-def _steady(gain: float, length: int) -> list[dict[str, Any]]:
-    """A record of ``length`` goes from credit 0, each gaining ``gain``."""
+def _made_up(gains: list[float]) -> list[dict[str, Any]]:
+    """A record from credit 0 whose go n gains ``gains[n - 1]``.
+
+    Its outcomes are empty, so an estimator that reads an outcome finds there
+    only what a go that reported nothing would give it.
+    """
+    record: list[dict[str, Any]] = []
+    credit = 0.0
+    for go, gain in enumerate(gains, start=1):
+        record.append({"go": go, "credit_before": credit, "credit_after": credit + gain, "outcome": {}})
+        credit += gain
+    return record
+
+
+def _longest(records: dict[str, list[Any]]) -> int:
+    return max((len(record) for kind_records in records.values() for record in kind_records), default=0)
+
+
+def _positive_gains(records: dict[str, list[Any]]) -> list[float]:
+    """Every gain above nothing in the records given, in the order they stand."""
     return [
-        {"go": go, "credit_before": gain * (go - 1), "credit_after": gain * go, "outcome": {}}
-        for go in range(1, length + 1)
+        entry["credit_after"] - entry["credit_before"]
+        for kind_records in records.values()
+        for record in kind_records
+        for entry in record
+        if isinstance(entry, dict)
+        and _finite(entry.get("credit_after"))
+        and _finite(entry.get("credit_before"))
+        and entry["credit_after"] > entry["credit_before"]
     ]
+
+
+# A record without gain is walked for this many times the longest record given, and never for fewer than
+# the least below: long enough that a fit which lowers its hope a little with every go without gain gets
+# below what it waits for, so a rule that does not stop there would not stop at all. It is how long the check
+# looks, not a limit on any Episode.
+_TIMES_THE_LONGEST = 4
+_LEAST_WALKED = 60
+
+# The gains of the records whose gains end, as multiples of the smallest gain given: three, far apart, so a
+# stop that waits the same after each is not taken for a fit that happens to wait the same after two.
+_GAINS_THAT_END = (1, 4, 16)
+
+
+def _walk_length(records: dict[str, list[Any]]) -> int:
+    return max(_LEAST_WALKED, _TIMES_THE_LONGEST * _longest(records))
+
+
+def _never_earning(folder: EpisodeFolder, records: dict[str, list[Any]]) -> tuple[dict[str, Any], list[str]]:
+    """Whether the stop rule ends an Episode in which no go ever gains anything."""
+    length = _walk_length(records)
+    walked = _walk(folder, _made_up([0.0] * length))
+    seen = {
+        "goes_walked": length,
+        "fitted_from": walked["fitted_from"],
+        "stopped_at": walked["stopped_at"],
+        "wrong": walked["wrong"],
+    }
+    if walked["wrong"] is not None:
+        return seen, [f"On a record in which no go gained anything the estimator went wrong {walked['wrong']}."]
+    if walked["stopped_at"] is not None:
+        return seen, []
+    never_fitted = " and fit never returned fitted True" if walked["fitted_from"] is None else ""
+    return seen, [
+        f"On a record in which no go gained anything, walked for {length} goes, should_stop never stopped"
+        f"{never_fitted}: an Episode with this rule that never earned anything would never end. A fit that starts "
+        "from the gain hoped for before any go, and lowers it with every go that gains nothing, stops such an "
+        "Episode too."
+    ]
+
+
+def _after_gains_end(folder: EpisodeFolder, records: dict[str, list[Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+    """Whether the stop rule waits after the last gain by how large the gains were, or by a count of goes.
+
+    Three records gain the same amount every go for as many goes as the
+    longest record given (at least one) and then gain nothing for as many
+    goes as the record without gain is walked; the amounts are 1, 4 and 16
+    times the smallest gain given (1 when none gains). A stop that comes the
+    same number of goes after the last gain on all three counts goes without
+    gain. A stop at or before the last gain is not one after gains end, so it
+    counts as None.
+    """
+    smallest = min(_positive_gains(records), default=1.0)
+    gaining = max(1, _longest(records))
+    after = _walk_length(records)
+    seen: list[dict[str, Any]] = []
+    failures: list[str] = []
+    for times in _GAINS_THAT_END:
+        gain = times * smallest
+        walked = _walk(folder, _made_up([gain] * gaining + [0.0] * after))
+        stopped = walked["stopped_at"]
+        seen.append(
+            {
+                "gain": gain,
+                "goes_gaining": gaining,
+                "stopped_at": stopped,
+                "goes_without_gain_to_stop": stopped - gaining if stopped is not None and stopped > gaining else None,
+                "wrong": walked["wrong"],
+            }
+        )
+    # The three records differ only in their gains, so what goes wrong on one is said once.
+    wrong = next((each for each in seen if each["wrong"] is not None), None)
+    if wrong is not None:
+        failures.append(
+            f"On a record that gained {wrong['gain']} a go for {gaining} goes and then nothing the estimator went "
+            f"wrong {wrong['wrong']}."
+        )
+    waits = [each["goes_without_gain_to_stop"] for each in seen]
+    if waits[0] is not None and all(wait == waits[0] for wait in waits):
+        named = ", ".join(str(each["gain"]) for each in seen)
+        failures.append(
+            f"On records that gained {named} a go for {gaining} goes and then nothing, should_stop stopped {waits[0]} "
+            f"goes after the last gain on each: the rule stops after {waits[0]} goes without gain however large the "
+            "gains before were, which is a count of goes without gain and not a fit to the credits. A fit to the "
+            "credits waits longer after large gains than after small ones."
+        )
+    return seen, failures
 
 
 def _gains_or_count(folder: EpisodeFolder, records: dict[str, list[Any]]) -> tuple[dict[str, Any], list[str]]:
@@ -398,15 +512,8 @@ def _gains_or_count(folder: EpisodeFolder, records: dict[str, list[Any]]) -> tup
     go on all three stops by the count of goes; two would not tell that from a
     rule that happens to stop at the same go for two different reasons.
     """
-    given = [record for kind_records in records.values() for record in kind_records]
-    length = max((len(record) for record in given), default=0)
-    gains = [
-        entry["credit_after"] - entry["credit_before"]
-        for record in given
-        for entry in record
-        if isinstance(entry, dict) and _finite(entry.get("credit_after")) and _finite(entry.get("credit_before"))
-    ]
-    gain = max([value for value in gains if value > 0], default=1.0)
+    length = _longest(records)
+    gain = max(_positive_gains(records), default=1.0)
     levels = [0.0, gain, 10 * gain]
     seen: dict[str, Any] = {
         "goes": length,
@@ -418,7 +525,7 @@ def _gains_or_count(folder: EpisodeFolder, records: dict[str, list[Any]]) -> tup
     }
     if length == 0:
         return seen, []
-    probes = [_steady(level, length) for level in levels]
+    probes = [_made_up([level] * length) for level in levels]
     named = ", ".join(str(level) for level in levels)
 
     fitted_somewhere = False
@@ -426,7 +533,7 @@ def _gains_or_count(folder: EpisodeFolder, records: dict[str, list[Any]]) -> tup
         try:
             fits = [_fit_on(folder, probe[:count]) for probe in probes]
         except EpisodeFolderError as error:
-            wrong = f"at go {count}: " + " ".join(error.problems)
+            wrong = f"at go {count}: " + " ".join(error.problems).rstrip(".")
             seen["wrong"] = wrong
             return seen, [f"On the records whose every go gained {named} the estimator went wrong {wrong}."]
         fitted_somewhere = fitted_somewhere or any(fit_result["fitted"] for fit_result in fits)
@@ -474,12 +581,33 @@ def estimator_behaviour(path: str | Path, records: dict[str, list[Any]]) -> dict
     rule must not stop at the same go on all three. Seen under
     ``"gains_or_count"``, with ``"fit_answers_only_to_the_count"`` and
     ``"stop_answers_only_to_the_count"`` saying which, if either, was found.
+
+    Two more walks, on records the check makes in the same form, tell what the
+    stop rule does where a run may never get to see it:
+
+    - ``"never_earning"``: a record in which no go gains anything, four times
+      as long as the longest given and never shorter than 60 goes. A rule that
+      never stops on it would never end an Episode that never earns anything.
+      Seen: ``{"goes_walked", "fitted_from", "stopped_at", "wrong"}``.
+    - ``"after_gains_end"``: three records that gain 1, 4 and 16 times the
+      smallest gain given every go, for as many goes as the longest record
+      given, and then nothing. A rule that stops the same number of goes after
+      the last gain on all three counts goes without gain. Seen, one per
+      record: ``{"gain", "goes_gaining", "stopped_at",
+      "goes_without_gain_to_stop", "wrong"}``.
+
+    Only the folder's own fit and should_stop are called; no go is made.
     """
     tried = {
         "records": {kind: len(given) for kind, given in records.items()},
         "how": "fit and should_stop after each go of each record, with the folder's own SETTINGS, "
         "until the stop rule stops or the record ends; then the same on three records as long as the longest "
-        "given, each go of one gaining nothing, of one the largest gain given and of one ten times that",
+        "given, each go of one gaining nothing, of one the largest gain given and of one ten times that; on a "
+        f"record in which no go gains anything, {_TIMES_THE_LONGEST} times as long as the longest given and never "
+        f"shorter than {_LEAST_WALKED} goes; and on three records that gain "
+        + ", ".join(map(str, _GAINS_THAT_END))
+        + " times the smallest gain given every go, for as many goes as the longest record given, and then "
+        "nothing for as many goes as the record in which no go gains anything",
         "kinds": RECORD_KINDS,
     }
     unknown = sorted(kind for kind in records if kind not in RECORD_KINDS)
@@ -526,6 +654,10 @@ def _estimator_behaviour(folder: EpisodeFolder, records: dict[str, list[Any]], t
         failures.insert(0, "fit never returned fitted True on any record given, so the stop rule was never asked.")
     seen["gains_or_count"], counting = _gains_or_count(folder, records)
     failures.extend(counting)
+    seen["never_earning"], never_ends = _never_earning(folder, records)
+    failures.extend(never_ends)
+    seen["after_gains_end"], waits_by_count = _after_gains_end(folder, records)
+    failures.extend(waits_by_count)
     if failures:
         return _result(False, tried, seen, " ".join(failures))
     return _result(
@@ -534,7 +666,8 @@ def _estimator_behaviour(folder: EpisodeFolder, records: dict[str, list[Any]], t
         seen,
         "The estimator was fitted, did not stop where credit was still coming or nothing could have been "
         "earned yet, stopped where nothing was coming, and answered to the credits in a record, not only to "
-        "how many goes it had.",
+        "how many goes it had; it ended a record in which nothing was ever gained, and after gains ended it did "
+        "not wait the same number of goes however large they had been.",
     )
 
 
@@ -629,6 +762,98 @@ def report_is_a_report(path: str | Path, summaries: list[Any], asked: list[str])
             f"On each of the {len(summaries)} summaries final_to_parent returned a report a run takes: exactly "
             "found, not_settled and needs, with every asked piece in found or in not_settled.",
         )
+
+    return _on_folder(path, tried, look)
+
+
+_ROW_FORM = "{" + ", ".join(f'"{key}"' for key in ROW_KEYS) + "}"
+
+
+def _whole_from_1(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def _not_a_row(form: dict[str, Any], claims: list[Any]) -> str | None:
+    """Why a parent counting rows for ``claims`` counts nothing from this row form; None when it may count it."""
+    if form["claim"] not in claims:
+        return f"{form['claim']!r} is not one of the parent's claims"
+    bad = [part for part in ("go", "command") if not _whole_from_1(form[part])]
+    if bad:
+        return " and ".join(f"{part} {form[part]!r}" for part in bad) + " is not a whole number from 1"
+    # A parent counts a row only for a number, so a row form holding something else gives it nothing.
+    if isinstance(form["value"], bool) or not isinstance(form["value"], (int, float)):
+        return f"its value {form['value']!r} is not a number"
+    return None
+
+
+def reports_rows(path: str | Path, summaries: list[Any], asked: list[str], claims: list[str]) -> dict[str, Any]:
+    """Whether the folder's report gives a number for one of its parent's claims in row form.
+
+    A parent that counts rows counts a number only where the report writes it
+    as ``{"claim", "value", "go", "command"}``, the claim one it named and go
+    and command whole numbers from 1; a plain number such as
+    ``{"undamaged_rows": 240}`` is only written. On each made-up summary
+    ``final_to_parent(summary, asked)`` is called, as report_is_a_report calls
+    it, and every row form in what comes back is found with
+    ``printed_numbers.row_forms``. ``claims`` are the names of the parent's
+    claims. Passed when at least one report holds a row form for one of them
+    with such a go and command. Seen, for each summary: the row forms found,
+    or what final_to_parent raised. Whether a command printed the value is
+    the parent's to judge from the run's record; nothing here can see that.
+    """
+    summaries = list(summaries)
+    claims = list(claims)
+    tried = {
+        "summaries": len(summaries),
+        "asked": list(asked),
+        "claims": claims,
+        "how": f"final_to_parent(summary, asked) on each summary given, and every object written as {_ROW_FORM} "
+        "in what it returned",
+    }
+
+    def look(folder: EpisodeFolder) -> dict[str, Any]:
+        seen: list[dict[str, Any]] = []
+        for index, summary in enumerate(summaries, start=1):
+            try:
+                report = folder.parts["final_to_parent"].final_to_parent(copy.deepcopy(summary), list(asked))
+            except Exception as exc:  # the Episode's own code: report it to the designer
+                seen.append({"summary": index, "raised": _raised(exc)})
+                continue
+            seen.append({"summary": index, "row_forms": row_forms(report)})
+        seen = _plain(seen)
+        if not summaries:
+            return _result(False, tried, seen, "No summaries were given, so no report was seen.")
+        if not claims:
+            return _result(False, tried, seen, "No claims of the parent were given, so no row of its was looked for.")
+        counted = [
+            (each["summary"], form)
+            for each in seen
+            for form in each.get("row_forms", [])
+            if _not_a_row(form, claims) is None
+        ]
+        if counted:
+            index, form = counted[0]
+            return _result(
+                True,
+                tried,
+                seen,
+                f"On summary {index} final_to_parent wrote {form['claim']!r} in row form, with go {form['go']} and "
+                f"command {form['command']}: a parent that counts rows looks at that command for the value.",
+            )
+        named = ", ".join(repr(claim) for claim in claims)
+        words = [
+            f"A parent that counts rows counts none of the numbers in these reports, because none is written as "
+            f"{_ROW_FORM} for one of its claims ({named}) with go and command whole numbers from 1; a plain number "
+            'such as {"undamaged_rows": 240} is only written.'
+        ]
+        words.extend(
+            f"On summary {each['summary']} the row form at {'/'.join(map(str, form['at'])) or 'the top'} does not "
+            f"count: {_not_a_row(form, claims)}."
+            for each in seen
+            for form in each.get("row_forms", [])
+        )
+        words.extend(f"On summary {each['summary']} final_to_parent {each['raised']}." for each in seen if "raised" in each)
+        return _result(False, tried, seen, " ".join(words))
 
     return _on_folder(path, tried, look)
 

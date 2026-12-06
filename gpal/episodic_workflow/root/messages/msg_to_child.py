@@ -18,12 +18,14 @@ writes one child Episode folder; it is given the pieces it accepts and asked
 for every piece it offers. Its request carries "directory", the absolute path
 where the folder is written, which the root's code adds and the root's model is
 never shown; "revise", the name of a built Episode, is given as that folder's
-path. Every other child is an Episode built during the run; the model wrote its
-message whole, and what the report is for is told how the root reads it, that
-an expectation is a plain number and not a row, and the claims the root counts
-with how a number is reported for one. A built Episode is given no location: it
-acts in the run's working folder, and a location in its message is relative to
-it.
+path. The claims the root has named are given as "claims", each by name and
+meaning, so the designing Episode knows which numbers the root counts, and its
+words say that the root counts one only in row form. Every other child is an
+Episode built during the run; the model wrote its message whole, and what the
+report is for is told how the root reads it, that an expectation is a plain
+number and not a row, and the claims the root counts with how a number is
+reported for one. A built Episode is given no location: it acts in the run's
+working folder, and a location in its message is relative to it.
 """
 
 from __future__ import annotations
@@ -53,10 +55,12 @@ DESIGN_FOR = (
     "never ask the root anything, so what it could not settle and what it needs belong in that report. It acts in "
     "the run's working folder, and a location in its message is relative to it. A new run of it has no memory of "
     "an earlier run: it starts from its message and finds the working folder as the work so far has left it. "
-    "The root counts a number for one of its claims only when the report gives it as "
-    '{"claim": <claim name>, "value": <number>, "go": <go>, "command": <command>}, where go is the go of that '
-    "Episode's own run and command which of the commands that go ran through the library's terminal tools "
-    "(run_command, or the terminal of a sitting), both counted from 1, and that command printed the number. A step "
+    'The root counts a number for one of its claims (given to you as "claims" once it has named any) only when the '
+    'report gives it in row form, {"claim": <claim name>, "value": <number>, "go": <go>, "command": <command>}, '
+    "where go is the go of that Episode's own run and command which of the commands that go ran through the "
+    "library's terminal tools (run_command, or the terminal of a sitting), both counted from 1, and that command "
+    'printed the number; a plain number such as {"undamaged_rows": 240} is only written, and the root counts '
+    "nothing from it. A step "
     "that uses up something finite or cannot be undone is the root's to take: the Episode reports such a step "
     "prepared and ready (the files and the one command) with what it expects of it as plain numbers, for example "
     '{"command": "python submit.py models/b.pt", "expected_accuracy": 0.71}. An expectation is never written in '
@@ -82,10 +86,12 @@ CLAIMS_FOR = (
 )
 
 
-def _design_message(request: dict[str, Any]) -> dict[str, Any]:
+def _design_message(summary: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
     directory = os.path.abspath(request["directory"])
     given = {piece: request[piece] for piece in DESIGN_PIECES if piece in request}
     given["directory"] = directory
+    if summary["claims"]:
+        given["claims"] = [{"name": claim["name"], "meaning": claim["meaning"]} for claim in summary["claims"]]
     if given.get("revise"):
         # The model names the folder to start from as the Episode it built; the designing Episode is given where it is.
         given["revise"] = os.path.join(directory, given["revise"])
@@ -106,14 +112,15 @@ def msg_to_child(child: str, summary: dict[str, Any], request: dict[str, Any]) -
     """The message to the child Episode named ``child`` that carries what the root chose in ``request``.
 
     For design_child the request holds the pieces of the design choice and "directory", the directory the folder
-    goes in, added by the root's code; that directory, and "revise" as a folder in it, are given as absolute paths.
+    goes in, added by the root's code; that directory, and "revise" as a folder in it, are given as absolute paths,
+    and the claims the root has named, if any, by name and meaning.
     For a built Episode the request is the message the model wrote; what the report is for is told that the root
     reads it once, that a step that cannot be undone is the root's to take with what is expected of it as plain
     numbers, and the claims with how to report a number for one.
     """
 
     if child == DESIGN_CHILD:
-        return _design_message(request)
+        return _design_message(summary, request)
     # A piece the model left out or gave in the wrong form stays so, for the system's check of the message to name.
     message = {piece: request[piece] for piece in MESSAGE if piece in request}
     if isinstance(message.get("for"), str):

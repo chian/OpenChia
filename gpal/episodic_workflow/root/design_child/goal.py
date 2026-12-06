@@ -15,9 +15,11 @@ that a go returns the commission and the system runs each child to its own \
 end inside that same go; its credit \
 measures how much is now established about that question and not whether a step \
 was taken; its yield estimator fits a formula to how credit has been coming and \
-stops the Episode by that evidence alone; and its messages take what its parent \
-needs settled in the one message that commissions it, and give back, in the one \
-report it sends at its end, what was found, what could not be settled and why, \
+stops the Episode by that evidence alone, also when it never earns anything; and \
+its messages take what its parent needs settled in the one message that \
+commissions it, and give back, in the one report it sends at its end, what was \
+found (a number for one of its parent's claims in row form, {"claim", "value", \
+"go", "command"}, which is all its parent counts), what could not be settled and why, \
 and what it needs, so that its parent can choose what to commission next. It \
 never asks its parent anything, and a step that cannot be undone it does not \
 take: it reports that step, prepared and ready, for the root to take.

@@ -359,6 +359,13 @@ was written there, so its being printed shows nothing.
 - `traced(value, goes)` gives the first spot in `goes` where a command printed
   `value` and its own text does not hold it.
 - `numbers_in(value)` lists every number inside a JSON value, with its path.
+- `row_forms(value)` finds, anywhere inside a report or any JSON value, every
+  object written in row form: a dict holding the keys `"claim"`, `"value"`,
+  `"go"` and `"command"`. Each comes back as `{"claim", "value", "go",
+  "command", "at"}`, `at` being its path of keys and indexes, in the order
+  found. It never raises. A parent's `read_from_child` finds the row forms of a
+  report with it and judges each itself: `printed_by`, a claim it has named,
+  whole numbers from 1.
 
 A number matches at the precision it was written: 0.5 is shown by "0.5" and
 "0.50", not by "0.51". The terminal cuts long output and puts a notice in it; a
@@ -377,9 +384,10 @@ The checks give whoever builds or revises an Episode folder facts about it. Each
 returns `{"passed": bool, "tried": ..., "seen": ..., "reason": str}`. A check
 never runs a gate, changes a folder or stops anything. If the Episode's own code
 raises while being tried, that is reported in `seen` rather than crashing the
-check. There are seven: `folder_loads`, `binds_library_tools`,
+check. There are eight: `folder_loads`, `binds_library_tools`,
 `runs_its_own_chain`, `credit_responds`, `estimator_behaviour`,
-`asked_is_offered` and `report_is_a_report`.
+`asked_is_offered`, `report_is_a_report` and `reports_rows`, the last made only
+when the parent's claims are known.
 
 - `folder_loads(path)` loads the folder as a run would. If it fails, `reason`
   holds the loader's sentences.
@@ -409,12 +417,39 @@ check. There are seven: `folder_loads`, `binds_library_tools`,
   nothing, of one the largest gain given and of one ten times that. A fit that
   gives the same result on all three at every length is named as depending only
   on the count, and a stop rule that stops at the same go on all three is named
-  as counting goes.
+  as counting goes. Two more walks call only the folder's own `fit` and
+  `should_stop`, and make no go:
+  - Never earning: a record in which no go ever gains anything, walked for four
+    times the longest record given, and never fewer than 60 goes.
+    `seen["never_earning"]` is `{"goes_walked", "fitted_from", "stopped_at",
+    "wrong"}`, `stopped_at` being the go or `None`. When it never stops the
+    check is not passed: an Episode with this rule that never earned anything
+    would never end.
+  - After gains end: three records that each gain the same amount every go, for
+    as many goes as the longest record given, and then gain nothing for as many
+    goes as the walk without gain; the amount is 1, 4 and 16 times the smallest
+    gain given (1 when none is given). `seen["after_gains_end"]` is `[{"gain",
+    "goes_gaining", "stopped_at", "goes_without_gain_to_stop", "wrong"}, ...]`,
+    the last number being `None` when it never stops, or stops at or before the
+    last gain. When all three stop the same
+    number of goes after their last gain, the check is not passed: the rule
+    stops after that many goes without gain however large the gains before were,
+    which is a count of goes without gain and not a fit to the credits.
 - `asked_is_offered(path, asked)` checks that every piece a parent would ask for
   is in `OFFERS`.
 - `report_is_a_report(path, summaries, asked)` calls `final_to_parent(summary,
   asked)` on each made-up summary and judges what comes back with
   `report_problems`, as a run judges a report.
+- `reports_rows(path, summaries, asked, claims)` builds the folder's report from
+  each made-up summary, as `report_is_a_report` does, and finds the row forms in
+  each with `row_forms`. `claims` is the list of claim names the parent counts.
+  It passes when at least one report holds a row form whose `"claim"` is one of
+  them and whose `"go"` and `"command"` are whole numbers from 1. `seen` holds
+  the row forms found for each summary. When it does not pass, `reason` says that
+  a parent that counts rows counts none of the numbers in this report, because
+  none is written as `{"claim", "value", "go", "command"}` for one of its claims
+  (it names them), and that a plain number such as `{"undamaged_rows": 240}` is
+  only written.
 
 ## Running a tree and reading its record
 

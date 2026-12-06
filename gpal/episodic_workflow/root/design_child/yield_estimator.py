@@ -12,6 +12,14 @@ go confirms or changes the credit; a go whose answer from the model could not
 be used gained nothing, and its score says so. With every go an observation
 and the fit made from the first, a folder that passes every check stops at
 once, and an Episode whose goes gain nothing stops by the line through them.
+
+How many checks there are depends on the design: seven, and an eighth,
+reports_rows, when the parent gave claims. The record shows which: every
+outcome that holds checks holds those made of the folder, and reports_rows is
+among them from the first check go on whenever it is made at all. Before any
+check go only folder_loads and binds_library_tools are made, so the credit
+cannot reach seven while the count is still unknown, and taking seven then
+never ends an Episode that has an eighth check to pass.
 """
 
 from __future__ import annotations
@@ -20,24 +28,30 @@ from typing import Any
 
 from numeric_control_library.accumulation import accumulation_curve, accumulation_yield
 
+# The check made only for a design whose parent gave claims: that a report holds a number for one of them in row form.
+ROWS_CHECK = "reports_rows"
+
 FORMULA = (
     "The line through the credit record: the library's accumulation curve "
     "(numeric_control_library.accumulation.accumulation_yield) with no outstanding credit given. Credit is the "
-    "number of checks the folder passed when they were last made. The scores are s0, the credit before go 1, then "
-    "s_n, the most credit held after go n (a credit that falls is held at its best, so earning it back is no new "
-    "gain). Every go n = 1, 2, ... is one observation, a sitting, a check or a go whose answer could not be used. "
-    "After n goes: expected_next_gain = (initial_expectation + s_n - s0) / (n + 1), the checks one more go is "
-    "expected to add; upper = max_score - s_n, the checks not yet passed, which no go can exceed. Fitted from the "
-    "first go. Stop when s_n >= max_score (every check passes) or when expected_next_gain < score_resolution "
-    "(less than one check expected from another go). For example, with initial_expectation 3 and score_resolution "
-    "1, credits 2, 5, 5, 5, 5, 5, 5, 5 give expected gains 2.5, 2.67, 2, 1.6, 1.33, 1.14, 1, 0.89: it stops after "
-    "the eighth go."
+    "number of checks the folder passed when they were last made. max_score is the number of checks there are for "
+    "this design: checks (7), plus 1 when the record shows reports_rows made, which happens only when the parent "
+    "gave claims and from the first check go on; before any check go at most two checks are made, so 7 is taken. "
+    "The scores are s0, the credit before go 1, then s_n, the most credit held after go n (a credit that falls is "
+    "held at its best, so earning it back is no new gain). Every go n = 1, 2, ... is one observation, a sitting, a "
+    "check or a go whose answer could not be used. After n goes: expected_next_gain = (initial_expectation + s_n - "
+    "s0) / (n + 1), the checks one more go is expected to add; upper = max_score - s_n, the checks not yet passed, "
+    "which no go can exceed. Fitted from the first go. Stop when s_n >= max_score (every check passes) or when "
+    "expected_next_gain < score_resolution (less than one check expected from another go). For example, with "
+    "initial_expectation 3 and score_resolution 1, credits 2, 5, 5, 5, 5, 5, 5, 5 give expected gains 2.5, 2.67, 2, "
+    "1.6, 1.33, 1.14, 1, 0.89: it stops after the eighth go; credits 2, 8 with reports_rows made stop after the "
+    "second go, every one of the eight checks passing."
 )
 
 SETTINGS: dict[str, Any] = {
-    # The checks there are: folder_loads, binds_library_tools, runs_its_own_chain, credit_responds,
-    # estimator_behaviour, asked_is_offered, report_is_a_report. A folder passing all of them has nothing left to gain.
-    "max_score": 7,
+    # The checks made of every design: folder_loads, binds_library_tools, runs_its_own_chain, credit_responds,
+    # estimator_behaviour, asked_is_offered, report_is_a_report. reports_rows adds one when the parent gave claims.
+    "checks": 7,
     # The checks expected from a go before any go is seen: a sitting on an empty folder is expected to make a few
     # pass. Every go moves the line from here, a gain up by its size and a go without gain down.
     "initial_expectation": 3.0,
@@ -47,20 +61,28 @@ SETTINGS: dict[str, Any] = {
 }
 
 
+def max_score(record: list[dict[str, Any]], settings: dict[str, Any]) -> float:
+    """The checks there are for this design: ``checks``, and one more once the record shows reports_rows made."""
+
+    rows = any(ROWS_CHECK in entry["outcome"].get("checks", {}) for entry in record)
+    return float(settings["checks"] + (1 if rows else 0))
+
+
 def fit(record: list[dict[str, Any]], settings: dict[str, Any]) -> dict[str, Any]:
     """The library's report on the record: its starting credit, then the credit after each go."""
 
+    most = max_score(record, settings)
     held = accumulation_curve([record[0]["credit_before"], *(entry["credit_after"] for entry in record)])
     report = accumulation_yield(
         held,
         initial_expectation=settings["initial_expectation"],
-        max_score=settings["max_score"],
+        max_score=most,
         score_resolution=settings["score_resolution"],
     )
     return {
         "fitted": True,
         "expected_next_gain": report.yield_expectation,
-        "upper": max(0.0, settings["max_score"] - report.score),
+        "upper": max(0.0, most - report.score),
         "accumulation_report": report.as_record(),
     }
 

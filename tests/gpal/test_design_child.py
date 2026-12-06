@@ -5,14 +5,19 @@ outcomes so far, the go is made, its outcome is recorded as JSON and credit is
 read after it. The model and the sittings are scripted; the checks of a folder
 are the real ones. A sitting is checked by code at once, so every go changes or
 confirms the credit, and the folder handed back has always been checked as it
-stands. Its stop rule is walked go by go over made-up records.
+stands. Its stop rule is walked go by go over made-up records. Given the claims
+its parent counts, it also checks that a report holds a row for one of them,
+and its credit and its stop follow every check it makes.
 
 The example Episode folder a designer is shown is written out and run with
 scripted tools in a working folder: a sitting runs its scripted commands with
 bash there, and run_command runs its one command there, as the run's terminal
 would. It loads, binds only library tools, passes every check with the records
 the words show, takes its folder relative to the working folder, and stops once
-every line is copied and not before.
+every line is copied and not before. Copies of it that differ in one file are
+told apart by the checks: one whose report gives its count as a plain number,
+one whose stop rule never ends an Episode that never earned anything, and one
+that stops after so many goes without gain.
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     estimator_behaviour,
     folder_loads,
     report_is_a_report,
+    reports_rows,
     runs_its_own_chain,
 )
 from gpal.episodic_workflow.root.design_child.task import EXAMPLE, EXAMPLE_NAME
@@ -46,6 +52,9 @@ LIBRARY = "gpal.episodic_workflow.episode_support."
 # The working folder's directory the example is given, and the lines of its todo.txt.
 FOLDER = "lists"
 LINES = [f"line {number}" for number in range(1, 7)]
+# The parent's claim the example reports its count for, and the claims a parent gives design_child.
+CLAIM = "lines_copied"
+CLAIMS = [{"name": CLAIM, "meaning": "how many lines of todo.txt are in done.txt"}]
 
 SITTING = {"choice": "sitting", "why": "the folder is to be written", "work_on": "write every file of the folder"}
 REFUSED = {"choice": "neither", "why": "an answer the task cannot use"}
@@ -168,8 +177,8 @@ def _plain(value):
 # -- design_child's goes, as a run makes them ----------------------------------------
 
 
-def _design_message(directory, name):
-    return {
+def _design_message(directory, name, claims=None):
+    message = {
         "settle": "design the Episode that copies todo.txt into done.txt",
         "for": "the root, to run the Episode on the task",
         "asked": ["episode", "checks"],
@@ -181,14 +190,17 @@ def _design_message(directory, name):
             "name": name,
         },
     }
+    if claims:
+        message["given"]["claims"] = claims
+    return message
 
 
 class Designing:
     """One run of design_child: each go is made on the summary of the outcomes so far, and kept in its record."""
 
-    def __init__(self, design, directory, name="copier"):
+    def __init__(self, design, directory, name="copier", claims=None):
         self.design = design
-        self.given = design.parts["read_from_parent"].read_from_parent(_design_message(directory, name))
+        self.given = design.parts["read_from_parent"].read_from_parent(_design_message(directory, name, claims))
         self.folder = Path(directory) / name
         self.outcomes = []
         self.record = []
@@ -241,7 +253,7 @@ def _example_message(example):
     accepts = example.parts["read_from_parent"]
     given = {"folder": FOLDER}
     if "claim" in accepts.ACCEPTS:
-        given["claim"] = "lines_copied"
+        given["claim"] = CLAIM
     given.update({piece: f"the {piece} of the copying" for piece in accepts.REQUIRED if piece not in given})
     return {
         "settle": "copy every line of todo.txt into done.txt",
@@ -328,6 +340,100 @@ def _check_answer(example, root, records):
             "records": records,
         }
     )
+
+
+def _summaries(check):
+    """Every made-up summary of a check answer: those more established, then each of every unrelated pair."""
+
+    return [*check["more_established"], *(summary for pair in check["unrelated_pairs"] for summary in pair)]
+
+
+def _every_check(path, check, records, claims):
+    """What each check sees of the folder at ``path`` with the made-up inputs of ``check``, the records ``records``
+    and the parent's claim names ``claims``."""
+
+    message = {"settle": "copy the lines", "for": "to enter the count", "asked": check["asked"], "given": check["given"]}
+    return {
+        "folder_loads": folder_loads(path),
+        "binds_library_tools": binds_library_tools(path),
+        "runs_its_own_chain": runs_its_own_chain(path, message, check["outcomes"], check["asked"]),
+        "credit_responds": credit_responds(path, check["more_established"], check["unrelated_pairs"]),
+        "estimator_behaviour": estimator_behaviour(path, records),
+        "asked_is_offered": asked_is_offered(path, check["asked"]),
+        "report_is_a_report": report_is_a_report(path, _summaries(check), check["asked"]),
+        "reports_rows": reports_rows(path, _summaries(check), check["asked"], claims),
+    }
+
+
+def _not_passed(checks):
+    return {name: found["reason"] for name, found in checks.items() if not found["passed"]}
+
+
+def _variant(base, changes):
+    """The example written under ``base`` with ``changes`` ({file: text}) in place of, or beside, its own files."""
+
+    folder = base / EXAMPLE_NAME
+    for path, text in {**EXAMPLE, **changes}.items():
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).write_text(text)
+    return folder
+
+
+# The example's report, kept as messages/example_report.py, with each count it gives for a claim written as a plain
+# number, as in {"copied_lines": 6}.
+PLAIN_NUMBER = {
+    "messages/example_report.py": EXAMPLE["messages/final_to_parent.py"],
+    "messages/final_to_parent.py": '''"""The example's report with each count it gives for a claim written as a plain number."""
+
+from .example_report import OFFERS, final_to_parent as example_final_to_parent
+
+
+def final_to_parent(summary, asked):
+    report = example_final_to_parent(summary, asked)
+    report["found"] = {
+        piece: value["value"] if isinstance(value, dict) and "claim" in value else value
+        for piece, value in report["found"].items()
+    }
+    return report
+''',
+}
+
+# The example's estimator, kept as example_estimator.py, fitted only once some go has gained: nothing is fitted, and
+# so nothing stops, while no positive gain has been seen.
+NEVER_FITS_UNEARNED = {
+    "example_estimator.py": EXAMPLE["yield_estimator.py"],
+    "yield_estimator.py": '''"""The example's estimator, which fits nothing while no go has gained anything."""
+
+from .example_estimator import FORMULA, SETTINGS, fit as example_fit, should_stop
+
+
+def fit(record, settings):
+    if not any(entry["credit_after"] > entry["credit_before"] for entry in record):
+        return {"fitted": False, "expected_next_gain": None, "upper": None}
+    return example_fit(record, settings)
+''',
+}
+
+# A stop rule that is always fitted and stops after two goes in a row without gain, whatever was gained before.
+ZERO_STREAK = {
+    "yield_estimator.py": '''"""A stop after so many goes in a row without gain."""
+
+FORMULA = "The goes in a row, up to the last, whose credit did not rise; stop when they reach zero_streak."
+SETTINGS = {"zero_streak": 2}
+
+
+def fit(record, settings):
+    streak = 0
+    for entry in record:
+        streak = streak + 1 if entry["credit_after"] <= entry["credit_before"] else 0
+    flat = streak >= settings["zero_streak"]
+    return {"fitted": True, "expected_next_gain": 0.0 if flat else 1.0, "upper": 1.0, "streak": streak}
+
+
+def should_stop(fit_result, settings):
+    return fit_result["streak"] >= settings["zero_streak"]
+''',
+}
 
 
 # -- fixtures -----------------------------------------------------------------------
@@ -627,27 +733,82 @@ def test_the_example_takes_its_folder_relative_to_the_working_folder(example, tm
     assert ones[2][-1]["credit_after"] < threes[2][-1]["credit_after"]
 
 
-def test_the_words_show_records_and_the_example_passes_every_check_with_them(example, example_path, shown_records, good_check, design, tmp_path):
+def test_the_words_show_records_and_the_example_passes_every_check_with_them(example_path, shown_records, good_check, design, checks_made, tmp_path):
     assert shown_records, "the words show no made-up records for estimator_behaviour"
-    message = {"settle": "copy the lines", "for": "to enter the count", "asked": good_check["asked"], "given": good_check["given"]}
-    summaries = [*good_check["more_established"], *(summary for pair in good_check["unrelated_pairs"] for summary in pair)]
-    made = {
-        "folder_loads": folder_loads(example_path),
-        "binds_library_tools": binds_library_tools(example_path),
-        "runs_its_own_chain": runs_its_own_chain(example_path, message, good_check["outcomes"], good_check["asked"]),
-        "credit_responds": credit_responds(example_path, good_check["more_established"], good_check["unrelated_pairs"]),
-        "estimator_behaviour": estimator_behaviour(example_path, shown_records),
-        "asked_is_offered": asked_is_offered(example_path, good_check["asked"]),
-        "report_is_a_report": report_is_a_report(example_path, summaries, good_check["asked"]),
-    }
-    assert {name: found["reason"] for name, found in made.items() if not found["passed"]} == {}
+    assert _not_passed(_every_check(example_path, good_check, shown_records, [CLAIM])) == {}
 
-    # design_child's own check go sees the same of the example, and its credit is every check it made.
-    run = Designing(design, tmp_path)
-    run.go(SITTING, EXAMPLE)
-    checked = run.go(good_check)
-    assert {name: found["reason"] for name, found in checked["checks"].items() if not found["passed"]} == {}
-    assert run.record[-1]["credit_after"] == len(checked["checks"])
+    # design_child's own check go sees the same of the example, given the claims its parent counts or not; given
+    # them it makes reports_rows beside every check it makes without them, and its credit is every check it made.
+    for claims in (None, CLAIMS):
+        run = Designing(design, tmp_path / ("claims" if claims else "none"), claims=claims)
+        run.go(SITTING, EXAMPLE)
+        checked = run.go(good_check)
+        assert set(checked["checks"]) == {*checks_made, *(["reports_rows"] if claims else [])}
+        assert _not_passed(checked["checks"]) == {}
+        assert run.record[-1]["credit_after"] == len(checked["checks"])
+        # Every check passing, nothing is left to gain: it stops at that go.
+        assert _walked(design.parts["yield_estimator"], run.record) == len(run.record)
+
+
+def test_given_claims_its_stop_rule_waits_for_the_report_to_hold_a_row(design, good_check, tmp_path):
+    """A folder whose report gives its count as a plain number passes every check made without claims, and stops
+    there; given claims, reports_rows is the one it fails, so it does not stop until a sitting fixes the report."""
+
+    estimator = design.parts["yield_estimator"]
+    plain = {**EXAMPLE, **PLAIN_NUMBER}
+
+    unclaimed = Designing(design, tmp_path / "unclaimed")
+    unclaimed.go(SITTING, plain)
+    assert _not_passed(unclaimed.go(good_check)["checks"]) == {}
+    assert _walked(estimator, unclaimed.record) == len(unclaimed.record)
+
+    claimed = Designing(design, tmp_path / "claimed", claims=CLAIMS)
+    claimed.go(SITTING, plain)
+    checked = claimed.go(good_check)
+    assert list(_not_passed(checked["checks"])) == ["reports_rows"]
+    assert claimed.record[-1]["credit_after"] == len(checked["checks"]) - 1
+    assert _walked(estimator, claimed.record) is None
+    fixed = claimed.go(SITTING, {"messages/final_to_parent.py": EXAMPLE["messages/final_to_parent.py"]})
+    assert _not_passed(fixed["checks"]) == {} and set(fixed["checks"]) == set(checked["checks"])
+    assert _walked(estimator, claimed.record) == len(claimed.record)
+
+
+def test_reports_rows_tells_a_report_that_gives_its_count_as_a_plain_number_and_the_other_checks_still_pass(example_path, shown_records, good_check, tmp_path):
+    plain = _every_check(_variant(tmp_path, PLAIN_NUMBER), good_check, shown_records, [CLAIM])
+    assert list(_not_passed(plain)) == ["reports_rows"]
+    assert CLAIM in plain["reports_rows"]["reason"]
+    # The example's rows are for its claim: a parent that counts another claim counts none of them.
+    other = reports_rows(example_path, _summaries(good_check), good_check["asked"], ["lines_left"])
+    assert other["passed"] is False and "lines_left" in other["reason"]
+
+
+def test_estimator_behaviour_tells_a_stop_rule_that_never_ends_an_episode_that_never_earns(example_path, shown_records, tmp_path):
+    example = estimator_behaviour(example_path, shown_records)
+    never = estimator_behaviour(_variant(tmp_path, NEVER_FITS_UNEARNED), shown_records)
+    assert example["passed"] is True, example["reason"]
+    assert example["seen"]["never_earning"]["stopped_at"] is not None
+    assert never["passed"] is False
+    assert never["seen"]["never_earning"]["stopped_at"] is None
+    # Every record given was walked as before: only the walk that never earns tells this rule apart.
+    assert all(
+        walked["stopped_at"] == mine["stopped_at"]
+        for kind in shown_records
+        for walked, mine in zip(never["seen"][kind], example["seen"][kind])
+    )
+
+
+def test_estimator_behaviour_tells_a_stop_after_so_many_goes_without_gain(example_path, shown_records, tmp_path):
+    def to_stop(found):
+        return [each["goes_without_gain_to_stop"] for each in found["seen"]["after_gains_end"]]
+
+    example = estimator_behaviour(example_path, shown_records)
+    streak = estimator_behaviour(_variant(tmp_path, ZERO_STREAK), shown_records)
+    assert example["passed"] is True, example["reason"]
+    assert len(set(to_stop(example))) > 1
+    assert streak["passed"] is False
+    assert streak["seen"]["never_earning"]["stopped_at"] is not None
+    first = to_stop(streak)[0]
+    assert first is not None and set(to_stop(streak)) == {first}
 
 
 def test_the_example_stop_rule_goes_on_while_lines_come_and_stops_once_all_are_copied(example, tmp_path):

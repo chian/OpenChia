@@ -1,9 +1,10 @@
 """The tools the Episode that designs one child Episode folder uses, bound by name.
 
 A sitting reads and writes the files of the folder; the model chooses each go;
-the seven checks report facts about the folder. Every tool is the library's,
-imported from ``gpal.episodic_workflow.episode_support``; nothing is defined
-here and nothing is imported from another Episode.
+the checks report facts about the folder: seven, and reports_rows the eighth
+when the parent gave claims. Every tool is the library's, imported from
+``gpal.episodic_workflow.episode_support``; nothing is defined here and nothing
+is imported from another Episode.
 """
 
 from gpal.episodic_workflow.episode_support.episode_folder_checks import (
@@ -13,6 +14,7 @@ from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     estimator_behaviour,
     folder_loads,
     report_is_a_report,
+    reports_rows,
     runs_its_own_chain,
 )
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
@@ -28,4 +30,5 @@ TOOLS = {
     "estimator_behaviour": estimator_behaviour,
     "asked_is_offered": asked_is_offered,
     "report_is_a_report": report_is_a_report,
+    "reports_rows": reports_rows,
 }

@@ -13,11 +13,18 @@ A number matches a written number when they are equal at the precision the
 writing gave: 0.5 is shown by "0.5" and "0.50", not by "0.51" and not by
 "0.5123" (that is a different number).
 
+A report gives a number for a claim in row form: an object holding "claim",
+"value", "go" and "command", which names the one command to look in.
+``row_forms`` finds every such object in a report, wherever it stands, so the
+parent that counts rows and the check that tells a designer whether a report
+holds any find the same ones.
+
 Goes and commands are counted from 1, as the record counts them.
 """
 
 import math
 import re
+from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 
 from gpal.episodic_workflow.episode_support.sitting import sitting
@@ -222,3 +229,46 @@ def numbers_in(value, path=()):
     if isinstance(value, (list, tuple)):
         return [found for position, item in enumerate(value) for found in numbers_in(item, path + (position,))]
     return []
+
+
+# The keys an object written in row form holds.
+ROW_KEYS = ("claim", "value", "go", "command")
+
+# Marks, on the walk's stack, the point where a container's own items are done.
+_LEFT = object()
+
+
+def row_forms(value):
+    """Every object inside `value` written in row form, in the order found.
+
+    An object is in row form when it holds the keys "claim", "value", "go"
+    and "command"; other keys beside them do not matter, and nothing here
+    judges what the four hold. Each is returned as {"claim", "value", "go",
+    "command", "at": the tuple of keys and list positions leading to it},
+    ``()`` when `value` itself is one. A row form inside another is found
+    too, after it.
+
+    The walk keeps its own stack rather than recursing, and does not enter a
+    container it is already inside, so no depth or shape of `value` makes it
+    raise.
+    """
+    found = []
+    inside = set()
+    stack = [(value, ())]
+    while stack:
+        item, at = stack.pop()
+        if item is _LEFT:
+            inside.discard(at)
+            continue
+        if not isinstance(item, (Mapping, list, tuple)) or id(item) in inside:
+            continue
+        if isinstance(item, Mapping):
+            items = list(item.items())
+            if all(key in item for key in ROW_KEYS):
+                found.append({**{key: item[key] for key in ROW_KEYS}, "at": at})
+        else:
+            items = list(enumerate(item))
+        inside.add(id(item))
+        stack.append((_LEFT, id(item)))
+        stack.extend((child, at + (key,)) for key, child in reversed(items))
+    return found

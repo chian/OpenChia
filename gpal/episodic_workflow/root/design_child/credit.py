@@ -15,10 +15,12 @@ MEANING = (
     "every sitting, and a check go checks it on made-up inputs. Each check is one fact worked out by code about the "
     "folder: that it loads; that its tools are the library's, bound in TOOLS; that its own files run in the order a "
     "run uses them; that its credit answers to what is established; that its yield estimator behaves on records; "
-    "that what its parent asks for is something it offers; and that what its final_to_parent returns is a report a "
-    "run takes. Until there has been a check go, a sitting is checked only on the first two, since the others need "
-    "made-up inputs. Zero before any check is made, seven when every check passes. A folder that passes more "
-    "checks than before is closer to done; one that passes fewer has lost ground."
+    "that what its parent asks for is something it offers; that what its final_to_parent returns is a report a "
+    "run takes; and, when the parent gave claims, that a report holds a number for one of them in row form "
+    '{"claim", "value", "go", "command"}. Until there has been a check go, a sitting is checked only on the first '
+    "two, since the others need made-up inputs. Zero before any check is made; seven when every check passes, or "
+    "eight when the parent gave claims. A folder that passes more checks than before is closer to done; one that "
+    "passes fewer has lost ground."
 )
 
 

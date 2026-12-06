@@ -22,7 +22,7 @@ repository, and nothing is written outside it.
   one Episode folder.
 - `gpal/episodic_workflow/episode_support/` is GPAL's support: the reusable tools
   Episodes bind by name (the sitting, the single command, asking the model, the
-  printed-number check, the seven checks of an Episode folder). Nothing only one
+  printed-number check, the checks of an Episode folder). Nothing only one
   Episode uses goes in it.
 - `gpal/run.py`, `config.py`, `__main__.py`, `__init__.py` are the entry; it
   calls `episode_runtime.folder_runner.run_tree` on the root folder, or

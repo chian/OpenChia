@@ -13,6 +13,7 @@ from gpal.episodic_workflow.episode_support.printed_numbers import (
     commands_of,
     numbers_in,
     printed_by,
+    row_forms,
     traced,
     where_printed,
 )
@@ -287,3 +288,108 @@ def test_numbers_are_found_at_any_depth_of_a_report_piece():
     assert found[("by_fold", 1, 0)] == 2
     assert found[("by_fold", 1, 1)] == 0.5
     assert ("ok",) not in found and ("note",) not in found
+
+
+def _row(claim, value, go, command, **extra):
+    return {"claim": claim, "value": value, "go": go, "command": command, **extra}
+
+
+def _stands_at(value, at):
+    for key in at:
+        value = value[key]
+    return value
+
+
+def test_row_forms_are_found_at_any_depth_in_lists_and_dicts_with_where_each_stands():
+    first = _row("held-out error", 0.142, 3, 5)
+    second = _row("rows kept", 240, 1, 2)
+    third = _row("rows kept", 239, 2, 1)
+    report = {
+        "found": {
+            "error": first,
+            "by_part": [{"part": 1, "kept": second}, [7, ("x", third)]],
+            "plain": {"undamaged_rows": 240},
+        },
+        "needs": [],
+    }
+
+    found = row_forms(report)
+
+    assert [_stands_at(report, row["at"]) for row in found] == [first, second, third]
+    for row in found:
+        written = _stands_at(report, row["at"])
+        assert {key: row[key] for key in ("claim", "value", "go", "command")} == written
+
+
+def test_a_whole_value_in_row_form_stands_at_the_empty_path_and_one_inside_it_is_found_too():
+    inner = _row("rows kept", 240, 1, 2)
+    outer = _row("summary", {"kept": inner}, 1, 1)
+
+    found = row_forms(outer)
+
+    assert [row["at"] for row in found] == [(), ("value", "kept")]
+    assert found[1]["value"] == inner["value"]
+
+
+@pytest.mark.parametrize("missing", ["claim", "value", "go", "command"])
+def test_an_object_lacking_one_of_the_four_keys_is_not_in_row_form(missing):
+    whole = _row("rows kept", 240, 1, 2)
+    lacking = {key: item for key, item in whole.items() if key != missing}
+
+    assert row_forms({"found": {"kept": whole}})
+    assert row_forms({"found": {"kept": lacking}}) == []
+
+
+def test_keys_beside_the_four_do_not_matter_and_what_the_four_hold_is_not_judged():
+    plain = _row("rows kept", 240, 1, 2)
+    with_more = _row("rows kept", 240, 1, 2, note="from clean.py", unit="rows")
+    odd = _row(None, "many", 0, "first")
+
+    assert [row["value"] for row in row_forms([plain, with_more, odd])] == [240, 240, "many"]
+    assert row_forms(with_more)[0]["claim"] == row_forms(plain)[0]["claim"]
+
+
+def _cyclic():
+    loop = [_row("rows kept", 240, 1, 2)]
+    loop.append(loop)
+    held = {"found": {}}
+    held["found"]["again"] = held
+    return [loop, held]
+
+
+_SHAPES_OF_VALUES = [
+    None,
+    5,
+    float("nan"),
+    "claim value go command",
+    b"bytes",
+    True,
+    [],
+    {},
+    {1: "x", None: [2], ("a", "b"): {"claim": "c"}},
+    {"claim", "value", "go", "command"},
+    ["claim", "value", "go", "command"],
+    {"claim": [], "value": {}, "go": None, "command": object()},
+    {"found": [None, 3, "x", [[[]]], {"k": ()}]},
+    *_cyclic(),
+]
+
+
+@pytest.mark.parametrize("value", _SHAPES_OF_VALUES)
+def test_no_shape_of_value_raises(value):
+    found = row_forms(value)
+
+    assert isinstance(found, list)
+    for row in found:
+        assert isinstance(row["at"], tuple)
+
+
+def test_a_value_nested_deeper_than_python_recurses_still_gives_its_row_form():
+    deep = _row("rows kept", 240, 1, 2)
+    for _ in range(10_000):
+        deep = {"inner": [deep]}
+
+    found = row_forms(deep)
+
+    assert [row["value"] for row in found] == [240]
+    assert _stands_at(deep, found[0]["at"])["value"] == 240

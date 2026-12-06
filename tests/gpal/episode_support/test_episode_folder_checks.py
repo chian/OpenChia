@@ -25,6 +25,7 @@ from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     estimator_behaviour,
     folder_loads,
     report_is_a_report,
+    reports_rows,
     runs_its_own_chain,
 )
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
@@ -381,6 +382,161 @@ def test_an_estimator_whose_fit_returns_the_wrong_form_is_told_apart(tmp_path):
             assert walked["each_go"] == [] and "upper" in walked["wrong"]
 
 
+# The sound fit under another name, for fits below that change it in one way.
+_SOUND_FIT_BESIDE = SOUND_FIT.replace("def fit(", "def _sound_fit(")
+
+# What a real model wrote: nothing is fitted while no gain has been seen; once one has, the sound fit.
+NOT_FITTED_UNTIL_A_GAIN = _SOUND_FIT_BESIDE + '''
+
+def fit(record, settings):
+    if all(entry["credit_after"] <= entry["credit_before"] for entry in record):
+        return {"fitted": False, "expected_next_gain": None, "upper": None}
+    return _sound_fit(record, settings)
+'''
+
+# What a real model wrote as "zero_streak": the sound fit, with the goes since the last gain beside it.
+COUNTS_GOES_WITHOUT_GAIN = _SOUND_FIT_BESIDE + '''
+
+def fit(record, settings):
+    streak = 0
+    for entry in reversed(record):
+        if entry["credit_after"] > entry["credit_before"]:
+            break
+        streak += 1
+    return {**_sound_fit(record, settings), "zero_streak": streak}
+'''
+STOPS_AFTER_GOES_WITHOUT_GAIN = (
+    'def should_stop(fit_result, settings):\n    return fit_result["zero_streak"] >= settings["zero_streak"]\n'
+)
+# A rule fitted from the first go that stops after two goes without gain stops on a two-go record that earns
+# nothing, which is a second thing wrong; with one such go it is wrong only after gains end.
+RECORDS_ONE_GO_EARNS_NOTHING = {**RECORDS, "nothing_earned_yet": [_record([0])]}
+
+
+def _walked_as_given(result):
+    """Where the walk of each given record stopped, by kind."""
+    return {kind: [walked["stopped_at"] for walked in result["seen"][kind]] for kind in RECORDS}
+
+
+def _waits(result):
+    return [each["goes_without_gain_to_stop"] for each in result["seen"]["after_gains_end"]]
+
+
+def test_a_stop_rule_that_is_not_fitted_while_nothing_is_gained_is_told_it_would_never_end(tmp_path):
+    sound = estimator_behaviour(_variant(tmp_path / "sound", "yield_estimator.py", _estimator(SOUND_SETTINGS, SOUND_STOP)), RECORDS)
+    folder = _variant(
+        tmp_path / "waiting", "yield_estimator.py", _estimator(SOUND_SETTINGS, SOUND_STOP, fit=NOT_FITTED_UNTIL_A_GAIN)
+    )
+    result = estimator_behaviour(folder, RECORDS)
+    _results_are_plain(result)
+    assert not result["passed"]
+    never = result["seen"]["never_earning"]
+    assert never["fitted_from"] is None and never["stopped_at"] is None
+    # The walk without gain is far longer than any record given, so a rule that waits for a gain is not
+    # simply cut off before it could have stopped.
+    longest = max(len(record) for records in RECORDS.values() for record in records)
+    assert never["goes_walked"] >= max(60, 4 * longest)
+    assert sound["seen"]["never_earning"]["stopped_at"] is not None
+    # Everywhere else it walks as the sound rule does: only the record that never earns tells it apart.
+    assert _walked_as_given(result) == _walked_as_given(sound)
+    assert result["seen"]["after_gains_end"] == sound["seen"]["after_gains_end"]
+    counted = result["seen"]["gains_or_count"]
+    assert not counted["fit_answers_only_to_the_count"] and not counted["stop_answers_only_to_the_count"]
+
+
+def test_a_stop_rule_that_stops_after_two_goes_without_gain_whatever_came_before_is_told_apart(tmp_path):
+    zero_streak = 2
+    folder = _variant(
+        tmp_path,
+        "yield_estimator.py",
+        _estimator({**SOUND_SETTINGS, "zero_streak": zero_streak}, STOPS_AFTER_GOES_WITHOUT_GAIN, fit=COUNTS_GOES_WITHOUT_GAIN),
+    )
+    result = estimator_behaviour(folder, RECORDS_ONE_GO_EARNS_NOTHING)
+    _results_are_plain(result)
+    assert not result["passed"]
+    assert _waits(result) == [zero_streak] * len(result["seen"]["after_gains_end"])
+    gains = [each["gain"] for each in result["seen"]["after_gains_end"]]
+    assert len(set(gains)) == len(gains)
+    # It ends an Episode that never earns, stops where nothing comes and not before, and the check that tells a
+    # fit from a count of goes does not see it: only the records whose gains end tell it apart.
+    assert result["seen"]["never_earning"]["stopped_at"] == zero_streak
+    seen = result["seen"]
+    assert all(walked["stopped_at"] is None for walked in seen["credit_still_coming"] + seen["nothing_earned_yet"])
+    assert all(walked["stopped_at"] is not None for walked in seen["nothing_coming"])
+    counted = seen["gains_or_count"]
+    assert not counted["fit_answers_only_to_the_count"] and not counted["stop_answers_only_to_the_count"]
+
+
+def test_the_rule_a_real_model_wrote_is_told_apart_both_ways(tmp_path):
+    # Not fitted while nothing is gained, and stopped after two goes without gain once something is.
+    fit = COUNTS_GOES_WITHOUT_GAIN.replace("def fit(", "def _streak_fit(") + '''
+
+def fit(record, settings):
+    if all(entry["credit_after"] <= entry["credit_before"] for entry in record):
+        return {"fitted": False, "expected_next_gain": None, "upper": None}
+    return _streak_fit(record, settings)
+'''
+    folder = _variant(
+        tmp_path, "yield_estimator.py", _estimator({**SOUND_SETTINGS, "zero_streak": 2}, STOPS_AFTER_GOES_WITHOUT_GAIN, fit=fit)
+    )
+    result = estimator_behaviour(folder, RECORDS)
+    assert not result["passed"]
+    assert result["seen"]["never_earning"]["stopped_at"] is None
+    assert _waits(result) == [2] * len(result["seen"]["after_gains_end"])
+
+
+# The library's accumulation curve, fitted as the line through the record, with the most credit there is.
+ACCUMULATION = '''from numeric_control_library.accumulation import accumulation_curve, accumulation_yield
+
+FORMULA = (
+    "The line through the credit record: accumulation_yield with no outstanding credit given; it expects of "
+    "the next go the gain per go so far, counting the gain hoped for before any go as one go, and stops when "
+    "that is below one file or when every file there is has been settled."
+)
+SETTINGS = {"most_credit": 100.0, "hoped_before_any_go": 3.0, "one_file": 1.0}
+
+
+def fit(record, settings):
+    held = accumulation_curve([record[0]["credit_before"], *(entry["credit_after"] for entry in record)])
+    report = accumulation_yield(
+        held,
+        initial_expectation=settings["hoped_before_any_go"],
+        max_score=settings["most_credit"],
+        score_resolution=settings["one_file"],
+    )
+    return {
+        "fitted": True,
+        "expected_next_gain": report.yield_expectation,
+        "upper": max(settings["most_credit"] - report.score, 0.0),
+        "should_yield": report.should_yield,
+    }
+
+
+def should_stop(fit_result, settings):
+    return fit_result["should_yield"]
+'''
+FITS_THE_GAINS = {
+    "the library's accumulation curve": ACCUMULATION,
+    "a hand-written weighted mean of the gains": _estimator(SOUND_SETTINGS, SOUND_STOP),
+}
+
+
+@pytest.mark.parametrize("how", sorted(FITS_THE_GAINS))
+def test_a_stop_rule_that_fits_the_gains_ends_an_episode_that_never_earns_and_waits_longer_after_larger_gains(
+    tmp_path, how
+):
+    result = estimator_behaviour(_variant(tmp_path, "yield_estimator.py", FITS_THE_GAINS[how]), RECORDS)
+    _results_are_plain(result)
+    assert result["passed"], result["reason"]
+    assert result["seen"]["never_earning"]["stopped_at"] is not None
+    # The larger the gains were, the longer it waits after they end; a record whose gains reach the most credit
+    # there is, or that it is still waiting on when the walk ends, gives no wait.
+    gains = [each["gain"] for each in result["seen"]["after_gains_end"]]
+    assert gains == sorted(gains)
+    waits = [wait for wait in _waits(result) if wait is not None]
+    assert len(waits) >= 2 and waits == sorted(set(waits))
+
+
 @pytest.mark.parametrize("kind", ["credit_coming", "nothing"])
 def test_a_record_of_an_unknown_kind_is_named(kind):
     result = estimator_behaviour(SOUND, {kind: [_record([1])]})
@@ -524,6 +680,112 @@ def test_what_the_report_check_passes_a_run_takes_and_what_it_tells_apart_a_run_
     accounted = _variant(tmp_path / "accounted", "messages/final_to_parent.py", REPORTS_AN_ACCOUNT_BESIDE)
     assert report_is_a_report(SOUND, nothing_settled, ASKED)["passed"] and runs(SOUND)
     assert not report_is_a_report(accounted, nothing_settled, ASKED)["passed"] and not runs(accounted)
+
+
+CLAIM = "lines_with_word"
+
+
+def _reports_lines(lines):
+    """The sound child's report, giving with each file that holds the word how many of its lines do, as ``lines``.
+
+    ``lines`` is an expression of ``count``, the number grep -c printed, and ``go``, the go that printed it.
+    """
+    return '''OFFERS = {
+    "containing": "the files found to contain the word, each with how many of its lines hold it",
+    "not_containing": "the files found not to contain the word",
+}
+
+
+def final_to_parent(summary, asked):
+    containing = []
+    # Each go settles one file with one command, grep -c, and its remark holds the count grep printed.
+    for go, ((file, contains), remark) in enumerate(zip(summary["settled"].items(), summary["remarks"]), start=1):
+        if contains:
+            count = int(remark.split()[-1])
+            containing.append({"file": file, "lines": LINES})
+    pieces = {
+        "containing": containing,
+        "not_containing": [file for file, contains in summary["settled"].items() if not contains],
+    }
+    found, not_settled = {}, {}
+    for piece in asked:
+        if summary["left"]:
+            not_settled[piece] = f"{len(summary['left'])} files were not looked at: {', '.join(summary['left'])}"
+        else:
+            found[piece] = pieces[piece]
+    return {"found": found, "not_settled": not_settled, "needs": []}
+'''.replace("LINES", lines)
+
+
+AS_A_ROW = '{"claim": "' + CLAIM + '", "value": count, "go": go, "command": 1}'
+ROW_SUMMARIES = [
+    _summary({}),
+    _summary({"a.txt": True, "b.txt": False}, remarks=["grep counted 2", "grep counted 0"]),
+]
+
+
+def _row_forms(result):
+    return [form for each in result["seen"] for form in each["row_forms"]]
+
+
+def test_a_report_that_gives_its_count_as_a_plain_number_holds_no_row_for_the_claim(tmp_path):
+    folder = _variant(tmp_path, "messages/final_to_parent.py", _reports_lines("count"))
+    result = reports_rows(folder, ROW_SUMMARIES, ASKED, [CLAIM])
+    _results_are_plain(result)
+    assert not result["passed"]
+    assert [each["summary"] for each in result["seen"]] == [1, 2] and _row_forms(result) == []
+    assert CLAIM in result["reason"]
+    # It is a report a run takes: only the form its number is written in is wrong.
+    assert report_is_a_report(folder, ROW_SUMMARIES, ASKED)["passed"]
+
+
+def test_a_report_that_gives_its_count_in_row_form_for_the_claim_holds_a_row(tmp_path):
+    folder = _variant(tmp_path, "messages/final_to_parent.py", _reports_lines(AS_A_ROW))
+    result = reports_rows(folder, ROW_SUMMARIES, ASKED, [CLAIM])
+    _results_are_plain(result)
+    assert result["passed"], result["reason"]
+    nothing_settled, settled = result["seen"]
+    assert nothing_settled["row_forms"] == []
+    # The one file that holds the word was settled by the first go, whose one command counted 2 lines.
+    [form] = settled["row_forms"]
+    assert (form["claim"], form["value"], form["go"], form["command"]) == (CLAIM, 2, 1, 1)
+    assert form["at"] == ["found", "containing", 0, "lines"]
+    assert report_is_a_report(folder, ROW_SUMMARIES, ASKED)["passed"]
+
+
+def test_a_row_form_for_a_claim_the_parent_did_not_name_is_not_enough(tmp_path):
+    folder = _variant(tmp_path, "messages/final_to_parent.py", _reports_lines(AS_A_ROW))
+    result = reports_rows(folder, ROW_SUMMARIES, ASKED, ["files_with_word"])
+    assert not result["passed"]
+    assert [form["claim"] for form in _row_forms(result)] == [CLAIM]
+
+
+@pytest.mark.parametrize("go", ['f"go {go}"', "go - 1", "float(go)", "True"])
+def test_a_row_form_whose_go_is_not_a_whole_number_from_1_is_not_enough(tmp_path, go):
+    folder = _variant(tmp_path, "messages/final_to_parent.py", _reports_lines(AS_A_ROW.replace('"go": go', f'"go": {go}')))
+    result = reports_rows(folder, ROW_SUMMARIES, ASKED, [CLAIM])
+    assert not result["passed"]
+    [form] = _row_forms(result)
+    assert form["claim"] == CLAIM and form["command"] == 1
+
+
+@pytest.mark.parametrize("value", ['f"{count} lines"', "None", "count > 0"])
+def test_a_row_form_whose_value_is_not_a_number_is_not_enough(tmp_path, value):
+    # The parent counts a row only for a number, so a designer is not told a report holds a row when it would count none.
+    folder = _variant(tmp_path, "messages/final_to_parent.py", _reports_lines(AS_A_ROW.replace('"value": count', f'"value": {value}')))
+    result = reports_rows(folder, ROW_SUMMARIES, ASKED, [CLAIM])
+    assert not result["passed"]
+    [form] = _row_forms(result)
+    assert (form["claim"], form["go"], form["command"]) == (CLAIM, 1, 1)
+
+
+def test_a_final_to_parent_that_raises_is_seen_by_the_row_check(tmp_path):
+    folder = _variant(tmp_path, "messages/final_to_parent.py", RAISES_ON_A_SUMMARY_WITH_NOTHING_SETTLED)
+    result = reports_rows(folder, MORE_ESTABLISHED_EACH[:2], ASKED, [CLAIM])
+    _results_are_plain(result)
+    assert not result["passed"]
+    first, second = result["seen"]
+    assert "IndexError" in first["raised"] and second["row_forms"] == []
 
 
 def _qualified(function):
