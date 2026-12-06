@@ -31,6 +31,11 @@ OFFERS = {
         "Each carry_out go that carried nothing out, because its command was begun in a go that was cut off and may "
         "already have been carried out: the go it was (the first go is 1), the command and the words held back."
     ),
+    "cut_off": (
+        "Each command begun in a go that was cut off, which may already have run, and which the root had not since "
+        "held back or carried out: the go that was made again (the first go is 1), the command, and the error it "
+        'raised under "raised" when it raised one.'
+    ),
     "unsettled": (
         "What could not be settled: claims with nothing shown for them, what Episodes built could not settle or "
         "still need, and each design or last run that failed, with what went wrong."
@@ -77,6 +82,10 @@ def _held_back(summary):
     return list(summary["held_back"])
 
 
+def _cut_off(summary):
+    return list(summary["cut_off"])
+
+
 def _unsettled(summary):
     out = []
     if not summary["claims"]:
@@ -108,6 +117,7 @@ PIECES = {
     "episodes_built": _episodes_built,
     "carried_out": _carried_out,
     "held_back": _held_back,
+    "cut_off": _cut_off,
     "unsettled": _unsettled,
 }
 

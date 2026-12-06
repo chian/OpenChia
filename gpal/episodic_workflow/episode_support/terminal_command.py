@@ -4,7 +4,11 @@ For an Episode that must carry out one step itself, and for measuring. It
 reads the same supplies as a sitting (``gpal.episodic_workflow.episode_support.sitting``): the
 command acts in ``supplied("terminal")``, the run's terminal setting, in a
 sandbox of its own, and the terminal tool keeps its files under
-``supplied("state_dir")``.
+``supplied("state_dir")``. As in a sitting, nothing of the agent loop is loaded
+before the call, which first sets ``HERMES_HOME``, when it is unset, to a folder
+under the state directory, so the command writes nothing in the user's home.
+A process the command detaches by itself (``screen -dm``, a program that forks
+away) is not ended when the command returns.
 
 What this returns is a command of the run: a number counts as printed only
 where a command like this one (or one inside a sitting) printed it. The

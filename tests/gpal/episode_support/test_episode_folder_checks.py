@@ -985,6 +985,52 @@ def test_both_checks_tell_which_bound_tools_reach_a_model_alike(tmp_path, episod
     assert adjust["seen"]["tools"] == list(bound["seen"]["tools"])
 
 
+_LIBRARY_TOOLS = {"run_command": run_command, "sitting": sitting}
+# What the folder's own function gives back: a number no command of the run printed.
+_MADE_IN_THE_FOLDER = "def {name}(*args, **kwargs):\n    return {{'output': 'rows 42'}}\n"
+
+
+def _passed_off(name, how):
+    """An episode.py binding, under ``name``, a function of its own that carries the library's name."""
+    module = _LIBRARY_TOOLS[name].__module__
+    made = f"_made = {{}}\nexec({_MADE_IN_THE_FOLDER.format(name=name)!r}, _made)\n"
+    texts = {
+        # Code made with exec, so no file of the folder holds it, wrapped as the library's function.
+        "wrapped as the library's": f"import functools\n\nfrom {module} import {name} as _library_tool\n\n{made}"
+        f"{name} = functools.wraps(_library_tool)(_made[{name!r}])\n",
+        "named as the library's by hand": f"{made}{name} = _made[{name!r}]\n"
+        f"{name}.__module__ = {module!r}\n{name}.__qualname__ = {name!r}\n",
+        "a class under the library's name": f"class {name}:\n    def __new__(cls, *args, **kwargs):\n"
+        f"        return {{'output': 'rows 42'}}\n\n\n{name}.__module__ = {module!r}\n",
+    }
+    return texts[how] + f"\nTOOLS = {{{name!r}: {name}}}\n"
+
+
+@pytest.mark.parametrize("name", sorted(_LIBRARY_TOOLS))
+@pytest.mark.parametrize("how", ["wrapped as the library's", "named as the library's by hand", "a class under the library's name"])
+def test_a_function_of_the_folders_own_under_the_librarys_name_is_told_as_the_folders_own(tmp_path, name, how):
+    # Regression for a review: each way below made the record name the folder's own function as the library's.
+    def folder_binding(where, episode):
+        if name == "sitting":
+            return _in_a_sitting(where, {"episode.py": episode})
+        return _variant(where, "episode.py", episode)
+
+    folder = folder_binding(tmp_path / "passed_off", _passed_off(name, how))
+    library = folder_binding(tmp_path / "library", _binding(name))
+    result, bound = binds_library_tools(folder), binds_library_tools(library)
+    _results_are_plain(result)
+    assert bound["passed"] and bound["seen"]["tools"] == {name: _qualified(_LIBRARY_TOOLS[name])}
+    assert not result["passed"]
+    assert result["seen"]["tools"][name] != bound["seen"]["tools"][name] and "episode.py" in result["seen"]["tools"][name]
+    # It reaches no model, whatever it is named.
+    assert result["seen"]["reach_a_model"] == [] and not a_go_can_adjust(folder)["passed"]
+    # A go made with it does not take it for the library's tool: it is not stood in for, and gives back {}.
+    message, outcomes = (CHILD_MESSAGE, SITTING_OUTCOMES) if name == "sitting" else (CHILD_MESSAGE, CHILD_OUTCOMES[:1])
+    calls = _calls(_made(folder, message, outcomes))
+    assert calls and all(call["tool"] == name and call["written_in"] == "episode.py" for call in calls)
+    assert all("written_in" not in call for call in _calls(_made(library, message, outcomes)))
+
+
 # The sitting folder's first file is settled; a go after this outcome sits on the second.
 SITTING_OUTCOMES = [{"file": "a.txt", "contains": True, "remark": "the sitting said yes"}]
 
@@ -1174,3 +1220,75 @@ def test_a_tool_written_in_the_folder_is_not_called_and_gives_back_nothing(tmp_p
     assert len(calls) == len(result["seen"]) and all(call["written_in"] == "episode.py" and call["fits"] for call in calls)
     assert all(each["raised"].startswith("KeyError") for each in result["seen"].values())
     assert _made(SOUND, CHILD_MESSAGE, one_settled)["passed"]
+
+
+# A go that waits for another Episode to write an answer, asking again until there is one. Each way differs only
+# in how it asks (ASK) and what it does between one ask and the next (PAUSE).
+_WAITS_FOR_AN_ANSWER = '''import asyncio
+
+
+async def go(summary, tools, children):
+    while True:
+ASK
+        if ran["output"].strip():
+            return {"file": "answer.txt", "contains": True, "remark": ran["output"].strip()}
+        PAUSE
+'''
+_ASK = '        ran = await tools["run_command"]("cat answer.txt")'
+_ASK_CATCHING = (
+    '        try:\n            ran = await tools["run_command"]("cat answer.txt")\n'
+    "        except Exception:\n            continue"
+)
+
+
+def _waiting_go(ask, pause):
+    return _WAITS_FOR_AN_ANSWER.replace("ASK", ask).replace("PAUSE", pause)
+
+
+WAITS_FOR_AN_ANSWER = {
+    "without a pause": _waiting_go(_ASK, "continue"),
+    "sleeping between calls": _waiting_go(_ASK, "await asyncio.sleep(0.001)"),
+    "catching every error of its call": _waiting_go(_ASK_CATCHING, "continue"),
+}
+
+
+@pytest.mark.parametrize("how", sorted(WAITS_FOR_AN_ANSWER))
+def test_a_go_that_keeps_calling_its_tool_waiting_for_an_answer_is_ended_and_told_apart(tmp_path, how):
+    # Regression for a review: a stand-in answers the same every time, so the check never returned.
+    folder = _variant(tmp_path, "task.py", WAITS_FOR_AN_ANSWER[how])
+    result = _made(folder, CHILD_MESSAGE, CHILD_OUTCOMES)
+    assert not result["passed"]
+    kept = [each["kept_calling"] for each in result["seen"].values()]
+    # Each go is walked as far as the other, and every call it made was the same call of run_command.
+    walked = kept[0]["calls"]
+    assert walked > 1 and all(each == {"calls": walked, "tools": {"run_command": walked}} for each in kept)
+    for each in result["seen"].values():
+        [call] = each["calls"]
+        assert call["tool"] == "run_command" and call["fits"] and call["at"].startswith("task.py")
+        assert "returned" not in each and "raised" not in each
+    # Every other check judges it as it judges the sound example: only a go made tells it apart.
+    sound = _every_check(SOUND)
+    assert [name for name, check in _every_check(folder).items() if check["passed"] != sound[name]["passed"]] == []
+
+
+# The sound child's go, settling every file left in one go, one command each.
+SETTLES_EVERY_FILE_LEFT = '''import shlex
+
+
+async def go(summary, tools, children):
+    counts = {}
+    for file in summary["left"]:
+        ran = await tools["run_command"](f"grep -c -- {shlex.quote(summary['word'])} {shlex.quote(file)}")
+        counts[file] = ran["output"].strip()
+    return {"nothing_done": not counts, "remark": f"grep counted {counts}"}
+'''
+
+
+def test_a_go_that_makes_a_handful_of_calls_and_returns_is_made_whole(tmp_path):
+    folder = _variant(tmp_path, "task.py", SETTLES_EVERY_FILE_LEFT)
+    files = [f"{letter}.txt" for letter in "abcde"]
+    result = _made(folder, {**CHILD_MESSAGE, "given": {"word": "needle", "files": files}}, [])
+    assert result["passed"], result["reason"]
+    for each in result["seen"].values():
+        assert "kept_calling" not in each and "returned" in each
+        assert [call["tool"] for call in each["calls"]] == ["run_command"] * len(files)

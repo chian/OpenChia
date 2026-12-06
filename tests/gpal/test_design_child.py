@@ -14,7 +14,9 @@ scripted tools in a working folder: a sitting runs its scripted commands with
 bash there, and run_command runs its one command there, as the run's terminal
 would. It loads, binds only library tools, one of which reaches a model,
 passes every check with the records the words show, takes its folder relative
-to the working folder, and stops once every line is copied and not before.
+to the working folder, and stops once every line is copied and not before; on
+a job where nothing is ever copied it stops after as many goes whatever the
+size of todo.txt.
 Copies of it that differ in one or two files are told apart by the checks: one
 whose report gives its count as a plain number, one whose stop rule never ends
 an Episode that never earned anything, one that stops after so many goes
@@ -126,16 +128,17 @@ class NoChildren:
 
 
 class WorkingFolder:
-    """The run's working folder holding lists/todo.txt, and the sitting and run_command of a built Episode in it.
+    """The run's working folder holding lists/todo.txt with ``lines``, and the sitting and run_command of a built
+    Episode in it.
 
     Each scripted sitting is a list of commands; they are run with bash in the working folder, in order, and
     returned as the sitting's commands. run_command runs its one command there.
     """
 
-    def __init__(self, root, sittings, folder=FOLDER):
+    def __init__(self, root, sittings, folder=FOLDER, lines=LINES):
         self.root = root
         (root / folder).mkdir(parents=True)
-        (root / folder / "todo.txt").write_text("".join(f"{line}\n" for line in LINES))
+        (root / folder / "todo.txt").write_text("".join(f"{line}\n" for line in lines))
         self._sittings = list(sittings)
         self.ran = []
 
@@ -270,14 +273,15 @@ def _example_message(example):
     }
 
 
-def _copying(example, message, root, sittings):
-    """The example's goes in a working folder at ``root``, one per scripted sitting, as a run makes them.
+def _copying(example, message, root, sittings, lines=LINES):
+    """The example's goes in a working folder at ``root`` whose todo.txt holds ``lines``, one go per scripted
+    sitting, as a run makes them.
 
     Returns what it read from the message, its outcomes in order, the record a run would hold, and the
     working folder.
     """
 
-    work = WorkingFolder(root, sittings)
+    work = WorkingFolder(root, sittings, lines=lines)
     summarise = example.parts["internal_summary"].internal_summary
     credit = example.parts["credit"].credit
     tools = _handed({**example.parts["episode"].TOOLS, "sitting": work.sitting, "run_command": work.run_command})
@@ -800,6 +804,22 @@ def test_the_stop_rule_goes_on_while_each_sitting_gains_a_check(design, given, c
     assert _walked(estimator, _design_record(design, given, _gaining(made, checks_made, range(1, every + 1)))) == every
 
 
+def test_the_stop_rule_goes_on_past_three_goes_that_gain_nothing_and_stops_later(design, given, checks_made, made):
+    """The first goes of a design may pass no check, before any check go is made; they are not yet a reason to stop."""
+
+    nothing = [made("sitting", checks_made, [])] * 40
+    stopped = _walked(design.parts["yield_estimator"], _design_record(design, given, nothing))
+    assert stopped is not None and stopped > 3
+
+
+def test_the_stop_rule_goes_on_while_a_check_is_gained_every_second_go_and_stops_when_every_check_passes(design, given, checks_made, made):
+    every = len(checks_made)
+    passes = [count // 2 for count in range(1, 2 * every + 1)]
+    record = _design_record(design, given, _gaining(made, checks_made, passes))
+    assert record[-1]["credit_after"] == every
+    assert _walked(design.parts["yield_estimator"], record) == len(record)
+
+
 def test_the_stop_rule_stops_some_goes_after_getting_stuck(design, given, checks_made, made):
     estimator = design.parts["yield_estimator"]
     rising = [1, 2, 3]
@@ -1011,6 +1031,22 @@ def test_estimator_behaviour_tells_a_stop_after_so_many_goes_without_gain(exampl
     assert streak["seen"]["never_earning"]["stopped_at"] is not None
     first = to_stop(streak)[0]
     assert first is not None and set(to_stop(streak)) == {first}
+
+
+def test_the_example_stop_rule_on_a_job_that_copies_nothing_stops_after_as_many_goes_however_large_the_job(example, tmp_path):
+    """What the first go is expected to copy does not grow with todo.txt, so neither do the goes without a line
+    copied that it takes to stop."""
+
+    message = _example_message(example)
+    stopped = {}
+    for size in (30, 3000):
+        lines = [f"line {number}" for number in range(1, size + 1)]
+        _, (outcome,), _, _ = _copying(example, message, tmp_path / str(size), [[]], lines)
+        assert outcome["measurement"]["todo"] == size
+        # Every go like the first: a sitting that ran nothing, then the measurement, nothing copied.
+        record = [{"go": go, "credit_before": 0.0, "credit_after": 0.0, "outcome": outcome} for go in range(1, 101)]
+        stopped[size] = _walked(example.parts["yield_estimator"], record)
+    assert stopped[30] is not None and stopped[30] == stopped[3000]
 
 
 def test_the_example_stop_rule_goes_on_while_lines_come_and_stops_once_all_are_copied(example, tmp_path):

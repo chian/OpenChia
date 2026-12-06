@@ -33,15 +33,23 @@ carry_out runs that one exact command with ``tools["run_command"]`` in the
 run's working folder and records what it printed. enter names numbers from
 that output for the root's claims, and code (``where_printed`` on that go's
 command) keeps as rows only those the command printed and its own text does
-not hold, stamped "episode": "root", "go" the carry_out go, "command": 1, its
+not hold, and that are no larger in size than the credit can weigh, stamped "episode": "root", "go" the carry_out go, "command": 1, its
 exit code and, as "run", which of the root's carried-out commands it was,
 counted from 1.
 
 When a go is made again after a cut, the system answers every tool call that
 came back from the record, so a command that came back is never carried out
-twice. A run_command call that was begun and never came back stands in
-summary["interrupted"]; choosing that same command again in the made-again go
-holds it back once, with words saying it may already have been carried out.
+twice. A run_command call that never came back with a return, or raised a
+failure that stopped the run, stands in summary["interrupted"]. The made-again
+go records each such command in its outcome under "cut_off", whatever it
+chose, and the summary keeps it under "cut_off" until a carry_out go names it.
+Choosing a command still on that list holds it back for that go, with words
+saying it may already have been carried out, and takes it off the list, so
+choosing it once more carries it out.
+
+A design choice may name in "rows_for" the claims the new Episode's report is
+to hold rows for; left out, it is all of them, and [] suits an Episode that
+only plans a step or looks something up.
 
 What the root tells a child is all the control there is, so the words below
 teach the model to give each child what its question needs and no more.
@@ -56,6 +64,7 @@ import json
 import math
 import os
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -65,7 +74,8 @@ from gpal.episodic_workflow.episode_support.printed_numbers import commands_of, 
 from method_loop.episode_folder import EpisodeFolderError, loaded
 from method_loop.episode_folder_run import supplied
 
-from .messages.msg_to_child import DESIGN_CHILD, DESIGN_PIECES
+from .messages.internal_summary import NOT_WEIGHED, weighable
+from .messages.msg_to_child import DESIGN_CHILD, DESIGN_PIECES, ROWS_FOR
 
 ROLE = "chooses the root Episode's next go"
 WHOLE, ALL = "whole", "all"
@@ -144,7 +154,7 @@ Code checks each claim: the names differ, the target is on the better side of wi
 A number for a claim reaches you only as a row, in one of two ways:
 - From a built Episode you run: its report puts {{"claim": "<claim name>", "value": <number>, "go": <go>}} inside a piece it found, where go is the go of its run in which a command printed the number, counted from 1, for example {ROW_EXAMPLE}. The message it gets names your claims and this form, so it can. Code looks through what the commands of that go printed and finds the one that printed the number.
 - From a command you carried out yourself: in an enter choice you name numbers from that command's output for your claims, and code looks for each in what that command printed.
-Either way, a number is a row when the command printed it and the same number does not also stand in that command's own text; a number that was only written, in an account, in a report, or in the text of the command that printed it, has been shown by nothing and is not a row. What a child expects of a step it prepared is not a row either: it writes that as a plain number, for example {{"expected_accuracy": 0.71}}, which is listed as written beside the step. A row is {{"claim", "value", "episode": the Episode whose run showed it, or "{ROOT}" for a command you carried out, "run": which run of it, from 1 (for "{ROOT}", which of your carried-out commands), "go", "command": which command of that go, from 1 (for "{ROOT}", the go under "carried_out" and 1), "exit_code" and "printed_by": the command's exit code and text}}. Every other number is listed under "written", with where it stood and why it is not a row.
+Either way, a number is a row when the command printed it and the same number does not also stand in that command's own text; a number that was only written, in an account, in a report, or in the text of the command that printed it, has been shown by nothing and is not a row. What a child expects of a step it prepared is not a row either: it writes that as a plain number, for example {{"expected_accuracy": 0.71}}, which is listed as written beside the step. A row is {{"claim", "value", "episode": the Episode whose run showed it, or "{ROOT}" for a command you carried out, "run": which run of it, from 1 (for "{ROOT}", which of your carried-out commands), "go", "command": which command of that go, from 1 (for "{ROOT}", the go under "carried_out" and 1), "exit_code" and "printed_by": the command's exit code and text}}. A row's exit_code is that command's exit code: when it is not 0 the command failed, and what it printed may not be a measurement. Every other number is listed under "written", with where it stood and why it is not a row.
 
 For each claim your sheet holds two things, each between 0 and 1:
 - moving: the furthest any row has shown the quantity from without_work toward the target, as a share of the way (past the target counts as the target);
@@ -202,8 +212,8 @@ Each go you make exactly one choice. They come in no fixed order and each can be
   {{"choice": "read_task", "why": "one sentence"}}
 
 - design: commission {DESIGN_CHILD}, the Episode that writes and checks one Episode folder, to build a new child Episode for you. You say what the new Episode must settle, what you need back from it and what you will do with it, and what you know that its question needs; {DESIGN_CHILD} writes the folder under the name you give, where the Episodes you build are kept, and checks it. It ends within this go, and you get back the folder's name and what each check saw. The checks are facts for you to weigh, not a verdict. It writes and checks that folder and does nothing else in the task. If {DESIGN_CHILD}'s own run fails, you get back only "failed": what went wrong, in plain words.
-  {{"choice": "design", "why": "one sentence", "name": "<a new folder name: a letter, then letters, digits and _>", "settle": "<the question the new Episode settles, and what will show it is settled>", "parent_needs": "<what you need back from it and what you will do with the report>", "known": "<what you know that its question needs: where things are, what was tried and what came of it>", "revise": "<optional: the name of an Episode you built, to start from>", "went_wrong": "<optional: what was wrong with that Episode's last run>"}}
-  An example of "settle": "Which of the three models in models/ scores best on the files in data/check/, measured by the task's scoring script, shown by that script's printed score for each." A changed Episode is a new Episode: to change one, design a revision under a new name, with the old one in "revise" and what went wrong in "went_wrong". The new one knows nothing of the old one's runs except what you say there and in "known".
+  {{"choice": "design", "why": "one sentence", "name": "<a new folder name: a letter, then letters, digits and _>", "settle": "<the question the new Episode settles, and what will show it is settled>", "parent_needs": "<what you need back from it and what you will do with the report>", "known": "<what you know that its question needs: where things are, what was tried and what came of it>", "revise": "<optional: the name of an Episode you built, to start from>", "went_wrong": "<optional: what was wrong with that Episode's last run>", "rows_for": <optional: [names of your claims]>}}
+  "rows_for" names the claims whose rows its report is to bring, all of them when left out; give [] to an Episode that only plans a step or looks something up, such as one that works out which model to submit. An example of "settle": "Which of the three models in models/ scores best on the files in data/check/, measured by the task's scoring script, shown by that script's printed score for each." A changed Episode is a new Episode: to change one, design a revision under a new name, with the old one in "revise" and what went wrong in "went_wrong". The new one knows nothing of the old one's runs except what you say there and in "known".
 
 - run: commission one or several Episodes you built, each named once; several run at the same time, each its own run, and all have ended when this go is over. Each one's message says what you need settled and what you will do with the report, asks for pieces it offers, and gives it pieces it accepts, every required one among them; put there whatever an earlier report said was missing, and what its question needs and no more. Each sends its one report when its own stop rule ends it. You get back, for each, what it found, what it could not settle and why, what was missing, the rows from its report, and the numbers in it that were only written.
   A run can fail by the child's own doing: its folder does not load, its message or its report is refused (a report is exactly {{"found", "not_settled", "needs"}}, with every asked piece in found or not_settled), or one of its files raises or answers in a form a run cannot take. Then that run came to nothing: you get back only "failed", which says in plain words which Episode failed, in which file where that is known, and what was seen, and it stands under that Episode's "last_run". A built Episode whose run failed is revised by a design choice under a new name, with it in "revise" and what went wrong in "went_wrong"; looking inside shows the goes it made before it failed.
@@ -232,7 +242,7 @@ None of these is a rule. What you commission, and how, is yours to choose.
 - A child Episode knows its goal and what its one message gives it, and nothing else. What helps it choose well is what its question needs of what you know: where things are, what was tried and what came of it, how its result will be judged.
 - When a report says what was missing, running the same Episode again with that in its message is a new run: it remembers nothing of the earlier one but finds the working folder as that left it, and it counts as one more result toward knowing.
 - When a run falls short, its report says what it could not settle and why; looking inside shows what its goes did. A revision under a new name, told what went wrong, starts from that. A run that failed sent no report; what failed is under "failed", and a revision told that starts from it.
-- When WHERE YOU STAND holds "interrupted", this go was cut off and is being made again. It lists, each as {"tool", "library", "arguments"}, the commands you began then that never came back: one whose arguments are {"command": "python submit.py models/b.pt"} means that submission may already have been made. Choosing carry_out with that command in this go is held back and carries out nothing; choosing it again later carries it out.
+- When WHERE YOU STAND holds "cut_off", a go of yours was cut off while carrying out these commands ("raised" says how one failed), and each may already have run: {"command": "python submit.py models/b.pt"} means that submission may already have been made. First carry out a command that looks at what it would have left, such as "ls submissions/" or reading the scorer's log, then decide. Choosing carry_out with a listed command carries out nothing and takes it off the list; choosing it once more carries it out.
 - What you were shown is cut to a length the model can take, its first and last parts kept; the record keeps every text whole.
 - What is handed in at the end is judged by the task, not by your credit.
 """
@@ -339,15 +349,31 @@ def _facts(name: str, commissionable: dict[str, Any], context: _GoContext) -> di
     return {**commissionable, "goes_in_last_run": len(goes)}
 
 
-def _cut_off_commands(summary: dict[str, Any]) -> list[dict[str, Any]]:
-    """The run_command calls earlier attempts at this go made from which nothing came back.
+def _cut_off_here(summary: dict[str, Any]) -> list[dict[str, Any]]:
+    """The commands earlier attempts at this go began that never came back with a return, each {"command"}, with "raised" when it raised.
 
-    The system lists every call of those attempts that never came back; an ask
-    of the model that never came back gave nothing and changed nothing, so only
-    a command, which may have been carried out, bears on the next choice.
+    The system lists every call of those attempts that never came back, and
+    each that raised a failure that stopped the run; an ask of the model that
+    never came back gave nothing and changed nothing, so only a command, which
+    may have been carried out, bears on the next choice.
     """
 
-    return [call for call in summary.get("interrupted", ()) if call.get("tool") == RUN_COMMAND]
+    cut = []
+    for call in summary.get("interrupted", ()):
+        if call["tool"] == RUN_COMMAND:
+            entry = {"command": call["arguments"]["command"]}
+            if "raised" in call:
+                entry["raised"] = call["raised"]
+            cut.append(entry)
+    return cut
+
+
+def _cut_off(summary: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every cut-off command the root has not yet dealt with: those its summary keeps from earlier goes, then this go's own."""
+
+    kept = list(summary.get("cut_off", ()))
+    listed = {entry["command"] for entry in kept}
+    return kept + [entry for entry in _cut_off_here(summary) if entry["command"] not in listed]
 
 
 def _unseen(value: Any, hidden: tuple[str, ...]) -> Any:
@@ -398,10 +424,10 @@ def _within_reach(value: Any) -> Any:
 def _shown(context: _GoContext) -> str:
     """The task statement, where the root stands, and each built Episode as its folder says it can be commissioned."""
 
-    standing = {key: value for key, value in context.summary.items() if key not in ("task", "interrupted")}
-    cut_off = _cut_off_commands(context.summary)
+    standing = {key: value for key, value in context.summary.items() if key not in ("task", "interrupted", "cut_off")}
+    cut_off = _cut_off(context.summary)
     if cut_off:
-        standing["interrupted"] = cut_off
+        standing["cut_off"] = cut_off
     episodes = [_facts(name, facts, context) for name, facts in context.built.items()]
     folder = Path(context.children.folder)
     # Longest first, so a path that holds the other is taken out whole.
@@ -431,11 +457,22 @@ def _optional_text(value: dict[str, Any], name: str) -> str | None:
     return None if value.get(name) in (None, "") else _text(value, name)
 
 
-def _number(value: dict[str, Any], name: str, where: str) -> float:
+def _number(value: dict[str, Any], name: str, where: str) -> int | float:
+    """The named part as a finite number: an int of any size, or a float that is neither infinite nor NaN."""
+
     number = value.get(name)
-    if isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(number):
+    if isinstance(number, bool) or not isinstance(number, (int, float)) or (isinstance(number, float) and not math.isfinite(number)):
         raise Rejection("malformed_part", where, f'"{name}" is a finite number')
     return number
+
+
+def _claim_number(value: dict[str, Any], name: str, where: str) -> float:
+    """The named part of a claim as a float, the form the root's credit works in."""
+
+    try:
+        return float(_number(value, name, where))
+    except OverflowError:
+        raise Rejection("malformed_part", where, f'"{name}" is a number below {sys.float_info.max:.4g} in size') from None
 
 
 def _claim(value: Any, where: str, statement: str) -> dict[str, Any]:
@@ -444,7 +481,7 @@ def _claim(value: Any, where: str, statement: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise Rejection("malformed_part", where, f"a claim is an object: {CLAIM_FORM}")
     claim: dict[str, Any] = {name: _text(value, name, f"{where}.{name}") for name in CLAIM_TEXTS}
-    claim.update({name: float(_number(value, name, f"{where}.{name}")) for name in CLAIM_NUMBERS})
+    claim.update({name: _claim_number(value, name, f"{where}.{name}") for name in CLAIM_NUMBERS})
     claim["better"] = value.get("better")
     if claim["better"] not in (HIGHER, LOWER):
         raise Rejection("malformed_part", f"{where}.better", f'"better" is "{HIGHER}" or "{LOWER}"')
@@ -497,7 +534,18 @@ def _admit_design(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     went_wrong = _optional_text(value, "went_wrong")
     if went_wrong is not None:
         chosen["went_wrong"] = went_wrong
+    if value.get(ROWS_FOR) is not None:
+        chosen[ROWS_FOR] = _rows_for(value[ROWS_FOR], context)
     return chosen
+
+
+def _rows_for(named: Any, context: _GoContext) -> list[str]:
+    """The claims a design choice names for the new Episode's report to hold rows for, in the order the claims were named."""
+
+    claims = [claim["name"] for claim in context.summary["claims"]]
+    if not isinstance(named, list) or any(name not in claims for name in named):
+        raise Rejection("unknown_claim", ROWS_FOR, f'"{ROWS_FOR}" is a list of names of the claims you named: {claims}')
+    return [name for name in claims if name in named]
 
 
 def _message(entry: Any, where: str, context: _GoContext) -> tuple[str, dict[str, Any]]:
@@ -684,20 +732,13 @@ async def _run(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
 
 
 HELD_BACK = (
-    "this command was begun in a go that was cut off and nothing came back from it, so it may already have been "
+    "this command was begun in a go that was cut off and no return came back from it, so it may already have been "
     "carried out; it was not carried out in this go, and choosing it again carries it out"
 )
 
 
-def _begun_before(command: str, summary: dict[str, Any]) -> bool:
-    return any(
-        isinstance(call.get("arguments"), dict) and call["arguments"].get("command") == command
-        for call in _cut_off_commands(summary)
-    )
-
-
 async def _carry_out(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
-    if _begun_before(chosen["command"], context.summary):
+    if any(entry["command"] == chosen["command"] for entry in _cut_off(context.summary)):
         return {
             "choice": "carry_out",
             "why": chosen["why"],
@@ -721,11 +762,15 @@ def entered(numbers: list[dict[str, Any]], step: dict[str, Any], run: int) -> di
     ``step`` is that command as it stands under "carried_out" ({"go", "command", "exit_code", "output"}) and
     ``run`` is its place among the carried-out commands, counted from 1. A number is a row when the command printed
     it and the command's own text does not hold it; the row names the step's go, its one command (1) and its exit code.
+    A number larger in size than the credit can weigh is written, whatever printed it.
     """
 
     rows: list[dict[str, Any]] = []
     written: list[dict[str, Any]] = []
     for number in numbers:
+        if not weighable(number["value"]):
+            written.append({**number, "why": NOT_WEIGHED})
+            continue
         lines = where_printed(number["value"], [step])
         shown = [line for line in lines if not line["also_in_command_text"]]
         if shown:
@@ -787,11 +832,18 @@ async def go(summary: dict[str, Any], tools: dict[str, Callable[..., Any]], chil
     """One go: the model is shown the summary and the form of each choice, and the choice it makes is carried out.
 
     An answer that cannot be used as it stands makes a go that did nothing, holding what was given and why.
+    Whatever was chosen, the commands earlier attempts at this go began and never saw come back with a return
+    stand in the outcome under "cut_off", so the summary keeps them until a carry_out go names them.
     """
 
     context = _GoContext(summary, tools, children, _built(summary, children))
     try:
         chosen = await tools["ask_model"](ROLE, INSTRUCTIONS, _shown(context), _admitter(context))
     except Rejection as rejection:
-        return {"nothing_done": True, "rejected": refused(rejection)}
-    return await CARRY[chosen["choice"]](chosen, context)
+        outcome = {"nothing_done": True, "rejected": refused(rejection)}
+    else:
+        outcome = await CARRY[chosen["choice"]](chosen, context)
+    cut_off = _cut_off_here(summary)
+    if cut_off:
+        outcome["cut_off"] = cut_off
+    return outcome

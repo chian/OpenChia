@@ -6,8 +6,12 @@ tool registry, file tools and local terminal run end to end.
 """
 
 import asyncio
+import json
+import os
 import socket
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -118,18 +122,32 @@ def test_an_unreachable_model_is_a_failure_in_plain_words_not_an_exception(suppl
     assert result["calls"] == [] and result["commands"] == []
 
 
+REPOSITORY = Path(__file__).resolve().parents[3]
+
+# The agent loop reads its home as its modules load and sets parts of it up once
+# per process, so where a sitting writes shows only when it is the first call of
+# a fresh interpreter, whatever other tests ran before.
+FIRST_SITTING = """
+import asyncio, json, os, sys
+from gpal.episodic_workflow.episode_support import sitting
+supplies = json.loads(sys.argv[1])
+sitting.supplied = supplies.__getitem__
+result = asyncio.run(sitting.sitting(sys.argv[2], json.loads(sys.argv[3])))
+print(json.dumps({"result": result, "home": os.environ.get("HERMES_HOME")}))
+"""
+
+
 def files_under(folder):
     return {path for path in folder.rglob("*") if path.is_file()}
 
 
-def test_the_loop_writes_only_under_state_dir_and_the_working_folder(supply, monkeypatch, tmp_path, working_folder):
+def test_the_loop_writes_only_under_state_dir_and_the_working_folder(tmp_path, working_folder):
     user_home = tmp_path / "user-home"
     user_home.mkdir()
-    monkeypatch.setenv("HOME", str(user_home))
-    # The runner always sets HERMES_HOME; without it the loop's default home is
-    # under HOME, so a write that missed the sitting's own home lands where this
-    # test looks.
-    monkeypatch.delenv("HERMES_HOME", raising=False)
+    # A caller that has not set HERMES_HOME: the loop's default home is then under
+    # HOME, so a write that missed the state directory lands where this test looks.
+    environment = {name: value for name, value in os.environ.items() if name != "HERMES_HOME"}
+    environment["HOME"] = str(user_home)
     state_dir = tmp_path / "state"
     elsewhere_before = files_under(tmp_path)
     script = [
@@ -138,16 +156,29 @@ def test_the_loop_writes_only_under_state_dir_and_the_working_folder(supply, mon
         Text("Wrote and read a.txt."),
     ]
     with FakeLLMServer(script) as server:
-        supply(server.base_url)
-        result = sit("Write a.txt.", ["file", "terminal"])
+        supplies = {
+            "model": {"base_url": server.base_url, "model": MODEL_ID, "api_mode": "chat_completions",
+                      "reasoning_effort": None, "api_key": None},
+            "terminal": {"backend": "local", "cwd": str(working_folder)},
+            "state_dir": str(state_dir),
+        }
+        done = subprocess.run(
+            [sys.executable, "-c", FIRST_SITTING, json.dumps(supplies), "Write a.txt.", json.dumps(["file", "terminal"])],
+            cwd=REPOSITORY, env=environment, capture_output=True, text=True, timeout=300,
+        )
 
-    assert result["failure"] is None
+    assert done.returncode == 0, done.stderr[-4000:]
+    ended = json.loads(done.stdout.strip().splitlines()[-1])
+    assert ended["result"]["failure"] is None
+    assert (working_folder / "a.txt").read_text(encoding="utf-8-sig") == "a\n"
+    assert list(user_home.rglob("*")) == []
     written_elsewhere = {
         path for path in files_under(tmp_path) - elsewhere_before
         if not path.is_relative_to(state_dir) and not path.is_relative_to(working_folder)
     }
     assert written_elsewhere == set()
-    # The loop's own log of this conversation is kept under the state directory.
+    # The loop's process-wide home, and its own log of this conversation, are under the state directory.
+    assert Path(ended["home"]).is_relative_to(state_dir)
     logs = [path.read_text(encoding="utf-8-sig") for path in state_dir.rglob("*.log")]
     assert any("Write a.txt." in log for log in logs)
 

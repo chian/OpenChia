@@ -167,9 +167,14 @@ in the order of the commission.
 
   A call that raised has `"raised": "Type: words"` in place of `"returned"`.
   `n` and `k` count from 1, as the record does; goes, calls, commands and runs
-  are all counted from 1. `library` says where the tool comes from: the
-  function's `module.qualname` when it is defined outside the Episode's own
-  folder, `None` when the folder's own files define it.
+  are all counted from 1. `library` says where the tool comes from: `module.qualname`
+  only when looking that name up (the module in `sys.modules`, then the qualified
+  name inside it) gives back the very same object as the bound function (after
+  taking a `functools.partial`'s `func`); otherwise `None`
+  (`method_loop.episode_folder_run.library_name`, by which the folder checks
+  below tell where a tool comes from too). A function written in
+  the folder is the folder's own whatever name it is given, by `functools.wraps`
+  or by setting `__module__` and `__qualname__`.
 
 It has no way to run, start, wait for, stop or reach a child.
 
@@ -182,9 +187,12 @@ is applied. This happens after the whole go, commissioned children included.
 A child whose run fails by its own doing is over, and what came of that run is
 that it failed. That is: its folder does not load; the message it was sent does
 not fit what it accepts (`MessageRefused`); the report it sent does not fit what
-was asked and offered (`ReportRefused`); one of its parts answers in a form a run
-cannot take, such as a credit that is not a finite number; or one of its files
-raises while it runs.
+was asked and offered (`ReportRefused`); its report, or a go of it with what its
+tools returned, is nested more than 200 levels deep, too deep for the system to
+copy when it is handed to the parent (refused the same way, a fixed bound so a
+continued run judges it as the first did); one of its parts answers in a form a
+run cannot take, such as a credit that is not a finite number; or one of its
+files raises while it runs.
 
 The parent does not stop. Its go's outcome holds, for that child,
 
@@ -298,8 +306,8 @@ gets the same ones:
 - `"state_dir"`: where the run keeps its state.
 - `"settings"`: the run's settings.
 
-`supplied(name)` copies dicts, lists and tuples at every level and hands out, as
-it is, only a value that is not plain data, so nothing plain is shared between
+`supplied(name)` copies dicts, lists, tuples, sets and bytearrays at every level
+and hands out, as it is, only a value that is not plain data, so nothing plain is shared between
 Episodes, whatever sits beside it. Nothing is supplied per Episode: a child is not given
 a narrower set than its parent or a wider one, and what it can do is what its own
 `TOOLS` bind.
@@ -326,13 +334,19 @@ names (`["file", "terminal"]` or `["file"]`), acting in the run's working folder
 its arguments and result. `commands` are the terminal calls among them. `failure`
 is `None` when the sitting finished, and otherwise says in plain words why it did
 not. A sitting keeps nothing for the next one: build on earlier work through what
-is left in the working folder. When a sitting ends, whatever it started, in the
-background or marked to persist, has ended too; the model is told so, by example:
-wait for anything you start, because what is still running when you finish is
-stopped.
+is left in the working folder. It writes only inside the run's `"state_dir"`, whoever
+calls it: it loads the agent loop's modules only inside the call, and when
+`HERMES_HOME` is unset it first sets it to a folder under `state_dir`. When a
+sitting ends, what it started through the terminal's own background option has
+ended too; the model is told so: wait for it, because what is still running when
+you finish is stopped. A process the command detaches itself (`screen`, `tmux`, a
+program that forks away) is not ended for you, and the model is told not to start
+one, because nothing of a sitting's should outlive it.
 
 **The single command: `terminal_command.py`.** `run_command(command)` runs one
 exact command in the working folder and returns `{"command", "exit_code", "output"}`.
+Like the sitting, it loads the agent loop's modules only inside the call and,
+when `HERMES_HOME` is unset, first sets it to a folder under `state_dir`.
 
 **Asking the model: `model_asking.py`.** `await
 ask_model(role, instructions, text, admit)` asks the run's model once and returns
@@ -401,8 +415,9 @@ check. There are ten: `folder_loads`, `binds_library_tools`, `a_go_can_adjust`,
 
 - `folder_loads(path)` loads the folder as a run would. If it fails, `reason`
   holds the loader's sentences.
-- `binds_library_tools(path)` passes when every function in `TOOLS` is defined
-  outside the folder's own files and every tool the task names as
+- `binds_library_tools(path)` passes when every function in `TOOLS` is the very
+  object the library holds under its name (not a function written in the folder
+  and given the library's name) and every tool the task names as
   `tools["name"]` is bound. `seen` holds where each tool comes from, the names
   used but not bound, and `reach_a_model`, the bound names that are the sitting
   or `ask_model`. `reason` says that a function written in the folder does not act
@@ -410,7 +425,7 @@ check. There are ten: `folder_loads`, `binds_library_tools`, `a_go_can_adjust`,
   no number from it can become a row.
 - `a_go_can_adjust(path)` passes when `TOOLS` binds at least one library tool that
   reaches a model, the sitting or `ask_model` (a function written in the folder
-  that wraps one of them is the folder's own and does not count). `seen` holds
+  that wraps or is named like one of them is the folder's own and does not count). `seen` holds
   `reach_a_model`, the bound names that do, and `tools`, every bound name. An
   Episode tries something, looks at what came back and adjusts. When not passed,
   `reason` says that every go is fixed code, so nothing in it can look at what
@@ -426,12 +441,18 @@ check. There are ten: `folder_loads`, `binds_library_tools`, `a_go_can_adjust`,
   could not take is seen as the real tool would refuse it, and gives back what
   the real one gives in form (`ask_model`'s raises `Rejection`, as a refused
   answer does). Any other bound library function is called for real, since it
-  only works things out. A function written in the folder is not called; its
+  only works things out. The stand-ins count their calls; after 200, the check's
+  own walk length, the next call ends that go: the check is not passed, `seen`
+  holds `kept_calling`, how many calls were made and of which tools, and `reason`
+  says the go kept calling its tools without returning, and that a go which waits
+  for something only another Episode could change waits for ever, because nobody
+  answers a running Episode. This is the walk's length, not a limit on any
+  Episode. A function that is not the library's is not called; its
   stand-in gives back `{}` and is noted. `children` is one that has run no child.
   `seen` holds, for each summary, the calls made (`{"tool", "fits", "why"}`) and
   either `"returned"`, the keys of the dict `go` returned, or `"raised"`, with
   the folder's file and line. It passes when in both every call fits, `go`
-  returned a dict and `go` did not raise. A call that does not fit is recorded
+  returned a dict, and `go` neither raised nor was ended by the walk. A call that does not fit is recorded
   even when the task catches the error itself, and `reason` says it in plain
   words, for example: task.py calls sitting with 1 argument; sitting takes text
   and toolsets.
@@ -530,17 +551,22 @@ interleaved, each under its own `run`.
 makes a finished go again, in the root or in any child.
 
 - A go that had begun but has no recorded outcome is made again, and it answers
-  from the record: each tool call the earlier attempts made that came back is
-  answered with the recorded return, in order, for as long as the go makes the
-  same calls (same tool, same recorded arguments), and the tool is not called
-  again. From the first call that differs or never came back, calls are made
-  live; a call that raised is made live again. However often and wherever a run
+  from the record: each time the go makes a call equal to a recorded call that
+  came back with a return and has not been used yet (same tool, same recorded
+  arguments), it is answered with that return, in the order recorded when
+  several are equal, and the tool is not called again. Any other call is made
+  live and changes nothing about later matching, whatever the go did before it;
+  a call that raised is made live again. However often and wherever a run
   is cut, a call that once came back is never made twice. A call answered from
   the record is recorded again with `"replayed": true`.
-- The go's summary carries, under `"interrupted"`, only the calls of earlier
-  attempts that were made and never came back, `{"tool", "library",
-  "arguments"}`, so an Episode that carries out a step that cannot be undone can
-  see it may already have been taken. The key is absent when there is none.
+- The go's summary carries, under `"interrupted"`, the calls of earlier
+  attempts that never came back with a return: those with nothing back, `{"tool",
+  "library", "arguments"}`, and those that raised an error that stopped the run
+  (a failure of what the run is supplied), the same with `"raised"`: the words. A
+  call that raised and did not stop the run (the Episode's own `ValueError` or
+  `TypeError`) is not listed. An Episode that carries out a step that cannot be
+  undone can see it may already have been taken. The key is absent when there is
+  none.
 - When a parent's go is made again, the child runs it had commissioned are found
   by their messages. One that had reported is not run again and its report is
   taken as the record holds it. One the record shows as failed stays failed: it

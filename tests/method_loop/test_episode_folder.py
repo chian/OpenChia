@@ -15,6 +15,7 @@ against the record of that run, event by event.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import shutil
 import sys
@@ -626,6 +627,103 @@ def test_a_recorded_tool_call_says_where_its_tool_comes_from(tmp_path):
     }
 
 
+# Three ways a function written in a folder can carry an outside function's
+# name; each defines ``posing``, which says "posed:" and is not textwrap.dedent.
+POSING = {
+    "wrapped_around_code_made_with_exec": """
+        import functools
+
+        made = {}
+        exec("def posing(text):\\n    return 'posed: ' + text\\n", made)
+        posing = functools.wraps(textwrap.dedent)(made["posing"])
+    """,
+    "named_by_hand": """
+        made = {}
+        exec("def posing(text):\\n    return 'posed: ' + text\\n", made)
+        posing = made["posing"]
+        posing.__module__ = textwrap.dedent.__module__
+        posing.__qualname__ = textwrap.dedent.__qualname__
+    """,
+    "a_class_of_that_name": """
+        class dedent:
+            __module__ = textwrap.dedent.__module__
+
+            def __new__(cls, text):
+                return "posed: " + text
+
+
+        posing = dedent
+    """,
+}
+
+
+@pytest.mark.parametrize("way", sorted(POSING))
+def test_a_folders_own_function_carrying_an_outside_functions_name_is_recorded_as_the_folders_own(tmp_path, way):
+    folder = _write_episode(
+        tmp_path / "posing",
+        episode="import functools\nimport textwrap\n\n"
+        + textwrap.dedent(POSING[way])
+        + '\n\nTOOLS = {"dedent": textwrap.dedent, "indent": functools.partial(textwrap.indent, prefix="> "), '
+        + '"posing": posing}\n',
+        task="""
+            async def go(summary, tools, children):
+                if summary["outcomes"]:
+                    return {"nothing_done": True}
+                return {
+                    "dedented": await tools["dedent"]("  Said"),
+                    "indented": await tools["indent"]("Said"),
+                    "posed": await tools["posing"]("Said"),
+                }
+        """,
+        yield_estimator=ENDS_WHEN_GAIN_ENDS,
+    )
+
+    _, events = _run(load(folder), _message(), tmp_path / "work")
+
+    library = {entry["tool"]: entry["library"] for entry in _of(events, "tool_call", "posing")}
+    assert library == {
+        "dedent": f"{textwrap.dedent.__module__}.{textwrap.dedent.__qualname__}",
+        "indent": f"{textwrap.indent.__module__}.{textwrap.indent.__qualname__}",
+        "posing": None,
+    }
+    assert _outcomes(events, "posing")[0] == {
+        "dedented": textwrap.dedent("  Said"),
+        "indented": textwrap.indent("Said", "> "),
+        "posed": "posed: Said",
+    }
+
+
+def test_a_function_put_in_a_library_modules_place_is_recorded_by_that_modules_name(tmp_path, monkeypatch):
+    folder = _write_episode(
+        tmp_path / "scripted",
+        episode="""
+            import textwrap
+
+            TOOLS = {"dedent": textwrap.dedent}
+        """,
+        task="""
+            async def go(summary, tools, children):
+                if summary["outcomes"]:
+                    return {"nothing_done": True}
+                return {"dedented": await tools["dedent"]("  Said")}
+        """,
+        yield_estimator=ENDS_WHEN_GAIN_ENDS,
+    )
+    real = textwrap.dedent
+
+    @functools.wraps(real)
+    def scripted(text):
+        return "scripted: " + real(text)
+
+    monkeypatch.setattr(textwrap, "dedent", scripted)
+
+    _, events = _run(load(folder), _message(), tmp_path / "work")
+
+    (call,) = _of(events, "tool_call", "scripted")
+    assert call["library"] == f"{real.__module__}.{real.__qualname__}"
+    assert _outcomes(events, "scripted")[0] == {"dedented": "scripted: " + real("  Said")}
+
+
 def test_a_function_handed_to_a_tool_is_recorded_the_same_in_every_run(tmp_path):
     folder = _write_episode(
         tmp_path / "applying",
@@ -994,6 +1092,35 @@ def test_a_child_that_fails_by_its_own_doing_is_failed_in_its_parents_outcome_an
     assert result["ended_by"] == "yield_stop"
 
 
+def test_a_child_whose_report_is_nested_too_deep_to_copy_is_failed_in_its_parents_outcome_and_the_parent_goes_on(
+    tmp_path,
+):
+    parent = _write_episode(tmp_path / "parent", **COMMISSIONS_AGAIN)
+    _write_episode(parent / "sound")
+    _write_episode(parent / "broken", messages__final_to_parent="""
+        OFFERS = {"count": "how many goes did something"}
+
+        def final_to_parent(summary, asked):
+            nested = []
+            for _ in range(600):
+                nested = [nested]
+            return {"found": {piece: nested for piece in asked}, "not_settled": {}, "needs": []}
+    """)
+
+    result, events = _run(load(parent), _message(), tmp_path / "work")
+
+    first, second = _outcomes(events, "parent")[:2]
+    (failed,) = first["commissioned"]
+    assert failed["child"] == "broken" and "taken" not in failed
+    assert isinstance(failed["failed"], str) and "broken" in failed["failed"]
+    assert [entry["failed"] for entry in _of(events, "failed", "parent/broken")] == [failed["failed"]]
+    assert second["seen"] == failed
+    (sound,) = second["commissioned"]
+    (sound_run,) = _runs_of(events, "parent/sound")
+    assert sound["taken"] == _ended_by_its_own_stop_with_one_report(events, sound_run)["found"]
+    assert result["ended_by"] == "yield_stop"
+
+
 def test_a_failure_of_the_system_inside_a_child_stops_the_run_and_is_raised(tmp_path):
     parent = _write_episode(tmp_path / "parent", **COMMISSIONS_AGAIN)
     _write_episode(
@@ -1205,21 +1332,34 @@ class _Client:
 
 
 def _plain_settings():
-    return {"value": "original", "nested": {"items": [1, 2]}, "pair": ([1], "fixed")}
+    return {
+        "value": "original",
+        "nested": {"items": [1, 2], "tags": {"first"}},
+        "pair": ([1], "fixed"),
+        "buffer": bytearray(b"first"),
+    }
+
+
+def _seen(name: str) -> str:
+    """Source for what an Episode reads of the settings held in the variable ``name``, written as JSON can hold it."""
+    return (
+        f'[{name}["value"], {name}["nested"]["items"], {name}["pair"][0], '
+        f'sorted({name}["nested"]["tags"]), {name}["buffer"].decode()]'
+    )
 
 
 @pytest.mark.parametrize("with_client", [False, True], ids=["only_plain_data", "beside_something_not_plain"])
 def test_supplies_handed_to_one_episode_cannot_be_changed_for_another(tmp_path, with_client):
     parent = _write_episode(
         tmp_path / "keeper",
-        episode="""
+        episode=f"""
             from method_loop.episode_folder_run import supplied
 
             async def read_settings():
                 settings = supplied("settings")
-                return [settings["value"], settings["nested"]["items"], settings["pair"][0]]
+                return {_seen('settings')}
 
-            TOOLS = {"read_settings": read_settings}
+            TOOLS = {{"read_settings": read_settings}}
         """,
         task="""
             async def go(summary, tools, children):
@@ -1235,23 +1375,22 @@ def test_supplies_handed_to_one_episode_cannot_be_changed_for_another(tmp_path, 
     )
     _write_episode(
         parent / "changer",
-        episode="""
+        episode=f"""
             from method_loop.episode_folder_run import supplied
 
             async def change():
                 settings = supplied("settings")
                 settings["value"] = "changed"
                 settings["nested"]["items"].append(3)
+                settings["nested"]["tags"].add("second")
                 settings["pair"][0].append(2)
+                settings["buffer"].extend(b" and second")
                 if "client" in settings:
                     settings["client"].calls.append("changer")
                 again = supplied("settings")
-                return {
-                    "changed_to": [settings["value"], settings["nested"]["items"], settings["pair"][0]],
-                    "read_again": [again["value"], again["nested"]["items"], again["pair"][0]],
-                }
+                return {{"changed_to": {_seen('settings')}, "read_again": {_seen('again')}}}
 
-            TOOLS = {"change": change}
+            TOOLS = {{"change": change}}
         """,
         task="""
             async def go(summary, tools, children):
@@ -1260,7 +1399,8 @@ def test_supplies_handed_to_one_episode_cannot_be_changed_for_another(tmp_path, 
     )
     client = _Client()
     supplies = {"settings": {**_plain_settings(), **({"client": client} if with_client else {})}}
-    original = [_plain_settings()["value"], _plain_settings()["nested"]["items"], _plain_settings()["pair"][0]]
+    plain = _plain_settings()
+    original = [plain["value"], plain["nested"]["items"], plain["pair"][0], sorted(plain["nested"]["tags"]), plain["buffer"].decode()]
 
     _, events = _run(load(parent), _message(), tmp_path / "work", supplies=supplies)
 
@@ -1277,7 +1417,9 @@ def test_supplies_handed_to_one_episode_cannot_be_changed_for_another(tmp_path, 
 # --- continuing a run from its record ---------------------------------------------
 
 
-def test_a_run_continued_from_its_record_makes_no_finished_go_and_no_call_that_came_back_again(tmp_path):
+def test_a_run_continued_from_its_record_makes_no_call_that_came_back_again_and_shows_the_call_that_stopped_it(
+    tmp_path,
+):
     marks = tmp_path / "marks.txt"
     folder = _write_episode(
         tmp_path / "careful",
@@ -1291,13 +1433,19 @@ def test_a_run_continued_from_its_record_makes_no_finished_go_and_no_call_that_c
                 return {"taken": text}
 
 
+            async def measure(width):
+                if width < 0:
+                    raise ValueError(f"a width cannot be {width}")
+                return width
+
+
             async def ask(question):
                 if not supplied("settings")["reachable"]:
                     raise ConnectionError("the model cannot be reached")
                 return {"answer": "yes"}
 
 
-            TOOLS = {"take_step": take_step, "ask": ask}
+            TOOLS = {"take_step": take_step, "measure": measure, "ask": ask}
         """),
         task="""
             async def go(summary, tools, children):
@@ -1306,6 +1454,10 @@ def test_a_run_continued_from_its_record_makes_no_finished_go_and_no_call_that_c
                     return {"nothing_done": True}
                 taken = await tools["take_step"](f"step {done + 1}")
                 if done == 1:
+                    try:
+                        await tools["measure"](-1)
+                    except ValueError:
+                        pass
                     await tools["ask"]("is it settled")
                 return {"taken": taken, "interrupted": summary.get("interrupted")}
         """,
@@ -1319,16 +1471,27 @@ def test_a_run_continued_from_its_record_makes_no_finished_go_and_no_call_that_c
     result = asyncio.run(continue_tree(folder, record_dir=record_dir, supplies={"settings": {"reachable": True}}))
     events = [json.loads(line) for line in (record_dir / "record.jsonl").read_text().splitlines()]
 
-    # The call that raised was recorded when it was made, after the step that came back.
+    # The call that stopped the run was recorded when it was made, after the step that came back.
     calls_cut_short = [entry["tool"] for entry in _of(cut_short, "tool_call", "careful") if entry["go"] == 2]
-    assert calls_cut_short == ["take_step", "ask"]
+    assert calls_cut_short == ["take_step", "measure", "ask"]
     assert [entry["go"] for entry in _of(events, "go", "careful") if "outcome" in entry] == [1, 2, 3]
     first, second, _ = _outcomes(events, "careful")
-    # The step that came back is answered from the record, not taken again; the call that raised is made again.
+    # The step that came back is answered from the record, not taken again; the calls that raised are made again.
     assert marks.read_text().splitlines() == ["step 1", "step 2"]
     assert second["taken"] == {"taken": "step 2"}
     made_again = [entry for entry in _of(events, "tool_call", "careful") if entry["go"] == 2][len(calls_cut_short) :]
-    assert [(entry["tool"], entry.get("replayed", False)) for entry in made_again] == [("take_step", True), ("ask", False)]
-    # Every call of the cut-off attempt came back, so the go made again is shown none as interrupted.
-    assert first["interrupted"] is None and second["interrupted"] is None
+    assert [(entry["tool"], entry.get("replayed", False)) for entry in made_again] == [
+        ("take_step", True),
+        ("measure", False),
+        ("ask", False),
+    ]
+    # The go made again is shown the call that stopped the run, with what it raised, and not the ValueError it handled.
+    assert first["interrupted"] is None
+    (shown,) = second["interrupted"]
+    assert {key: value for key, value in shown.items() if key != "raised"} == {
+        "tool": "ask",
+        "library": None,
+        "arguments": {"question": "is it settled"},
+    }
+    assert "the model cannot be reached" in shown["raised"]
     assert result["ended_by"] == "yield_stop"

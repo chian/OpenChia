@@ -12,9 +12,12 @@ one go run at once and interleave their events, each under its own run.
 Continuing after a cut is the system resuming, not a parent and a child
 exchanging anything. The events are read back into the runs they describe and
 handed to the method loop, which makes again only goes that have no recorded
-outcome. Such a go is answered from the record for every call its cut-off
-attempts made that came back, for as long as it makes the same calls; it is
-shown under ``"interrupted"`` only the calls that never came back. The child
+outcome. Such a go is answered from the record whenever it makes a call equal
+(same tool, same recorded arguments) to one its cut-off attempts made live
+that came back with a return, each such return answering one call, whatever
+came before it; it is shown under ``"interrupted"`` the calls that never came
+back with a return: those with nothing back, and those that raised a failure
+of what the run is supplied, with the words they raised. The child
 runs it had commissioned are taken as the record holds them when they had
 reported or failed, resumed where they were when their folders are unchanged,
 and started anew when their folders have changed: a changed Episode is a new
@@ -29,6 +32,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence
 
@@ -78,7 +82,8 @@ def _tool_call_line(event: Mapping[str, Any]) -> str:
 
 def _tool_return_line(event: Mapping[str, Any]) -> str:
     came = f"raised {_shortened(event['raised'])}" if "raised" in event else f"returned {_json_text(event['returned'])}"
-    return f"go {event['go']} call {event['call']}: {event['tool']} {came}{_from_record(event)}"
+    stops = ", which stops the run" if event.get("stops_the_run") else ""
+    return f"go {event['go']} call {event['call']}: {event['tool']} {came}{stops}{_from_record(event)}"
 
 
 def _commission_line(event: Mapping[str, Any]) -> str:
@@ -318,6 +323,8 @@ def _read_tool_call(found: dict[str, Any], event: Mapping[str, Any], index: int)
         "library": event.get("library"),
         "arguments": event["arguments"],
     }
+    if event.get("replayed"):
+        found["replayed"].add((event["go"], found["attempt"], event["call"]))
 
 
 def _read_tool_return(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
@@ -325,6 +332,8 @@ def _read_tool_return(found: dict[str, Any], event: Mapping[str, Any], index: in
     call = found["calls"].get((event["go"], found["attempt"]), {}).get(event["call"])
     if call is not None:
         call.update({key: event[key] for key in ("returned", "raised") if key in event})
+        if event.get("stops_the_run"):
+            found["stopped"].add((event["go"], found["attempt"], event["call"]))
 
 
 _READ: dict[str, Callable[[dict[str, Any], Mapping[str, Any], int], None]] = {
@@ -376,6 +385,9 @@ def _started() -> dict[str, Any]:
         "credits": {},
         "decided": {},
         "calls": {},
+        # The calls, by go, attempt and number, answered from the record, and those that raised a failure that stops the run.
+        "replayed": set(),
+        "stopped": set(),
         "finished_at": None,
         "reported": None,
         "failed_at": None,
@@ -389,47 +401,65 @@ def _calls(found: Mapping[str, Any], go: int, attempt: int) -> list[dict[str, An
     return [made[number] for number in sorted(made)]
 
 
+@dataclass(frozen=True)
+class _Made:
+    """One call an attempt at a go made, with whether it was answered from the record and whether what it
+    raised stops the run."""
+
+    call: Mapping[str, Any]
+    replayed: bool
+    stopped: bool
+
+    @property
+    def live_return(self) -> bool:
+        return "returned" in self.call and not self.replayed
+
+
+def _attempt(found: Mapping[str, Any], go: int, attempt: int) -> list[_Made]:
+    """The calls one attempt at a go made, in the order it made them, each with its marks."""
+    made = []
+    for call in _calls(found, go, attempt):
+        key = (go, attempt, call["call"])
+        made.append(_Made(call, key in found["replayed"], key in found["stopped"]))
+    return made
+
+
 def _same_call(one: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
     return one["tool"] == other["tool"] and one["arguments"] == other["arguments"]
 
 
-def _earlier_calls(attempts: Sequence[Sequence[Mapping[str, Any]]]) -> list[Mapping[str, Any]]:
-    """The calls a go made again is answered from, gathered over its cut-off attempts in order.
+def _earlier_calls(attempts: Sequence[Sequence[_Made]]) -> list[Mapping[str, Any]]:
+    """The returns a go made again is answered from: every call its cut-off attempts made live that came back
+    with a return, in the order recorded. A call answered from the record is left out, since its return is
+    already here once."""
+    return [made.call for calls in attempts for made in calls if made.live_return]
 
-    Each attempt was answered from what the attempts before it gathered: where
-    it made the same call at the same place, what came back before stands
-    unless the call was made again (it had raised or never come back), and then
-    what came of it now stands. From the first call that differs, the attempt's
-    own calls stand and nothing gathered after that place does, since the go
-    went another way. An attempt cut off before it reached the end of what was
-    gathered leaves the rest standing.
+
+def _never_came_back(attempts: Sequence[Sequence[_Made]]) -> list[dict[str, Any]]:
+    """Each call the attempts made that never came back with a return, once, in the order made.
+
+    A call that raised is one only when what it raised stops the run, and then
+    it carries ``"raised"``. A call a later attempt made again live and that
+    came back with a return then is left out: each such return covers one
+    equal call of an earlier attempt.
     """
-    gathered: list[Mapping[str, Any]] = []
-    for calls in attempts:
-        merged: list[Mapping[str, Any]] = []
-        differed = False
-        for place, call in enumerate(calls):
-            earlier = gathered[place] if not differed and place < len(gathered) else None
-            if earlier is not None and _same_call(call, earlier):
-                merged.append(earlier if "returned" in earlier else call)
-            else:
-                differed = True
-                merged.append(call)
-        gathered = merged if differed else merged + gathered[len(calls) :]
-    return gathered
-
-
-def _never_came_back(attempts: Sequence[Sequence[Mapping[str, Any]]]) -> list[dict[str, Any]]:
-    """Each call the attempts made that never came back, once, unless the same call came back in one of them."""
-    came_back = [call for calls in attempts for call in calls if "returned" in call]
+    pending: list[tuple[int, Mapping[str, Any]]] = []
+    for place, calls in enumerate(attempts):
+        for made in calls:
+            if made.live_return:
+                covered = next(
+                    (index for index, (when, call) in enumerate(pending) if when < place and _same_call(call, made.call)),
+                    None,
+                )
+                if covered is not None:
+                    del pending[covered]
+            elif "returned" not in made.call and ("raised" not in made.call or made.stopped):
+                pending.append((place, made.call))
     never: list[dict[str, Any]] = []
-    for calls in attempts:
-        for call in calls:
-            if "returned" in call or "raised" in call or any(_same_call(call, back) for back in came_back):
-                continue
-            shown = {"tool": call["tool"], "library": call["library"], "arguments": call["arguments"]}
-            if shown not in never:
-                never.append(shown)
+    for _, call in pending:
+        shown = {key: call[key] for key in ("tool", "library", "arguments", "raised") if key in call}
+        if shown not in never:
+            never.append(shown)
     return never
 
 
@@ -454,7 +484,7 @@ def _recorded_run(run: str, found: Mapping[str, Any]) -> RecordedRun:
         entries.append({"go": go, "credit_before": before, "credit_after": after, "outcome": goes[go - 1]["outcome"]})
     last = len(entries)
     pending = len(numbers) + 1
-    attempts = [_calls(found, go, attempt) for go, attempt in sorted(found["calls"]) if go == pending]
+    attempts = [_attempt(found, go, attempt) for go, attempt in sorted(found["calls"]) if go == pending]
     return RecordedRun(
         run=run,
         path=found["path"],

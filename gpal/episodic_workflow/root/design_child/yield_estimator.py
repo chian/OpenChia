@@ -42,10 +42,11 @@ FORMULA = (
     "check or a go whose answer could not be used. After n goes: expected_next_gain = (initial_expectation + s_n - "
     "s0) / (n + 1), the checks one more go is expected to add; upper = max_score - s_n, the checks not yet passed, "
     "which no go can exceed. Fitted from the first go. Stop when s_n >= max_score (every check passes) or when "
-    "expected_next_gain < score_resolution (less than one check expected from another go). For example, with "
-    "initial_expectation 3 and score_resolution 1, credits 2, 5, 5, 5, 5, 5, 5, 5 give expected gains 2.5, 2.67, 2, "
-    "1.6, 1.33, 1.14, 1, 0.89: it stops after the eighth go; credits 2, 10 with reports_rows made stop after the "
-    "second go, every one of the ten checks passing."
+    "expected_next_gain < score_resolution (less than half a check expected from another go). For example, with "
+    "initial_expectation 3 and score_resolution 0.5, goes that gain nothing give expected gains 1.5, 1, 0.75, 0.6, "
+    "0.5, 0.43: it stops after the sixth go; goes that gain one check every second go (credits 0, 1, 1, 2, 2, ...) "
+    "never expect less than 0.5 and go on until all nine checks pass, after the eighteenth go; credits 2, 10 with "
+    "reports_rows made stop after the second go, every one of the ten checks passing."
 )
 
 SETTINGS: dict[str, Any] = {
@@ -56,9 +57,10 @@ SETTINGS: dict[str, Any] = {
     # The checks expected from a go before any go is seen: a sitting on an empty folder is expected to make a few
     # pass. Every go moves the line from here, a gain up by its size and a go without gain down.
     "initial_expectation": 3.0,
-    # Credit rises by whole checks, so one check is the smallest gain there is; less than one expected is not
-    # worth another go.
-    "score_resolution": 1.0,
+    # Credit rises by whole checks, but a design often gains one only every second go, a sitting and then a check go
+    # that tries it, so another go is worth making while half a check is expected of it. With a whole check, three
+    # goes without gain ended a design before any check go, and one check every second go stopped it at 2 of 9.
+    "score_resolution": 0.5,
 }
 
 

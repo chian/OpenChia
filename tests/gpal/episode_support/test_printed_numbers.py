@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from decimal import Decimal
 
 import pytest
 
@@ -20,6 +21,7 @@ from gpal.episodic_workflow.episode_support.printed_numbers import (
 from gpal.episodic_workflow.episode_support.sitting import sitting
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
 from tools.tool_output_limits import get_max_bytes
+from tools.tool_output_truncate import truncation_notice
 
 
 def _library(function):
@@ -275,15 +277,28 @@ _SHAPES_OF_GOES = [
     [{"calls": [{"library": SITTING, "returned": {"commands": "rows 42"}}]}],
     [{"calls": [{"library": SITTING, "returned": {"commands": [None, 42, {"output": ["rows 42"]}, {}]}}]}],
     [{"calls": [{"library": ["x"], "returned": {}}]}],
+    [
+        {
+            "go": 10**5000,
+            "calls": [
+                {
+                    "call": 10**5000,
+                    "library": RUN_COMMAND,
+                    "arguments": {"timeout": 10**400},
+                    "returned": {"command": "run", "output": "rows 7\n", "exit_code": 10**5000},
+                }
+            ],
+        }
+    ],
 ]
 
 
 @pytest.mark.parametrize("goes", _SHAPES_OF_GOES)
 def test_no_shape_of_goes_raises(goes):
-    for value in (42, 0.5, "42", None, float("nan"), True):
+    for value in (42, 0.5, "42", None, float("nan"), True, 10**400, -(10**5000), [10**5000]):
         assert isinstance(traced(value, goes)["traced"], bool)
-        for go in (1, 0, 2, 1.0, "1", None):
-            for command in (1, 2, 0, "1", None):
+        for go in (1, 0, 2, 1.0, "1", None, 10**5000):
+            for command in (1, 2, 0, "1", None, 10**400):
                 result = printed_by(value, goes, go, command)
                 assert result["printed"] is False
                 assert result["why"]
@@ -331,6 +346,78 @@ def test_a_number_inside_the_cut_notice_is_not_counted_and_a_cut_output_says_it_
     assert "cut" in searched["why"]
     whole = [_go(1, _ran(1, "python3 short.py", "middle 776\n"))]
     assert "cut" not in printed_by(777, whole, 1, 1)["why"]
+
+
+def _cut_output(head, tail, *, flush):
+    """An output the terminal cut between `head` and `tail`; with `flush` its notice touches both."""
+    notice = truncation_notice(100, 200)
+    return head + (notice.strip() if flush else notice) + tail
+
+
+def _named_as_cut(why):
+    """The command numbers a why names as cut, in the order named."""
+    clause = re.search(r"of commands? ((?:\d+(?:, | and )?)+) (?:was|were) cut", why)
+    return [int(number) for number in re.findall(r"\d+", clause.group(1))] if clause else []
+
+
+@pytest.mark.parametrize("cut_places", [[2], [1, 3]])
+def test_a_why_names_exactly_the_commands_whose_output_was_cut(cut_places):
+    goes = [
+        _go(
+            1,
+            *(
+                _ran(k, f"python step_{k}.py", _cut_output("head 1\n", "tail 2\n", flush=False))
+                if k in cut_places
+                else _ran(k, f"python step_{k}.py", "nothing here\n")
+                for k in (1, 2, 3)
+            ),
+        )
+    ]
+
+    why = printed_by(777, goes, 1)["why"]
+
+    assert _named_as_cut(why) == cut_places
+
+
+def test_digits_on_the_two_sides_of_a_cut_are_not_read_as_one_number():
+    goes = [_go(1, _ran(1, "python count.py", _cut_output("kept 12", "34 rows\n", flush=True)))]
+
+    assert printed_by(1234, goes, 1, 1)["printed"] is False
+    assert where_printed(1234, commands_of(goes[0])) == []
+    assert printed_by(12, goes, 1, 1)["printed"] is True
+    assert printed_by(34, goes, 1, 1)["printed"] is True
+
+
+@pytest.mark.parametrize(
+    "number", [10**400, -(10**400), 10**5000 + 7], ids=["ten_to_400", "minus_ten_to_400", "past_str_limit"]
+)
+def test_a_whole_number_of_any_size_is_found_where_a_command_printed_it(number):
+    written = str(Decimal(number))
+    goes = [_go(1, _ran(1, "ls", "a.py\n"), _ran(2, "python big.py", f"total {written}\n", exit_code=10**5000))]
+
+    found = printed_by(number, goes, 1)
+
+    assert found["printed"] is True
+    assert found["command_number"] == 2 and written in found["line"]
+    assert found["exit_code"] == 10**5000
+    assert traced(number, goes) == {"traced": True, "go": 1, "command": 2, "line": found["line"]}
+    assert [line["command"] for line in where_printed(number, commands_of(goes[0]))] == [2]
+    other = number + 1
+    missed = printed_by(other, goes, 1)
+    assert missed["printed"] is False
+    assert str(Decimal(other)) in missed["why"]
+    assert traced(other, goes)["traced"] is False
+
+
+def test_a_whole_number_of_any_size_as_the_go_or_command_is_said_to_be_missing():
+    goes = [_go(1, _ran(1, "python a.py", "n 5\n"))]
+
+    for huge in (10**400, 10**5000):
+        no_go = printed_by(5, goes, huge, 1)
+        no_command = printed_by(5, goes, 1, huge)
+        assert no_go["printed"] is False and str(Decimal(huge)) in no_go["why"]
+        assert no_command["printed"] is False and str(Decimal(huge)) in no_command["why"]
+    assert printed_by(5, goes, 1, 1)["printed"] is True
 
 
 def test_traced_finds_the_first_go_and_command_counted_from_1():

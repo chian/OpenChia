@@ -678,3 +678,97 @@ def test_a_root_go_cut_after_its_command_was_sent_and_before_anything_came_back_
     assert any(_shows(text, outcome["held_back"]) for text in scripted.model.texts(toy.roles.root))
     assert scripted.model.unscripted == []
     assert _stopped_by_its_own_stop_rule(toy, "root")
+
+
+@pytest.mark.parametrize("stopped", ["cut", "terminal_gone"])
+def test_a_command_cut_off_and_passed_over_is_held_back_once_when_a_later_go_chooses_it_and_then_carried_out(toy, stopped):
+    """The root is stopped after its command ran: its process is cut, or the terminal raises a failure of what the
+    run is supplied after running it. The go made again chooses other commands; a later go that chooses the
+    cut-off command is held back, and the go after it that chooses it again carries it out."""
+
+    command = f"cd {toy.directory} && cp todo.txt done.txt && awk 'END {{print NR}}' done.txt"
+    looks = [f"cat {toy.directory}/todo.txt", f"ls {toy.directory}"]
+    answers = [
+        toy.name_claims(),
+        toy.carry_out(command),
+        *[toy.carry_out(look) for look in looks],
+        toy.carry_out(command),
+        toy.carry_out(command),
+        *toy.ends(),
+    ]
+    scripted = toy.script(answers)
+    (scripted.tools.cut_once_after if stopped == "cut" else scripted.tools.gone_once_after)(command)
+    toy.start_cut(scripted)
+    toy.start(scripted)
+
+    assert scripted.model.unscripted == []
+    outcomes = toy.outcomes("root")
+    # The go made again chose another command, and its outcome keeps the command that was cut off, with what was
+    # raised when something was.
+    made_again = outcomes[1]
+    assert made_again["command"] == looks[0] and "held_back" not in made_again
+    (cut_off,) = made_again["cut_off"]
+    assert cut_off["command"] == command
+    if stopped == "cut":
+        assert "raised" not in cut_off
+    else:
+        assert scripted.tools.stopping.__name__ in cut_off["raised"] and command in cut_off["raised"]
+    # The cut-off command stays before the model at the goes after it, though neither "last" nor what was
+    # carried out holds it: the go that chooses it next is held back and sends nothing, and the one after sends it.
+    held, carried = outcomes[3], outcomes[4]
+    assert _shows(scripted.model.texts(toy.roles.root)[4], command)
+    assert (held["command"], held["nothing_done"]) == (command, True) and held["held_back"]
+    assert carried["command"] == command and "held_back" not in carried and carried["exit_code"] == 0
+    assert carried["output"].split() == [str(len(toy.lines))]
+    # Counted, the command was sent once before it was held back and once after.
+    assert scripted.tools.ran == [command, *looks, command]
+    assert toy.done_lines() == toy.lines
+    assert _stopped_by_its_own_stop_rule(toy, "root")
+
+
+HUGE = 10**400  # an int of any size is a finite number; nothing raises on one
+
+
+def test_a_claim_and_an_enter_holding_a_huge_number_add_nothing_and_say_why_and_the_run_goes_on(toy):
+    huge_claim = {**toy.claim, "target": HUGE}
+    command = "printf '1%0400d\\n' 0"  # prints 10**400; its own text does not hold that number
+    answers = [toy.name_claims(huge_claim), toy.name_claims(), toy.carry_out(command), toy.enter(3, [HUGE]), *toy.ends()]
+    done = toy.run(answers)
+
+    assert done.model.unscripted == [] and _asks_became_goes(toy, done)
+    huge_named, named, carried, entering, *_ = toy.outcomes("root")
+    assert carried["output"].strip() == str(HUGE)
+    # The claim holding the huge number made a go that did nothing; the next naming named the claim.
+    assert huge_named["nothing_done"] is True
+    assert named["claims"][0]["target"] == toy.claim["target"]
+    # The enter holding it holds no row for it and adds nothing; a refusal says why in words.
+    assert all(row["value"] != HUGE for row in entering.get("rows", []))
+    credits = {go: (before, after) for go, before, after in _credits(toy, "root")}
+    for number, outcome in ((1, huge_named), (4, entering)):
+        assert credits[number][0] == credits[number][1]
+        if "rejected" in outcome:
+            assert isinstance(outcome["rejected"]["why"], str) and outcome["rejected"]["why"].strip()
+    assert done.result["ended_by"] == "yield_stop"
+    assert _stopped_by_its_own_stop_rule(toy, "root")
+
+
+# -- what the root asks design_child to check ----------------------------------------------
+
+
+@pytest.mark.parametrize("rows_for", [None, ["lines_copied"], []], ids=["left_out", "the_claim", "none"])
+def test_design_child_is_given_the_claims_the_design_choice_names_and_checks_rows_only_for_them(toy, rows_for):
+    answers = [toy.name_claims(), toy.design("copier", rows_for), toy.run_episode("copier"), *toy.ends()]
+    done = toy.run(answers, toy.designing(), toy.writes_folder("copier"), _copying(toy))
+
+    assert done.model.unscripted == [] and _asks_became_goes(toy, done)
+    asked_for = [toy.claim["name"]] if rows_for is None else rows_for
+    (design_message,) = toy.events("message", "root/design_child")
+    given_claims = design_message["message"]["given"].get("claims", [])
+    assert [claim["name"] for claim in given_claims] == asked_for
+    # design_child checks that the folder's report holds a row exactly when it was given a claim to hold one for.
+    (designed,) = toy.commissioned("design")
+    checks = designed["taken"]["found"]["checks"]
+    assert checks and all(check["passed"] for check in checks.values())
+    assert ("reports_rows" in checks) == bool(asked_for)
+    assert _stopped_by_its_own_stop_rule(toy, "root/design_child")
+    assert _stopped_by_its_own_stop_rule(toy, "root")

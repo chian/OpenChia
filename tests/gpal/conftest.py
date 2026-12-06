@@ -20,9 +20,11 @@ Three things are plain functions supplied instead of the real ones:
 * the library's ``run_command(command)`` is stood in for by one that runs the
   command with bash in the working folder.
 
-Each stand-in carries its library function's name (``functools.wraps``), so the
-record names it as the library's tool, as it names the real one: a number one
-of them printed is a number a command of the run printed.
+Each stand-in carries its library function's name (``functools.wraps``) and is
+put in that function's place in the library's module, so looking the name up
+gives back the stand-in itself: the record names it as the library's tool, as
+it names the real one, and a number one of them printed is a number a command
+of the run printed.
 
 design_child's first scripted sitting writes design_child's own EXAMPLE folder
 (from its task.py), with any files a test changes, into the folder its sitting
@@ -34,7 +36,9 @@ read back from the run's record.
 
 A run can also be cut, as if its process were killed (``Cut``), and continued by
 a new process from its record: after the first command the scripted
-run_command is told to cut at, or after every event the run records.
+run_command is told to cut at, or after every event the run records. Or the
+scripted run_command can run a command and then raise ``TerminalGone``, a
+failure of what the run is supplied, which stops the run as it is raised.
 """
 
 from __future__ import annotations
@@ -121,6 +125,10 @@ class Cut(BaseException):
 
     A BaseException, so that no code of the run takes it for an Episode's own failure or for a tool's error.
     """
+
+
+class TerminalGone(RuntimeError):
+    """The terminal went away after it ran a command: a failure of what the run is supplied, which stops the run."""
 
 
 # -- the made-up inputs of design_child's check go --------------------------------
@@ -227,7 +235,9 @@ class ScriptedTools:
 
     def __init__(self, design_sittings, work_sittings):
         self._left = {"design": list(design_sittings), "work": list(work_sittings)}
-        self._cut_after = None
+        self._stop_after = None
+        # What ends the process when run_command stops after a command: Cut, or TerminalGone.
+        self.stopping = Cut
         self.unscripted = []
         self.ran = []
 
@@ -237,7 +247,12 @@ class ScriptedTools:
     def cut_once_after(self, command):
         """The next time run_command is sent ``command``, it runs it and the process is cut before it returns."""
 
-        self._cut_after = command
+        self._stop_after, self.stopping = command, Cut
+
+    def gone_once_after(self, command):
+        """The next time run_command is sent ``command``, it runs it and then raises TerminalGone."""
+
+        self._stop_after, self.stopping = command, TerminalGone
 
     async def _run(self, command):
         cwd = supplied("terminal")["cwd"]
@@ -266,9 +281,9 @@ class ScriptedTools:
 
     async def _run_command(self, command):
         ran = await self._run(command)
-        if command == self._cut_after:
-            self._cut_after = None
-            raise Cut(f"cut after {command!r} was sent and before anything came back")
+        if command == self._stop_after:
+            self._stop_after = None
+            raise self.stopping(f"stopped after {command!r} ran and before anything came back")
         return ran
 
     def standing_in(self):
@@ -358,8 +373,10 @@ class Toy:
     def name_claims(self, claim=CLAIM):
         return {"choice": "name_claims", "why": "the statement says what the work is judged on", "claims": [claim]}
 
-    def design(self, name):
-        return {
+    def design(self, name, rows_for=None):
+        """A design choice; ``rows_for``, when given, names the claims the new Episode's report is to hold rows for."""
+
+        chosen = {
             "choice": "design",
             "why": "the lines are copied by an Episode that works in the working folder",
             "name": name,
@@ -367,6 +384,9 @@ class Toy:
             "parent_needs": f"how many lines of todo.txt are in done.txt, measured, as a row for my claim {CLAIM['name']}",
             "known": f"todo.txt is in {DIRECTORY}; nothing has been tried yet",
         }
+        if rows_for is not None:
+            chosen["rows_for"] = list(rows_for)
+        return chosen
 
     def run_episode(self, name, asked=None, given=None):
         return {
@@ -457,9 +477,10 @@ class Toy:
         return scripted
 
     def start_cut(self, scripted):
-        """One process of the run that is cut before it ends; the test fails when the process ends instead."""
+        """One process of the run that its scripted run_command stops (``scripted.tools.stopping``) before the run
+        ends; the test fails when the run ends instead."""
 
-        with pytest.raises(Cut):
+        with pytest.raises(scripted.tools.stopping):
             self.start(scripted)
 
     def run(self, *answers_and_sittings):

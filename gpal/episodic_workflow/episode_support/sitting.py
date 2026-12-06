@@ -10,6 +10,13 @@ What a sitting needs from outside the Episode is supplied to the run:
 is the run's terminal setting, and ``supplied("state_dir")`` is where the agent
 loop keeps its own files.
 
+The agent loop keeps process-wide files under ``HERMES_HOME`` and reads it as its
+modules load; unset, that is the user's home directory. So nothing of the agent
+loop is loaded before the call, and the call first sets ``HERMES_HOME``, when it
+is unset, to ``process_home`` under the state directory, the folder GPAL's entry
+gives it; whoever calls a sitting, it writes nothing outside the state directory
+and the working folder.
+
 The terminal setting is a ``terminal:`` section of the repository's ``config.yaml``
 (``backend``, ``cwd``, ``docker_image``, ``ssh_host``, ...); its ``cwd`` is the run's
 working folder, where the file and terminal tools act. Each sitting gets its own
@@ -18,14 +25,18 @@ and the terminal tool's per-profile scope is built from it, so the backend and
 directory are the run's whatever the process environment says. The sitting's
 own task id is registered as an isolated sandbox, so sittings never share a
 shell or container. When the sitting ends, by its account or by an error, every
-process it started has ended, including one started in the background or marked
-to persist.
+process started through the terminal tool's own background option has ended,
+including one marked to persist. A process that a command detaches by itself
+(``screen -dm``, ``tmux``, a program that forks away into a new session) is not
+known to the terminal tool and is not ended; the model is told not to start one,
+because nothing of a sitting's should outlive it.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 import uuid
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -42,9 +53,11 @@ WORKING_HABITS = (
     "to change, not by writing it all again.\n"
     "Run what you wrote and read what it printed before you say it works.\n"
     "When a command fails, read the error and act on what it says.\n"
-    "Whatever is still running when you finish is stopped, so wait for anything you "
-    "start: a program you started in the background is ended when you give your "
-    "account, before it has written what it would have written.\n"
+    "A program you start with the terminal's background option is stopped when you "
+    "finish, so wait for it: it is ended when you give your account, before it has "
+    "written what it would have written.\n"
+    "Do not detach a process yourself (screen, tmux, a program that forks away): "
+    "nothing of a sitting's should outlive it, and such a process is not ended for you.\n"
     "End with an account of what you did and what you found. Say what was shown, "
     "by what you ran and what it printed, and keep apart what you did not check."
 )
@@ -60,6 +73,9 @@ _HOME_CONFIG = {
     "tools": {"tool_search": {"enabled": "off"}},
     "lsp": {"enabled": False},
 }
+
+# Under the state directory: the agent loop's process-wide home when the caller has not set one.
+PROCESS_HOME = "process_home"
 
 
 async def sitting(text: str, toolsets) -> dict:
@@ -82,8 +98,17 @@ def acting_in(state_dir: Path, terminal: dict) -> Iterator[str]:
     """A fresh Hermes home under ``state_dir`` holding the terminal setting, bound for this thread; yields the task id.
 
     The task id is registered as an isolated sandbox, which is torn down on exit,
-    however the sitting ends; every process started under it ends then too.
+    however the sitting ends; every process the terminal tool started under it
+    ends then too.
     """
+    # The fresh home binds this thread only; the agent loop's own threads, such as
+    # the terminal tool's cleanup, read the process's home, and its modules read it
+    # as they load. So the process's home is set first, before any of them is loaded.
+    if not os.environ.get("HERMES_HOME", "").strip():
+        process_home = state_dir / PROCESS_HOME
+        process_home.mkdir(parents=True, exist_ok=True)
+        os.environ["HERMES_HOME"] = str(process_home)
+
     from hermes_constants import reset_hermes_home_override, set_hermes_home_override
     from tools.terminal_scope import install_profile_terminal_scope, reset_terminal_scope, terminal_env
     from utils import atomic_yaml_write
@@ -115,10 +140,10 @@ def acting_in(state_dir: Path, terminal: dict) -> Iterator[str]:
 
 
 def _end_started(task_id: str) -> None:
-    """End every process started under ``task_id``, in the background or marked to persist.
+    """End every process the terminal tool started under ``task_id``, in the background or marked to persist.
 
-    Nothing a sitting started outlives it, so nothing writes into the working
-    folder after the sitting's account.
+    Nothing a sitting started through the terminal tool outlives it, so nothing
+    of that writes into the working folder after the sitting's account.
     """
     import psutil
     from gateway.status import get_process_start_time
@@ -149,9 +174,8 @@ def _end_started(task_id: str) -> None:
 
 
 def _sit(text: str, toolsets: list[str], terminal: dict, model: dict, state_dir: Path) -> dict:
-    from hermes_constants import parse_reasoning_effort
-
     with acting_in(state_dir, terminal) as task_id:
+        from hermes_constants import parse_reasoning_effort
         from run_agent import AIAgent
 
         agent = None

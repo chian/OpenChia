@@ -28,13 +28,17 @@ Episode folders, and the goes of a child's last run that has ended, whether it
 reported or failed. Goes are handed to a parent one entry per go, in order:
 ``{"go", "outcome", "calls"}``, each call ``{"call", "tool", "library",
 "arguments"}`` with ``"returned"`` or ``"raised"``; goes and calls are counted
-from 1. ``library`` is the bound function's ``module.qualname`` when it comes
-from outside the Episode's own folder and None when the folder defines it.
+from 1. ``library`` is the bound function's ``module.qualname`` only when the
+bound function is the very object that name looks up, and None otherwise: a
+function the Episode's own folder defines, or one that only carries a library
+function's name, is not the library's.
 
 A child whose run fails by its own doing (its folder does not load, the message
-it was sent or the report it sent is refused, one of its parts answers in a form
-a run cannot take, or one of its own files raises) is ``"failed"`` in its
-parent's outcome and does not end its parent. A call a tool cannot take, by its
+it was sent or the report it sent is refused, its report or a go of it is nested
+too deep for the system to copy when it is handed to the parent, one of its
+parts answers in a form a run cannot take, or one of its own files raises) is
+``"failed"`` in its parent's outcome and does not end its parent. A call a tool
+cannot take, by its
 signature, and a ``ValueError`` or ``TypeError`` a tool raises (Python's way of
 saying the values it was called with are wrong, as a refused model answer is)
 are the Episode's own doing too. Anything else a tool raises, such as a model
@@ -42,9 +46,9 @@ that cannot be reached, is a failure of what the run is supplied: it stops the
 whole run and is raised as it was.
 
 Supplies are things of the run, the same for every Episode in it:
-``supplied(name)`` copies every dict, list and tuple in what it hands out and
-hands out anything that is not plain data as it is, so nothing plain is shared
-between Episodes.
+``supplied(name)`` copies every dict, list, tuple, set and bytearray in what it
+hands out and hands out anything that is not plain data as it is, so nothing
+plain is shared between Episodes.
 
 Every run gets its own ``Context`` whose boundary path is its parent's path.
 Every event names the run it belongs to (``run``), and a run's first event
@@ -52,21 +56,25 @@ names the hash of its folder's own files (``folder``) and, for a child, the run
 and go that commissioned it (``parent_run``, ``parent_go``). The events are
 ``message`` (or ``continued``), ``message_refused``, ``tool_call`` (``go``,
 ``call``, ``tool``, ``library``, ``arguments``) when a tool is called and
-``tool_return`` (``go``, ``call``, ``tool`` and ``returned`` or ``raised``) when
-it comes back, ``commission``, ``failed``, ``taken``, ``go``, ``credit``,
-``fit``, ``stop`` and ``report``.
+``tool_return`` (``go``, ``call``, ``tool`` and ``returned`` or ``raised``,
+with ``"stops_the_run": true`` when what was raised is a failure of what the
+run is supplied) when it comes back, ``commission``, ``failed``, ``taken``,
+``go``, ``credit``, ``fit``, ``stop`` and ``report``.
 
 A tree cut off part-way is continued from those events, read back as
 ``RecordedRun`` values. No finished go is made again. A go that is made again
-is answered from the record: each call the cut-off attempts made that came back
-with a return is answered with that return, in order, while the go makes the
-same calls, and both events of such a call are recorded again marked
-``"replayed"``; a call that differs, and every call after it, is made live, and
-so is a call that raised or never came back. The go's summary holds, under
-``"interrupted"``, the calls earlier attempts made that never came back. A child
-run the go had commissioned is taken as the record holds it when it had
-reported or failed, resumed where it was when its folder is unchanged, and
-otherwise started anew.
+is answered from the record by what each call is: whenever the go makes a call
+with the same tool and recorded arguments as a call the cut-off attempts made
+live that came back with a return, and that return has not been used yet in
+this attempt, the call is answered with it (equal calls in the order they were
+recorded), and both events of the call are recorded again marked
+``"replayed"``. Any other call is made live and changes nothing about which
+later calls are answered. The go's summary holds, under ``"interrupted"``, the
+calls earlier attempts made that never came back with a return: those with
+nothing back, and those that raised a failure of what the run is supplied, with
+``"raised"``. A child run the go had commissioned is taken as the record holds
+it when it had reported or failed, resumed where it was when its folder is
+unchanged, and otherwise started anew.
 """
 
 from __future__ import annotations
@@ -114,20 +122,27 @@ _GRAIN_NAME = "episode"
 _RAISED_BY_TOOL = "_raised_by_episode_tool"
 # What a tool raises when the values it was called with are wrong: the calling Episode's own doing.
 _WRONG_CALL = (ValueError, TypeError)
+# How many levels deep what a child hands its parent may be nested. Python copies one level with two calls,
+# and a parent keeps what it takes inside its own outcomes and summaries, which are copied too, so this leaves
+# room under the interpreter's recursion limit. It is a fixed number, so a run cut off and continued in another
+# process judges the same report the same way.
+_DEEPEST = 200
 
 
 def _copied(value: Any) -> Any:
-    """``value`` with every dict, list and tuple in it copied; anything else is handed on as it is.
+    """``value`` with every dict, list, tuple, set and bytearray in it copied; anything else is handed on as it is.
 
-    Text, numbers and paths cannot be changed in place, and what is not plain
-    data (a client, a connection) is meant to be the one thing of the run. A
-    subclass of a container may carry behaviour of its own, so it is handed out
-    as it is too.
+    Text, numbers, bytes and paths cannot be changed in place, and what is not
+    plain data (a client, a connection) is meant to be the one thing of the
+    run. A subclass of a container may carry behaviour of its own, so it is
+    handed out as it is too.
     """
     if type(value) is dict:
         return {key: _copied(item) for key, item in value.items()}
-    if type(value) in (list, tuple):
+    if type(value) in (list, tuple, set):
         return type(value)(_copied(item) for item in value)
+    if type(value) is bytearray:
+        return bytearray(value)
     return value
 
 
@@ -225,19 +240,32 @@ def _named(value: Any, folder: Path) -> str:
     return f"{module}.{target.__qualname__}"
 
 
-def _library(tool: Callable[..., Any], folder: Path) -> Optional[str]:
-    """``module.qualname`` of the function bound as a tool; None when the Episode's own folder defines it.
+def library_name(tool: Callable[..., Any], folder: Path) -> Optional[str]:
+    """``module.qualname`` of the function bound as a tool, when it is the very object the library holds there.
 
-    A function written in the folder that wraps a library function (functools.wraps
-    gives it the library function's name) is the folder's own: what it returns
-    is what the folder's code made of the library's return, so the file its own
-    code was written in is looked at as well as the file of what it wraps.
+    The name a function carries can be given to anything: functools.wraps around
+    code the folder wrote, ``__module__`` and ``__qualname__`` set by hand, a
+    class given a library function's name. So the name is looked up (the module
+    in ``sys.modules``, then the qualified name inside it), and it is the
+    library's only when that gives back the bound function itself, after taking
+    a functools.partial's function. None otherwise, and None for a function
+    whose code or module is in the Episode's own folder, whose private module
+    holds it too. The checks of a designed folder tell where a tool comes from
+    by this same function.
     """
     target = tool.func if isinstance(tool, functools.partial) else tool
     written_in = getattr(getattr(target, "__code__", None), "co_filename", None)
     if any(_in_folder(file, folder) is not None for file in (_file_of(target), written_in)):
         return None
-    return _named(target, folder)
+    module, qualname = getattr(target, "__module__", None), getattr(target, "__qualname__", None)
+    if not (isinstance(module, str) and isinstance(qualname, str)):
+        return None
+    held: Any = sys.modules.get(module)
+    for name in qualname.split("."):
+        if held is None:
+            return None
+        held = getattr(held, name, None)
+    return f"{module}.{qualname}" if held is target else None
 
 
 def _recordable(value: Any, folder: Path) -> Any:
@@ -261,6 +289,31 @@ def _recordable(value: Any, folder: Path) -> Any:
         return repr(value)
 
 
+def _too_deep(what: str, value: Any) -> Optional[str]:
+    """Plain words saying ``what`` is nested too deep for the system to hand it to a parent; None when it is not.
+
+    The levels of dicts, lists and tuples are walked without recursion, and the
+    walk ends at the first level past ``_DEEPEST``, so a value that holds itself
+    ends it too.
+    """
+    waiting = [(value, 1)]
+    while waiting:
+        item, level = waiting.pop()
+        if isinstance(item, dict):
+            inside = item.values()
+        elif isinstance(item, (list, tuple)):
+            inside = item
+        else:
+            continue
+        if level > _DEEPEST:
+            return (
+                f"{what} is nested more than {_DEEPEST} levels deep, too deep for the system to copy it when it "
+                "is handed to the parent; write it a few levels deep."
+            )
+        waiting.extend((part, level + 1) for part in inside)
+    return None
+
+
 def _number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
@@ -280,12 +333,13 @@ class RecordedRun:
     it failed sits and its words; both None when it did not fail.
 
     For the go after its last outcome, a go that had begun and has no outcome:
-    ``earlier_calls`` are the calls its cut-off attempts made, in the order a go
-    made again is answered from them, each ``{"call", "tool", "library",
-    "arguments"}`` with ``"returned"`` or ``"raised"`` when it came back; and
-    ``interrupted`` are the calls made in those attempts that never came back
-    and did not come back in any other attempt, each ``{"tool", "library",
-    "arguments"}`` once.
+    ``earlier_calls`` are the calls its cut-off attempts made live that came
+    back with a return, in the order they were recorded, each ``{"call",
+    "tool", "library", "arguments", "returned"}``; and ``interrupted`` are the
+    calls made in those attempts that never came back with a return, each
+    ``{"tool", "library", "arguments"}`` once, with ``"raised"`` for one that
+    raised a failure of what the run is supplied, leaving out one that a later
+    attempt made again live and that came back with a return then.
     """
 
     run: str
@@ -433,30 +487,23 @@ async def _each_to_its_end(tasks: list["asyncio.Future[Any]"]) -> list[Any]:
 
 
 class _Answers:
-    """The calls cut-off attempts at a go made, answered from while the go makes the same calls again.
+    """The returns of calls cut-off attempts at a go made live, each answering one equal call of the go made again.
 
-    ``answer`` is asked once per call, in the order the go makes its calls. It
-    gives the earlier call to answer from when that call came back with a
-    return, and None when the call is to be made live: a call that raised or
-    never came back is made again and the go goes on being answered after it,
-    while a call that differs from the earlier one at its place, and every call
-    after it, is made live.
+    ``answer`` is asked once per call the go makes. It gives the first earlier
+    call not used yet with the same tool and recorded arguments, and uses it
+    up; None when there is none, and the call is made live. What came before a
+    call does not matter: a call that is answered live leaves every later call
+    to be matched as before, so a step that came back is never taken twice.
     """
 
     def __init__(self, earlier: Sequence[Mapping[str, Any]] = ()) -> None:
-        self._earlier = list(earlier)
-        self._next: Optional[int] = 0 if self._earlier else None
+        self._unused = list(earlier)
 
     def answer(self, tool: str, arguments: Any) -> Optional[Mapping[str, Any]]:
-        if self._next is None or self._next >= len(self._earlier):
-            self._next = None
-            return None
-        earlier = self._earlier[self._next]
-        if earlier["tool"] != tool or earlier["arguments"] != arguments:
-            self._next = None
-            return None
-        self._next += 1
-        return earlier if "returned" in earlier else None
+        for index, earlier in enumerate(self._unused):
+            if earlier["tool"] == tool and earlier["arguments"] == arguments:
+                return self._unused.pop(index)
+        return None
 
 
 class _Children:
@@ -585,7 +632,7 @@ class _Run:
         self._kept_record = kept_record
         self._decided = decided
         # For the first go made here, which is the go a cut-off process had begun when there is one.
-        self._answers = _Answers(_json(list(earlier_calls), f"{path}: the calls of a go cut off"))
+        self._answers = _Answers(_json(list(earlier_calls), f"{path}: the calls of a go cut off that came back"))
         self._interrupted = _json(list(interrupted), f"{path}: the calls of a go cut off that never came back")
         self._credited: Optional[int] = None
         self._replayed: set[str] = set()
@@ -636,14 +683,15 @@ class _Run:
         return for is answered with it and not made. A call the tool cannot
         take raises as the Episode's own mistake; what a tool raises once
         called, other than a ValueError or TypeError, is marked as a failure of
-        what the run is supplied.
+        what the run is supplied, and its ``tool_return`` event says it stops
+        the run, so a go made again after the cut is shown it.
         """
         calls = itertools.count(1)
         folder = self.folder.path
 
         def recorded(name: str, tool: Callable[..., Any]) -> Callable[..., Any]:
             signature = _signature(tool)
-            library = _library(tool, folder)
+            library = library_name(tool, folder)
 
             @functools.wraps(tool)
             async def call(*args: Any, **kwargs: Any) -> Any:
@@ -669,9 +717,10 @@ class _Run:
                         returned = await returned
                 except Exception as exc:
                     made["raised"] = f"{type(exc).__name__}: {exc}"
-                    self.emit("tool_return", **said, raised=made["raised"])
                     if not isinstance(exc, _WRONG_CALL) and not hasattr(exc, _RAISED_BY_TOOL):
                         setattr(exc, _RAISED_BY_TOOL, name)
+                    stops = {"stops_the_run": True} if hasattr(exc, _RAISED_BY_TOOL) else {}
+                    self.emit("tool_return", **said, raised=made["raised"], **stops)
                     raise
                 made["returned"] = _recordable(returned, folder)
                 self.emit("tool_return", **said, returned=made["returned"])
@@ -855,6 +904,11 @@ class _Run:
         outcome = _json({key: value for key, value in returned.items() if key != "commission"}, f"{where}: the outcome")
         if "commission" in returned:
             outcome["commissioned"] = await self._commission(number, returned["commission"])
+        # A child's goes are handed to its parent, so they must be copyable as its report must.
+        made = (outcome, calls_made)
+        too_deep = _too_deep(f"Go {number}, its outcome with what its tools returned,", made) if self.parent is not None else None
+        if too_deep:
+            raise EpisodeFolderError([f"{where}: {too_deep}"])
         self.made.append({"go": number, "outcome": outcome, "calls": copy.deepcopy(calls_made)})
         self.emit("go", go=number, outcome=outcome)
         return outcome
@@ -888,8 +942,9 @@ class _Run:
         summary = self._summary(self.outcomes)
         report = self.folder.parts["final_to_parent"].final_to_parent(copy.deepcopy(summary), list(self.asked))
         found = report_problems(self.folder, self.asked, report)
-        if found:
-            raise ReportRefused(self.path, found)
+        too_deep = _too_deep("The report", report) if self.parent is not None and not found else None
+        if found or too_deep:
+            raise ReportRefused(self.path, found or [too_deep])
         return _Closed(_json(report, f"{self.path}: the report"))
 
     async def run(self) -> dict[str, Any]:
@@ -957,8 +1012,8 @@ async def run_episode(
     again is answered from the calls its cut-off attempts made, and takes the
     child runs it had commissioned as the record holds them when they had
     ended, resumes them when their folders are unchanged and otherwise starts
-    them anew. No finished go anywhere in the tree is made again, and no call
-    that came back is made again while the go makes the same calls.
+    them anew. No finished go anywhere in the tree is made again, and a call
+    that came back is answered from the record whenever the go makes it again.
     """
     recorded = tuple(recorded)
     root = next((entry for entry in recorded if entry.parent_run is None), None)

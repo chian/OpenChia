@@ -6,7 +6,10 @@ came back with. The claims are the ones its first naming fixed. The rows are
 every row that came back, in the order they came: those a run of a built
 Episode showed, and those the root's own enter goes traced to what its own
 carry_out goes printed. Every row says its run, go and command counted from 1,
-and the exit code of the command that printed it. The sheets, what is held and the most that can be held
+and the exit code of the command that printed it. A whole number of any size
+can be printed and reported, but the credit weighs numbers as floats, so a row
+whose value is larger in size than a float holds is not among the rows: it
+stands under "not_weighed" with why, and adds nothing. The sheets, what is held and the most that can be held
 are the root's own credit worked out on those claims and rows.
 
 Each built Episode is shown by what the checks of its design saw, how many
@@ -28,16 +31,36 @@ and the task takes it out of everything the model is shown. A built Episode
 acts in the run's working folder.
 
 When the system makes a go again after an interruption, it adds to this
-summary, under "interrupted", the calls the earlier attempt began and never
-saw come back; that is the system's, so nothing here keeps it.
+summary, under "interrupted", the calls the earlier attempts began and never
+saw come back with a return; that is the system's, so nothing here keeps it.
+What the root keeps of it is in the made-again go's outcome: under "cut_off",
+each command it shows was begun and cut off. Those stand under "cut_off" here,
+each with the go that was made again (the first go is 1), until a carry_out
+go, that one or a later one, names the same command: held back or carried
+out, it is off the list, so the root is reminded of a command that may already
+have run until it has dealt with it, and choosing it once more after it was
+held back carries it out.
 """
 
 from __future__ import annotations
 
+import sys
 from typing import Any, Mapping, Sequence
 
 from ..credit import held, most, sheets
 from .msg_to_child import DESIGN_CHILD
+
+
+NOT_WEIGHED = (
+    f"the number is larger in size than {sys.float_info.max:.4g}, the largest number your credit can weigh, so it is "
+    "not a row"
+)
+
+
+def weighable(value: int | float) -> bool:
+    """Whether the credit, which works in floats, can weigh ``value``: a float, or an int no larger in size than a float holds."""
+
+    return isinstance(value, float) or abs(value) <= sys.float_info.max
 
 
 def _claims(outcomes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -108,20 +131,43 @@ def _held_back(outcomes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def _cut_off(outcomes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The commands cut off in a go that no carry_out go has since held back or carried out, in the order they were cut off.
+
+    A go records what was cut off before the choice it then made, so a go that
+    held back the very command it was shown cut off has dealt with it. A command
+    cut off again stands once, as it was last cut off.
+    """
+
+    standing: dict[str, dict[str, Any]] = {}
+    for number, outcome in enumerate(outcomes, start=1):
+        for entry in outcome.get("cut_off", ()):
+            standing.pop(entry["command"], None)
+            standing[entry["command"]] = {"go": number, **entry}
+        if outcome.get("choice") == "carry_out":
+            standing.pop(outcome["command"], None)
+    return list(standing.values())
+
+
 def internal_summary(given: Mapping[str, Any], outcomes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Where the root stands: the task, its claims, rows, sheets, what it holds, the Episodes it built, the steps it carried out or held back, and its last go."""
+    """Where the root stands: the task, its claims, rows and those too large to weigh, sheets, what it holds, the
+    Episodes it built, the steps it carried out or held back, the commands cut off that it has not yet dealt with,
+    and its last go."""
 
     claims = _claims(outcomes)
-    rows = _rows(outcomes)
+    traced = _rows(outcomes)
+    rows = [row for row in traced if weighable(row["value"])]
     return {
         "task": given["task"],
         "claims": claims,
         "rows": rows,
+        "not_weighed": [{**row, "why": NOT_WEIGHED} for row in traced if not weighable(row["value"])],
         "sheets": sheets(claims, rows),
         "held": held(claims, rows),
         "most": most(claims),
         "episodes": _episodes(outcomes),
         "carried_out": _carried_out(outcomes),
         "held_back": _held_back(outcomes),
+        "cut_off": _cut_off(outcomes),
         "last": outcomes[-1] if outcomes else None,
     }

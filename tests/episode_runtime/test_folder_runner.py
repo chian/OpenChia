@@ -578,6 +578,73 @@ def test_what_a_go_made_again_is_shown_does_not_grow_over_repeated_cuts(tmp_path
     assert _done([json.loads(line) for line in lines])["the step that cannot be undone"] == 1
 
 
+_LOOK = "a look before the step"
+
+# The stepping Episode, but a go made when "look_first" is supplied first marks a look, a call no earlier attempt made.
+_LOOKING = {
+    **_STEPPING,
+    "task.py": f"""
+        from method_loop.episode_folder_run import supplied
+
+        async def go(summary, tools, children):
+            if summary["done"] >= summary["steps"]:
+                return {{"nothing_done": True}}
+            if supplied("look_first"):
+                await tools["mark"]({_LOOK!r})
+            step = summary["done"] + 1
+            first = await tools["mark"](f"{{summary['tag']}}:{{step}}:a")
+            second = await tools["mark"](f"{{summary['tag']}}:{{step}}:b")
+            return {{"step": step, "marked": [first["marked"], second["marked"]]}}
+    """,
+}
+
+_STEPS = {"settle": "the steps", "for": "the test", "asked": ["done"], "given": {"steps": 2, "tag": "looker"}}
+
+
+def _without_looks(done: Counter) -> Counter:
+    return Counter({entry: count for entry, count in done.items() if entry != _LOOK})
+
+
+def test_a_go_made_again_that_first_makes_a_new_call_still_has_each_call_that_came_back_answered_from_the_record(
+    tmp_path,
+):
+    root = tmp_path / "looker"
+    _write(root, _LOOKING)
+    marks_whole = tmp_path / "marks_whole"
+    whole = asyncio.run(
+        run_tree(root, _STEPS, record_dir=tmp_path / "whole", supplies={"marks": str(marks_whole), "look_first": False})
+    )
+    lines, did = _lines(tmp_path / "whole"), _marks(marks_whole)
+
+    looked_first = 0
+    for cut in range(1, len(lines)):
+        record_dir = tmp_path / f"cut_{cut}"
+        before = _cut(lines, record_dir, cut)
+        marks = tmp_path / f"marks_{cut}"
+
+        continued = asyncio.run(
+            continue_tree(root, record_dir=record_dir, supplies={"marks": str(marks), "look_first": True})
+        )
+
+        events = _events(record_dir)
+        assert continued == whole, cut
+        # Leaving the looks aside, nothing that had come back before the cut was done again and the rest was done once.
+        assert _without_looks(_marks(marks)) + _done(before) == did, cut
+        assert _without_looks(_done(events)) == did, cut
+        # A go cut off after one of its calls came back looked first when made again, and was still answered from the record.
+        made = {event["go"] for event in before if event["event"] == "go"}
+        cut_off = {event["go"] for event in before if event["event"] == "tool_return"} - made
+        for go in cut_off:
+            again = [
+                (event["arguments"]["entry"], event.get("replayed", False))
+                for event in events[len(before) :]
+                if event["event"] == "tool_call" and event["go"] == go
+            ]
+            assert again[0] == (_LOOK, False) and any(replayed for _, replayed in again[1:]), cut
+            looked_first += 1
+    assert looked_first
+
+
 def test_a_child_whose_run_failed_stays_failed_with_the_same_words_and_is_not_run_again(tmp_path):
     root = _mixed_tree(tmp_path)
     whole, lines, _ = _whole(root, _ASK, tmp_path)

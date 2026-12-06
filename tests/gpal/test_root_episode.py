@@ -18,11 +18,15 @@ does not.
 
 A go: a design or run go returns a commission and holds no child; carry_out
 runs the model's one command with the bound run_command, unless that command
-was begun in a cut-off attempt at this go and nothing came back; look_inside
-shows each chosen go by its number with the commands the library's terminal
-tools ran in it; the directory where Episode folders are written is in the
-request to design_child and in nothing the model is shown, and the message to
-design_child carries the claims the root has named, once it has named any.
+was begun in a cut-off attempt and nothing came back from it: a go given such
+a command keeps it in its outcome whatever it chose, and the first carry_out of
+it after that is held back, the next carried out; look_inside shows each chosen
+go by its number with the commands the library's terminal tools ran in it; the
+directory where Episode folders are written is in the request to design_child
+and in nothing the model is shown, and the message to design_child carries the
+claims the root has named that the design choice asks rows for (all of them
+when it does not say). A claim, an enter or a report row holding a number too
+large for a float adds nothing and raises nothing.
 """
 
 from __future__ import annotations
@@ -41,6 +45,7 @@ from gpal.episodic_workflow.episode_support.printed_numbers import commands_of
 from gpal.episodic_workflow.episode_support.sitting import sitting
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
 from gpal.episodic_workflow.root import task as root_task
+from gpal.episodic_workflow.root.task import ROLE as ROOT_ROLE
 from gpal.episodic_workflow.root.messages import read_from_child as root_read
 from method_loop import episode_folder_run
 from method_loop.episode_folder import loaded, problems
@@ -689,11 +694,14 @@ def test_a_design_go_commissions_design_child_with_the_directory_the_model_never
     assert directory not in scripted.shown[0]
 
 
-def _design_message(folder, outcomes, children):
-    """The message the root sends design_child for a design go made on the summary of ``outcomes``."""
+DESIGN = {"choice": "design", "why": "build it", "name": "tally", "settle": "a count", "parent_needs": "the count", "known": "lists/"}
 
-    answer = {"choice": "design", "why": "build it", "name": "tally", "settle": "a count", "parent_needs": "the count", "known": "lists/"}
-    request = _commissions(_go(_summary(folder, outcomes), _Scripted(answer), children))["design_child"]
+
+def _design_message(folder, outcomes, children, **chosen):
+    """The message the root sends design_child for a design go, with ``chosen`` added to its answer, made on the
+    summary of ``outcomes``."""
+
+    request = _commissions(_go(_summary(folder, outcomes), _Scripted({**DESIGN, **chosen}), children))["design_child"]
     return folder.parts["msg_to_child"].msg_to_child("design_child", _summary(folder, outcomes), request)
 
 
@@ -706,6 +714,31 @@ def test_the_message_to_design_child_carries_the_claims_the_root_named_and_none_
         read = design.parts["read_from_parent"].read_from_parent(named)
         assert [(claim["name"], claim["meaning"]) for claim in read["claims"]] == [(CLAIM["name"], CLAIM["meaning"])]
     assert "claims" not in unnamed["given"]
+
+
+OTHER = {**CLAIM, "name": "lines_left", "meaning": "how many lines of todo.txt are not yet in done.txt", "better": "lower", "without_work": 6, "target": 0}
+NAMED_TWO = {"choice": "name_claims", "why": "named", "claims": [CLAIM, OTHER]}
+
+
+def test_rows_for_gives_design_child_exactly_the_claims_it_names_and_none_when_it_names_none(folder, children):
+    """A planning Episode reports no measurement: rows_for [] sends design_child no claims, so it checks no rows."""
+
+    with loaded(ROOT / "design_child") as design:
+        every = _design_message(folder, [NAMED_TWO], children)
+        one = _design_message(folder, [NAMED_TWO], children, rows_for=[OTHER["name"]])
+        planning = _design_message(folder, [NAMED_TWO], children, rows_for=[])
+        for message in (every, one, planning):
+            assert message_problems(design, message) == []
+        read = design.parts["read_from_parent"].read_from_parent
+        assert [claim["name"] for claim in read(every)["claims"]] == [CLAIM["name"], OTHER["name"]]
+        assert [claim["name"] for claim in read(one)["claims"]] == [OTHER["name"]]
+    assert "claims" not in planning["given"]
+
+
+def test_rows_for_naming_a_claim_not_named_is_a_go_that_did_nothing_and_says_why(folder, children):
+    done = _go(_summary(folder, [NAMED_TWO]), _Scripted({**DESIGN, "rows_for": ["lines_moved"]}), children)
+    assert done["nothing_done"] is True and "commission" not in done
+    assert done["rejected"]["why"].strip()
 
 
 def test_what_a_report_needed_is_met_by_what_is_commissioned_next(folder, children):
@@ -788,6 +821,44 @@ def test_carry_out_of_a_command_begun_in_a_cut_off_attempt_at_this_go_is_held_ba
     assert other.commands == plain.commands == [command]
 
 
+SUBMIT = "python submit.py models/b.pt"
+
+
+@pytest.mark.parametrize(
+    "interrupted",
+    [_interrupted(SUBMIT)[0], {**_interrupted(SUBMIT)[0], "raised": "RuntimeError: the terminal went away"}],
+    ids=["nothing_came_back", "raised"],
+)
+@pytest.mark.parametrize("answer", [{"choice": "end", "why": "seen"}, {"choice": "guess", "why": "no reason"}], ids=["end", "refused"])
+def test_a_command_cut_off_is_kept_until_a_later_carry_out_of_it_is_held_back_and_then_it_is_carried_out(folder, children, interrupted, answer):
+    """The go given "interrupted" chooses something else; it keeps the cut-off command whatever it chose."""
+
+    asked = {"tool": "ask_model", "library": "the library's ask_model", "arguments": {"role": ROOT_ROLE}}
+    start = [NAMED, DESIGNED]
+    made_again = _Scripted(answer)
+    passed_over = _go({**_summary(folder, start), "interrupted": [asked, interrupted]}, made_again, children)
+    assert made_again.commands == []
+    assert passed_over["cut_off"] == [
+        {"command": SUBMIT, **({"raised": interrupted["raised"]} if "raised" in interrupted else {})}
+    ]
+
+    # Goes later, with other goes between, a carry_out of that command is held back and sends nothing ...
+    looked = [*start, passed_over, _carried_out("todo.txt\n", command="ls lists"), ENDED]
+    chosen = {"choice": "carry_out", "why": "the step", "command": SUBMIT}
+    held, other = _Scripted(chosen), _Scripted({**chosen, "command": "python submit.py models/a.pt"})
+    held_back = _go(_summary(folder, looked), held, children)
+    _go(_summary(folder, looked), other, children)
+    assert held.commands == [] and other.commands == ["python submit.py models/a.pt"]
+    assert held_back["nothing_done"] is True and held_back["command"] == SUBMIT and held_back["held_back"]
+    assert SUBMIT in held.shown[0]
+
+    # ... and once held back, choosing it again carries it out.
+    again = _Scripted(chosen)
+    carried = _go(_summary(folder, [*looked, held_back, ENDED]), again, children)
+    assert again.commands == [SUBMIT]
+    assert carried["command"] == SUBMIT and "held_back" not in carried
+
+
 def test_enter_makes_a_row_of_the_carried_out_go_its_one_command_and_its_exit_code(folder, children):
     outcomes = [NAMED, _carried_out("lines 4\n", command="python step.py", exit_code=3)]
     answer = {
@@ -802,6 +873,53 @@ def test_enter_makes_a_row_of_the_carried_out_go_its_one_command_and_its_exit_co
     assert (done["rows"][0]["exit_code"], done["rows"][0]["printed_by"]) == (step["exit_code"], step["command"])
     assert [entry["value"] for entry in done["written"]] == [6]
     assert _credit(folder, [*outcomes, done]) > _credit(folder, outcomes)
+
+
+HUGE = 10**400  # an int of any size is a finite number; nothing raises on one
+
+
+@pytest.mark.parametrize("part", ["without_work", "target", "change_that_matters", "weight"])
+def test_a_claim_holding_a_huge_number_makes_a_go_that_did_nothing(folder, children, part):
+    claim = {**CLAIM, part: HUGE}
+    done = _go(_summary(folder, []), _Scripted({**NAMED, "claims": [claim]}), children)
+    assert done["nothing_done"] is True
+    if "rejected" in done:
+        assert done["rejected"]["why"].strip()
+    assert _credit(folder, [done]) == _credit(folder, [])
+
+
+@pytest.mark.parametrize("printed", ["lines 4\n", f"{HUGE}\n"], ids=["not_printed", "printed"])
+def test_an_enter_holding_a_huge_number_adds_nothing_and_a_refusal_says_why(folder, children, printed):
+    outcomes = [NAMED, _carried_out(printed, command="python count.py")]
+    answer = {"choice": "enter", "why": "the count", "from_go": 2, "numbers": [{"claim": CLAIM["name"], "value": HUGE}]}
+    done = _go(_summary(folder, outcomes), _Scripted(answer), children)
+    assert all(row["value"] != HUGE for row in done.get("rows", []))
+    if "rejected" in done:
+        assert done["rejected"]["why"].strip()
+    assert _credit(folder, [*outcomes, json.loads(json.dumps(done))]) == _credit(folder, outcomes)
+    # The next go is made on a summary holding it, and shows it.
+    after = _Scripted({"choice": "end", "why": "seen"})
+    _go(_summary(folder, [*outcomes, done]), after, children)
+    assert str(HUGE) in after.shown[0]
+
+
+@pytest.mark.parametrize("printed", [10**300, HUGE], ids=["a_float_holds_it", "past_a_float"])
+def test_a_report_row_counts_exactly_when_a_float_holds_its_value_and_one_past_that_stands_apart_with_why(folder, children, printed):
+    before = [NAMED, DESIGNED]
+    report = {"found": {"count": {"claim": CLAIM["name"], "value": printed, "go": 1, "command": 1}}, "not_settled": {}, "needs": []}
+    taken = root_read.read_from_child("counter", report, _summary(folder, before), _counted(output=f"{printed}\n"))
+    assert [row["value"] for row in taken["rows"]] == [printed]
+    outcomes = [*before, json.loads(json.dumps({"choice": "run", "why": "ran", "commissioned": [_commissioned("counter", taken)]}))]
+    summary = _summary(folder, outcomes)
+    weighed = printed <= sys.float_info.max
+    assert [row["value"] for row in summary["rows"]] == ([printed] if weighed else [])
+    assert [entry["value"] for entry in summary["not_weighed"]] == ([] if weighed else [printed])
+    assert all(entry["why"].strip() for entry in summary["not_weighed"])
+    assert (_credit(folder, outcomes) > _credit(folder, before)) is weighed
+    # The next go is made on that summary, and shows the number.
+    after = _Scripted({"choice": "end", "why": "seen"})
+    _go(summary, after, children)
+    assert str(printed) in after.shown[0]
 
 
 def test_look_inside_shows_each_chosen_go_by_its_number_with_the_commands_the_library_ran(folder, children):

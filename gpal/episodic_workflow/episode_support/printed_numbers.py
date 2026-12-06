@@ -21,11 +21,16 @@ out which command of a go printed a number is where such code goes wrong, so
 object in a report, wherever it stands, so the parent that counts rows and the
 check that tells a designer whether a report holds any find the same ones.
 
+A whole number of any size is a finite number here, and is written out in
+full wherever it is named: a report may hold 10**400, and nothing here raises
+on it, inside the goes or as the value asked about.
+
 Goes and commands are counted from 1, as the record counts them.
 """
 
 import math
 import re
+import reprlib
 from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 
@@ -53,6 +58,20 @@ _CUT_NOTICE = re.compile(
 )
 
 
+class _Said(reprlib.Repr):
+    """How a value is named in plain words: briefly, and a whole number of any size exactly.
+
+    ``repr`` refuses an int longer than ``sys.get_int_max_str_digits()``;
+    Decimal writes every int out.
+    """
+
+    def repr_int(self, x, level):
+        return str(Decimal(x))
+
+
+_said = _Said().repr
+
+
 def _written_numbers(text):
     found = []
     for token in _NUMBER.findall(text):
@@ -64,13 +83,16 @@ def _written_numbers(text):
 
 
 def _is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if isinstance(value, bool):
+        return False
+    # math.isfinite turns an int into a float and overflows past about 10**308.
+    return isinstance(value, int) or (isinstance(value, float) and math.isfinite(value))
 
 
 def _as_decimal(value):
     if not _is_number(value):
-        raise TypeError(f"a finite number is needed, got {value!r}")
-    return Decimal(repr(value))
+        raise TypeError(f"a finite number is needed, got {_said(value)}")
+    return Decimal(value) if isinstance(value, int) else Decimal(repr(value))
 
 
 def _is_count(value):
@@ -92,8 +114,12 @@ def _command(entry):
 
 
 def _readable(output):
-    """The output without the terminal's cut notice, and whether it was cut."""
-    kept, cuts = _CUT_NOTICE.subn("", output)
+    """The output without the terminal's cut notice, and whether it was cut.
+
+    A line break stands where the notice stood, so digits cut off on its two
+    sides are not read as one number.
+    """
+    kept, cuts = _CUT_NOTICE.subn("\n", output)
     return kept, cuts > 0
 
 
@@ -156,7 +182,7 @@ def traced(value, goes):
     or {"traced": False, "why": plain words}.
     """
     if not _is_number(value):
-        return {"traced": False, "why": f"{value!r} is not a number"}
+        return {"traced": False, "why": f"{_said(value)} is not a number"}
     only_in_text = False
     for go, entry in enumerate(goes if isinstance(goes, list) else [], start=1):
         for found in where_printed(value, commands_of(entry)):
@@ -167,9 +193,9 @@ def traced(value, goes):
     if only_in_text:
         return {
             "traced": False,
-            "why": f"{value} was printed only by commands whose own text already held it, so it was written there",
+            "why": f"{_said(value)} was printed only by commands whose own text already held it, so it was written there",
         }
-    return {"traced": False, "why": f"{value} was never printed by a command the library's terminal tools ran"}
+    return {"traced": False, "why": f"{_said(value)} was never printed by a command the library's terminal tools ran"}
 
 
 _PRINT_LESS = "so print less, for example only the lines that hold the number"
@@ -195,11 +221,11 @@ def _named(places):
 def _the_named_command(value, ran, go, command):
     """Whether command `command` of go `go`, whose commands are `ran`, printed `value` and its own text does not hold it."""
     if not _is_count(command):
-        return {"printed": False, "why": f"command {command!r} is not a whole number; commands are counted from 1"}
+        return {"printed": False, "why": f"command {_said(command)} is not a whole number; commands are counted from 1"}
     if not 1 <= command <= len(ran):
         return {
             "printed": False,
-            "why": f"go {go} has no command {command}; it ran {len(ran)} commands through the library's "
+            "why": f"go {go} has no command {_said(command)}; it ran {len(ran)} commands through the library's "
             "terminal tools, counted from 1",
         }
     chosen = ran[command - 1]
@@ -208,14 +234,15 @@ def _the_named_command(value, ran, go, command):
         if _readable(chosen["output"])[1]:
             return {
                 "printed": False,
-                "why": f"command {command} of go {go} did not print {value} where its output can be read: its "
+                "why": f"command {command} of go {go} did not print {_said(value)} where its output can be read: its "
                 f"output was cut and the middle left out, {_PRINT_LESS}",
             }
-        return {"printed": False, "why": f"command {command} of go {go} did not print {value}"}
+        return {"printed": False, "why": f"command {command} of go {go} did not print {_said(value)}"}
     if shown[0]["also_in_command_text"]:
         return {
             "printed": False,
-            "why": f"command {command} of go {go} printed {value} but its own text already holds it, so it was written there",
+            "why": f"command {command} of go {go} printed {_said(value)} but its own text already holds it, so it was "
+            "written there",
         }
     return _printed(shown[0]["line"], command, chosen)
 
@@ -236,10 +263,10 @@ def _the_last_command(value, ran, go):
     if not ran:
         return {
             "printed": False,
-            "why": f"go {go} ran no command through the library's terminal tools, so nothing printed {value}",
+            "why": f"go {go} ran no command through the library's terminal tools, so nothing printed {_said(value)}",
         }
     commands = "1 command" if len(ran) == 1 else f"{len(ran)} commands"
-    why = f"go {go} ran {commands} through the library's terminal tools, counted from 1, and none printed {value}"
+    why = f"go {go} ran {commands} through the library's terminal tools, counted from 1, and none printed {_said(value)}"
     if only_in_text:
         its = "its" if len(only_in_text) == 1 else "their"
         why += (
@@ -247,8 +274,8 @@ def _the_last_command(value, ran, go):
             "so it was written there"
         )
     if cut:
-        output = "output was" if len(cut) == 1 else "outputs were"
-        why += f"; the {output} of {_named(cut)} cut and the middle left out, {_PRINT_LESS}"
+        output, was = ("output", "was") if len(cut) == 1 else ("outputs", "were")
+        why += f"; the {output} of {_named(cut)} {was} cut and the middle left out, {_PRINT_LESS}"
     return {"printed": False, "why": why}
 
 
@@ -265,12 +292,12 @@ def printed_by(value, goes, go, command=None):
     another go does not count.
     """
     if not _is_number(value):
-        return {"printed": False, "why": f"{value!r} is not a number"}
+        return {"printed": False, "why": f"{_said(value)} is not a number"}
     entries = goes if isinstance(goes, list) else []
     if not _is_count(go):
-        return {"printed": False, "why": f"go {go!r} is not a whole number; goes are counted from 1"}
+        return {"printed": False, "why": f"go {_said(go)} is not a whole number; goes are counted from 1"}
     if not 1 <= go <= len(entries):
-        return {"printed": False, "why": f"there is no go {go}; the run made {len(entries)} goes, counted from 1"}
+        return {"printed": False, "why": f"there is no go {_said(go)}; the run made {len(entries)} goes, counted from 1"}
     ran = commands_of(entries[go - 1])
     if command is None:
         return _the_last_command(value, ran, go)

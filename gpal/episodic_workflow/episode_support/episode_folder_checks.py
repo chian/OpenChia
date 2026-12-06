@@ -15,6 +15,7 @@ again and again during a long run leaves no modules behind.
 from __future__ import annotations
 
 import ast
+import collections
 import contextlib
 import copy
 import functools
@@ -35,7 +36,7 @@ from method_loop.episode_folder import EpisodeFolder, EpisodeFolderError, folder
 # The same rules a run applies to a message, a report and a fit result, so a
 # designer is told exactly what a run would refuse.
 from method_loop.episode_folder_messages import message_problems, report_problems
-from method_loop.episode_folder_run import check_fit
+from method_loop.episode_folder_run import check_fit, library_name
 
 __all__ = [
     "RECORD_KINDS",
@@ -140,12 +141,11 @@ def _qualified(target: Any) -> str:
 
 
 def _written_in(target: Any, folder: Path) -> str | None:
-    """The file of ``folder`` that defines ``target``, relative to it; None when it is defined outside.
+    """The file of ``folder`` that defines ``target``, relative to it; None when no file of it is seen to.
 
     Both the file its code was compiled from and the file of the module it
-    names are looked at, so a function a folder's file made with exec is still
-    that folder's. A wrapper copies the module name of what it wraps, so its
-    code's file is looked at first.
+    names are looked at. A wrapper copies the module name of what it wraps, so
+    its code's file is looked at first.
     """
     code = getattr(target, "__code__", None)
     module_file = getattr(sys.modules.get(getattr(target, "__module__", None) or ""), "__file__", None)
@@ -194,21 +194,28 @@ def _named_tools(folder: Path) -> dict[str, list[str]]:
 _MODEL_TOOLS = {_qualified(sitting), _qualified(ask_model)}
 
 
-def _origin(tool: Callable[..., Any], folder: Path) -> tuple[str | None, str]:
-    """The file of ``folder`` that ``tool`` is written in (None when it is the library's), and where it is defined.
+def _origin(tool: Callable[..., Any], folder: Path) -> tuple[str | None, str | None]:
+    """Where ``tool`` comes from: its library name and None, or None and the file of ``folder`` that makes it.
 
-    A tool counts as the library's when nothing that calling it passes
-    through (partials, bound methods, wrappers) is defined in the folder's own
-    files; otherwise it is the folder's own, whatever it wraps.
+    A tool is the library's only when nothing that calling it passes through
+    (partials, bound methods, wrappers) is written in the folder's own files
+    and it is the very object the library holds under its name, as a run tells
+    it (``library_name``). Any other is the folder's own, whatever it wraps or
+    is named; its file is the first of those written in the folder, and
+    episode.py, whose TOOLS binds it, when none is seen to be (code made with
+    exec, a module name set by hand).
     """
-    layers = _layers(tool)
     # A wrapper written in the folder runs the folder's code first, whatever it wraps.
-    relative = next((where for where in (_written_in(layer, folder) for layer in layers) if where is not None), None)
-    return relative, _qualified(layers[-1])
+    files = (_written_in(layer, folder) for layer in _layers(tool))
+    written = next((where for where in files if where is not None), None)
+    library = library_name(tool, folder) if written is None else None
+    if library is not None:
+        return library, None
+    return None, written or "episode.py"
 
 
 def _where_tools_come_from(folder: EpisodeFolder) -> tuple[dict[str, str], list[str], list[str]]:
-    """Where each tool in TOOLS comes from, the ones written in the folder, and the bound names that reach a model.
+    """Where each tool in TOOLS comes from, the ones that are the folder's own, and the bound names that reach a model.
 
     Where a tool comes from is told as ``_origin`` tells it.
     """
@@ -216,13 +223,13 @@ def _where_tools_come_from(folder: EpisodeFolder) -> tuple[dict[str, str], list[
     written_here: list[str] = []
     reach: list[str] = []
     for name, tool in folder.parts["episode"].TOOLS.items():
-        relative, qualified = _origin(tool, folder.path)
-        if relative is not None:
-            tools[name] = f"defined in this folder ({relative})"
-            written_here.append(f"{name} ({relative})")
+        library, written = _origin(tool, folder.path)
+        if library is None:
+            tools[name] = f"defined in this folder ({written})"
+            written_here.append(f"{name} ({written})")
             continue
-        tools[name] = qualified
-        if qualified in _MODEL_TOOLS:
+        tools[name] = library
+        if library in _MODEL_TOOLS:
             reach.append(name)
     return tools, written_here, reach
 
@@ -230,15 +237,17 @@ def _where_tools_come_from(folder: EpisodeFolder) -> tuple[dict[str, str], list[
 def binds_library_tools(path: str | Path) -> dict[str, Any]:
     """Whether the folder's TOOLS are the library's and bind every tool its task names.
 
-    A tool counts as the library's as ``_where_tools_come_from`` tells it.
+    A tool counts as the library's only when it is the very object the
+    library holds under its name and is not written in the folder
+    (``_origin``), as a run tells it.
     Every ``tools["name"]`` with a literal name in the folder's own files must
     be bound in TOOLS. Seen: where each bound tool comes from, the names used
     but not bound, and which bound names are the library's sitting or
     ask_model (whether a go can adjust is a_go_can_adjust's to say).
     """
     tried = {
-        "how": "where each function in TOOLS of episode.py is defined, and every tools[\"name\"] with a literal "
-        "name in the folder's own files, read with ast"
+        "how": "whether each function in TOOLS of episode.py is the very object the library holds under its name, "
+        "and every tools[\"name\"] with a literal name in the folder's own files, read with ast"
     }
 
     def look(folder: EpisodeFolder) -> dict[str, Any]:
@@ -250,9 +259,11 @@ def binds_library_tools(path: str | Path) -> dict[str, Any]:
         words: list[str] = []
         if written_here:
             words.append(
-                f"TOOLS binds functions written in this folder: {', '.join(written_here)}. A function written in "
-                "the folder does not act through the run's terminal, and nothing it returns is a command of the "
-                "run, so no number from it can become a row. Bind the library's tools instead, each function "
+                f"TOOLS binds functions written in this folder: {', '.join(written_here)}. A tool is the library's "
+                "only when it is the very function the library holds; one made in the folder is the folder's own, "
+                "whatever name, module or wrapper it is given. It does not act through the run's terminal, and "
+                "nothing it returns is a command of the run, so no number from it can become a row. Bind the "
+                "library's tools instead, each function "
                 f"imported from the module that defines it, for example: from {sitting.__module__} import sitting, "
                 f"from {run_command.__module__} import run_command, and "
                 'TOOLS = {"sitting": sitting, "run_command": run_command}.'
@@ -274,11 +285,11 @@ def a_go_can_adjust(path: str | Path) -> dict[str, Any]:
     """Whether TOOLS binds a library tool that reaches a model: the library's sitting or ask_model.
 
     Where a tool comes from is told as binds_library_tools tells it, so a
-    function written in the folder that wraps one of them is the folder's own
-    and does not count. Seen: ``reach_a_model``, the bound names that do, and
-    ``tools``, every bound name.
+    function written in the folder that wraps one of them or takes its name is
+    the folder's own and does not count. Seen: ``reach_a_model``, the bound
+    names that do, and ``tools``, every bound name.
     """
-    tried = {"how": "where each function in TOOLS of episode.py is defined, as binds_library_tools finds it"}
+    tried = {"how": "where each function in TOOLS of episode.py comes from, as binds_library_tools finds it"}
 
     def look(folder: EpisodeFolder) -> dict[str, Any]:
         tools, written_here, reach = _where_tools_come_from(folder)
@@ -299,7 +310,8 @@ def a_go_can_adjust(path: str | Path) -> dict[str, Any]:
         ]
         if written_here:
             words.append(
-                f"Written in this folder, and so its own even where it wraps the library's: {', '.join(written_here)}."
+                "Written in this folder, and so its own even where it wraps the library's or takes its name: "
+                f"{', '.join(written_here)}."
             )
         return _result(False, tried, seen, " ".join(words))
 
@@ -1102,6 +1114,25 @@ class _NoChildren:
         raise LookupError(f"No child named '{name}' has run to its end: this go was made by a check, which runs no child.")
 
 
+# How many calls the check's walk of one dry go answers; the next call ends that go. A stand-in answers the same
+# every time, so a go that calls its tools again and again until something changes would keep the check from ever
+# returning. It is how far the check walks, not a limit on any Episode.
+_CALLS_A_DRY_GO_IS_ANSWERED = 200
+
+
+class _WalkEnded(BaseException):
+    """Raised by a stand-in at the call after the walk of a dry go: not an Exception, so a go that catches
+    Exception around its calls is ended all the same."""
+
+
+class _DryGo:
+    """The calls one dry go made, in order, and whether it called again after the last one the walk answers."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.ended = False
+
+
 def _signature(tool: Callable[..., Any]) -> inspect.Signature | None:
     try:
         return inspect.signature(tool)
@@ -1137,27 +1168,31 @@ def _takes(signature: inspect.Signature) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def _stand_in(name: str, tool: Callable[..., Any], folder: Path, calls: list[dict[str, Any]]) -> Callable[..., Any]:
+def _stand_in(name: str, tool: Callable[..., Any], folder: Path, dry: _DryGo) -> Callable[..., Any]:
     """What a go made by a_go_can_be_made is given under ``name`` in place of ``tool``.
 
-    Every call is bound to the tool's own signature, as a run binds it, so a
-    call the tool could not take raises the TypeError the run would raise, and
-    is entered in ``calls`` as not fitting even when the go catches it. A
-    library sitting, run_command or ask_model is then not called: its
-    stand-in answers as ``_STOOD_IN`` says. A function written in the folder
-    is not called either; it gives back {}. Any other library function only
-    works things out, so it is called.
+    Every call is entered in ``dry.calls`` and bound to the tool's own
+    signature, as a run binds it, so a call the tool could not take raises the
+    TypeError the run would raise, and is entered as not fitting even when the
+    go catches it. A library sitting, run_command or ask_model is then not
+    called: its stand-in answers as ``_STOOD_IN`` says. A function that is not
+    the library's (``_origin``) is not called either; it gives back {}. Any
+    other library function only works things out, so it is called. Once the
+    go has made as many calls as the walk answers, its next call ends it.
     """
     signature = _signature(tool)
-    written, qualified = _origin(tool, folder)
-    stood_in = _STOOD_IN.get(qualified) if written is None else None
+    library, written = _origin(tool, folder)
+    stood_in = _STOOD_IN.get(library) if library is not None else None
 
     @functools.wraps(tool)
     async def stand_in(*args: Any, **kwargs: Any) -> Any:
+        if len(dry.calls) >= _CALLS_A_DRY_GO_IS_ANSWERED:
+            dry.ended = True
+            raise _WalkEnded
         call: dict[str, Any] = {"tool": name, "at": _called_from(folder)}
         if written is not None:
             call["written_in"] = written
-        calls.append(call)
+        dry.calls.append(call)
         try:
             bound = signature.bind(*args, **kwargs) if signature is not None else None
         except TypeError as refusal:
@@ -1178,13 +1213,31 @@ def _stand_in(name: str, tool: Callable[..., Any], folder: Path, calls: list[dic
     return stand_in
 
 
+def _distinct(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each different call once, in the order it was first made."""
+    kept: list[dict[str, Any]] = []
+    keys: set[str] = set()
+    for call in calls:
+        key = json.dumps(call, sort_keys=True, default=repr)
+        if key not in keys:
+            keys.add(key)
+            kept.append(call)
+    return kept
+
+
 async def _one_go(folder: EpisodeFolder, summary: dict[str, Any]) -> dict[str, Any]:
-    """One go of the folder's task on ``summary`` with stand-ins for its tools: the calls made and what go did."""
-    calls: list[dict[str, Any]] = []
-    tools = {name: _stand_in(name, tool, folder.path, calls) for name, tool in folder.parts["episode"].TOOLS.items()}
-    seen: dict[str, Any] = {"calls": calls}
+    """One go of the folder's task on ``summary`` with stand-ins for its tools: the calls made and what go did.
+
+    When the walk ended the go, ``kept_calling`` holds how many calls it made
+    and of which tools, and ``calls`` each different call once.
+    """
+    dry = _DryGo()
+    tools = {name: _stand_in(name, tool, folder.path, dry) for name, tool in folder.parts["episode"].TOOLS.items()}
+    seen: dict[str, Any] = {"calls": dry.calls}
     try:
         returned = await folder.parts["task"].go(copy.deepcopy(summary), tools, _NoChildren())
+    except _WalkEnded:
+        pass
     except Exception as exc:  # the Episode's own code: report it to the designer
         raised = _raised_in(exc, folder.path)
         seen.update(
@@ -1192,11 +1245,15 @@ async def _one_go(folder: EpisodeFolder, summary: dict[str, Any]) -> dict[str, A
             file=raised[0] if raised else None,
             line=raised[1] if raised else None,
         )
-        return seen
-    if isinstance(returned, dict):
-        seen["returned"] = sorted(str(key) for key in returned)
     else:
-        seen["returned_instead"] = f"the {type(returned).__name__} {reprlib.repr(returned)}"
+        if isinstance(returned, dict):
+            seen["returned"] = sorted(str(key) for key in returned)
+        else:
+            seen["returned_instead"] = f"the {type(returned).__name__} {reprlib.repr(returned)}"
+    # A go that caught the end of the walk itself still kept calling.
+    if dry.ended:
+        tools_called = dict(collections.Counter(call["tool"] for call in dry.calls))
+        seen.update(calls=_distinct(dry.calls), kept_calling={"calls": len(dry.calls), "tools": tools_called})
     return seen
 
 
@@ -1225,7 +1282,7 @@ def _go_words(seen: dict[str, Any], labels: dict[str, str], stood_in: dict[str, 
     """What is wrong with the goes seen, each said once, with the goes it was seen in.
 
     When a go raised, the form each stand-in it called answered in is said
-    after, once.
+    after, once; so is why a go that kept calling never returns.
     """
     said: dict[str, list[str]] = {}
     forms: set[str] = set()
@@ -1236,6 +1293,13 @@ def _go_words(seen: dict[str, Any], labels: dict[str, str], stood_in: dict[str, 
             for call in each["calls"]
             if not call["fits"]
         ]
+        if "kept_calling" in each:
+            kept = each["kept_calling"]
+            tools = ", ".join(f"{count} of {tool}" for tool, count in kept["tools"].items())
+            wrong.append(
+                f"go kept calling its tools without returning: it made {kept['calls']} calls ({tools}), and the "
+                "check ended that go at the next call"
+            )
         if "raised" in each:
             at = f"{each['file']} line {each['line']}" if each["file"] else "code outside the folder"
             wrong.append(f"go raised {each['raised']} at {at}")
@@ -1247,6 +1311,12 @@ def _go_words(seen: dict[str, Any], labels: dict[str, str], stood_in: dict[str, 
     words = [f"In {' and '.join(where)}, {words}." for words, where in said.items()]
     if forms:
         words.append(f"The stand-ins answered in the form the real tools answer in: {'; '.join(sorted(forms))}.")
+    if any("kept_calling" in each for each in seen.values()):
+        words.append(
+            "A go that waits for something only another Episode could change, such as a file another Episode is "
+            "to write, waits for ever, because nobody answers a running Episode: a go acts and returns what came "
+            "of it."
+        )
     return words
 
 
@@ -1260,23 +1330,28 @@ async def a_go_can_be_made(path: str | Path, message: Any, outcomes: list[Any]) 
     bound tools (``_stand_in``): every call is bound to the tool's own
     signature, a library sitting, run_command or ask_model is not called but
     answers in the real one's form (ask_model as a refused answer), a function
-    written in the folder gives back {}, and any other library function is
+    that is not the library's gives back {}, and any other library function is
     called. ``children`` has no child, and its ``goes`` raises LookupError.
-    No model, terminal or child is reached.
+    No model, terminal or child is reached. A go is answered 200 calls, and
+    its next call ends it: a stand-in answers the same every time, so a go
+    that calls until something changes would otherwise never return.
 
     Seen, under ``first_go`` and ``after_outcomes``: the calls made
     (``{"tool", "at", "fits"}``, and ``"why"`` the refusal when a call does not
     fit) and either ``"returned"``, the keys of the dict go returned,
     ``"returned_instead"`` what it returned that is not a dict, or ``"raised"``
-    with the folder's ``"file"`` and ``"line"``. Passed when in both every call
-    fits, and go returned a dict without raising.
+    with the folder's ``"file"`` and ``"line"``. A go the check ended has
+    ``"kept_calling"``, ``{"calls", "tools"}``, how many calls it made and how
+    many of each tool, and its ``calls`` hold each different call once. Passed when in both every call fits, and go returned a dict
+    without raising and without being ended.
     """
     outcomes = list(outcomes)
     tried = {
         "outcomes": len(outcomes),
         "how": "read_from_parent(message), then internal_summary(given, []) and internal_summary(given, outcomes); "
         "one go of task.py on each summary, with stand-ins for the bound tools that take their arguments as the "
-        "real tools take them and run nothing",
+        f"real tools take them and run nothing, answering {_CALLS_A_DRY_GO_IS_ANSWERED} calls of a go and ending it "
+        "at the next",
     }
     with contextlib.ExitStack() as stack:
         try:
@@ -1297,18 +1372,21 @@ async def _a_go_can_be_made(folder: EpisodeFolder, message: Any, outcomes: list[
     stood_in: dict[str, str] = {}
     written_here: list[str] = []
     for name, tool in folder.parts["episode"].TOOLS.items():
-        written, qualified = _origin(tool, folder.path)
-        if written is not None:
+        library, written = _origin(tool, folder.path)
+        if library is None:
             written_here.append(f"{name} ({written})")
-        elif qualified in _STOOD_IN:
-            stood_in[name] = _STOOD_IN[qualified][1]
+        elif library in _STOOD_IN:
+            stood_in[name] = _STOOD_IN[library][1]
     words = _go_words(seen, labels, stood_in)
     if written_here:
         words.append(
             f"TOOLS binds functions written in this folder, which were not called and gave back {{}}: "
             f"{', '.join(written_here)}."
         )
-    passed = all(all(call["fits"] for call in each["calls"]) and "returned" in each for each in seen.values())
+    passed = all(
+        all(call["fits"] for call in each["calls"]) and "returned" in each and "kept_calling" not in each
+        for each in seen.values()
+    )
     if passed:
         made_calls = sum(len(each["calls"]) for each in seen.values())
         words.insert(

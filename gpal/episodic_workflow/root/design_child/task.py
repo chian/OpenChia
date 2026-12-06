@@ -193,7 +193,7 @@ The goal names what is to be settled and what will show that it has been. "Impro
 
 Credit is how the Episode, and its parent, tell a good go from a bad one. Credit that pays the same whatever was done, for a file existing or a command having run, cannot tell them apart. Credit reads the thing the goal is about: how much of it is measured, or how good it is, by the task's own rule where the task gives one, and from numbers the Episode's own commands printed.
 
-The stop rule fits the library's accumulation curve to the credit record, as the example does; write another formula only when the question clearly needs another curve. It is accumulation_yield from numeric_control_library.accumulation, with initial_expectation what one go is expected to add before any go is seen, score_resolution the smallest gain that counts, and max_score the most credit there is, when there is one: say what it is, and the Episode stops at once on reaching it. An Episode at 4 of 4 after its first go has nothing left to gain, and a second sitting is spent for nothing. The first goes of an Episode are often spent looking, before anything can be credited; initial_expectation is what keeps the estimator from stopping on those goes, and every go moves the fit from there. The stop rule must end the Episode also when it never earns anything: on the curve, each go without gain lowers the expected gain until it is below score_resolution, as the example's FORMULA shows. A rule that fits nothing, and so never stops, while nothing has been gained would keep an Episode that never earns going for ever. The estimator fits the credits in the record: two records just as long, one with credit rising and one flat, must not give the same answer. A counter in disguise is no estimator, whatever it is called: a stop after so many goes without gain (a "zero_streak" of 2, say), a mean over the last few goes, a least or a greatest number of goes. Each of these stops by counting goes, whatever the goes found.
+The stop rule fits the library's accumulation curve to the credit record, as the example does; write another formula only when the question clearly needs another curve. It is accumulation_yield from numeric_control_library.accumulation, with initial_expectation what one go is expected to add before any go is seen, score_resolution the smallest gain that counts, and max_score the most credit there is, when there is one: say what it is, and the Episode stops at once on reaching it. An Episode at 4 of 4 after its first go has nothing left to gain, and a second sitting is spent for nothing. The first goes of an Episode are often spent looking, before anything can be credited; initial_expectation is what keeps the estimator from stopping on those goes, and every go moves the fit from there. It also sets how many goes without gain it takes to stop, so choose it for that too: the example expects 4 lines of its first go, and stops after its fourth go when it never copies anything, where expecting the whole of a todo.txt of 1000 lines would take a thousand goes. The stop rule must end the Episode also when it never earns anything: on the curve, each go without gain lowers the expected gain until it is below score_resolution, as the example's FORMULA shows. A rule that fits nothing, and so never stops, while nothing has been gained would keep an Episode that never earns going for ever. The estimator fits the credits in the record: two records just as long, one with credit rising and one flat, must not give the same answer. A counter in disguise is no estimator, whatever it is called: a stop after so many goes without gain (a "zero_streak" of 2, say), a mean over the last few goes, a least or a greatest number of goes. Each of these stops by counting goes, whatever the goes found.
 
 A child Episode knows its goal and what its message gives it, and nothing else. What helps it choose well is what its parent knows that its question needs: what is asked for and how it will be judged, where things are in the run's working folder, what was tried before and what came of it. A revised design is a new Episode under a new name, with a fresh record, and knows nothing of the earlier one unless its files or its message say so.
 """
@@ -450,6 +450,10 @@ copied ten lines of a thousand is expected to copy about ten more, not a share
 of the 990 left. So the curve is fitted with no outstanding credit given, which
 makes it the line through the record: the gain expected of the next go is the
 gain per go so far, counting the expectation held before any go as one go.
+That expectation is a number of lines, not a share of todo.txt's: it also sets
+how many goes without a line copied it takes to stop, and a share of a
+thousand lines would keep an Episode that never copies anything going for a
+thousand goes.
 
 How many lines todo.txt holds is read from the latest measurement; it is the
 most credit there is. Before anything has been measured it is not known, and
@@ -463,19 +467,20 @@ FORMULA = (
     "The line through the credit record: numeric_control_library.accumulation.accumulation_yield with no "
     "outstanding credit given. s0 is the credit before go 1 and s_n the most credit held after go n. L is the "
     "lines todo.txt holds, as the latest measurement printed it, or lines_unmeasured while none has measured it. "
-    "After n goes: expected_next_gain = (first_go_share × L + s_n − s0) ÷ (n + 1), the lines one more go is "
+    "After n goes: expected_next_gain = (first_go_lines + s_n − s0) ÷ (n + 1), the lines one more go is "
     "expected to copy; upper = L − s_n, the lines not yet copied. Fitted from the first go. Stop when s_n ≥ L "
     "once L is measured (every line is copied), when expected_next_gain < one_line, or at once when todo.txt was "
-    "measured missing or empty. For example, with 1000 lines copied ten a go the expected gain stays above ten, "
+    "measured missing or empty. For example, with 1000 lines copied ten a go the expected gain stays above seven, "
     "so it goes on until all are copied; with 3 lines, 2 copied in the first two goes and nothing after, the "
-    "expected gains are 2, 1.67, 1.25, 1, 0.83: it stops after the fifth go; with 3 lines and nothing ever "
-    "copied they are 1.5, 1, 0.75: it stops after the third go; with all 3 copied in the first go it stops then."
+    "expected gains are 2.5, 2, 1.5, 1.2, 1, 0.86: it stops after the sixth go; with 3 lines or 1000 and nothing "
+    "ever copied they are 2, 1.33, 1, 0.8: it stops after the fourth go; with all 3 copied in the first go it "
+    "stops then."
 )
 
 SETTINGS = {
-    # The share of todo.txt's lines a go is expected to copy before any go is seen: copying a file is usually
-    # one command, so the whole of it. It also sets how many goes without a line copied it takes to stop.
-    "first_go_share": 1.0,
+    # The lines a go is expected to copy before any go is seen. It also sets how many goes without a line copied
+    # it takes to stop (with 4, the fourth), so it is a number of lines and not a share of todo.txt's.
+    "first_go_lines": 4.0,
     # The lines taken as todo.txt's while no go has measured it.
     "lines_unmeasured": 4.0,
     # The smallest gain that counts: one line.
@@ -497,7 +502,7 @@ def fit(record: list, settings: dict) -> dict:
     held = accumulation_curve([record[0]["credit_before"], *(entry["credit_after"] for entry in record)])
     report = accumulation_yield(
         held,
-        initial_expectation=settings["first_go_share"] * lines,
+        initial_expectation=settings["first_go_lines"],
         max_score=None if measured is None else lines,
         score_resolution=settings["one_line"],
     )
@@ -775,16 +780,16 @@ You are the Episode that designs one child Episode folder for its parent. Each g
   For example: {"choice": "sitting", "why": "credit.py does not load", "work_on": "credit.py fails to load because it uses math without importing it. Fix that, and make sure credit gives more to a summary further along than to one behind it."}
 - check: you make up inputs, and code tries the folder as it stands with all the checks on them (nine, and a tenth, reports_rows, when you were given "claims"); you see what it saw. Code keeps these inputs and uses them again after every later sitting, so a check is worth a go when there are inputs worth trying: the first time, or when the folder's forms have changed so that the inputs no longer fit them, or when there is something the inputs do not yet try. A check with the inputs code already uses, of a folder no sitting has changed since, shows what you were already shown. The checks:
   folder_loads: every file loads and defines what it must.
-  binds_library_tools: every function in TOOLS is a library function, defined outside the folder, and every tool the task calls as tools["name"] is bound in TOOLS.
+  binds_library_tools: every function in TOOLS is the very function the library holds under its name (one made in the folder is its own, whatever name it is given), and every tool the task calls as tools["name"] is bound in TOOLS.
   a_go_can_adjust: TOOLS binds the library's sitting or ask_model, so that a go can look at what came back and adjust. With neither, every go is fixed code: a finished program held as text in task.py and run step by step is a script, not an Episode.
   runs_its_own_chain: the folder's own files are driven in the order a run drives them. Its read_from_parent reads a message made of what you were given to settle, what your parent needs, your "asked" and your "given"; then its internal_summary is worked out on what that gave with the first k of your "outcomes", for every k from none to all, and credit is read on each summary; then final_to_parent is called on the last summary with "asked", and the report is judged as a run judges one. It says where that chain breaks, or what one file writes that another cannot read.
-  a_go_can_be_made: one go of the folder's task is made on the summary a first go would be given (read_from_parent on that same message, then internal_summary with no outcomes) and once on the summary after all your "outcomes". Its tools are stand-ins that run nothing: a sitting, run_command or ask_model is not called, but takes its arguments as the real tool would and answers in the form the real one does (ask_model as a refused answer, raising Rejection); a printed-number function is called for real; children has none. It says whether every call fits what the tool takes, for example that task.py calls sitting with 1 argument where sitting takes text and toolsets, even when the task catches the error itself, and whether go returned a dict without raising.
+  a_go_can_be_made: one go of the folder's task is made on the summary a first go would be given (read_from_parent on that same message, then internal_summary with no outcomes) and once on the summary after all your "outcomes". Its tools are stand-ins that run nothing: a sitting, run_command or ask_model is not called, but takes its arguments as the real tool would and answers in the form the real one does (ask_model as a refused answer, raising Rejection); a printed-number function is called for real; children has none. It says whether every call fits what the tool takes, for example that task.py calls sitting with 1 argument where sitting takes text and toolsets, even when the task catches the error itself, and whether go returned a dict without raising (a go still calling its tools after 200 calls is ended there and does not pass).
   credit_responds: credit is asked of each summary in "more_established", which you list from least established to most, and should rise along that list; and of the two summaries of each pair in "unrelated_pairs", which differ only in something the goal does not care about, and should get the same credit.
   estimator_behaviour: fit and should_stop are walked go by go over each made-up record in "records", as a run would walk them, and code also tries whether the fit follows the credits in a record or only how many goes it has. "records" groups the records by what each asks of the stop rule:
 """
     + "\n".join(f"    {kind}: {meaning}" for kind, meaning in RECORD_KINDS.items())
     + """
-  It also walks records it makes itself: one in which no go ever gains anything, which the stop rule must end, and three whose every go gains 1, 4 and 16 times the smallest gain in your records for the same number of goes and then nothing, which must not all stop the same number of goes after their last gain: a rule that does is counting goes without gain.
+  It also walks records it makes itself, to see what a sound rule does: it ends an Episode that never earns anything, and once gains end it waits longer the more had been coming, since a rule that waits the same number of goes however much had come is counting goes without gain. For example, the example's rule, on a todo.txt of 1000 lines, stops after the fourth go when nothing is ever copied; after a line copied in each of the first two goes, it stops four goes after the last line; after ten copied in each, twenty-two goes after.
   asked_is_offered: the pieces in "asked", the ones the parent will ask the Episode for, are compared with its OFFERS.
   report_is_a_report: final_to_parent is called on each summary in "more_established" and in "unrelated_pairs", with "asked", and what it returns is judged as a run judges a report: exactly "found", "not_settled" and "needs" and no other part, every asked piece in "found" or in "not_settled", a reason for each piece not settled, each need a "what" and a "why", only pieces OFFERS lists, and JSON throughout. A run whose report is refused fails, and its parent receives only that it failed.
   reports_rows, only when you were given "claims": the reports final_to_parent builds from those summaries must hold, in at least one, a row {"claim": one of the claims' names, "value": a number, "go": a whole number from 1}. A plain number such as {"undamaged_rows": 240} is not a row, and the parent counts nothing from it. So when the Episode accepts the name of a claim, put it in "given", and give some summaries a measurement to build the row from.
