@@ -230,8 +230,13 @@ of an ordinary method-loop `Episode`, and the Episode folder's own `fit` and
 - `problems(path)` returns plain sentences, each naming the file and what is
   wrong: a missing file, a name it does not define, a name of the wrong kind, a
   file that fails to import, a `REQUIRED` piece that `ACCEPTS` does not list, or
-  a function that does not take the arguments the contract gives it.
-  `problems` releases what it loaded.
+  a function that does not take the arguments the contract gives it. When
+  `TOOLS` is not a dict of name to function, the sentence names each entry that
+  is not a function and what it is; for a module it says so and that the function
+  is imported from inside it, for example: TOOLS["sitting"] is the module
+  gpal.episodic_workflow.episode_support.sitting, not a function; import the
+  function from it: from gpal.episodic_workflow.episode_support.sitting import
+  sitting. `problems` releases what it loaded.
 - `release(folder)` removes that load's private modules, so a long run does not
   pile them up. `loaded(path)` is a context manager that yields a loaded folder
   and releases it; code that only inspects a folder uses it or `problems`.
@@ -348,11 +353,16 @@ was written there, so its being printed shows nothing.
 
 - `commands_of(go_entry)` gives the commands that go ran through those tools, in
   order, each `{"command", "exit_code", "output"}`. It never raises.
-- `printed_by(value, goes, go, command)` answers for one command of one go (both
-  counted from 1, the command being the k-th of `commands_of` that go):
-  `{"printed": True, "line", "command", "exit_code"}` or `{"printed": False,
-  "why": ...}`. It never raises. A report that names the go and command where it
-  says a number was printed is checked this way by the parent's `read_from_child`.
+- `printed_by(value, goes, go, command=None)` answers for one go (counted from
+  1). With a `command`, the k-th of `commands_of` that go, it answers for that
+  command. With none, it looks through the commands that go ran and takes the
+  last one that printed the number and whose own text does not hold it. It gives
+  `{"printed": True, "line", "command_number", "command", "exit_code"}` or
+  `{"printed": False, "why": ...}`, `command_number` counted from 1 in both; the
+  `why` says how many commands the go ran and that none printed the number, or
+  that one printed it only in its own text. It never raises. A report names only
+  the go where it says a number was printed; the parent's `read_from_child`
+  checks it this way and code finds the command.
 - `where_printed(value, commands)` gives every output line of a plain list of
   commands that shows `value`, and whether that command's own text holds the
   number too.
@@ -360,12 +370,12 @@ was written there, so its being printed shows nothing.
   `value` and its own text does not hold it.
 - `numbers_in(value)` lists every number inside a JSON value, with its path.
 - `row_forms(value)` finds, anywhere inside a report or any JSON value, every
-  object written in row form: a dict holding the keys `"claim"`, `"value"`,
-  `"go"` and `"command"`. Each comes back as `{"claim", "value", "go",
-  "command", "at"}`, `at` being its path of keys and indexes, in the order
-  found. It never raises. A parent's `read_from_child` finds the row forms of a
+  object written in row form: a dict holding the keys `"claim"`, `"value"` and
+  `"go"`; `"command"` may be given and need not be. Each comes back as
+  `{"claim", "value", "go", "command", "at"}`, `command` as given or `None`, `at`
+  being its path of keys and indexes, in the order found. It never raises. A parent's `read_from_child` finds the row forms of a
   report with it and judges each itself: `printed_by`, a claim it has named,
-  whole numbers from 1.
+  a whole number from 1 for the go.
 
 A number matches at the precision it was written: 0.5 is shown by "0.5" and
 "0.50", not by "0.51". The terminal cuts long output and puts a notice in it; a
@@ -384,10 +394,10 @@ The checks give whoever builds or revises an Episode folder facts about it. Each
 returns `{"passed": bool, "tried": ..., "seen": ..., "reason": str}`. A check
 never runs a gate, changes a folder or stops anything. If the Episode's own code
 raises while being tried, that is reported in `seen` rather than crashing the
-check. There are nine: `folder_loads`, `binds_library_tools`, `a_go_can_adjust`,
-`runs_its_own_chain`, `credit_responds`, `estimator_behaviour`,
-`asked_is_offered`, `report_is_a_report` and `reports_rows`, the last made only
-when the parent's claims are known.
+check. There are ten: `folder_loads`, `binds_library_tools`, `a_go_can_adjust`,
+`a_go_can_be_made`, `runs_its_own_chain`, `credit_responds`,
+`estimator_behaviour`, `asked_is_offered`, `report_is_a_report` and
+`reports_rows`, the last made only when the parent's claims are known.
 
 - `folder_loads(path)` loads the folder as a run would. If it fails, `reason`
   holds the loader's sentences.
@@ -407,6 +417,24 @@ when the parent's claims are known.
   came back and adjust, and that a go which is a sitting, or which asks the model
   what to do next, can; a finished program held as text in `task.py` and run step
   by step is a script and not an Episode.
+- `a_go_can_be_made(path, message, outcomes)` makes one go of the folder's task
+  on the summary a first go is given (`read_from_parent(message)`, then
+  `internal_summary(given, [])`) and one on the summary after the made-up
+  outcomes. Nothing real runs: no model, no terminal, no child. A bound library
+  `sitting`, `run_command` or `ask_model` is not called; its stand-in binds the
+  call's arguments to the real function's own signature, so a call the real tool
+  could not take is seen as the real tool would refuse it, and gives back what
+  the real one gives in form (`ask_model`'s raises `Rejection`, as a refused
+  answer does). Any other bound library function is called for real, since it
+  only works things out. A function written in the folder is not called; its
+  stand-in gives back `{}` and is noted. `children` is one that has run no child.
+  `seen` holds, for each summary, the calls made (`{"tool", "fits", "why"}`) and
+  either `"returned"`, the keys of the dict `go` returned, or `"raised"`, with
+  the folder's file and line. It passes when in both every call fits, `go`
+  returned a dict and `go` did not raise. A call that does not fit is recorded
+  even when the task catches the error itself, and `reason` says it in plain
+  words, for example: task.py calls sitting with 1 argument; sitting takes text
+  and toolsets.
 - `runs_its_own_chain(path, message, outcomes_in_order, asked)` drives the
   folder's own files in the order a run does: `read_from_parent(message)`, then
   `internal_summary(given, outcomes[:k])` and credit for every k, then
@@ -452,10 +480,11 @@ when the parent's claims are known.
   each made-up summary, as `report_is_a_report` does, and finds the row forms in
   each with `row_forms`. `claims` is the list of claim names the parent counts.
   It passes when at least one report holds a row form whose `"claim"` is one of
-  them and whose `"go"` and `"command"` are whole numbers from 1. `seen` holds
+  them, whose `"value"` is a number and whose `"go"` is a whole number from 1;
+  when `"command"` is given it must be a whole number from 1 too. `seen` holds
   the row forms found for each summary. When it does not pass, `reason` says that
   a parent that counts rows counts none of the numbers in this report, because
-  none is written as `{"claim", "value", "go", "command"}` for one of its claims
+  none is written as `{"claim", "value", "go"}` for one of its claims
   (it names them), and that a plain number such as `{"undamaged_rows": 240}` is
   only written.
 

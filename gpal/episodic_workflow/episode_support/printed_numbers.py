@@ -14,10 +14,12 @@ writing gave: 0.5 is shown by "0.5" and "0.50", not by "0.51" and not by
 "0.5123" (that is a different number).
 
 A report gives a number for a claim in row form: an object holding "claim",
-"value", "go" and "command", which names the one command to look in.
-``row_forms`` finds every such object in a report, wherever it stands, so the
-parent that counts rows and the check that tells a designer whether a report
-holds any find the same ones.
+"value" and "go", the go whose commands to look in. It may also name the
+command, but need not: a report is code written before any run, and working
+out which command of a go printed a number is where such code goes wrong, so
+``printed_by`` finds that command itself. ``row_forms`` finds every such
+object in a report, wherever it stands, so the parent that counts rows and the
+check that tells a designer whether a report holds any find the same ones.
 
 Goes and commands are counted from 1, as the record counts them.
 """
@@ -170,23 +172,28 @@ def traced(value, goes):
     return {"traced": False, "why": f"{value} was never printed by a command the library's terminal tools ran"}
 
 
-def printed_by(value, goes, go, command):
-    """Whether that one command of that go printed `value` and its own text does not hold it.
+_PRINT_LESS = "so print less, for example only the lines that hold the number"
 
-    `goes` is a run's goes, one {"go", "outcome", "calls"} per go in order;
-    `go` and `command` count from 1, and command k is the k-th of
-    commands_of that go. Answers {"printed": True, "line", "command": its
-    text, "exit_code"} or {"printed": False, "why": plain words}. The same
-    number printed by another command of the run does not count.
-    """
-    if not _is_number(value):
-        return {"printed": False, "why": f"{value!r} is not a number"}
-    entries = goes if isinstance(goes, list) else []
-    if not _is_count(go):
-        return {"printed": False, "why": f"go {go!r} is not a whole number; goes are counted from 1"}
-    if not 1 <= go <= len(entries):
-        return {"printed": False, "why": f"there is no go {go}; the run made {len(entries)} goes, counted from 1"}
-    ran = commands_of(entries[go - 1])
+
+def _printed(line, command_number, chosen):
+    return {
+        "printed": True,
+        "line": line,
+        "command_number": command_number,
+        "command": chosen["command"],
+        "exit_code": chosen["exit_code"],
+    }
+
+
+def _named(places):
+    """The commands at `places` in words: command 2, commands 2 and 3, commands 1, 2 and 4."""
+    if len(places) == 1:
+        return f"command {places[0]}"
+    return "commands " + ", ".join(map(str, places[:-1])) + f" and {places[-1]}"
+
+
+def _the_named_command(value, ran, go, command):
+    """Whether command `command` of go `go`, whose commands are `ran`, printed `value` and its own text does not hold it."""
     if not _is_count(command):
         return {"printed": False, "why": f"command {command!r} is not a whole number; commands are counted from 1"}
     if not 1 <= command <= len(ran):
@@ -202,8 +209,7 @@ def printed_by(value, goes, go, command):
             return {
                 "printed": False,
                 "why": f"command {command} of go {go} did not print {value} where its output can be read: its "
-                "output was cut and the middle left out, so print less, for example only the lines that hold "
-                "the number",
+                f"output was cut and the middle left out, {_PRINT_LESS}",
             }
         return {"printed": False, "why": f"command {command} of go {go} did not print {value}"}
     if shown[0]["also_in_command_text"]:
@@ -211,7 +217,64 @@ def printed_by(value, goes, go, command):
             "printed": False,
             "why": f"command {command} of go {go} printed {value} but its own text already holds it, so it was written there",
         }
-    return {"printed": True, "line": shown[0]["line"], "command": chosen["command"], "exit_code": chosen["exit_code"]}
+    return _printed(shown[0]["line"], command, chosen)
+
+
+def _the_last_command(value, ran, go):
+    """The last of go `go`'s commands `ran` that printed `value` and whose own text does not hold it."""
+    only_in_text = []
+    cut = []
+    for place in range(len(ran), 0, -1):
+        chosen = ran[place - 1]
+        shown = where_printed(value, [chosen])
+        if shown and not shown[0]["also_in_command_text"]:
+            return _printed(shown[0]["line"], place, chosen)
+        if shown:
+            only_in_text.insert(0, place)
+        elif _readable(chosen["output"])[1]:
+            cut.insert(0, place)
+    if not ran:
+        return {
+            "printed": False,
+            "why": f"go {go} ran no command through the library's terminal tools, so nothing printed {value}",
+        }
+    commands = "1 command" if len(ran) == 1 else f"{len(ran)} commands"
+    why = f"go {go} ran {commands} through the library's terminal tools, counted from 1, and none printed {value}"
+    if only_in_text:
+        its = "its" if len(only_in_text) == 1 else "their"
+        why += (
+            f" other than in its own text: {_named(only_in_text)} printed it but {its} own text already holds it, "
+            "so it was written there"
+        )
+    if cut:
+        output = "output was" if len(cut) == 1 else "outputs were"
+        why += f"; the {output} of {_named(cut)} cut and the middle left out, {_PRINT_LESS}"
+    return {"printed": False, "why": why}
+
+
+def printed_by(value, goes, go, command=None):
+    """Whether a command of that go printed `value` and its own text does not hold it.
+
+    `goes` is a run's goes, one {"go", "outcome", "calls"} per go in order;
+    `go` counts from 1. With `command`, also counted from 1, the answer is
+    for that one command, the k-th of commands_of that go. With none, it is
+    for the last command of that go that printed `value` and whose own text
+    does not hold it. Answers {"printed": True, "line", "command_number":
+    which command of the go, from 1, "command": its text, "exit_code"} or
+    {"printed": False, "why": plain words}. The same number printed in
+    another go does not count.
+    """
+    if not _is_number(value):
+        return {"printed": False, "why": f"{value!r} is not a number"}
+    entries = goes if isinstance(goes, list) else []
+    if not _is_count(go):
+        return {"printed": False, "why": f"go {go!r} is not a whole number; goes are counted from 1"}
+    if not 1 <= go <= len(entries):
+        return {"printed": False, "why": f"there is no go {go}; the run made {len(entries)} goes, counted from 1"}
+    ran = commands_of(entries[go - 1])
+    if command is None:
+        return _the_last_command(value, ran, go)
+    return _the_named_command(value, ran, go, command)
 
 
 def numbers_in(value, path=()):
@@ -231,8 +294,8 @@ def numbers_in(value, path=()):
     return []
 
 
-# The keys an object written in row form holds.
-ROW_KEYS = ("claim", "value", "go", "command")
+# The keys an object written in row form holds; it may also hold "command".
+ROW_KEYS = ("claim", "value", "go")
 
 # Marks, on the walk's stack, the point where a container's own items are done.
 _LEFT = object()
@@ -241,12 +304,12 @@ _LEFT = object()
 def row_forms(value):
     """Every object inside `value` written in row form, in the order found.
 
-    An object is in row form when it holds the keys "claim", "value", "go"
-    and "command"; other keys beside them do not matter, and nothing here
-    judges what the four hold. Each is returned as {"claim", "value", "go",
-    "command", "at": the tuple of keys and list positions leading to it},
-    ``()`` when `value` itself is one. A row form inside another is found
-    too, after it.
+    An object is in row form when it holds the keys "claim", "value" and
+    "go"; "command" may stand beside them and need not, other keys do not
+    matter, and nothing here judges what any of them hold. Each is returned
+    as {"claim", "value", "go", "command": as given, or None, "at": the tuple
+    of keys and list positions leading to it}, ``()`` when `value` itself is
+    one. A row form inside another is found too, after it.
 
     The walk keeps its own stack rather than recursing, and does not enter a
     container it is already inside, so no depth or shape of `value` makes it
@@ -265,7 +328,7 @@ def row_forms(value):
         if isinstance(item, Mapping):
             items = list(item.items())
             if all(key in item for key in ROW_KEYS):
-                found.append({**{key: item[key] for key in ROW_KEYS}, "at": at})
+                found.append({**{key: item[key] for key in ROW_KEYS}, "command": item.get("command"), "at": at})
         else:
             items = list(enumerate(item))
         inside.add(id(item))

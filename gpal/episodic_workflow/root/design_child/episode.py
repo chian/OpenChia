@@ -9,6 +9,7 @@ is imported from another Episode.
 
 from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     a_go_can_adjust,
+    a_go_can_be_made,
     asked_is_offered,
     binds_library_tools,
     credit_responds,
@@ -27,6 +28,7 @@ TOOLS = {
     "folder_loads": folder_loads,
     "binds_library_tools": binds_library_tools,
     "a_go_can_adjust": a_go_can_adjust,
+    "a_go_can_be_made": a_go_can_be_made,
     "runs_its_own_chain": runs_its_own_chain,
     "credit_responds": credit_responds,
     "estimator_behaviour": estimator_behaviour,

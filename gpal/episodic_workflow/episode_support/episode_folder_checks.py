@@ -3,7 +3,8 @@
 Each check tries the folder's own files on what the caller gives and returns
 ``{"passed", "tried", "seen", "reason"}``: what was tried, what came back, and
 in plain words why that passes or not. The results are facts for a designer to
-act on; nothing here refuses, runs or changes a folder, and no go is made.
+act on; nothing here refuses, runs or changes a folder. Only a_go_can_be_made
+makes a go, and its tools stand in for the bound ones, so nothing real runs.
 
 A file that raises while being tried is something seen, not a crash of the
 check, so a designer learns which file failed and how. Every check loads the
@@ -21,13 +22,15 @@ import inspect
 import json
 import math
 import os
+import reprlib
 import sys
 from pathlib import Path
 from typing import Any, Callable
 
-from gpal.episodic_workflow.episode_support.model_asking import ask_model
+from gpal.episodic_workflow.episode_support.model_asking import Rejection, ask_model
 from gpal.episodic_workflow.episode_support.printed_numbers import ROW_KEYS, row_forms
 from gpal.episodic_workflow.episode_support.sitting import sitting
+from gpal.episodic_workflow.episode_support.terminal_command import run_command
 from method_loop.episode_folder import EpisodeFolder, EpisodeFolderError, folder_paths_in, loaded
 # The same rules a run applies to a message, a report and a fit result, so a
 # designer is told exactly what a run would refuse.
@@ -37,6 +40,7 @@ from method_loop.episode_folder_run import check_fit
 __all__ = [
     "RECORD_KINDS",
     "a_go_can_adjust",
+    "a_go_can_be_made",
     "asked_is_offered",
     "binds_library_tools",
     "credit_responds",
@@ -190,28 +194,35 @@ def _named_tools(folder: Path) -> dict[str, list[str]]:
 _MODEL_TOOLS = {_qualified(sitting), _qualified(ask_model)}
 
 
-def _where_tools_come_from(folder: EpisodeFolder) -> tuple[dict[str, str], list[str], list[str]]:
-    """Where each tool in TOOLS comes from, the ones written in the folder, and the bound names that reach a model.
+def _origin(tool: Callable[..., Any], folder: Path) -> tuple[str | None, str]:
+    """The file of ``folder`` that ``tool`` is written in (None when it is the library's), and where it is defined.
 
     A tool counts as the library's when nothing that calling it passes
     through (partials, bound methods, wrappers) is defined in the folder's own
     files; otherwise it is the folder's own, whatever it wraps.
     """
+    layers = _layers(tool)
+    # A wrapper written in the folder runs the folder's code first, whatever it wraps.
+    relative = next((where for where in (_written_in(layer, folder) for layer in layers) if where is not None), None)
+    return relative, _qualified(layers[-1])
+
+
+def _where_tools_come_from(folder: EpisodeFolder) -> tuple[dict[str, str], list[str], list[str]]:
+    """Where each tool in TOOLS comes from, the ones written in the folder, and the bound names that reach a model.
+
+    Where a tool comes from is told as ``_origin`` tells it.
+    """
     tools: dict[str, str] = {}
     written_here: list[str] = []
     reach: list[str] = []
     for name, tool in folder.parts["episode"].TOOLS.items():
-        layers = _layers(tool)
-        # A wrapper written in the folder runs the folder's code first, whatever it wraps.
-        relative = next(
-            (where for where in (_written_in(layer, folder.path) for layer in layers) if where is not None), None
-        )
+        relative, qualified = _origin(tool, folder.path)
         if relative is not None:
             tools[name] = f"defined in this folder ({relative})"
             written_here.append(f"{name} ({relative})")
             continue
-        tools[name] = _qualified(layers[-1])
-        if tools[name] in _MODEL_TOOLS:
+        tools[name] = qualified
+        if qualified in _MODEL_TOOLS:
             reach.append(name)
     return tools, written_here, reach
 
@@ -241,9 +252,10 @@ def binds_library_tools(path: str | Path) -> dict[str, Any]:
             words.append(
                 f"TOOLS binds functions written in this folder: {', '.join(written_here)}. A function written in "
                 "the folder does not act through the run's terminal, and nothing it returns is a command of the "
-                "run, so no number from it can become a row. Bind the library's tools instead, imported from "
-                "gpal.episodic_workflow.episode_support, for example "
-                '{"sitting": sitting, "run_command": run_command}.'
+                "run, so no number from it can become a row. Bind the library's tools instead, each function "
+                f"imported from the module that defines it, for example: from {sitting.__module__} import sitting, "
+                f"from {run_command.__module__} import run_command, and "
+                'TOOLS = {"sitting": sitting, "run_command": run_command}.'
             )
         if unbound:
             words.append(
@@ -815,12 +827,19 @@ def _whole_from_1(value: Any) -> bool:
 
 
 def _not_a_row(form: dict[str, Any], claims: list[Any]) -> str | None:
-    """Why a parent counting rows for ``claims`` counts nothing from this row form; None when it may count it."""
+    """Why a parent counting rows for ``claims`` counts nothing from this row form; None when it may count it.
+
+    A command need not be given (``row_forms`` gives None then); one that is
+    given names the command to look in, so it is a whole number from 1 too.
+    """
     if form["claim"] not in claims:
         return f"{form['claim']!r} is not one of the parent's claims"
-    bad = [part for part in ("go", "command") if not _whole_from_1(form[part])]
+    bad = [] if _whole_from_1(form["go"]) else ["go"]
+    if form["command"] is not None and not _whole_from_1(form["command"]):
+        bad.append("command")
     if bad:
-        return " and ".join(f"{part} {form[part]!r}" for part in bad) + " is not a whole number from 1"
+        named = " and ".join(f"{part} {form[part]!r}" for part in bad)
+        return f"{named} {'is not a whole number' if len(bad) == 1 else 'are not whole numbers'} from 1"
     # A parent counts a row only for a number, so a row form holding something else gives it nothing.
     if isinstance(form["value"], bool) or not isinstance(form["value"], (int, float)):
         return f"its value {form['value']!r} is not a number"
@@ -831,16 +850,18 @@ def reports_rows(path: str | Path, summaries: list[Any], asked: list[str], claim
     """Whether the folder's report gives a number for one of its parent's claims in row form.
 
     A parent that counts rows counts a number only where the report writes it
-    as ``{"claim", "value", "go", "command"}``, the claim one it named and go
-    and command whole numbers from 1; a plain number such as
-    ``{"undamaged_rows": 240}`` is only written. On each made-up summary
-    ``final_to_parent(summary, asked)`` is called, as report_is_a_report calls
-    it, and every row form in what comes back is found with
-    ``printed_numbers.row_forms``. ``claims`` are the names of the parent's
-    claims. Passed when at least one report holds a row form for one of them
-    with such a go and command. Seen, for each summary: the row forms found,
-    or what final_to_parent raised. Whether a command printed the value is
-    the parent's to judge from the run's record; nothing here can see that.
+    as ``{"claim", "value", "go"}``, the claim one it named, the value a
+    number and the go a whole number from 1; a plain number such as
+    ``{"undamaged_rows": 240}`` is only written. A row form need not name a
+    command: code finds the command of that go that printed the value. When
+    it does give ``"command"``, that is a whole number from 1 too. On each
+    made-up summary ``final_to_parent(summary, asked)`` is called, as
+    report_is_a_report calls it, and every row form in what comes back is
+    found with ``printed_numbers.row_forms``. ``claims`` are the names of the
+    parent's claims. Passed when at least one report holds such a row form
+    for one of them. Seen, for each summary: the row forms found, or what
+    final_to_parent raised. Whether a command printed the value is the
+    parent's to judge from the run's record; nothing here can see that.
     """
     summaries = list(summaries)
     claims = list(claims)
@@ -878,14 +899,17 @@ def reports_rows(path: str | Path, summaries: list[Any], asked: list[str], claim
                 True,
                 tried,
                 seen,
-                f"On summary {index} final_to_parent wrote {form['claim']!r} in row form, with go {form['go']} and "
-                f"command {form['command']}: a parent that counts rows looks at that command for the value.",
+                f"On summary {index} final_to_parent wrote {form['claim']!r} in row form, with go {form['go']}"
+                + ("" if form["command"] is None else f" and command {form['command']}")
+                + ": a parent that counts rows looks in the commands of that go for the one that printed the value.",
             )
         named = ", ".join(repr(claim) for claim in claims)
+        claim = json.dumps(claims[0], default=str)
         words = [
             f"A parent that counts rows counts none of the numbers in these reports, because none is written as "
-            f"{_ROW_FORM} for one of its claims ({named}) with go and command whole numbers from 1; a plain number "
-            'such as {"undamaged_rows": 240} is only written.'
+            f"{_ROW_FORM} for one of its claims ({named}) with a number for its value and go a whole number from 1, "
+            f'for example {{"claim": {claim}, "value": 240, "go": 1}}; code finds the command of that go that '
+            f"printed the value. A plain number such as {{{claim}: 240}} is only written."
         ]
         words.extend(
             f"On summary {each['summary']} the row form at {'/'.join(map(str, form['at'])) or 'the top'} does not "
@@ -1036,3 +1060,261 @@ def _runs_its_own_chain(
         f"message, internal_summary and credit took every stage from no outcome to all {len(outcomes)}, and "
         "final_to_parent returned a report a run takes.",
     )
+
+
+def _refused(arguments: dict[str, Any]) -> Any:
+    raise Rejection(
+        "unusable_answer",
+        "answer",
+        "this go was made by a check, which asks no model, so the answer is refused as an answer that cannot be used is",
+    )
+
+
+# The library tools a check never calls, by where the library defines them: what each stand-in gives back from
+# the arguments the call bound, in the form the real tool gives, and that form in words.
+_STOOD_IN: dict[str, tuple[Callable[[dict[str, Any]], Any], str]] = {
+    _qualified(sitting): (
+        lambda arguments: {"account": "", "calls": [], "commands": [], "failure": None},
+        "sitting gives account, calls, commands and failure",
+    ),
+    _qualified(run_command): (
+        lambda arguments: {"command": arguments.get("command", ""), "exit_code": 0, "output": ""},
+        "run_command gives command, exit_code and output",
+    ),
+    _qualified(ask_model): (_refused, "ask_model raises Rejection when the answer is refused"),
+}
+
+
+class _NoChildren:
+    """``children`` as an Episode that has run no child is given it.
+
+    Its folder is a path under the null device, which does not exist and
+    cannot be made, so a go that writes there raises rather than leaving
+    anything behind.
+    """
+
+    folder = Path(os.devnull, "children")
+
+    def names(self) -> list[str]:
+        return []
+
+    def goes(self, name: str) -> list[dict[str, Any]]:
+        raise LookupError(f"No child named '{name}' has run to its end: this go was made by a check, which runs no child.")
+
+
+def _signature(tool: Callable[..., Any]) -> inspect.Signature | None:
+    try:
+        return inspect.signature(tool)
+    except (TypeError, ValueError):  # some callables carry no signature to bind a call against, as a run finds
+        return None
+
+
+def _called_from(folder: Path) -> str | None:
+    """The file of ``folder``, and the line, that the call being made comes from."""
+    frame = inspect.currentframe()
+    while frame is not None:
+        file = Path(frame.f_code.co_filename)
+        if file.is_relative_to(folder):
+            return f"{file.relative_to(folder).as_posix()} line {frame.f_lineno}"
+        frame = frame.f_back
+    return None
+
+
+def _call_shape(args: tuple, kwargs: dict[str, Any]) -> str:
+    """How many arguments a call gave, and by which keywords, in words."""
+    words = [f"{len(args)} argument{'' if len(args) == 1 else 's'}"] if args else []
+    if kwargs:
+        words.append(f"the keyword argument{'' if len(kwargs) == 1 else 's'} {', '.join(kwargs)}")
+    return " and ".join(words) or "no arguments"
+
+
+def _takes(signature: inspect.Signature) -> str:
+    """The parameters of ``signature`` in words: "text and toolsets"."""
+    stars = {inspect.Parameter.VAR_POSITIONAL: "*", inspect.Parameter.VAR_KEYWORD: "**"}
+    names = [stars.get(parameter.kind, "") + name for name, parameter in signature.parameters.items()]
+    if not names:
+        return "no arguments"
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _stand_in(name: str, tool: Callable[..., Any], folder: Path, calls: list[dict[str, Any]]) -> Callable[..., Any]:
+    """What a go made by a_go_can_be_made is given under ``name`` in place of ``tool``.
+
+    Every call is bound to the tool's own signature, as a run binds it, so a
+    call the tool could not take raises the TypeError the run would raise, and
+    is entered in ``calls`` as not fitting even when the go catches it. A
+    library sitting, run_command or ask_model is then not called: its
+    stand-in answers as ``_STOOD_IN`` says. A function written in the folder
+    is not called either; it gives back {}. Any other library function only
+    works things out, so it is called.
+    """
+    signature = _signature(tool)
+    written, qualified = _origin(tool, folder)
+    stood_in = _STOOD_IN.get(qualified) if written is None else None
+
+    @functools.wraps(tool)
+    async def stand_in(*args: Any, **kwargs: Any) -> Any:
+        call: dict[str, Any] = {"tool": name, "at": _called_from(folder)}
+        if written is not None:
+            call["written_in"] = written
+        calls.append(call)
+        try:
+            bound = signature.bind(*args, **kwargs) if signature is not None else None
+        except TypeError as refusal:
+            call.update(fits=False, why=str(refusal), called_with=_call_shape(args, kwargs), takes=_takes(signature))
+            raise
+        call["fits"] = True
+        if written is not None:
+            return {}
+        if stood_in is not None:
+            arguments: dict[str, Any] = {}
+            if bound is not None:
+                bound.apply_defaults()
+                arguments = dict(bound.arguments)
+            return stood_in[0](arguments)
+        returned = tool(*args, **kwargs)
+        return await returned if inspect.isawaitable(returned) else returned
+
+    return stand_in
+
+
+async def _one_go(folder: EpisodeFolder, summary: dict[str, Any]) -> dict[str, Any]:
+    """One go of the folder's task on ``summary`` with stand-ins for its tools: the calls made and what go did."""
+    calls: list[dict[str, Any]] = []
+    tools = {name: _stand_in(name, tool, folder.path, calls) for name, tool in folder.parts["episode"].TOOLS.items()}
+    seen: dict[str, Any] = {"calls": calls}
+    try:
+        returned = await folder.parts["task"].go(copy.deepcopy(summary), tools, _NoChildren())
+    except Exception as exc:  # the Episode's own code: report it to the designer
+        raised = _raised_in(exc, folder.path)
+        seen.update(
+            raised=f"{type(exc).__name__}: {exc}",
+            file=raised[0] if raised else None,
+            line=raised[1] if raised else None,
+        )
+        return seen
+    if isinstance(returned, dict):
+        seen["returned"] = sorted(str(key) for key in returned)
+    else:
+        seen["returned_instead"] = f"the {type(returned).__name__} {reprlib.repr(returned)}"
+    return seen
+
+
+def _summaries(folder: EpisodeFolder, message: Any, outcomes: list[Any]) -> list[Any] | str:
+    """The summary a first go is given and the one after ``outcomes``, made with the folder's own files; or why not."""
+    try:
+        given = folder.parts["read_from_parent"].read_from_parent(copy.deepcopy(message))
+    except Exception as exc:  # the Episode's own code: report it to the designer
+        return f"{_said(folder, exc, 'messages/read_from_parent.py')}, on the message given."
+    if not isinstance(given, dict):
+        return f"read_from_parent returned {reprlib.repr(given)}; it must return a dict."
+    made = []
+    for some in ([], outcomes):
+        try:
+            summary = folder.parts["internal_summary"].internal_summary(copy.deepcopy(given), copy.deepcopy(some))
+        except Exception as exc:  # the Episode's own code: report it to the designer
+            said = _said(folder, exc, "messages/internal_summary.py")
+            return f"{said}, on what read_from_parent returned and {len(some)} outcomes."
+        if not isinstance(summary, dict):
+            return f"internal_summary returned {reprlib.repr(summary)}; it must return a dict."
+        made.append(summary)
+    return made
+
+
+def _go_words(seen: dict[str, Any], labels: dict[str, str], stood_in: dict[str, str]) -> list[str]:
+    """What is wrong with the goes seen, each said once, with the goes it was seen in.
+
+    When a go raised, the form each stand-in it called answered in is said
+    after, once.
+    """
+    said: dict[str, list[str]] = {}
+    forms: set[str] = set()
+    for key, each in seen.items():
+        wrong = [
+            f"{call['at'] or 'the task'} calls {call['tool']} with {call['called_with']}; {call['tool']} takes "
+            f"{call['takes']}, so the call is refused ({call['why']})"
+            for call in each["calls"]
+            if not call["fits"]
+        ]
+        if "raised" in each:
+            at = f"{each['file']} line {each['line']}" if each["file"] else "code outside the folder"
+            wrong.append(f"go raised {each['raised']} at {at}")
+            forms.update(stood_in[call["tool"]] for call in each["calls"] if call["tool"] in stood_in)
+        if "returned_instead" in each:
+            wrong.append(f"go returned {each['returned_instead']}; a go returns a dict, its outcome")
+        for words in wrong:
+            said.setdefault(words, []).append(labels[key])
+    words = [f"In {' and '.join(where)}, {words}." for words, where in said.items()]
+    if forms:
+        words.append(f"The stand-ins answered in the form the real tools answer in: {'; '.join(sorted(forms))}.")
+    return words
+
+
+async def a_go_can_be_made(path: str | Path, message: Any, outcomes: list[Any]) -> dict[str, Any]:
+    """Whether a go of the folder's task can be made, with stand-ins for its tools so nothing real runs.
+
+    With the folder's own files the summary a first go would be given is made
+    (``read_from_parent(message)``, then ``internal_summary(given, [])``) and
+    the summary after the made-up ``outcomes`` (``internal_summary(given,
+    outcomes)``). On each, one go of the task is made with stand-ins for the
+    bound tools (``_stand_in``): every call is bound to the tool's own
+    signature, a library sitting, run_command or ask_model is not called but
+    answers in the real one's form (ask_model as a refused answer), a function
+    written in the folder gives back {}, and any other library function is
+    called. ``children`` has no child, and its ``goes`` raises LookupError.
+    No model, terminal or child is reached.
+
+    Seen, under ``first_go`` and ``after_outcomes``: the calls made
+    (``{"tool", "at", "fits"}``, and ``"why"`` the refusal when a call does not
+    fit) and either ``"returned"``, the keys of the dict go returned,
+    ``"returned_instead"`` what it returned that is not a dict, or ``"raised"``
+    with the folder's ``"file"`` and ``"line"``. Passed when in both every call
+    fits, and go returned a dict without raising.
+    """
+    outcomes = list(outcomes)
+    tried = {
+        "outcomes": len(outcomes),
+        "how": "read_from_parent(message), then internal_summary(given, []) and internal_summary(given, outcomes); "
+        "one go of task.py on each summary, with stand-ins for the bound tools that take their arguments as the "
+        "real tools take them and run nothing",
+    }
+    with contextlib.ExitStack() as stack:
+        try:
+            folder = stack.enter_context(loaded(path))
+        except EpisodeFolderError as error:
+            return _not_loaded(path, error.problems, tried)
+        return await _a_go_can_be_made(folder, message, outcomes, tried)
+
+
+async def _a_go_can_be_made(folder: EpisodeFolder, message: Any, outcomes: list[Any], tried: Any) -> dict[str, Any]:
+    made = _summaries(folder, message, outcomes)
+    if isinstance(made, str):
+        return _result(False, tried, {"summary_not_made": made}, f"No go was made, because its summary could not be: {made}")
+    seen = {"first_go": await _one_go(folder, made[0]), "after_outcomes": await _one_go(folder, made[1])}
+    seen = _plain(seen)
+    after = f"the {len(outcomes)} made-up outcome{'' if len(outcomes) == 1 else 's'}" if outcomes else "no made-up outcome"
+    labels = {"first_go": "the first go", "after_outcomes": f"the go after {after}"}
+    stood_in: dict[str, str] = {}
+    written_here: list[str] = []
+    for name, tool in folder.parts["episode"].TOOLS.items():
+        written, qualified = _origin(tool, folder.path)
+        if written is not None:
+            written_here.append(f"{name} ({written})")
+        elif qualified in _STOOD_IN:
+            stood_in[name] = _STOOD_IN[qualified][1]
+    words = _go_words(seen, labels, stood_in)
+    if written_here:
+        words.append(
+            f"TOOLS binds functions written in this folder, which were not called and gave back {{}}: "
+            f"{', '.join(written_here)}."
+        )
+    passed = all(all(call["fits"] for call in each["calls"]) and "returned" in each for each in seen.values())
+    if passed:
+        made_calls = sum(len(each["calls"]) for each in seen.values())
+        words.insert(
+            0,
+            f"Both goes were made with stand-ins for the bound tools, which ran nothing: they made {made_calls} "
+            f"call{'' if made_calls == 1 else 's'}, every one fitted what its tool takes, and go returned a dict "
+            "each time.",
+        )
+    return _result(passed, tried, seen, " ".join(words))

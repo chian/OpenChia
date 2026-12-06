@@ -56,11 +56,11 @@ DESIGN_FOR = (
     "the run's working folder, and a location in its message is relative to it. A new run of it has no memory of "
     "an earlier run: it starts from its message and finds the working folder as the work so far has left it. "
     'The root counts a number for one of its claims (given to you as "claims" once it has named any) only when the '
-    'report gives it in row form, {"claim": <claim name>, "value": <number>, "go": <go>, "command": <command>}, '
-    "where go is the go of that Episode's own run and command which of the commands that go ran through the "
-    "library's terminal tools (run_command, or the terminal of a sitting), both counted from 1, and that command "
-    'printed the number; a plain number such as {"undamaged_rows": 240} is only written, and the root counts '
-    "nothing from it. A step "
+    'report gives it in row form, {"claim": <claim name>, "value": <number>, "go": <go>}, for example '
+    '{"claim": "undamaged_rows", "value": 240, "go": 2}, where go is the go of that Episode\'s own run, counted '
+    "from 1, in which a command run through the library's terminal tools (run_command, or the terminal of a "
+    "sitting) printed the number; code finds which command of that go it was. The same number given plainly, "
+    '{"undamaged_rows": 240}, is only written, and the root counts nothing from it. A step '
     "that uses up something finite or cannot be undone is the root's to take: the Episode reports such a step "
     "prepared and ready (the files and the one command) with what it expects of it as plain numbers, for example "
     '{"command": "python submit.py models/b.pt", "expected_accuracy": 0.71}. An expectation is never written in '
@@ -77,12 +77,12 @@ BUILT_FOR = (
 CLAIMS_FOR = (
     " The root counts numbers for these claims: {claims}. A number counts only when it is a value the quantity "
     "actually took and a command of your run printed it. To report one, put "
-    '{{"claim": <claim name>, "value": <number>, "go": <go>, "command": <command>}} inside a piece you found, '
-    "where go is the go of your run and command which of the commands that go ran through the library's terminal "
-    "tools (run_command, or the terminal of a sitting), in the order they ran, both counted from 1. For example "
-    '{{"claim": "{example}", "value": 0.5, "go": 3, "command": 1}} says that the first command of your third go '
-    "printed 0.5. It counts when that command printed it and the command's own text does not hold it; any other "
-    "number in your report, an expectation among them, is read as only written."
+    '{{"claim": <claim name>, "value": <number>, "go": <go>}} inside a piece you found, where go is the go of '
+    "your run, counted from 1, in which a command run through the library's terminal tools (run_command, or the "
+    'terminal of a sitting) printed it. For example {{"claim": "{example}", "value": 0.5, "go": 3}} says that a '
+    "command of your third go printed 0.5; code finds which command it was. It counts when a command of that go "
+    "printed it and that command's own text does not hold it; any other number in your report, an expectation "
+    "among them, is read as only written."
 )
 
 

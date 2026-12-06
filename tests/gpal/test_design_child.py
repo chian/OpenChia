@@ -18,8 +18,11 @@ to the working folder, and stops once every line is copied and not before.
 Copies of it that differ in one or two files are told apart by the checks: one
 whose report gives its count as a plain number, one whose stop rule never ends
 an Episode that never earned anything, one that stops after so many goes
-without gain, and one whose task is a script, a finished program held as text
-and run with run_command alone, which no go can adjust.
+without gain, one whose task is a script, a finished program held as text
+and run with run_command alone, which no go can adjust, and one whose task
+calls the sitting with its text alone and catches the error that gives, so no
+go of it can be made. A check go tries a go of the folder with tools that
+stand in for the bound ones, and sees what the library's a_go_can_be_made sees.
 """
 
 from __future__ import annotations
@@ -36,6 +39,7 @@ import pytest
 from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     RECORD_KINDS,
     a_go_can_adjust,
+    a_go_can_be_made,
     asked_is_offered,
     binds_library_tools,
     credit_responds,
@@ -360,6 +364,7 @@ def _every_check(path, check, records, claims):
         "folder_loads": folder_loads(path),
         "binds_library_tools": binds_library_tools(path),
         "a_go_can_adjust": a_go_can_adjust(path),
+        "a_go_can_be_made": asyncio.run(a_go_can_be_made(path, message, check["outcomes"])),
         "runs_its_own_chain": runs_its_own_chain(path, message, check["outcomes"], check["asked"]),
         "credit_responds": credit_responds(path, check["more_established"], check["unrelated_pairs"]),
         "estimator_behaviour": estimator_behaviour(path, records),
@@ -371,6 +376,16 @@ def _every_check(path, check, records, claims):
 
 def _not_passed(checks):
     return {name: found["reason"] for name, found in checks.items() if not found["passed"]}
+
+
+def _calls_seen(value):
+    """Every call a_go_can_be_made saw a go make, wherever it stands in what it saw: each dict holding "fits"."""
+
+    if isinstance(value, dict):
+        return [value] * ("fits" in value) + [call for item in value.values() for call in _calls_seen(item)]
+    if isinstance(value, list):
+        return [call for item in value for call in _calls_seen(item)]
+    return []
 
 
 def _variant(base, changes):
@@ -475,9 +490,27 @@ async def go(summary, tools, children):
     return {
         "account": "wrote copy.sh and ran it",
         "failure": None,
-        "measurement": {"command": 2, "exit_code": ran["exit_code"], "output": ran["output"], **counts},
+        "measurement": {"exit_code": ran["exit_code"], "output": ran["output"], **counts},
         "nothing_done": False,
     }
+''',
+}
+
+# The example's task kept as example_task.py, and a task.py that first calls the sitting with its text alone, as a
+# real run's first design did, and catches the error that gives as the go's failure.
+ONE_ARGUMENT = {
+    "example_task.py": EXAMPLE["task.py"],
+    "task.py": '''"""The example's task, which calls the sitting with its text alone and catches the error that gives."""
+
+from .example_task import go as example_go, sitting_text
+
+
+async def go(summary, tools, children):
+    try:
+        await tools["sitting"](sitting_text(summary))
+    except TypeError as error:
+        return {"account": "", "failure": f"the sitting could not be called: {error}", "measurement": None, "nothing_done": True}
+    return await example_go(summary, tools, children)
 ''',
 }
 
@@ -895,6 +928,49 @@ def test_the_designing_episode_does_not_stop_on_a_script_until_a_sitting_lets_it
     assert run.record[-1]["credit_after"] == len(checked["checks"]) - 1
     assert _walked(estimator, run.record) is None
     fixed = run.go(SITTING, {path: EXAMPLE[path] for path in SCRIPTED})
+    assert _not_passed(fixed["checks"]) == {} and set(fixed["checks"]) == set(checked["checks"])
+    assert _walked(estimator, run.record) == len(run.record)
+
+
+def _check_message(run, check):
+    """The made-up message a check go of ``run`` tries the folder on: what it was given to settle, with the check's
+    asked and given."""
+
+    return {"settle": run.given["settle"], "for": run.given["parent_needs"], "asked": check["asked"], "given": check["given"]}
+
+
+def test_a_check_go_tries_a_go_of_the_folder_and_sees_what_the_library_check_sees(design, good_check, tmp_path):
+    run = Designing(design, tmp_path)
+    run.go(SITTING, EXAMPLE)
+    found = run.go(good_check)["checks"]["a_go_can_be_made"]
+    direct = asyncio.run(a_go_can_be_made(str(run.folder), _check_message(run, good_check), good_check["outcomes"]))
+    assert (found["passed"], found["seen"], found["reason"]) == (direct["passed"], _plain(direct["seen"]), direct["reason"])
+    # A go of the example is made on both summaries and every call it makes is one its tool takes.
+    assert found["passed"] is True, found["reason"]
+    calls = _calls_seen(found["seen"])
+    assert calls and all(call["fits"] for call in calls)
+
+
+def test_a_go_can_be_made_tells_a_task_that_calls_the_sitting_with_one_argument_and_the_other_checks_still_pass(shown_records, good_check, tmp_path):
+    every = _every_check(_variant(tmp_path, ONE_ARGUMENT), good_check, shown_records, [CLAIM])
+    assert list(_not_passed(every)) == ["a_go_can_be_made"]
+    made = every["a_go_can_be_made"]
+    # The task caught the error itself; the call that did not fit is seen all the same, and the reason names the tool.
+    misfits = [call for call in _calls_seen(made["seen"]) if not call["fits"]]
+    assert misfits and all("sitting" in call["tool"] and call["why"] for call in misfits)
+    assert "sitting" in made["reason"]
+
+
+def test_the_designing_episode_does_not_stop_on_a_task_whose_go_cannot_be_made_until_a_sitting_fixes_it(design, good_check, tmp_path):
+    estimator = design.parts["yield_estimator"]
+    run = Designing(design, tmp_path)
+    run.go(SITTING, {**EXAMPLE, **ONE_ARGUMENT})
+    checked = run.go(good_check)
+    assert list(_not_passed(checked["checks"])) == ["a_go_can_be_made"]
+    assert run.record[-1]["credit_after"] == len(checked["checks"]) - 1
+    assert _walked(estimator, run.record) is None
+    # A later sitting is tried with the same made-up inputs, so the fix is seen at once and it stops there.
+    fixed = run.go(SITTING, {"task.py": EXAMPLE["task.py"]})
     assert _not_passed(fixed["checks"]) == {} and set(fixed["checks"]) == set(checked["checks"])
     assert _walked(estimator, run.record) == len(run.record)
 

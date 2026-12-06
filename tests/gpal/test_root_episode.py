@@ -1,10 +1,13 @@
 """Behaviour of GPAL's root Episode folder taken alone, with made-up outcomes, records and scripted tools.
 
 The root loads as a folder; its credit is nothing before a row is entered, a
-number the named command printed raises it and one only written does not, and a
-row from the root's own carry_out counts as a result. Goes, commands and runs
-are counted from 1 and every row carries the exit code of the command that
-printed it.
+number a command of the named go printed raises it and one only written does
+not, and a row from the root's own carry_out counts as a result. A report may
+name only the go: the row then holds the command code found, the last of that
+go that printed the number and whose own text does not hold it. A report that
+names a command its go did not run gives no row. Goes, commands and runs are
+counted from 1 and every row carries the exit code of the command that printed
+it.
 
 The stop: every go is observed, end is an idle go and every other go, a
 refused answer included, is a working go. The cases below are walked through
@@ -103,6 +106,10 @@ def _row(value, episode="counter", run=1, go=1, command=1, claim=CLAIM["name"], 
     }
 
 
+def _command(text, output, exit_code=0):
+    return {"command": text, "exit_code": exit_code, "output": output}
+
+
 def _ran(rows, written=(), found=None):
     taken = {"found": found or {}, "not_settled": {}, "needs": [], "rows": list(rows), "written": list(written)}
     return {"choice": "run", "why": "ran", "commissioned": [_commissioned("counter", taken)]}
@@ -194,6 +201,72 @@ def test_a_report_number_becomes_a_row_only_when_the_command_it_names_printed_it
     assert [entry["value"] for entry in taken["written"]] == [6]
     outcome = {"choice": "run", "why": "ran", "commissioned": [_commissioned("counter", taken)]}
     assert _credit(folder, [NAMED, DESIGNED, outcome]) > _credit(folder, [NAMED, DESIGNED])
+
+
+def _call(number, function, arguments, returned):
+    return {"call": number, "tool": function.__name__, "library": _library(function), "arguments": arguments, "returned": returned}
+
+
+# One go whose library tools ran four commands, counted from 1 across the sitting and the run_commands after it: the
+# sitting printed 4 and listed a folder, a run_command printed 4 again, and the last echoed 4 from its own text.
+PRINTED_TWICE = [
+    {
+        "go": 1,
+        "outcome": {"account": "counted twice"},
+        "calls": [
+            _call(
+                1,
+                sitting,
+                {"text": "count", "toolsets": ["file", "terminal"]},
+                {
+                    "account": "counted",
+                    "calls": [],
+                    "commands": [_command("python count.py", "lines 4\n"), _command("ls lists", "todo.txt\n")],
+                    "failure": None,
+                },
+            ),
+            _call(2, run_command, {"command": "wc -l lists/done.txt"}, _command("wc -l lists/done.txt", "4 lists/done.txt\n", 2)),
+            _call(3, run_command, {"command": "echo 4"}, _command("echo 4", "4\n")),
+        ],
+    }
+]
+
+
+def test_a_report_that_names_only_the_go_becomes_a_row_holding_the_command_code_found(folder):
+    summary = _summary(folder, [NAMED, DESIGNED])
+    report = {
+        "found": {
+            "count": {"claim": CLAIM["name"], "value": 4, "go": 1},
+            "hoped": {"claim": CLAIM["name"], "value": 6, "go": 1},
+            "later": {"claim": CLAIM["name"], "value": 4, "go": 2},
+        },
+        "not_settled": {},
+        "needs": [],
+    }
+    taken = root_read.read_from_child("counter", report, summary, PRINTED_TWICE)
+    commands = commands_of(PRINTED_TWICE[0])
+    (row,) = taken["rows"]
+    # The command is the last of go 1 that printed 4 and whose own text does not hold it, counted from 1.
+    printed = commands[row["command"] - 1]
+    assert (row["value"], row["go"], row["printed_by"], row["exit_code"]) == (4, 1, printed["command"], printed["exit_code"])
+    assert "4" in printed["output"] and "4" not in printed["command"]
+    assert all("4" not in later["output"] or "4" in later["command"] for later in commands[row["command"] :])
+    assert row["command"] > 1  # not the first command that printed it
+    # 6 was printed by no command of go 1, and the run made no go 2: both only written.
+    assert sorted(entry["value"] for entry in taken["written"]) == [4, 6]
+    ran = {"choice": "run", "why": "ran", "commissioned": [_commissioned("counter", taken)]}
+    assert _credit(folder, [NAMED, DESIGNED, ran]) > _credit(folder, [NAMED, DESIGNED])
+
+
+def test_a_report_naming_a_command_its_go_did_not_run_is_only_written(folder):
+    summary = _summary(folder, [NAMED, DESIGNED])
+    beyond = len(commands_of(PRINTED_TWICE[0])) + 1
+    report = {"found": {"count": {"claim": CLAIM["name"], "value": 4, "go": 1, "command": beyond}}, "not_settled": {}, "needs": []}
+    taken = root_read.read_from_child("counter", report, summary, PRINTED_TWICE)
+    assert taken["rows"] == []
+    assert [entry["value"] for entry in taken["written"]] == [4]
+    ran = {"choice": "run", "why": "ran", "commissioned": [_commissioned("counter", taken)]}
+    assert _credit(folder, [NAMED, DESIGNED, ran]) == _credit(folder, [NAMED, DESIGNED])
 
 
 def test_a_row_from_the_roots_own_carry_out_counts_as_a_result(folder):
@@ -473,10 +546,6 @@ BUILT_FILES = {
         '    return {"found": {}, "not_settled": {piece: "nothing counted" for piece in asked}, "needs": []}\n'
     ),
 }
-
-
-def _command(text, output, exit_code=0):
-    return {"command": text, "exit_code": exit_code, "output": output}
 
 
 # The last run of counter: go 1 a sitting that ran two commands and a function of counter's own folder that ran

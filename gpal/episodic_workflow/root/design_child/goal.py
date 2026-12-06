@@ -10,7 +10,7 @@ being settled and in which direction work counts as closer; its task says how \
 the Episode will work on its question, and its goes do that work (for hands-on \
 work, one go is one sitting that looks, writes and runs the program, reads what \
 came out and fixes it, in the run's working folder, with the library tools its \
-episode.py binds); and when it commissions children, \
+episode.py binds, each called as that tool takes it); and when it commissions children, \
 that a go returns the commission and the system runs each child to its own \
 end inside that same go; its credit \
 measures how much is now established about that question and not whether a step \
@@ -19,7 +19,7 @@ stops the Episode by that evidence alone, also when it never earns anything; and
 its messages take what its parent needs settled in the one message that \
 commissions it, and give back, in the one report it sends at its end, what was \
 found (a number for one of its parent's claims in row form, {"claim", "value", \
-"go", "command"}, which is all its parent counts), what could not be settled and why, \
+"go"}, which is all its parent counts), what could not be settled and why, \
 and what it needs, so that its parent can choose what to commission next. It \
 never asks its parent anything, and a step that cannot be undone it does not \
 take: it reports that step, prepared and ready, for the root to take.

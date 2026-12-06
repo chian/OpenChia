@@ -6,7 +6,8 @@ examples are ``lines_in_files_with_word``, whose first go commissions a child by
 returning ``"commission"``, and that child, ``files_with_word``, which runs one
 command a go and commissions none. Every go of both is fixed code, binding only
 run_command, so a_go_can_adjust does not pass them; its tests rewrite their
-episode.py.
+episode.py. The third, ``files_with_word_in_a_sitting``, settles the same files
+with a go that is a sitting; a_go_can_be_made's tests rewrite its task.py.
 
 Assertions read what a check saw (``passed`` and the structured ``seen``), so
 they hold whatever words a reason is given in.
@@ -22,6 +23,7 @@ import pytest
 
 from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     a_go_can_adjust,
+    a_go_can_be_made,
     asked_is_offered,
     binds_library_tools,
     credit_responds,
@@ -40,6 +42,7 @@ from method_loop.episode_folder_run import run_episode
 
 PARENT = Path(__file__).parent / "episode_folders" / "lines_in_files_with_word"
 SOUND = PARENT / "files_with_word"
+IN_A_SITTING = Path(__file__).parent / "episode_folders" / "files_with_word_in_a_sitting"
 ASKED = ["containing", "not_containing"]
 
 
@@ -152,6 +155,8 @@ def test_a_sound_folder_passes_every_check_but_whether_a_go_can_adjust(tmp_path)
         estimator_behaviour(parent, RECORDS),
         asked_is_offered(parent, ["lines"]),
         runs_its_own_chain(parent, PARENT_MESSAGE, PARENT_OUTCOMES, ["lines"]),
+        asyncio.run(a_go_can_be_made(SOUND, CHILD_MESSAGE, CHILD_OUTCOMES)),
+        asyncio.run(a_go_can_be_made(parent, PARENT_MESSAGE, PARENT_OUTCOMES)),
     ]
     for result in results:
         _results_are_plain(result)
@@ -186,10 +191,13 @@ def test_checking_a_folder_again_and_again_leaves_no_modules_behind(tmp_path):
     # A designing Episode checks after every sitting; what each check loads must go when the check ends.
     unloadable = _variant(tmp_path, "credit.py", "def credit(summary):\n    return 0.0\n")
     _every_check(SOUND), _every_check(unloadable)  # whatever the folders import from the library comes in once
+    asyncio.run(a_go_can_be_made(IN_A_SITTING, CHILD_MESSAGE, SITTING_OUTCOMES))
     before = set(sys.modules)
     for _ in range(3):
         _every_check(SOUND)
         _every_check(unloadable)
+        asyncio.run(a_go_can_be_made(IN_A_SITTING, CHILD_MESSAGE, SITTING_OUTCOMES))
+        asyncio.run(a_go_can_be_made(unloadable, CHILD_MESSAGE, CHILD_OUTCOMES))
     assert set(sys.modules) == before
 
 
@@ -243,6 +251,7 @@ def test_a_folder_whose_part_lacks_a_name_does_not_load(tmp_path):
         a_go_can_adjust(folder),
         asked_is_offered(folder, ["containing"]),
         runs_its_own_chain(folder, CHILD_MESSAGE, CHILD_OUTCOMES, ASKED),
+        asyncio.run(a_go_can_be_made(folder, CHILD_MESSAGE, CHILD_OUTCOMES)),
     ):
         assert not other["passed"] and other["seen"]["load_problems"] == result["seen"]["load_problems"]
 
@@ -726,7 +735,7 @@ def final_to_parent(summary, asked):
 '''.replace("LINES", lines)
 
 
-AS_A_ROW = '{"claim": "' + CLAIM + '", "value": count, "go": go, "command": 1}'
+AS_A_ROW = '{"claim": "' + CLAIM + '", "value": count, "go": go}'
 ROW_SUMMARIES = [
     _summary({}),
     _summary({"a.txt": True, "b.txt": False}, remarks=["grep counted 2", "grep counted 0"]),
@@ -757,7 +766,8 @@ def test_a_report_that_gives_its_count_in_row_form_for_the_claim_holds_a_row(tmp
     assert nothing_settled["row_forms"] == []
     # The one file that holds the word was settled by the first go, whose one command counted 2 lines.
     [form] = settled["row_forms"]
-    assert (form["claim"], form["value"], form["go"], form["command"]) == (CLAIM, 2, 1, 1)
+    # No command is named: the row names its go, and code finds the command of it that printed the value.
+    assert (form["claim"], form["value"], form["go"], form["command"]) == (CLAIM, 2, 1, None)
     assert form["at"] == ["found", "containing", 0, "lines"]
     assert report_is_a_report(folder, ROW_SUMMARIES, ASKED)["passed"]
 
@@ -775,7 +785,23 @@ def test_a_row_form_whose_go_is_not_a_whole_number_from_1_is_not_enough(tmp_path
     result = reports_rows(folder, ROW_SUMMARIES, ASKED, [CLAIM])
     assert not result["passed"]
     [form] = _row_forms(result)
-    assert form["claim"] == CLAIM and form["command"] == 1
+    assert form["claim"] == CLAIM and form["value"] == 2
+
+
+def _with_command(command):
+    return AS_A_ROW[:-1] + f', "command": {command}}}'
+
+
+@pytest.mark.parametrize("command", ["0", '"1"', "1.0", "True", "go - 2"])
+def test_a_row_form_that_gives_a_command_that_is_not_a_whole_number_from_1_is_not_enough(tmp_path, command):
+    folder = _variant(tmp_path, "messages/final_to_parent.py", _reports_lines(_with_command(command)))
+    result = reports_rows(folder, ROW_SUMMARIES, ASKED, [CLAIM])
+    assert not result["passed"]
+    [form] = _row_forms(result)
+    assert (form["claim"], form["value"], form["go"]) == (CLAIM, 2, 1)
+    # The same row form naming its command as a whole number from 1 is a row.
+    named = _variant(tmp_path / "named", "messages/final_to_parent.py", _reports_lines(_with_command("1")))
+    assert reports_rows(named, ROW_SUMMARIES, ASKED, [CLAIM])["passed"]
 
 
 @pytest.mark.parametrize("value", ['f"{count} lines"', "None", "count > 0"])
@@ -785,7 +811,7 @@ def test_a_row_form_whose_value_is_not_a_number_is_not_enough(tmp_path, value):
     result = reports_rows(folder, ROW_SUMMARIES, ASKED, [CLAIM])
     assert not result["passed"]
     [form] = _row_forms(result)
-    assert (form["claim"], form["go"], form["command"]) == (CLAIM, 1, 1)
+    assert (form["claim"], form["go"]) == (CLAIM, 1)
 
 
 def test_a_final_to_parent_that_raises_is_seen_by_the_row_check(tmp_path):
@@ -957,3 +983,194 @@ def test_both_checks_tell_which_bound_tools_reach_a_model_alike(tmp_path, episod
     assert adjust["seen"]["reach_a_model"] == bound["seen"]["reach_a_model"]
     assert adjust["passed"] is bool(bound["seen"]["reach_a_model"])
     assert adjust["seen"]["tools"] == list(bound["seen"]["tools"])
+
+
+# The sitting folder's first file is settled; a go after this outcome sits on the second.
+SITTING_OUTCOMES = [{"file": "a.txt", "contains": True, "remark": "the sitting said yes"}]
+
+
+def _in_a_sitting(tmp_path, files):
+    """The sound sitting example copied, with ``files`` (file to text) rewritten."""
+    folder = tmp_path / "files_with_word_in_a_sitting"
+    shutil.copytree(IN_A_SITTING, folder)
+    for file, text in files.items():
+        (folder / file).write_text(text, encoding="utf-8")
+    return folder
+
+
+def _made(folder, message=CHILD_MESSAGE, outcomes=SITTING_OUTCOMES):
+    result = asyncio.run(a_go_can_be_made(folder, message, outcomes))
+    _results_are_plain(result)
+    return result
+
+
+def _calls(result):
+    return [call for each in result["seen"].values() for call in each["calls"]]
+
+
+# What a go of the sitting example does before it calls the sitting: everything that differs follows it.
+_SITTING_TASK = '''PROMPT = "Does {file} hold the word {word!r}? End your account with a last line that is only yes or no."
+
+
+async def go(summary, tools, children):
+    if not summary["left"]:
+        return {"nothing_done": True}
+    file = summary["left"][0]
+    text = PROMPT.format(file=file, word=summary["word"])
+'''
+CALLS_THE_SITTING_WITH_ONE_ARGUMENT = {
+    "and lets it raise": _SITTING_TASK + '''    sat = await tools["sitting"](text)
+    return {"file": file, "remark": sat["account"]}
+''',
+    "and catches the error itself": _SITTING_TASK + '''    try:
+        sat = await tools["sitting"](text)
+    except TypeError as error:
+        return {"file": file, "remark": f"the sitting could not start: {error}"}
+    return {"file": file, "remark": sat["account"]}
+''',
+}
+READS_WHAT_A_SITTING_DOES_NOT_GIVE = _SITTING_TASK + '''    sat = await tools["sitting"](text, ["terminal"])
+    return {"file": file, "remark": sat["output"]}
+'''
+RETURNS_THE_ACCOUNT = _SITTING_TASK + '''    sat = await tools["sitting"](text, ["terminal"])
+    return sat["account"]
+'''
+
+
+def test_a_folder_whose_go_is_a_sitting_passes_and_its_sitting_is_never_run(tmp_path):
+    # Made from inside a run, as the designing Episode makes it, with everything a real sitting would need
+    # supplied: a sitting that ran would make its home under the state directory and act in the working folder.
+    working, state = tmp_path / "working", tmp_path / "state"
+    working.mkdir()
+    checker = _variant(
+        tmp_path / "checker",
+        "episode.py",
+        f"from {a_go_can_be_made.__module__} import a_go_can_be_made\n\nTOOLS = {{'a_go_can_be_made': a_go_can_be_made}}\n",
+    )
+    (checker / "task.py").write_text(
+        f"CHECKED = {str(IN_A_SITTING)!r}\nMESSAGE = {CHILD_MESSAGE!r}\nOUTCOMES = {SITTING_OUTCOMES!r}\n\n\n"
+        "async def go(summary, tools, children):\n"
+        '    if not summary["left"]:\n'
+        '        return {"nothing_done": True}\n'
+        '    checked = await tools["a_go_can_be_made"](CHECKED, MESSAGE, OUTCOMES)\n'
+        '    return {"file": summary["left"][0], "contains": checked["passed"], "remark": checked["reason"]}\n',
+        encoding="utf-8",
+    )
+    events = []
+    asyncio.run(
+        run_episode(
+            load(checker),
+            {**CHILD_MESSAGE, "given": {"word": "needle", "files": ["a.txt"]}},
+            supplies={
+                "terminal": {"backend": "local", "cwd": str(working)},
+                "state_dir": str(state),
+                "model": {"base_url": "http://127.0.0.1:9/v1", "model": "none"},
+            },
+            work_dir=tmp_path / "work",
+            on_event=events.append,
+        )
+    )
+    [result] = [event["returned"] for event in events if event["event"] == "tool_return" and event["tool"] == "a_go_can_be_made"]
+    assert result["passed"], result["reason"]
+    # Both goes sat, each with a call the real sitting takes, and each returned its outcome.
+    assert [call["tool"] for call in _calls(result)] == ["sitting", "sitting"]
+    assert all(call["fits"] for call in _calls(result))
+    assert all("file" in each["returned"] for each in result["seen"].values())
+    assert not (state / "sittings").exists() and list(working.iterdir()) == []
+    # The same folder can adjust, so what a go can do and whether one can be made are both seen.
+    assert a_go_can_adjust(IN_A_SITTING)["passed"]
+
+
+@pytest.mark.parametrize("how", sorted(CALLS_THE_SITTING_WITH_ONE_ARGUMENT))
+def test_a_task_that_calls_the_sitting_with_one_argument_is_told_the_call_does_not_fit(tmp_path, how):
+    folder = _in_a_sitting(tmp_path, {"task.py": CALLS_THE_SITTING_WITH_ONE_ARGUMENT[how]})
+    result = _made(folder)
+    assert not result["passed"]
+    calls = _calls(result)
+    assert calls and all(call["tool"] == "sitting" and not call["fits"] for call in calls)
+    assert all(call["at"].startswith("task.py") and "toolsets" in call["why"] for call in calls)
+    assert "sitting" in result["reason"] and "toolsets" in result["reason"]
+    # Every file of it reads what the one before writes: only a go tells it apart.
+    assert runs_its_own_chain(folder, CHILD_MESSAGE, SITTING_OUTCOMES, ASKED)["passed"]
+
+
+def test_a_task_that_catches_the_refused_call_itself_still_returns_a_dict(tmp_path):
+    # What tells it apart is the call, not how the go ended.
+    folder = _in_a_sitting(tmp_path, {"task.py": CALLS_THE_SITTING_WITH_ONE_ARGUMENT["and catches the error itself"]})
+    result = _made(folder)
+    assert not result["passed"]
+    assert all("returned" in each and "raised" not in each for each in result["seen"].values())
+
+
+def test_a_go_that_raises_on_the_form_a_sitting_returns_is_told_where(tmp_path):
+    folder = _in_a_sitting(tmp_path, {"task.py": READS_WHAT_A_SITTING_DOES_NOT_GIVE})
+    result = _made(folder)
+    assert not result["passed"]
+    line = READS_WHAT_A_SITTING_DOES_NOT_GIVE.splitlines().index('    return {"file": file, "remark": sat["output"]}') + 1
+    for each in result["seen"].values():
+        assert each["raised"].startswith("KeyError") and (each["file"], each["line"]) == ("task.py", line)
+        assert all(call["fits"] for call in each["calls"])
+    assert f"task.py line {line}" in result["reason"]
+
+
+def test_a_go_that_returns_what_is_not_a_dict_is_told_apart(tmp_path):
+    folder = _in_a_sitting(tmp_path, {"task.py": RETURNS_THE_ACCOUNT})
+    result = _made(folder)
+    assert not result["passed"]
+    assert all("returned_instead" in each and "returned" not in each for each in result["seen"].values())
+    assert all(call["fits"] for call in _calls(result))
+
+
+_ASKS_THE_MODEL = '''from gpal.episodic_workflow.episode_support.model_asking import Rejection
+
+
+def _admit(value):
+    if not (isinstance(value, dict) and isinstance(value.get("contains"), bool)):
+        raise Rejection("unusable_answer", "answer", 'the answer is not {"contains": true or false}')
+    return value["contains"]
+
+
+async def go(summary, tools, children):
+    if not summary["left"]:
+        return {"nothing_done": True}
+    file = summary["left"][0]
+    question = f"Does {file} hold the word {summary['word']!r}?"
+'''
+ASKS_THE_MODEL = {
+    "turns a refused answer into a go that did nothing": _ASKS_THE_MODEL + '''    try:
+        contains = await tools["ask_model"]("files_with_word", "Answer in JSON.", question, _admit)
+    except Rejection as refused:
+        return {"nothing_done": True, "remark": f"the answer was refused: {refused.detail}"}
+    return {"file": file, "contains": contains, "remark": "the model answered"}
+''',
+    "lets a refused answer raise": _ASKS_THE_MODEL + '''    contains = await tools["ask_model"]("files_with_word", "Answer in JSON.", question, _admit)
+    return {"file": file, "contains": contains, "remark": "the model answered"}
+''',
+}
+
+
+@pytest.mark.parametrize("how", sorted(ASKS_THE_MODEL))
+def test_a_go_that_asks_the_model_meets_a_refused_answer(tmp_path, how):
+    folder = _in_a_sitting(tmp_path, {"episode.py": _binding("ask_model"), "task.py": ASKS_THE_MODEL[how]})
+    result = _made(folder)
+    calls = _calls(result)
+    assert calls and all(call["tool"] == "ask_model" and call["fits"] for call in calls)
+    if how == "turns a refused answer into a go that did nothing":
+        assert result["passed"], result["reason"]
+        assert all("nothing_done" in each["returned"] for each in result["seen"].values())
+    else:
+        assert not result["passed"]
+        assert all(each["raised"].startswith("Rejection") and each["file"] == "task.py" for each in result["seen"].values())
+
+
+def test_a_tool_written_in_the_folder_is_not_called_and_gives_back_nothing(tmp_path):
+    # The run_command written in the folder would run grep for real; given back {}, the task finds no exit code.
+    folder = _variant(tmp_path, "episode.py", WRITES_ITS_OWN_TOOL["a function"] + "\nTOOLS = {'run_command': run_command}\n")
+    # After the first file is settled a go still has the second to look at, so both goes call the tool.
+    one_settled = CHILD_OUTCOMES[:1]
+    result = _made(folder, CHILD_MESSAGE, one_settled)
+    assert not result["passed"]
+    calls = _calls(result)
+    assert len(calls) == len(result["seen"]) and all(call["written_in"] == "episode.py" and call["fits"] for call in calls)
+    assert all(each["raised"].startswith("KeyError") for each in result["seen"].values())
+    assert _made(SOUND, CHILD_MESSAGE, one_settled)["passed"]

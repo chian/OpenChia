@@ -13,17 +13,20 @@ running the folder or having it revised.
 From an Episode built during the run it takes what was found, what could not be
 settled and why, and what is needed, and it sorts every number in what was
 found. A number is reported for a claim when it stands as the value of an
-object ``{"claim": <claim name>, "value": <number>, "go": <go>, "command":
-<command>}`` inside a found piece, where go is the go of that run and command
-which of the commands that go ran through the library's terminal tools, both
-counted from 1. Such objects, the report's row forms, are found by the
-library's ``row_forms``, so the root counts from the same objects the check of a
-designed folder finds. A number in a row form becomes a row when the claim is
-one the root has named and ``printed_by`` confirms, from the recorded calls of
-the run, that this one command printed it and that the command's own text does
-not hold it. A list of commands the child's own task wrote into its outcomes
-is not looked at: what an Episode's own code returned is not a command of the
-run.
+object ``{"claim": <claim name>, "value": <number>, "go": <go>}`` inside a
+found piece, where go is the go of that run, counted from 1. Such objects, the
+report's row forms, are found by the library's ``row_forms``, so the root
+counts from the same objects the check of a designed folder finds. A row form
+may also name "command", which of the commands that go ran through the
+library's terminal tools, counted from 1, but need not: a report is code
+written before any run, and working out which command of a go printed a number
+is where such code goes wrong, so ``printed_by`` finds it from the recorded
+calls of the run. A number in a row form becomes a row when the claim is one
+the root has named and ``printed_by`` finds a command of that go (the one named,
+when one is) that printed it and whose own text does not hold it; the row's
+"command" is that command's number. A list of commands the child's own task
+wrote into its outcomes is not looked at: what an Episode's own code returned is
+not a command of the run.
 
 Every other number was only written, by whoever wrote the report, and is listed
 under "written" with where it stood and why it is not a row. What a child
@@ -44,12 +47,9 @@ from gpal.episodic_workflow.episode_support.printed_numbers import printed_by, r
 
 from .msg_to_child import DESIGN_CHILD
 
-# The parts of an object that reports a number for a claim; go and command say where to look.
+# The parts of an object that reports a number for a claim that say where to look: the go, and the command if named.
 WHERE_TO_LOOK = ("go", "command")
-NOT_REPORTED = (
-    'it does not stand as "value" in an object {"claim", "value", "go", "command"}, so nothing names the command '
-    "that printed it"
-)
+NOT_REPORTED = 'it does not stand as "value" in an object {"claim", "value", "go"}, so nothing names the go that printed it'
 
 
 def _is_number(value: Any) -> bool:
@@ -119,13 +119,9 @@ class _Sorting:
             return None, f'the root has named no claim "{claim}"'
         form = self.row_forms.get(path)
         if form is None:
-            missing = [part for part in WHERE_TO_LOOK if part not in reported]
-            return None, (
-                f'it is reported for "{claim}" without {" and ".join(missing)}, so nothing names the command that '
-                "printed it"
-            )
-        value, go, command = form["value"], form["go"], form["command"]
-        printed = printed_by(value, self.goes, go, command)
+            return None, f'it is reported for "{claim}" without "go", so nothing names the go that printed it'
+        value, go = form["value"], form["go"]
+        printed = printed_by(value, self.goes, go, form["command"])
         if not printed["printed"]:
             return None, printed["why"]
         row = {
@@ -134,7 +130,7 @@ class _Sorting:
             "episode": self.child,
             "run": self.run,
             "go": go,
-            "command": command,
+            "command": printed["command_number"],
             "exit_code": printed["exit_code"],
             "printed_by": printed["command"],
         }

@@ -34,7 +34,7 @@ def _needs(name: str, checks: dict[str, Any], made_up: Any) -> list[dict[str, st
         needs.append(
             {
                 "what": _revision(name, "what these checks saw"),
-                "why": "the design ended with checks not passed: "
+                "why": f"the design ended with {len(failed)} of the {len(checks)} checks made not passed: "
                 + "; ".join(f"{check}: {found.get('reason') or 'no reason was recorded'}" for check, found in failed.items()),
             }
         )

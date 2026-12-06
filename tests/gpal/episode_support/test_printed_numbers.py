@@ -165,10 +165,96 @@ def test_a_go_or_command_that_does_not_exist_or_is_not_whole_is_said_in_plain_wo
         result = printed_by(0.81, goes, go, 2)
         assert result["printed"] is False
         assert repr(go) in result["why"]
-    for command in (3, 0, 2.0, "2", True, None):
+    for command in (3, 0, 2.0, "2", True):
         result = printed_by(0.81, goes, 1, command)
         assert result["printed"] is False
         assert repr(command) in result["why"]
+
+
+def test_with_no_command_the_last_command_of_that_go_that_printed_the_number_is_found_and_named():
+    goes = [
+        _go(1, _ran(1, "python other.py", "kept 240\n")),
+        _go(
+            2,
+            _ran(1, "python clean.py", "kept 240\n"),
+            _sat(2, _command("ls", "a.py\n"), _command("python clean.py --again", "rows kept: 240\n")),
+            _ran(3, "python report.py", "done\n"),
+        ),
+    ]
+    ran = commands_of(goes[1])
+    printers = [place for place, command in enumerate(ran, start=1) if where_printed(240, [command])]
+
+    found = printed_by(240, goes, 2)
+
+    assert found["printed"] is True
+    assert found["command_number"] == max(printers)
+    chosen = ran[found["command_number"] - 1]
+    assert (found["command"], found["exit_code"]) == (chosen["command"], chosen["exit_code"])
+    assert found["line"] in chosen["output"]
+    assert found == printed_by(240, goes, 2, found["command_number"])
+    assert printed_by(240, goes, 1)["command_number"] == 1
+
+
+def test_with_a_command_given_the_answer_is_for_that_command_and_names_it():
+    goes = [_go(1, _ran(1, "python a.py", "n 7\n"), _ran(2, "python b.py", "n 7\n"))]
+
+    for command in (1, 2):
+        found = printed_by(7, goes, 1, command)
+        assert found["printed"] is True
+        assert found["command_number"] == command
+        assert found["command"] == commands_of(goes[0])[command - 1]["command"]
+
+
+def test_with_no_command_a_number_only_in_a_commands_own_text_is_not_printed_by_it():
+    goes = [_go(1, _ran(1, "python score.py", "score 0.93\n"), _ran(2, "echo 'score 0.93'", "score 0.93\n"))]
+
+    found = printed_by(0.93, goes, 1)
+
+    assert found["printed"] is True
+    assert found["command"] == "python score.py"
+    assert found["command_number"] == 1
+
+    written = [_go(1, _ran(1, "ls", "a.py\n"), _ran(2, "echo 'score 0.93'", "score 0.93\n"))]
+    only_written = printed_by(0.93, written, 1)
+    assert only_written["printed"] is False
+    assert "command 2" in only_written["why"]
+
+
+def _go_running(how_many):
+    return _go(1, *(_ran(k, f"python step_{k}.py", "nothing here\n") for k in range(1, how_many + 1)))
+
+
+def test_with_no_command_and_none_that_printed_it_the_answer_says_how_many_the_go_ran():
+    counts = (4, 7)
+    whys = {}
+    for how_many in counts:
+        goes = [_go_running(how_many)]
+        assert len(commands_of(goes[0])) == how_many
+        result = printed_by(0.81, goes, 1)
+        assert result["printed"] is False
+        whys[how_many] = result["why"]
+
+    for how_many in counts:
+        assert str(how_many) in whys[how_many]
+        assert all(str(other) not in whys[how_many] for other in counts if other != how_many)
+    nothing_ran = printed_by(0.81, [_go_running(0)], 1)
+    assert nothing_ran["printed"] is False and nothing_ran["why"]
+
+
+def test_with_no_command_two_real_run_command_calls_give_the_later_one(supply):
+    first = asyncio.run(run_command("python3 -c \"print('kept', 12 * 20)\""))
+    second = asyncio.run(run_command("python3 -c \"print('kept again', 6 * 40); raise SystemExit(2)\""))
+    goes = [_go(1, _call(1, RUN_COMMAND, first, "run_command"), _call(2, RUN_COMMAND, second, "run_command"))]
+
+    found = printed_by(240, goes, 1)
+
+    assert found["printed"] is True
+    assert (found["command_number"], found["command"], found["exit_code"]) == (
+        2,
+        second["command"],
+        second["exit_code"],
+    )
+    assert found["line"] in second["output"]
 
 
 _SHAPES_OF_GOES = [
@@ -201,6 +287,7 @@ def test_no_shape_of_goes_raises(goes):
                 result = printed_by(value, goes, go, command)
                 assert result["printed"] is False
                 assert result["why"]
+            assert printed_by(value, goes, go) == printed_by(value, goes, go, None)
     for entry in goes if isinstance(goes, list) else [goes]:
         assert isinstance(commands_of(entry), list)
 
@@ -239,6 +326,9 @@ def test_a_number_inside_the_cut_notice_is_not_counted_and_a_cut_output_says_it_
     cut = printed_by(777, goes, 1, 1)
     assert cut["printed"] is False
     assert "cut" in cut["why"]
+    searched = printed_by(777, goes, 1)
+    assert searched["printed"] is False
+    assert "cut" in searched["why"]
     whole = [_go(1, _ran(1, "python3 short.py", "middle 776\n"))]
     assert "cut" not in printed_by(777, whole, 1, 1)["why"]
 
@@ -290,8 +380,11 @@ def test_numbers_are_found_at_any_depth_of_a_report_piece():
     assert ("ok",) not in found and ("note",) not in found
 
 
-def _row(claim, value, go, command, **extra):
-    return {"claim": claim, "value": value, "go": go, "command": command, **extra}
+def _row(claim, value, go, command=None, **extra):
+    row = {"claim": claim, "value": value, "go": go, **extra}
+    if command is not None:
+        row["command"] = command
+    return row
 
 
 def _stands_at(value, at):
@@ -318,7 +411,7 @@ def test_row_forms_are_found_at_any_depth_in_lists_and_dicts_with_where_each_sta
     assert [_stands_at(report, row["at"]) for row in found] == [first, second, third]
     for row in found:
         written = _stands_at(report, row["at"])
-        assert {key: row[key] for key in ("claim", "value", "go", "command")} == written
+        assert {key: row[key] for key in written} == written
 
 
 def test_a_whole_value_in_row_form_stands_at_the_empty_path_and_one_inside_it_is_found_too():
@@ -331,8 +424,8 @@ def test_a_whole_value_in_row_form_stands_at_the_empty_path_and_one_inside_it_is
     assert found[1]["value"] == inner["value"]
 
 
-@pytest.mark.parametrize("missing", ["claim", "value", "go", "command"])
-def test_an_object_lacking_one_of_the_four_keys_is_not_in_row_form(missing):
+@pytest.mark.parametrize("missing", ["claim", "value", "go"])
+def test_an_object_lacking_claim_value_or_go_is_not_in_row_form(missing):
     whole = _row("rows kept", 240, 1, 2)
     lacking = {key: item for key, item in whole.items() if key != missing}
 
@@ -340,7 +433,19 @@ def test_an_object_lacking_one_of_the_four_keys_is_not_in_row_form(missing):
     assert row_forms({"found": {"kept": lacking}}) == []
 
 
-def test_keys_beside_the_four_do_not_matter_and_what_the_four_hold_is_not_judged():
+def test_a_row_form_without_command_is_found_and_gives_command_none_while_a_given_command_is_kept():
+    named = _row("rows kept", 240, 1, 2)
+    unnamed = _row("rows kept", 240, 1)
+    assert "command" not in unnamed
+
+    found = row_forms({"named": named, "unnamed": unnamed})
+
+    assert [row["at"] for row in found] == [("named",), ("unnamed",)]
+    assert [row["command"] for row in found] == [named["command"], None]
+    assert {key: found[1][key] for key in unnamed} == unnamed
+
+
+def test_keys_beside_the_row_keys_do_not_matter_and_what_they_hold_is_not_judged():
     plain = _row("rows kept", 240, 1, 2)
     with_more = _row("rows kept", 240, 1, 2, note="from clean.py", unit="rows")
     odd = _row(None, "many", 0, "first")

@@ -12,6 +12,6 @@ async def go(summary, tools, children):
     if not containing:
         return {"lines": 0}
     counted = await tools["run_command"]("cat -- " + " ".join(map(shlex.quote, containing)) + " | wc -l")
-    if counted["exit_code"] != 0:
-        return {"remark": f"the lines could not be counted: {counted['output'].strip()}"}
+    if counted["exit_code"] != 0 or not counted["output"].split():
+        return {"remark": f"the lines could not be counted: {counted['output'].strip() or 'wc printed nothing'}"}
     return {"lines": int(counted["output"].split()[0])}

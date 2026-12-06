@@ -129,7 +129,7 @@ CLAIM_EXAMPLE = (
     'unchanged."}'
 )
 
-ROW_EXAMPLE = '{"claim": "lines_copied", "value": 4120, "go": 3, "command": 1}'
+ROW_EXAMPLE = '{"claim": "lines_copied", "value": 4120, "go": 3}'
 
 CLAIMS = f"""\
 YOUR CLAIMS AND WHAT THEY HOLD
@@ -142,9 +142,9 @@ Code checks each claim: the names differ, the target is on the better side of wi
 {CLAIM_EXAMPLE}
 
 A number for a claim reaches you only as a row, in one of two ways:
-- From a built Episode you run: its report puts {{"claim": "<claim name>", "value": <number>, "go": <go>, "command": <command>}} inside a piece it found, where go is the go of its run and command which of the commands that go ran through the library's terminal tools, both counted from 1, for example {ROW_EXAMPLE}. The message it gets names your claims and this form, so it can. Code looks for the number in what that one command printed.
+- From a built Episode you run: its report puts {{"claim": "<claim name>", "value": <number>, "go": <go>}} inside a piece it found, where go is the go of its run in which a command printed the number, counted from 1, for example {ROW_EXAMPLE}. The message it gets names your claims and this form, so it can. Code looks through what the commands of that go printed and finds the one that printed the number.
 - From a command you carried out yourself: in an enter choice you name numbers from that command's output for your claims, and code looks for each in what that command printed.
-Either way, a number is a row when the command printed it and the same number does not also stand in that command's own text; a number that was only written, in an account, in a report, or in the text of the command that printed it, has been shown by nothing and is not a row. What a child expects of a step it prepared is not a row either: it writes that as a plain number, for example {{"expected_accuracy": 0.71}}, which is listed as written beside the step. A row is {{"claim", "value", "episode": the Episode whose run showed it, or "{ROOT}" for a command you carried out, "run": which run of it, from 1 (for "{ROOT}", which of your carried-out commands), "go", "command" (for "{ROOT}", the go under "carried_out" and 1), "exit_code" and "printed_by": the command's exit code and text}}. Every other number is listed under "written", with where it stood and why it is not a row.
+Either way, a number is a row when the command printed it and the same number does not also stand in that command's own text; a number that was only written, in an account, in a report, or in the text of the command that printed it, has been shown by nothing and is not a row. What a child expects of a step it prepared is not a row either: it writes that as a plain number, for example {{"expected_accuracy": 0.71}}, which is listed as written beside the step. A row is {{"claim", "value", "episode": the Episode whose run showed it, or "{ROOT}" for a command you carried out, "run": which run of it, from 1 (for "{ROOT}", which of your carried-out commands), "go", "command": which command of that go, from 1 (for "{ROOT}", the go under "carried_out" and 1), "exit_code" and "printed_by": the command's exit code and text}}. Every other number is listed under "written", with where it stood and why it is not a row.
 
 For each claim your sheet holds two things, each between 0 and 1:
 - moving: the furthest any row has shown the quantity from without_work toward the target, as a share of the way (past the target counts as the target);
@@ -215,7 +215,7 @@ Each go you make exactly one choice. They come in no fixed order and each can be
 - enter: name numbers that a command you carried out printed, each for one of your claims. "from_go" is that command's go number under "carried_out". Code looks for each number in what that command printed: one it printed, and whose command text does not hold it, becomes a row; any other is listed under "written" with why.
   {{"choice": "enter", "why": "one sentence", "from_go": <a go number under carried_out>, "numbers": [{{"claim": "<claim name>", "value": <number>}}]}}
 
-- look_inside: see chosen goes of the last run of an Episode you built, which has ended: each go's number, its outcome as that Episode recorded it, and the commands the library's terminal tools ran in it, numbered from 1 as a report names them, with what they printed. Nothing of a run's goes reaches you unless you ask here. You choose which goes, numbered from 1, and how much of each text: "{WHOLE}", or its first n and last m characters with the count of what lies between left in their place.
+- look_inside: see chosen goes of the last run of an Episode you built, which has ended: each go's number, its outcome as that Episode recorded it, and the commands the library's terminal tools ran in it, numbered from 1 as a row names them, with what they printed. Nothing of a run's goes reaches you unless you ask here. You choose which goes, numbered from 1, and how much of each text: "{WHOLE}", or its first n and last m characters with the count of what lies between left in their place.
   {{"choice": "look_inside", "why": "one sentence", "episode": "<the name of an Episode you have run>", "goes": "{ALL}" or [<go numbers>], "text": "{WHOLE}" or {{"first": n, "last": m}}}}
 
 - end: you have nothing further to do. Nothing is done in this go. It does not end you: only your stop rule does.

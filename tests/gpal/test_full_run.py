@@ -116,6 +116,12 @@ def _numbers(text):
     return re.findall(r"-?\d+(?:\.\d+)?", text)
 
 
+def _printed_it(command, value):
+    """Whether a library command printed ``value`` and its own text does not hold it."""
+
+    return str(value) in _numbers(command["output"]) and str(value) not in _numbers(command["command"])
+
+
 def _reported(found, claim):
     """The object in what was found that reports a number for ``claim``."""
 
@@ -217,8 +223,10 @@ def test_the_root_has_a_copier_designed_runs_it_inside_one_go_takes_its_row_coun
     given_claims = design_message["message"]["given"]["claims"]
     assert [(claim["name"], claim["meaning"]) for claim in given_claims] == [(toy.claim["name"], toy.claim["meaning"])]
     assert checks["reports_rows"]["passed"] is True
-    # Its go is a sitting, so the checks saw that a go of it can look at what came back and adjust.
+    # Its go is a sitting, so the checks saw that a go of it can look at what came back and adjust, and a go of it was
+    # made with stand-ins for its tools, every call one its tool takes.
     assert checks["a_go_can_adjust"]["passed"] is True
+    assert checks["a_go_can_be_made"]["passed"] is True
     assert toy.built["copier"].parent.is_absolute()
     design_sittings = _tool_calls(toy, "root/design_child", "sitting")
     assert design_sittings and all(call["arguments"]["toolsets"] == ["file"] for call in design_sittings)
@@ -242,8 +250,9 @@ def test_the_root_has_a_copier_designed_runs_it_inside_one_go_takes_its_row_coun
     (message,) = toy.events("message", "root/copier")
     assert (message["parent_run"], message["parent_go"]) == (toy.events("message", "root")[0]["run"], run_go)
 
-    # Its one report gave the count with the go of its run and which of that go's library commands printed it,
-    # both counted from 1 as the record counts them; that is taken as a row for the claim.
+    # Its one report gave the count with the go of its run, counted from 1 as the record counts goes; that is taken
+    # as a row for the claim, holding the command code found: the last of that go's library commands that printed
+    # the count and whose own text does not hold it, counted from 1.
     (ran,) = toy.commissioned("run")
     assert ran["child"] == "copier"
     taken = ran["taken"]
@@ -252,8 +261,11 @@ def test_the_root_has_a_copier_designed_runs_it_inside_one_go_takes_its_row_coun
     reported = _reported(taken["found"], toy.claim["name"])
     assert reported["value"] == len(toy.lines)
     assert reported["go"] in [event["go"] for event in toy.events("go", "root/copier")]
-    printed = _library_commands(toy, "root/copier", reported["go"])[reported["command"] - 1]
-    assert str(len(toy.lines)) in _numbers(printed["output"])
+    (row,) = taken["rows"]
+    commands = _library_commands(toy, "root/copier", reported["go"])
+    printed = commands[row["command"] - 1]
+    assert _printed_it(printed, len(toy.lines))
+    assert not any(_printed_it(later, len(toy.lines)) for later in commands[row["command"] :])
     assert taken["rows"] == [
         {
             "claim": toy.claim["name"],
@@ -261,7 +273,7 @@ def test_the_root_has_a_copier_designed_runs_it_inside_one_go_takes_its_row_coun
             "episode": "copier",
             "run": 1,
             "go": reported["go"],
-            "command": reported["command"],
+            "command": row["command"],
             "exit_code": printed["exit_code"],
             "printed_by": printed["command"],
         }
@@ -341,7 +353,8 @@ def test_a_built_episode_whose_outcome_lists_a_command_no_library_call_ran_gets_
     assert any(str(len(toy.lines)) in _numbers(event["returned"]["output"]) for event in returns)
     assert toy.done_lines() == toy.lines
 
-    # The count it reported names a command of its outcome that no library call ran: it is only written.
+    # The count it reported was printed only by the folder's own run_command, which is no library call: it is only
+    # written.
     (ran,) = toy.commissioned("run")
     taken = ran["taken"]
     assert _reported(taken["found"], toy.claim["name"])["value"] == len(toy.lines)
@@ -354,11 +367,13 @@ def test_a_built_episode_whose_outcome_lists_a_command_no_library_call_ran_gets_
 
 
 CLAIMED = 4817  # printed only by a command whose own text holds it
-# The example's report with its count replaced by CLAIMED, at the first command of the first go.
+# The example's report with its count replaced by CLAIMED, at the first go and no command named, so code looks
+# through every command of that go for it.
 ONLY_WRITTEN = _wrapped_report(
     "    for value in report['found'].values():\n"
     "        if isinstance(value, dict) and 'claim' in value:\n"
-    f"            value.update({{'value': {CLAIMED}, 'go': 1, 'command': 1}})\n"
+    f"            value.update({{'value': {CLAIMED}, 'go': 1}})\n"
+    "            value.pop('command', None)\n"
 )
 
 
@@ -376,7 +391,8 @@ def test_a_number_printed_only_by_a_command_whose_own_text_holds_it_holds_nothin
     assert str(CLAIMED) in _numbers(first["output"]) and str(CLAIMED) in _numbers(first["command"])
     (ran,) = toy.commissioned("run")
     taken = ran["taken"]
-    assert _reported(taken["found"], toy.claim["name"])["value"] == CLAIMED
+    reported = _reported(taken["found"], toy.claim["name"])
+    assert reported["value"] == CLAIMED and "command" not in reported
     assert taken["rows"] == []
     assert _claim_written(taken, toy.claim["name"]) == [CLAIMED]
     ((before, after),) = _credit_around(toy, "root", "run")
@@ -439,8 +455,9 @@ def test_a_built_episode_whose_outcomes_hold_malformed_command_entries_does_not_
     (ran,) = toy.commissioned("run")
     taken = ran["taken"]
     reported = _reported(taken["found"], toy.claim["name"])
-    printed = _library_commands(toy, "root/copier", reported["go"])[reported["command"] - 1]
-    assert [row["printed_by"] for row in taken["rows"]] == [printed["command"]]
+    (row,) = taken["rows"]
+    printed = _library_commands(toy, "root/copier", reported["go"])[row["command"] - 1]
+    assert row["printed_by"] == printed["command"] and _printed_it(printed, len(toy.lines))
     # Looking inside showed each go, numbered from 1, with the commands the library's tools ran in it.
     (looked,) = toy.outcomes("root", "look_inside")
     assert [shown["go"] for shown in looked["shown"]] == [event["go"] for event in toy.events("go", "root/copier")]

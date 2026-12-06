@@ -4,7 +4,8 @@ An Episode is found by its folder; the files of the folder are its parts. This
 module says which files a folder must hold and which names each must define
 (``PARTS``, the only list of them), says in plain words what a folder
 lacks or gets wrong (a function part that does not take the arguments the
-contract calls it with included), and loads a folder's files as that Episode's
+contract calls it with included, and a module bound in ``TOOLS`` where the
+function inside it was meant), and loads a folder's files as that Episode's
 own private modules.
 
 Files are loaded privately: every load of a folder becomes its own package with
@@ -49,6 +50,7 @@ import importlib.util
 import inspect
 import itertools
 import os
+import reprlib
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -104,6 +106,58 @@ def _tools(value: Any) -> bool:
     return isinstance(value, dict) and all(
         isinstance(name, str) and callable(tool) for name, tool in value.items()
     )
+
+
+def _what_it_is(value: Any) -> str:
+    if value is None:
+        return "None"
+    return f"the {type(value).__name__} {reprlib.repr(value)}"
+
+
+def _importable_as(module: ModuleType, package: str) -> str:
+    """How ``episode.py`` names ``module`` in an import: relatively when it is one of the folder's own files."""
+    if module.__name__ == package or module.__name__.startswith(f"{package}."):
+        return "." + module.__name__[len(package) + 1 :]
+    return module.__name__
+
+
+def _module_entry_words(entry: str, module: ModuleType, package: str) -> str:
+    """What is wrong with ``TOOLS[entry]`` being ``module``, and the import that gives a function instead.
+
+    Worked out from the module object alone: a module that holds a function
+    named like the entry gives that exact import; otherwise the functions it
+    defines itself are named, so the one meant can be imported from it.
+    """
+    where = _importable_as(module, package)
+    said = f'TOOLS["{entry}"] is the module {where}, not a function'
+    if entry.isidentifier() and callable(getattr(module, entry, None)):
+        return f"{said}; import the function from it: from {where} import {entry}."
+    defined = [
+        name
+        for name, held in vars(module).items()
+        if not name.startswith("_") and inspect.isfunction(held) and held.__module__ == module.__name__
+    ]
+    if not defined:
+        return f"{said}, and it defines no function of its own; import the function meant from the module that defines it."
+    return (
+        f"{said}; it defines {', '.join(defined)}: import the one meant from it, "
+        f"for example: from {where} import {defined[0]}."
+    )
+
+
+def _tools_words(value: Any, package: str) -> str:
+    """Each thing about ``TOOLS`` that keeps it from being a dict of name to function, in plain sentences."""
+    if not isinstance(value, dict):
+        return f"TOOLS is {_what_it_is(value)}, not a dict."
+    said = []
+    for entry, tool in value.items():
+        if not isinstance(entry, str):
+            said.append(f"TOOLS has the name {entry!r}, which is not text.")
+        elif isinstance(tool, ModuleType):
+            said.append(_module_entry_words(entry, tool, package))
+        elif not callable(tool):
+            said.append(f'TOOLS["{entry}"] is {_what_it_is(tool)}, not a function.')
+    return " ".join(said)
 
 
 # The arguments each function part is called with, in order.
@@ -305,6 +359,10 @@ def _load(path: str | Path) -> tuple[EpisodeFolder | None, list[str]]:
             shape, words = _SHAPES[defined]
             if not shape(value):
                 found.append(f"{name}/{file}: {defined} {words}.")
+                if defined == "TOOLS":
+                    # Say which entry is wrong and what it is, so a module bound in place
+                    # of the function inside it is put right by one import.
+                    found[-1] += f" {_tools_words(value, package)}"
             elif defined in _CALLS:
                 wrong = _argument_problem(defined, value)
                 if wrong is not None:

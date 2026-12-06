@@ -288,6 +288,88 @@ def test_a_function_part_that_takes_other_arguments_is_named(tmp_path, part, sou
         load(folder)
 
 
+def _tools_problem(folder: Path) -> str:
+    (found,) = [line for line in problems(folder) if "episode.py" in line]
+    return found
+
+
+def _imports_in(problem: str) -> list[str]:
+    """The ``from M import f`` statements a problem names, as they would be written in a file."""
+    return [
+        "from " + piece.split(" import ", 1)[0] + " import " + piece.split(" import ", 1)[1].split()[0].rstrip(".,;")
+        for piece in problem.split("from ")[1:]
+        if " import " in piece
+    ]
+
+
+def test_a_module_bound_in_tools_is_named_with_its_entry_and_the_import_of_the_function_inside_it(tmp_path):
+    folder = _write_episode(
+        tmp_path / "bound_a_module",
+        episode="""
+            import textwrap
+
+            from . import helpers
+
+            TOOLS = {"dedent": textwrap, "shout": helpers}
+        """,
+    )
+    (folder / "helpers.py").write_text("def shout(text):\n    return text.upper()\n", encoding="utf-8")
+
+    problem = _tools_problem(folder)
+
+    assert '"dedent"' in problem and "textwrap" in problem
+    assert '"shout"' in problem and ".helpers" in problem
+    imports = _imports_in(problem)
+    assert set(imports) == {"from textwrap import dedent", "from .helpers import shout"}
+    # The imports named are the ones that put the folder right.
+    _write_episode(folder, episode="\n".join([*imports, 'TOOLS = {"dedent": dedent, "shout": shout}', ""]))
+    assert problems(folder) == []
+
+
+def test_a_module_without_a_function_of_the_entrys_name_is_named_with_the_functions_it_defines(tmp_path):
+    folder = _write_episode(tmp_path / "bound_a_module", episode="""
+        from . import helpers
+
+        TOOLS = {"sitting": helpers}
+    """)
+    (folder / "helpers.py").write_text(
+        "import json\n\nloads = json.loads\n\ndef shout(text):\n    return text.upper()\n", encoding="utf-8"
+    )
+
+    problem = _tools_problem(folder)
+
+    assert '"sitting"' in problem and ".helpers" in problem and "shout" in problem
+    # loads stands in helpers but json defines it, so the import offered is of the function helpers defines.
+    assert _imports_in(problem) == ["from .helpers import shout"]
+
+
+def test_an_entry_in_tools_that_is_some_other_value_is_named_with_what_it_is(tmp_path):
+    entries = {"name": "sitting", "count": 3}
+    folder = _write_episode(tmp_path / "bound_values", episode=f"TOOLS = {entries!r}\n")
+
+    problem = _tools_problem(folder)
+
+    for entry, value in entries.items():
+        assert f'"{entry}"' in problem and type(value).__name__ in problem and repr(value) in problem
+    assert _imports_in(problem) == []
+    with pytest.raises(EpisodeFolderError) as refused:
+        load(folder)
+    assert problem in refused.value.problems
+
+
+def test_a_folder_whose_tools_bind_functions_has_no_problem_with_tools(tmp_path):
+    folder = _write_episode(tmp_path / "bound_functions", episode="""
+        import textwrap
+
+        from .helpers import shout
+
+        TOOLS = {"dedent": textwrap.dedent, "shout": shout}
+    """)
+    (folder / "helpers.py").write_text("def shout(text):\n    return text.upper()\n", encoding="utf-8")
+
+    assert problems(folder) == []
+
+
 def test_two_episodes_with_the_same_file_names_stay_separate(tmp_path):
     copy = tmp_path / "copy"
     shutil.copytree(CHILD, copy)

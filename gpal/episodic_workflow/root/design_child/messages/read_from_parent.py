@@ -19,8 +19,8 @@ ACCEPTS = {
     "claims": (
         'Optional: the claims the parent counts numbers for, as a list of {"name", "meaning"}. A number for one of '
         'them is counted only when the report gives it in row form, {"claim": its name, "value": the number, "go": '
-        'the go, "command": the command that printed it}, for example {"claim": "undamaged rows", "value": 240, '
-        '"go": 1, "command": 4}; a plain number such as {"undamaged_rows": 240} is only written.'
+        'the go that printed it}, for example {"claim": "undamaged rows", "value": 240, "go": 1}; the parent\'s code '
+        'finds the command of that go that printed it. A plain number such as {"undamaged_rows": 240} is only written.'
     ),
 }
 
