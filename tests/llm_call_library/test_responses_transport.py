@@ -100,3 +100,16 @@ def test_a_refused_request_is_not_repeated_and_a_failing_service_is_tried_again(
     assert _ask(ResponsesTransport(service.url, "a-model", pause_seconds=0)) == "after the failure"
 
     assert refused == 1 and len(service.asked) == 2
+
+
+def test_a_transport_made_to_ask_for_json_asks_the_service_for_a_json_object_and_another_does_not(service):
+    service.replies = [_answer('{"choice": "end"}')]
+
+    _ask(ResponsesTransport(service.url, "a-model", pause_seconds=0, ask_for_json=True))
+    _ask(ResponsesTransport(service.url, "a-model", pause_seconds=0))
+
+    asked_for_json, plain = service.asked
+    assert asked_for_json["text"]["format"]["type"] == "json_object"
+    assert "text" not in plain
+    # Apart from that, the two requests are the same request.
+    assert {key: value for key, value in asked_for_json.items() if key != "text"} == plain

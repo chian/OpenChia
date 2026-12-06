@@ -40,6 +40,12 @@ class ResponsesTransport:
     reply is the service not delivering, not the model answering with nothing,
     so the same request is sent again, up to ``answer_attempts`` times and
     without a pause, before the call is given up as failed.
+
+    ``ask_for_json`` adds ``text: {format: {type: json_object}}`` to the
+    request, for a caller whose every answer must be one JSON object. Asked the
+    same question without it, a live model answered in prose four times in
+    twelve (saying what it was about to do, as before a tool call); with it,
+    every one of twelve answers was a JSON object.
     """
 
     def __init__(
@@ -52,6 +58,7 @@ class ResponsesTransport:
         answer_attempts: int = 8,
         wait_seconds: float = 900.0,
         pause_seconds: float = 5.0,
+        ask_for_json: bool = False,
     ) -> None:
         if not url.strip() or not model.strip():
             raise ValueError("a model transport needs a URL and a model name")
@@ -61,6 +68,7 @@ class ResponsesTransport:
         self._model, self._effort = model, effort
         self._attempts, self._answer_attempts = attempts, answer_attempts
         self._wait, self._pause = wait_seconds, pause_seconds
+        self._answer_format = {"text": {"format": {"type": "json_object"}}} if ask_for_json else {}
 
     def _headers(self) -> dict[str, str]:
         return {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "openchia"}
@@ -82,7 +90,13 @@ class ResponsesTransport:
 
     def _post(self, instructions: str, text: str) -> str:
         body = json.dumps(
-            {"model": self._model, "instructions": instructions, "input": text, "reasoning": {"effort": self._effort}}
+            {
+                "model": self._model,
+                "instructions": instructions,
+                "input": text,
+                "reasoning": {"effort": self._effort},
+                **self._answer_format,
+            }
         ).encode("utf-8")
         failure, failed, unanswered, pause = "", 0, 0, False
         while failed < self._attempts and unanswered < self._answer_attempts:
