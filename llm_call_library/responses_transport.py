@@ -24,12 +24,22 @@ def bearer_token(token_command: Sequence[str]) -> str:
     return done.stdout.strip()
 
 
+class _NoAnswerText(Exception):
+    """The service replied in full, and the reply held no answer text."""
+
+
 class ResponsesTransport:
     """Post ``{model, instructions, input, reasoning: {effort}}`` to ``<url>/responses``.
 
     It sends no credentials, for use behind a gateway that holds them. The
     number of attempts and the socket wait are settings of this transport,
     not of any Episode.
+
+    A service can reply "completed" with the model's reasoning and no answer
+    (seen on a live service for about a third of identical requests). That
+    reply is the service not delivering, not the model answering with nothing,
+    so the same request is sent again, up to ``answer_attempts`` times and
+    without a pause, before the call is given up as failed.
     """
 
     def __init__(
@@ -39,16 +49,18 @@ class ResponsesTransport:
         *,
         effort: str = "medium",
         attempts: int = 3,
+        answer_attempts: int = 8,
         wait_seconds: float = 900.0,
         pause_seconds: float = 5.0,
     ) -> None:
         if not url.strip() or not model.strip():
             raise ValueError("a model transport needs a URL and a model name")
-        if attempts < 1:
+        if attempts < 1 or answer_attempts < 1:
             raise ValueError("a model transport makes at least one attempt")
         self._url = url.rstrip("/") + "/responses"
         self._model, self._effort = model, effort
-        self._attempts, self._wait, self._pause = attempts, wait_seconds, pause_seconds
+        self._attempts, self._answer_attempts = attempts, answer_attempts
+        self._wait, self._pause = wait_seconds, pause_seconds
 
     def _headers(self) -> dict[str, str]:
         return {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "openchia"}
@@ -57,29 +69,37 @@ class ResponsesTransport:
         request = Request(self._url, data=body, method="POST", headers=self._headers())
         with urlopen(request, timeout=self._wait) as response:  # noqa: S310 - the URL is the caller's configuration
             reply = json.loads(response.read().decode("utf-8"))
-        return "\n".join(
+        answer = "\n".join(
             block["text"]
             for item in reply.get("output", [])
             if item.get("type") == "message"
             for block in item.get("content", [])
             if block.get("type") == "output_text"
         )
+        if not answer.strip():
+            raise _NoAnswerText
+        return answer
 
     def _post(self, instructions: str, text: str) -> str:
         body = json.dumps(
             {"model": self._model, "instructions": instructions, "input": text, "reasoning": {"effort": self._effort}}
         ).encode("utf-8")
-        failure = ""
-        for attempt in range(1, self._attempts + 1):
-            if attempt > 1:
+        failure, failed, unanswered, pause = "", 0, 0, False
+        while failed < self._attempts and unanswered < self._answer_attempts:
+            if pause:
                 time.sleep(self._pause)
             try:
                 return self._post_once(body)
+            except _NoAnswerText:
+                unanswered, pause = unanswered + 1, False
+                failure = f"the model service replied {unanswered} times with no answer text"
             except HTTPError as exc:
+                failed, pause = failed + 1, True
                 failure = f"the model service replied HTTP {exc.code}"
                 if exc.code < 500 and exc.code != 429:
                     break  # the request itself was refused; repeating it changes nothing
             except (URLError, TimeoutError, ConnectionError, json.JSONDecodeError) as exc:
+                failed, pause = failed + 1, True
                 failure = f"the model service could not be reached: {type(exc).__name__}: {exc}"
         raise ModelCallFailed(failure, {"model": self._model})
 
