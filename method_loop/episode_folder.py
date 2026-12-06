@@ -13,25 +13,47 @@ module, and a second load of the same folder never sees state the first left
 behind. A folder's files may import each other relatively (``from .credit
 import credit``); they may not reach into another Episode.
 
+A load keeps its private modules until it is released: ``release(folder)`` lets
+them go, ``loaded(path)`` releases the folder it yields when the block ends, and
+``problems(path)`` releases what it loaded to judge. A long run loads many
+folders, and without this every load would stay in ``sys.modules`` for good.
+``content_hash(path)`` names a folder's own files as they are now, so a record
+can tell whether an Episode has changed since it ran: a changed Episode is a
+new Episode.
+
 The task's ``go(summary, tools, children)`` returns one dict, the outcome of
 that go. ``children`` is information only: the names of the child Episodes
-there are, the directory new child Episode folders are written to, and the
-outcomes of a child's last run. A go that commissions children says so in its
-outcome (``"commission"``); the run, not the task, carries the children out.
+there are, the directory new child Episode folders are written to, and
+``children.goes(name)``, the goes of the last run of that child that has ended,
+whether it reported or failed. That list, which ``read_from_child(child,
+report, summary, goes)`` also receives as ``goes``, has one entry per go of the
+run, in order, counted from 1 as the record counts them::
+
+    {"go": 1, "outcome": {...},
+     "calls": [{"call": 1, "tool": "run_command", "library": "module.qualname",
+                "arguments": {...}, "returned": {...}}]}
+
+where a call that raised holds ``"raised": "Type: words"`` in place of
+``"returned"``, and ``"library"`` is None for a function written in the
+Episode's own folder. A go that commissions children says so in its outcome
+(``"commission"``); the run, not the task, carries the children out.
 """
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import importlib
 import importlib.abc
 import importlib.util
 import inspect
 import itertools
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 __all__ = [
     "PARTS",
@@ -39,9 +61,12 @@ __all__ = [
     "EpisodeFolder",
     "EpisodeFolderError",
     "children_in",
+    "content_hash",
     "folder_paths_in",
     "load",
+    "loaded",
     "problems",
+    "release",
 ]
 
 PARTS: dict[str, tuple[str, ...]] = {
@@ -295,17 +320,60 @@ def _load(path: str | Path) -> tuple[EpisodeFolder | None, list[str]]:
                     f"{name}/messages/read_from_parent.py: REQUIRED names '{piece}', which ACCEPTS does not list."
                 )
     if found:
+        # Nobody receives a folder that did not load, so nobody else could release it.
+        _release_package(package)
         return None, found
     return EpisodeFolder(name=name, path=folder, parts=parts), []
 
 
+def _release_package(package: str) -> None:
+    _package_roots.pop(package, None)
+    inside = f"{package}."
+    for module in [module for module in sys.modules if module == package or module.startswith(inside)]:
+        del sys.modules[module]
+
+
+def release(folder: EpisodeFolder) -> None:
+    """Remove the private modules of this load of ``folder``; other loads are untouched.
+
+    Functions already taken from its parts keep working; a relative import made
+    after the release finds nothing, so release a folder once its run has ended.
+    Releasing a folder twice does nothing the second time.
+    """
+    for package in {module.__name__.partition(".")[0] for module in folder.parts.values()}:
+        _release_package(package)
+
+
+@contextlib.contextmanager
+def loaded(path: str | Path) -> Iterator[EpisodeFolder]:
+    """Load the Episode folder at ``path`` for the block, and release it when the block ends.
+
+    Raises EpisodeFolderError, as ``load`` does, when the folder has problems.
+    """
+    folder = load(path)
+    try:
+        yield folder
+    finally:
+        release(folder)
+
+
 def problems(path: str | Path) -> list[str]:
-    """Plain sentences naming each file of the folder and what is wrong with it."""
-    return _load(path)[1]
+    """Plain sentences naming each file of the folder and what is wrong with it.
+
+    Nothing it loaded to judge the folder is kept.
+    """
+    folder, found = _load(path)
+    if folder is not None:
+        release(folder)
+    return found
 
 
 def load(path: str | Path) -> EpisodeFolder:
-    """Load the Episode folder at ``path`` or raise EpisodeFolderError with its problems."""
+    """Load the Episode folder at ``path`` or raise EpisodeFolderError with its problems.
+
+    The folder's modules are kept until ``release(folder)``; code that only
+    looks at a folder uses ``loaded(path)`` or ``problems(path)`` instead.
+    """
     folder, found = _load(path)
     if folder is None:
         raise EpisodeFolderError(found)
@@ -313,5 +381,39 @@ def load(path: str | Path) -> EpisodeFolder:
 
 
 def children_in(directory: str | Path) -> dict[str, EpisodeFolder]:
-    """The Episode folders directly inside ``directory``, loaded, by name."""
+    """The Episode folders directly inside ``directory``, loaded, by name; each is released by its caller."""
     return {name: load(path) for name, path in folder_paths_in(directory).items()}
+
+
+# Written by Python beside the files, not by whoever wrote the Episode.
+_NOT_THE_EPISODES_OWN = "__pycache__"
+
+
+def content_hash(path: str | Path) -> str:
+    """A hash of the Episode folder's own files as they are now, hex.
+
+    Every file under the folder counts, by its path inside the folder and its
+    bytes, except those of the child Episode folders directly inside it (each
+    of those is an Episode of its own) and Python's bytecode caches. Two folders
+    holding the same files hash the same wherever they are; a change to any one
+    file, its name included, changes the hash.
+    """
+    folder = Path(path).absolute()
+    if not folder.is_dir():
+        raise EpisodeFolderError([f"{folder} is not a folder."])
+    children = set(folder_paths_in(folder).values())
+    digest = hashlib.sha256()
+    for directory, subdirectories, files in os.walk(folder):
+        here = Path(directory)
+        subdirectories[:] = sorted(
+            name for name in subdirectories if name != _NOT_THE_EPISODES_OWN and here / name not in children
+        )
+        for name in sorted(files):
+            file = here / name
+            relative = file.relative_to(folder).as_posix().encode("utf-8")
+            content = file.read_bytes()
+            # Lengths first, so no two different sets of files run together into the same bytes.
+            digest.update(f"{len(relative)}:{len(content)}:".encode("ascii"))
+            digest.update(relative)
+            digest.update(content)
+    return digest.hexdigest()

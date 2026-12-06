@@ -1,12 +1,14 @@
 """The tools the Episode that designs one child Episode folder uses, bound by name.
 
 A sitting reads and writes the files of the folder; the model chooses each go;
-the checks report facts about the folder. Imports nothing from another
-Episode.
+the seven checks report facts about the folder. Every tool is the library's,
+imported from ``gpal.episodic_workflow.episode_support``; nothing is defined
+here and nothing is imported from another Episode.
 """
 
 from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     asked_is_offered,
+    binds_library_tools,
     credit_responds,
     estimator_behaviour,
     folder_loads,
@@ -20,6 +22,7 @@ TOOLS = {
     "sitting": sitting,
     "ask_model": ask_model,
     "folder_loads": folder_loads,
+    "binds_library_tools": binds_library_tools,
     "runs_its_own_chain": runs_its_own_chain,
     "credit_responds": credit_responds,
     "estimator_behaviour": estimator_behaviour,

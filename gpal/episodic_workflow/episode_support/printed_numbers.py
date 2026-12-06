@@ -1,18 +1,47 @@
-"""Is a number in what a command printed, or only in what was typed to make it?
+"""Is a number in what a command of the run printed, or only in what was typed or written?
 
 An Episode that credits a reported number needs to know the number came out
-of a command that ran. A number that also stands in that command's own text
-was written there, so its being printed shows nothing.
+of a command that ran. Only the library's terminal tools run a command of the
+run, so a go's commands are read from the tool calls the run recorded for it,
+never from what the go's own outcome says it ran: an outcome is written by the
+Episode's task, and a function written in the Episode's own folder runs
+nothing through the run's terminal, whatever it is named. A number that also
+stands in a command's own text was written there, so its being printed shows
+nothing.
 
 A number matches a written number when they are equal at the precision the
 writing gave: 0.5 is shown by "0.5" and "0.50", not by "0.51" and not by
 "0.5123" (that is a different number).
+
+Goes and commands are counted from 1, as the record counts them.
 """
 
+import math
 import re
 from decimal import Decimal, InvalidOperation
 
+from gpal.episodic_workflow.episode_support.sitting import sitting
+from gpal.episodic_workflow.episode_support.terminal_command import run_command
+
+
+def _library_name(function):
+    return f"{function.__module__}.{function.__qualname__}"
+
+
+_RUN_COMMAND = _library_name(run_command)
+_SITTING = _library_name(sitting)
+
+# The tools whose recorded returns are commands of the run, by the name a
+# recorded call carries under "library".
+TERMINAL_TOOLS = (_RUN_COMMAND, _SITTING)
+
 _NUMBER = re.compile(r"(?<![\w.])[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?(?![\w])")
+
+# The notice the terminal puts where it cut long output
+# (tools/tool_output_truncate.py); its counts are not printed numbers.
+_CUT_NOTICE = re.compile(
+    r"(?:\.\.\. )?\[[A-Z ]+ TRUNCATED - [\d,]+ \w+ omitted out of [\d,]+ total\](?: \.\.\.)?"
+)
 
 
 def _written_numbers(text):
@@ -25,74 +54,157 @@ def _written_numbers(text):
     return found
 
 
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def _as_decimal(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError(f"a number is needed, got {value!r}")
+    if not _is_number(value):
+        raise TypeError(f"a finite number is needed, got {value!r}")
     return Decimal(repr(value))
+
+
+def _is_count(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _command(entry):
+    """``entry`` as {"command", "exit_code", "output"} with text where text belongs; None when it is not a command."""
+    if not isinstance(entry, dict):
+        return None
+    text = entry.get("command")
+    output = entry.get("output")
+    exit_code = entry.get("exit_code")
+    return {
+        "command": text if isinstance(text, str) else "",
+        "exit_code": exit_code if _is_count(exit_code) else None,
+        "output": output if isinstance(output, str) else "",
+    }
+
+
+def _readable(output):
+    """The output without the terminal's cut notice, and whether it was cut."""
+    kept, cuts = _CUT_NOTICE.subn("", output)
+    return kept, cuts > 0
+
+
+def _returned_commands(call):
+    returned = call["returned"]
+    if call.get("library") == _RUN_COMMAND:
+        return [returned]
+    ran = returned.get("commands") if isinstance(returned, dict) else None
+    return ran if isinstance(ran, list) else []
+
+
+def commands_of(go_entry):
+    """The commands a go ran through the library's terminal tools, in the order they ran.
+
+    ``go_entry`` is one entry of a run's goes: {"go", "outcome", "calls"}. A
+    recorded call that came back from run_command gives its return; one that
+    came back from a sitting gives each command of its "commands". Every
+    other call gives none, whatever the tool is named.
+    """
+    calls = go_entry.get("calls") if isinstance(go_entry, dict) else None
+    if not isinstance(calls, list):
+        return []
+    found = []
+    for call in calls:
+        if not isinstance(call, dict) or "returned" not in call or call.get("library") not in TERMINAL_TOOLS:
+            continue
+        for entry in _returned_commands(call):
+            command = _command(entry)
+            if command is not None:
+                found.append(command)
+    return found
 
 
 def where_printed(value, commands):
     """Every output line of every command that shows `value`.
 
     `commands` is [{"command": text, "exit_code", "output"}, ...]. Each line
-    found is {"command": index in `commands`, "line": the output line,
-    "also_in_command_text": whether the command's own text holds the number}.
+    found is {"command": its place in `commands`, counted from 1, "line": the
+    output line, "also_in_command_text": whether the command's own text holds
+    the number}. The terminal's notice where it cut long output is not read.
     """
     wanted = _as_decimal(value)
     shown = []
-    for index, command in enumerate(commands):
-        in_text = wanted in _written_numbers(command.get("command", ""))
-        for line in command.get("output", "").splitlines():
+    for place, entry in enumerate(commands if isinstance(commands, list) else [], start=1):
+        command = _command(entry)
+        if command is None:
+            continue
+        in_text = wanted in _written_numbers(command["command"])
+        for line in _readable(command["output"])[0].splitlines():
             if wanted in _written_numbers(line):
-                shown.append({"command": index, "line": line, "also_in_command_text": in_text})
+                shown.append({"command": place, "line": line, "also_in_command_text": in_text})
     return shown
 
 
 def traced(value, goes):
     """The first output line in `goes` where a command printed `value` and its own text does not hold it.
 
-    `goes` is [{"commands": [...]}, ...]. Answers {"traced": True, "go",
-    "command", "line"} or {"traced": False, "why": plain words}.
+    `goes` is a run's goes, one {"go", "outcome", "calls"} per go in order.
+    Answers {"traced": True, "go", "command", "line"}, both counted from 1,
+    or {"traced": False, "why": plain words}.
     """
+    if not _is_number(value):
+        return {"traced": False, "why": f"{value!r} is not a number"}
     only_in_text = False
-    for go_index, go in enumerate(goes):
-        for found in where_printed(value, go.get("commands", [])):
+    for go, entry in enumerate(goes if isinstance(goes, list) else [], start=1):
+        for found in where_printed(value, commands_of(entry)):
             if found["also_in_command_text"]:
                 only_in_text = True
                 continue
-            return {"traced": True, "go": go_index, "command": found["command"], "line": found["line"]}
+            return {"traced": True, "go": go, "command": found["command"], "line": found["line"]}
     if only_in_text:
         return {
             "traced": False,
             "why": f"{value} was printed only by commands whose own text already held it, so it was written there",
         }
-    return {"traced": False, "why": f"{value} was never printed by a command that ran"}
+    return {"traced": False, "why": f"{value} was never printed by a command the library's terminal tools ran"}
 
 
 def printed_by(value, goes, go, command):
     """Whether that one command of that go printed `value` and its own text does not hold it.
 
-    `goes` is [{"commands": [...]}, ...]; `go` and `command` count from 0.
-    Answers {"printed": True, "line"} or {"printed": False, "why": plain words}.
-    The same number printed by another command of the run does not count.
+    `goes` is a run's goes, one {"go", "outcome", "calls"} per go in order;
+    `go` and `command` count from 1, and command k is the k-th of
+    commands_of that go. Answers {"printed": True, "line", "command": its
+    text, "exit_code"} or {"printed": False, "why": plain words}. The same
+    number printed by another command of the run does not count.
     """
-    if isinstance(go, bool) or not isinstance(go, int) or not 0 <= go < len(goes):
-        return {"printed": False, "why": f"there is no go {go!r}; the run has {len(goes)} goes, counted from 0"}
-    commands = goes[go].get("commands", [])
-    if isinstance(command, bool) or not isinstance(command, int) or not 0 <= command < len(commands):
+    if not _is_number(value):
+        return {"printed": False, "why": f"{value!r} is not a number"}
+    entries = goes if isinstance(goes, list) else []
+    if not _is_count(go):
+        return {"printed": False, "why": f"go {go!r} is not a whole number; goes are counted from 1"}
+    if not 1 <= go <= len(entries):
+        return {"printed": False, "why": f"there is no go {go}; the run made {len(entries)} goes, counted from 1"}
+    ran = commands_of(entries[go - 1])
+    if not _is_count(command):
+        return {"printed": False, "why": f"command {command!r} is not a whole number; commands are counted from 1"}
+    if not 1 <= command <= len(ran):
         return {
             "printed": False,
-            "why": f"go {go} has no command {command!r}; it ran {len(commands)} commands, counted from 0",
+            "why": f"go {go} has no command {command}; it ran {len(ran)} commands through the library's "
+            "terminal tools, counted from 1",
         }
-    shown = where_printed(value, [commands[command]])
+    chosen = ran[command - 1]
+    shown = where_printed(value, [chosen])
     if not shown:
+        if _readable(chosen["output"])[1]:
+            return {
+                "printed": False,
+                "why": f"command {command} of go {go} did not print {value} where its output can be read: its "
+                "output was cut and the middle left out, so print less, for example only the lines that hold "
+                "the number",
+            }
         return {"printed": False, "why": f"command {command} of go {go} did not print {value}"}
     if shown[0]["also_in_command_text"]:
         return {
             "printed": False,
             "why": f"command {command} of go {go} printed {value} but its own text already holds it, so it was written there",
         }
-    return {"printed": True, "line": shown[0]["line"]}
+    return {"printed": True, "line": shown[0]["line"], "command": chosen["command"], "exit_code": chosen["exit_code"]}
 
 
 def numbers_in(value, path=()):

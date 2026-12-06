@@ -1,4 +1,5 @@
-"""GPAL's entry: what a run is supplied, what it says when it cannot start, and running again to continue.
+"""GPAL's entry: what a run is supplied, when a start is refused, where the agent loop keeps its files, and
+running again to continue.
 
 These tests run a small Episode folder of their own, written under a
 temporary directory and passed to ``gpal.run.run_task`` as the root, not the
@@ -12,6 +13,9 @@ place of ``gpal.episodic_workflow.episode_support.sitting.sitting`` and
 ``sitting(text, toolsets)`` and ``run_command(command)``; they act in the
 working folder of the run's terminal, as the tools do. The model transport is
 scripted with no answers: the small Episode never asks the model.
+
+The command line is run in process with the repository taken to be the test's
+temporary directory, so every run folder it names is inside it.
 """
 
 from __future__ import annotations
@@ -29,7 +33,8 @@ import gpal.episodic_workflow.episode_support.terminal_command
 import gpal.__main__ as entry
 import gpal.run
 from gpal.config import ConfigError, settings_from, terminal_from
-from gpal.run import RESULT, STATE, recorded_run, run_task, supplies_for
+from gpal.run import RESULT, STATE, recorded_run, run_task
+from hermes_constants import get_hermes_home
 from method_loop.episode_folder_run import supplied
 
 NUMBERS = 4
@@ -108,8 +113,9 @@ def final_to_parent(summary, asked):
 class StandIns:
     """The sitting and the single command, acting in the working folder of the run's terminal.
 
-    Each call keeps what the run in progress was supplied. ``fail_at`` is the
-    sitting, counted from one, at which the model cannot be reached.
+    Each call keeps what the run in progress was supplied and the home the agent
+    loop would use for its process-wide files. ``fail_at`` is the sitting, counted
+    from one, at which the model cannot be reached.
     """
 
     def __init__(self, fail_at=None):
@@ -117,7 +123,18 @@ class StandIns:
         self._fail_at = fail_at
 
     def _seen(self, kind, **what):
-        self.calls.append({"kind": kind, "terminal": supplied("terminal"), "state_dir": supplied("state_dir"), **what})
+        self.calls.append(
+            {
+                "kind": kind,
+                "terminal": supplied("terminal"),
+                "state_dir": supplied("state_dir"),
+                "model_transport": supplied("model_transport"),
+                "model": supplied("model"),
+                "settings": supplied("settings"),
+                "process_home": get_hermes_home(),
+                **what,
+            }
+        )
 
     async def sitting(self, text, toolsets):
         self._seen("sitting", text=text, toolsets=list(toolsets))
@@ -149,6 +166,14 @@ class Unasked:
         raise RuntimeError("the scripted model has no answer")
 
 
+def _held(directory):
+    """Every path under ``directory`` with the bytes of each file, or None when it does not exist."""
+
+    if not directory.exists():
+        return None
+    return {path: path.read_bytes() if path.is_file() else None for path in directory.rglob("*")}
+
+
 @pytest.fixture
 def counter(tmp_path, monkeypatch):
     root = tmp_path / "counter"
@@ -159,6 +184,13 @@ def counter(tmp_path, monkeypatch):
     working.mkdir()
     env = {"GPAL_WORKING_DIRECTORY": str(working)}
     out = tmp_path / "run"
+    # The command line, run in process: the repository is the temporary directory, the root is the small
+    # Episode, and main's own setting of the process home is undone after the test.
+    monkeypatch.setattr(entry, "REPOSITORY", tmp_path)
+    monkeypatch.setattr(gpal.run, "ROOT_FOLDER", root)
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    task_file = tmp_path / "task.md"
+    task_file.write_text(TASK)
 
     def stand_in(fail_at=None):
         tools = StandIns(fail_at)
@@ -166,15 +198,15 @@ def counter(tmp_path, monkeypatch):
         monkeypatch.setattr(gpal.episodic_workflow.episode_support.terminal_command, "run_command", tools.run_command)
         return tools
 
-    def run(tools, transport=None):
+    def run(tools, transport=None, model=None, settings=None):
         return asyncio.run(
             run_task(
                 TASK,
                 transport=transport or Unasked(),
-                model={},
+                model={} if model is None else model,
                 terminal=terminal_from(env),
                 out_dir=out,
-                settings=settings_from({}),
+                settings=settings_from({}) if settings is None else settings,
                 root=root,
             )
         )
@@ -183,24 +215,31 @@ def counter(tmp_path, monkeypatch):
         events = [json.loads(line) for line in (out / "record.jsonl").read_text().splitlines()]
         return [event["go"] for event in events if event["event"] == "go"]
 
-    return SimpleNamespace(root=root, working=working, env=env, out=out, stand_in=stand_in, run=run, goes=goes)
+    return SimpleNamespace(
+        root=root, working=working, env=env, out=out, task_file=task_file, stand_in=stand_in, run=run, goes=goes
+    )
 
 
-def test_the_run_is_supplied_its_model_its_terminal_its_state_and_its_settings_and_every_tool_acts_in_the_working_folder(counter):
+def _entry_env(working):
+    return {"GPAL_MODEL_URL": "http://127.0.0.1:9", "GPAL_MODEL_NAME": "scripted", "GPAL_WORKING_DIRECTORY": str(working)}
+
+
+def test_every_tool_of_the_run_reaches_what_the_run_was_supplied_and_acts_in_the_working_folder(counter):
     transport = Unasked()
     terminal = terminal_from(counter.env)
-    supplies = supplies_for(transport=transport, model={}, terminal=terminal, out_dir=counter.out, settings=settings_from({}))
-    assert set(supplies) == {"model_transport", "model", "terminal", "state_dir", "settings"}
-    assert supplies["model_transport"] is transport
+    model = {"base_url": "http://127.0.0.1:9", "model": "scripted"}
+    settings = settings_from({"GPAL_SHOWN_TEXT_CHARS": "900"})
 
     tools = counter.stand_in()
-    result = counter.run(tools, transport)
+    result = counter.run(tools, transport, model=model, settings=settings)
 
     assert result["report"]["found"] == {"lines": NUMBERS}
     assert (counter.working / "numbers.txt").read_text().splitlines() == [str(number) for number in range(1, NUMBERS + 1)]
     assert {call["kind"] for call in tools.calls} == {"sitting", "command"}
-    assert all(call["terminal"] == terminal for call in tools.calls)
-    assert all(Path(call["state_dir"]) == counter.out.resolve() / STATE for call in tools.calls)
+    for call in tools.calls:
+        assert call["model_transport"] is transport
+        assert (call["model"], call["settings"], call["terminal"]) == (model, settings, terminal)
+        assert Path(call["state_dir"]) == counter.out.resolve() / STATE
     assert transport.asked == []
 
 
@@ -219,24 +258,135 @@ def test_the_working_folder_is_the_terminal_directory_and_further_terminal_setti
         terminal_from({"GPAL_WORKING_DIRECTORY": str(tmp_path / "absent")})
 
 
-def _entry_env(working):
-    return {"GPAL_MODEL_URL": "http://127.0.0.1:9", "GPAL_MODEL_NAME": "scripted", "GPAL_WORKING_DIRECTORY": str(working)}
+# Each way --out can be written that the parser takes, given the run's folder and another folder.
+SPELLINGS = {
+    "separate": lambda out, other: ["--out", str(out)],
+    "joined": lambda out, other: [f"--out={out}"],
+    "relative": lambda out, other: ["--out", out.name],
+    "repeated": lambda out, other: ["--out", str(other), "--out", str(out)],
+    "repeated_joined": lambda out, other: [f"--out={other}", "--out", str(out)],
+}
 
 
-def test_a_missing_working_directory_is_said_in_plain_words_and_nothing_runs(counter, tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(entry, "REPOSITORY", tmp_path)
-    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
-    task_file = tmp_path / "task.md"
-    task_file.write_text(TASK)
-    env = _entry_env(counter.working)
-    del env["GPAL_WORKING_DIRECTORY"]
+@pytest.mark.parametrize("spelling", SPELLINGS)
+def test_however_out_is_spelt_the_agent_loop_keeps_its_files_inside_the_run_folder(counter, tmp_path, monkeypatch, spelling):
+    monkeypatch.chdir(tmp_path)
+    other = tmp_path / "other"
     tools = counter.stand_in()
 
-    assert entry.main(["--task-file", str(task_file), "--out", str(counter.out)], env=env) == 2
+    assert entry.main(["--task-file", str(counter.task_file), *SPELLINGS[spelling](counter.out, other)], env=_entry_env(counter.working)) == 0
 
-    said = capsys.readouterr().err
-    assert "GPAL_WORKING_DIRECTORY is not set" in said and "working folder" in said
-    assert tools.calls == [] and recorded_run(counter.out) is None
+    homes = {call["process_home"] for call in tools.calls}
+    assert len(homes) == 1
+    home = homes.pop()
+    assert home.is_dir() and home.resolve().is_relative_to(counter.out.resolve())
+    assert recorded_run(counter.out) == {"task": TASK, "ended": True}
+    assert not other.exists()
+
+
+@pytest.mark.parametrize("abbreviated", [["--ou", "{out}"], ["--o={out}"]])
+def test_an_abbreviated_out_is_refused_and_nothing_is_made(counter, monkeypatch, abbreviated):
+    home = get_hermes_home()
+    tools = counter.stand_in()
+    argv = ["--task-file", str(counter.task_file), *[part.format(out=counter.out) for part in abbreviated]]
+
+    with pytest.raises(SystemExit) as refused:
+        entry.main(argv, env=_entry_env(counter.working))
+
+    assert refused.value.code == 2
+    assert not counter.out.exists()
+    assert get_hermes_home() == home
+    assert tools.calls == []
+
+
+def _no_working_directory(counter, env):
+    del env["GPAL_WORKING_DIRECTORY"]
+
+
+def _absent_working_directory(counter, env):
+    env["GPAL_WORKING_DIRECTORY"] = str(counter.working / "absent")
+
+
+def _no_model_address(counter, env):
+    del env["GPAL_MODEL_URL"]
+
+
+def _empty_task_file(counter, env):
+    counter.task_file.write_text(" \n")
+
+
+def _missing_task_file(counter, env):
+    counter.task_file.unlink()
+
+
+def _task_file_not_text(counter, env):
+    counter.task_file.write_bytes(b"\xff\xfe numbers")
+
+
+def _record_of_another_task(counter, env):
+    counter.run(counter.stand_in())
+    counter.task_file.write_text("Write the numbers from 1 to 9 into numbers.txt, one a line.")
+
+
+def _record_without_a_root(counter, env):
+    counter.out.mkdir()
+    (counter.out / "record.jsonl").write_text(json.dumps({"event": "go", "run": "x", "go": 1, "outcome": {}}) + "\n")
+
+
+def _root_that_does_not_load(counter, env):
+    (counter.root / "credit.py").write_text("def credit(summary:\n", encoding="utf-8")
+
+
+def _root_changed_since_its_record_began(counter, env):
+    with pytest.raises(ConnectionError):
+        counter.run(counter.stand_in(fail_at=3))
+    with (counter.root / "goal.py").open("a", encoding="utf-8") as goal:
+        goal.write("# changed after the run began\n")
+
+
+REFUSED_STARTS = {
+    "no working directory": _no_working_directory,
+    "absent working directory": _absent_working_directory,
+    "no model address": _no_model_address,
+    "empty task file": _empty_task_file,
+    "missing task file": _missing_task_file,
+    "task file not text": _task_file_not_text,
+    "record of another task": _record_of_another_task,
+    "record without a root": _record_without_a_root,
+    "root that does not load": _root_that_does_not_load,
+    "root changed since its record began": _root_changed_since_its_record_began,
+}
+
+
+@pytest.mark.parametrize("refusal", REFUSED_STARTS)
+def test_a_refused_start_is_said_and_leaves_the_run_folder_as_it_was(counter, capsys, refusal):
+    env = _entry_env(counter.working)
+    REFUSED_STARTS[refusal](counter, env)
+    before = _held(counter.out)
+    tools = counter.stand_in()
+
+    assert entry.main(["--task-file", str(counter.task_file), "--out", str(counter.out)], env=env) == 2
+
+    assert capsys.readouterr().err.strip()
+    assert _held(counter.out) == before
+    assert tools.calls == []
+
+
+def test_a_damaged_record_is_refused_in_words_and_left_as_it_was(counter, capsys):
+    with pytest.raises(ConnectionError):
+        counter.run(counter.stand_in(fail_at=3))
+    record = counter.out / "record.jsonl"
+    lines = record.read_text().splitlines(keepends=True)
+    lines[len(lines) // 2] = '{"event": "go", "cut\n'
+    record.write_text("".join(lines))
+    before = _held(counter.out)
+    tools = counter.stand_in()
+
+    assert entry.main(["--task-file", str(counter.task_file), "--out", str(counter.out)], env=_entry_env(counter.working)) == 2
+
+    assert capsys.readouterr().err.strip()
+    assert _held(counter.out) == before
+    assert tools.calls == []
 
 
 def test_an_out_directory_outside_the_repository_is_refused_in_plain_words(tmp_path, capsys):
@@ -246,7 +396,7 @@ def test_an_out_directory_outside_the_repository_is_refused_in_plain_words(tmp_p
 
     assert entry.main(["--task-file", str(task_file), "--out", str(out)], env=_entry_env(tmp_path)) == 2
 
-    assert "--out must be inside the repository" in capsys.readouterr().err
+    assert str(entry.REPOSITORY) in capsys.readouterr().err
     assert not out.exists()
 
 
@@ -268,7 +418,7 @@ def test_running_again_continues_an_unfinished_run_without_making_a_finished_go_
 
 def test_running_again_on_a_finished_run_changes_nothing(counter):
     first = counter.run(counter.stand_in())
-    kept = {path: path.read_bytes() for path in counter.out.rglob("*") if path.is_file()}
+    kept = _held(counter.out)
     numbers = (counter.working / "numbers.txt").read_bytes()
 
     again = counter.stand_in()
@@ -276,7 +426,7 @@ def test_running_again_on_a_finished_run_changes_nothing(counter):
 
     assert again.calls == []
     assert result == {key: first[key] for key in result}
-    assert {path: path.read_bytes() for path in counter.out.rglob("*") if path.is_file()} == kept
+    assert _held(counter.out) == kept
     assert (counter.working / "numbers.txt").read_bytes() == numbers
 
 
@@ -298,15 +448,17 @@ def test_running_again_with_another_task_statement_is_refused_and_the_record_is_
     assert (counter.out / "record.jsonl").read_bytes() == record
 
 
-def test_the_command_line_says_whether_it_ran_continued_or_found_the_run_ended(counter, tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(entry, "REPOSITORY", tmp_path)
-    monkeypatch.setattr(gpal.run, "ROOT_FOLDER", counter.root)
-    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
-    task_file = tmp_path / "task.md"
-    task_file.write_text(TASK)
-    argv = ["--task-file", str(task_file), "--out", str(counter.out)]
+def test_the_command_line_says_which_of_ran_continued_and_already_ended_happened(counter, tmp_path, capsys):
     env = _entry_env(counter.working)
+    fresh = tmp_path / "fresh"
+    said = {}
 
+    counter.stand_in()
+    assert entry.main(["--task-file", str(counter.task_file), "--out", str(fresh)], env=env) == 0
+    said["ran"] = capsys.readouterr().out
+    (counter.working / "numbers.txt").unlink()
+
+    argv = ["--task-file", str(counter.task_file), "--out", str(counter.out)]
     counter.stand_in(fail_at=2)
     with pytest.raises(ConnectionError):
         entry.main(argv, env=env)
@@ -314,12 +466,15 @@ def test_the_command_line_says_whether_it_ran_continued_or_found_the_run_ended(c
 
     continued = counter.stand_in()
     assert entry.main(argv, env=env) == 0
-    said = capsys.readouterr().out
-    assert said.startswith(f"continued the run in {counter.out}") and str(counter.out / RESULT) in said
+    said["continued"] = capsys.readouterr().out
     assert continued.numbers_written() == [2, 3, 4]
 
     ended = counter.stand_in()
     assert entry.main(argv, env=env) == 0
-    said = capsys.readouterr().out
-    assert "had already ended" in said and "nothing was run" in said and str(counter.out / RESULT) in said
+    said["ended"] = capsys.readouterr().out
     assert ended.calls == []
+
+    assert len(set(said.values())) == len(said)
+    for case, out in (("ran", fresh), ("continued", counter.out), ("ended", counter.out)):
+        result = json.loads((out / RESULT).read_text())
+        assert str(out / RESULT) in said[case] and result["ended_by"] in said[case]

@@ -48,10 +48,7 @@ class ModelUnavailable(RuntimeError):
 
 
 def _model_type() -> str:
-    settings = supplied("settings")
-    if isinstance(settings, dict):
-        return settings.get("model_type", DEFAULT_MODEL_TYPE)
-    return getattr(settings, "model_type", DEFAULT_MODEL_TYPE)
+    return supplied("settings").get("model_type", DEFAULT_MODEL_TYPE)
 
 
 async def ask_model(role: str, instructions: str, text: str, admit: Callable[[Any], Any]) -> Any:

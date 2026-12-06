@@ -16,7 +16,14 @@ own end and records what read_from_child took from its report, or, when the
 child's run failed by its own doing, plain words saying so. When the go is
 over every child it commissioned has ended. A child reports once, at its end,
 and can never ask the root anything; the root responds only by what it
-commissions next, a new run that starts from nothing but its message.
+commissions next, a new run that has no memory of an earlier one: it starts
+from its message and finds the working folder as the work so far has left it.
+
+Every Episode of the run acts in the run's working folder, so a location the
+root gives a child is relative to it. The directory where Episode folders are
+written is a matter for design_child alone: code adds it to design_child's
+request and takes it out of everything the root's model is shown, so the model
+can never hand it to a built Episode as a place to work.
 
 The root does the spending itself. A step that uses up something finite or
 cannot be undone is never given to a child, and a child is never told how to
@@ -26,8 +33,15 @@ carry_out runs that one exact command with ``tools["run_command"]`` in the
 run's working folder and records what it printed. enter names numbers from
 that output for the root's claims, and code (``where_printed`` on that go's
 command) keeps as rows only those the command printed and its own text does
-not hold, stamped "episode": "root" and, as "run", the count of carry_out goes
-up to that one.
+not hold, stamped "episode": "root", "go" the carry_out go, "command": 1, its
+exit code and, as "run", which of the root's carried-out commands it was,
+counted from 1.
+
+When a go is made again after a cut, the system answers every tool call that
+came back from the record, so a command that came back is never carried out
+twice. A run_command call that was begun and never came back stands in
+summary["interrupted"]; choosing that same command again in the made-again go
+holds it back once, with words saying it may already have been carried out.
 
 What the root tells a child is all the control there is, so the words below
 teach the model to give each child what its question needs and no more.
@@ -40,17 +54,18 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from gpal.episodic_workflow.episode_support.model_asking import Rejection
-from gpal.episodic_workflow.episode_support.printed_numbers import where_printed
-from method_loop.episode_folder import load, problems
+from gpal.episodic_workflow.episode_support.printed_numbers import commands_of, where_printed
+from method_loop.episode_folder import EpisodeFolderError, loaded
 from method_loop.episode_folder_run import supplied
 
-from .messages.msg_to_child import DESIGN_CHILD
+from .messages.msg_to_child import DESIGN_CHILD, DESIGN_PIECES
 
 ROLE = "chooses the root Episode's next go"
 WHOLE, ALL = "whole", "all"
@@ -58,10 +73,10 @@ FOLDER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*\Z")
 HIGHER, LOWER = "higher", "lower"
 CLAIM_TEXTS = ("name", "meaning", "quoted_from_task")
 CLAIM_NUMBERS = ("without_work", "target", "change_that_matters", "weight")
-# The pieces of a design choice that design_child's message is made from, besides the directory.
-DESIGN_PIECES = ("name", "settle", "parent_needs", "known", "revise", "went_wrong")
 # The name a row carries when the number came from a command the root carried out itself.
 ROOT = "root"
+# The root's own binding of the library's run_command, as its episode.py names it and its tool calls are recorded.
+RUN_COMMAND = "run_command"
 
 
 def _spaced(text: str) -> str:
@@ -80,7 +95,7 @@ An Episode is a bounded attempt to settle one question when nobody knows in adva
 - Task: how it works on the goal, one go at a time. A go is either its own work or the commissioning of child Episodes. Its own work on a hands-on question is a sitting: the repository's own agent loop, with the tool sets its task names, in the run's working folder, looks, writes, runs, reads what came out, fixes, and comes back with its account and the commands it ran with what they printed.
 - Credit: its own measure of how much is now established. Finding out that an approach fails counts.
 - Yield estimator and stop rule: the estimator fits a formula, whose settings can be tuned, to how its credit has been coming, and judges what one more go would add; the stop rule reads that judgement and ends the Episode. Nothing else ends it: not a model saying it is done, not a count of goes.
-- Messages: an Episode talks to its parent only at its end, and can never ask its parent anything. It is sent one message when it is commissioned: what it is to settle, what the parent will do with the report, what it is asked for, and what it is given. It works until its own stop rule ends it, and then sends one report, {"found": {piece: value}, "not_settled": {piece: why}, "needs": [{"what": ..., "why": ...}]}: what it found, what it could not settle and why, and what was missing that it would need to go further. The parent responds only by what it commissions next, and a new commission is a new run that starts from nothing but its message. Between goes an Episode keeps for itself only what its next choice needs. It talks with children of its own, when it has any, in the same way.
+- Messages: an Episode talks to its parent only at its end, and can never ask its parent anything. It is sent one message when it is commissioned: what it is to settle, what the parent will do with the report, what it is asked for, and what it is given. It works until its own stop rule ends it, and then sends one report, {"found": {piece: value}, "not_settled": {piece: why}, "needs": [{"what": ..., "why": ...}]}: what it found, what it could not settle and why, and what was missing that it would need to go further. The parent responds only by what it commissions next. A new run has no memory of an earlier run: it starts from its message, and finds the working folder as the work so far has left it. Between goes an Episode keeps for itself only what its next choice needs. It talks with children of its own, when it has any, in the same way.
 What an Episode can do is what its own files bind from the library, and what it knows is its goal and what its parent's message tells it. Episodes share only tools from a central library, each bound by name. Nothing of one Episode is inherited by another, and a changed Episode is a new Episode.
 
 An example. Goal: which of the three tokenizers in tok/ gives the lowest error on the files in data/check/, and by how much. Task: each go is a sitting with the "file" and "terminal" tool sets, which reads, writes and runs code and comes back with what it showed. Credit: how many of the three have an error its own commands printed, with a little for a tokenizer found not to run at all. Estimator and stop: it fits how fast credit has been rising, expects the next go to add about what recent goes added, and stops when that is below what one more measured tokenizer would be worth. Report: the three errors, the winner, and, if one could not be measured, why and what would let it be.
@@ -93,7 +108,7 @@ You are the root Episode for one task. You stay for the whole task and nobody is
 
 You do the spending yourself. A step that uses up something finite or cannot be undone is taken by you, with one command you carry out, and never by a child: a child works out what the step should be and reports it prepared and ready, and you decide when to take it.
 
-Each go of yours is one choice, and it is carried out at once. Most choices are your own work: naming claims, reading the task, carrying out a command, entering numbers, looking inside a run. A design or run choice commissions child Episodes: your go names them, each with what it is asked, and as part of that same go each one is sent its message, works until its own stop rule ends it, and sends its one report, which is read and comes back to you. When several Episodes are named in one run choice they run at the same time, each its own run, and the go is over when all of them have ended. So when you are next asked, every child you commissioned has ended: there is nothing running, nothing to wait for and nothing to stop. A child can never ask you anything. When a report says what it could not settle or what was missing, you respond by what you commission next: run the same Episode again with what was missing in its message, a new run that starts from nothing but that message, or commission a different Episode.
+Each go of yours is one choice, and it is carried out at once. Most choices are your own work: naming claims, reading the task, carrying out a command, entering numbers, looking inside a run. A design or run choice commissions child Episodes: your go names them, each with what it is asked, and as part of that same go each one is sent its message, works until its own stop rule ends it, and sends its one report, which is read and comes back to you. When several Episodes are named in one run choice they run at the same time, each its own run, and the go is over when all of them have ended. So when you are next asked, every child you commissioned has ended: there is nothing running, nothing to wait for and nothing to stop. A child can never ask you anything. When a report says what it could not settle or what was missing, you respond by what you commission next: run the same Episode again with what was missing in its message, or commission a different Episode.
 
 After each go your credit is read, and your yield estimator, fitted to how your credit has been coming, judges whether another go is worth it. You cannot end yourself by saying so. When you have nothing further to do, choose end: that go does nothing. Your stop rule ends you, and until it does you are asked again and may choose anything, end included.
 """
@@ -127,9 +142,9 @@ Code checks each claim: the names differ, the target is on the better side of wi
 {CLAIM_EXAMPLE}
 
 A number for a claim reaches you only as a row, in one of two ways:
-- From a built Episode you run: its report puts {{"claim": "<claim name>", "value": <number>, "go": <go>, "command": <command>}} inside a piece it found, where go and command, both counted from 0, name the command of that run that printed it, for example {ROW_EXAMPLE}. The message it gets names your claims and this form, so it can. Code looks for the number in what that one command printed.
+- From a built Episode you run: its report puts {{"claim": "<claim name>", "value": <number>, "go": <go>, "command": <command>}} inside a piece it found, where go is the go of its run and command which of the commands that go ran through the library's terminal tools, both counted from 1, for example {ROW_EXAMPLE}. The message it gets names your claims and this form, so it can. Code looks for the number in what that one command printed.
 - From a command you carried out yourself: in an enter choice you name numbers from that command's output for your claims, and code looks for each in what that command printed.
-Either way, a number is a row when the command printed it and the same number does not also stand in that command's own text; a number that was only written, in an account, in a report, or in the text of the command that printed it, has been shown by nothing and is not a row. A row is {{"claim", "value", "episode": the Episode whose run showed it, or "{ROOT}" for a command you carried out, "run": which run of it (its first run is 1, its second 2; for "{ROOT}", which of your carried-out commands, counting from 1), "go", "command" (for "{ROOT}", the go number under "carried_out" and 0, its one command), "printed_by": the text of the command that printed it}}. Every other number is listed under "written", with where it stood and why it is not a row.
+Either way, a number is a row when the command printed it and the same number does not also stand in that command's own text; a number that was only written, in an account, in a report, or in the text of the command that printed it, has been shown by nothing and is not a row. What a child expects of a step it prepared is not a row either: it writes that as a plain number, for example {{"expected_accuracy": 0.71}}, which is listed as written beside the step. A row is {{"claim", "value", "episode": the Episode whose run showed it, or "{ROOT}" for a command you carried out, "run": which run of it, from 1 (for "{ROOT}", which of your carried-out commands), "go", "command" (for "{ROOT}", the go under "carried_out" and 1), "exit_code" and "printed_by": the command's exit code and text}}. Every other number is listed under "written", with where it stood and why it is not a row.
 
 For each claim your sheet holds two things, each between 0 and 1:
 - moving: the furthest any row has shown the quantity from without_work toward the target, as a share of the way (past the target counts as the target);
@@ -142,7 +157,9 @@ So a run, a file or a report is worth nothing by existing. Only a number a comma
 WHAT_YOU_TELL_A_CHILD = """\
 WHAT YOU TELL A CHILD EPISODE
 
-What a child Episode can do is what its own files bind from the library: its task names the tools it uses and the tool sets its sittings use, and every Episode of this run works in the same working folder. What it knows is its goal and what your message tells it, and nothing more. So what you tell it is all the control there is.
+What a child Episode can do is what its own files bind from the library: its task names the tools it uses and the tool sets its sittings use. What it knows is its goal and what your message tells it, and nothing more. So what you tell it is all the control there is.
+
+Every Episode of the run, you included, acts in the run's working folder, and the paths in the task statement are relative to it. A child never needs to be told where the working folder is, and a location you give it is relative to it: "data/check/", not a full path.
 
 Give each child what its question needs and no more:
 - the facts its question turns on: where things are, what was tried and what came of it, how its own result will be judged;
@@ -160,17 +177,17 @@ To build a child Episode is to settle each of its parts for its own question and
 - The task says what one go is, for example a sitting with the "file" and "terminal" tool sets, which reads, writes and runs code and gives its account, or the commissioning of children of its own.
 - The credit is how the Episode tells a good go from a bad one. A child does not see your sheets: it works for what its own credit pays, and knows of your claims only what its message says. So its credit should pay for numbers its own commands print about what your claims are about. When your claim is lines_copied, a child whose credit pays for the line counts its own runs of the check script printed is pulled toward what fills your sheets; one whose credit pays for a file written or a command having run is pulled away from it.
 - The yield estimator fits a formula to how its credit has been coming. The first goes of an Episode are often spent looking, before anything can be credited, so say what it should expect before its record can tell it anything.
-- The messages: everything it is to know from you comes in its one message, and it can never ask you anything. Ask that its report give each number for one of your claims as {ROW_EXAMPLE} inside a piece it found, naming the go and command of its run that printed it, and that it say what it could not settle and why, and what was missing that it would need to go further.
+- The messages: everything it is to know from you comes in its one message, and it can never ask you anything. Ask that its report give each number its own commands printed for one of your claims as {ROW_EXAMPLE} inside a piece it found, an expectation as a plain number such as {{"expected_accuracy": 0.71}}, and that it say what it could not settle and why, and what was missing that it would need to go further.
 """
 
 SPENDING = """\
 SPENDING WHAT CANNOT BE HAD BACK
 
 Some tasks give a fixed amount of something that is used up (submissions to a scorer, hours on a machine), or hold a step that cannot be undone (deleting the old data, handing in the final result). You do that spending yourself. A child works out WHAT the best move is; you decide WHEN to take it, and you take it. A child is never given such a step and never told how to take one. One way to set this up, yours to use or not:
-1. Design and run an Episode whose question is the best move. It builds something that runs over the whole remaining course of the task, a simulation, a model, or logic worked out in a program, and ends with a report of the exact step to take, prepared and ready (the files it needs and the one command), and what it expects to come of it: numbers its own program printed.
+1. Design and run an Episode whose question is the best move. It builds something that runs over the whole remaining course of the task, a simulation, a model, or logic worked out in a program, and ends with a report of the exact step to take, prepared and ready (the files it needs and the one command), and what it expects to come of it, as plain numbers such as {"expected_accuracy": 0.71}: an expectation is not a row, since the step has not been taken.
 2. When you decide to take the step, choose carry_out: you run that one command yourself, and you get back everything it printed.
 3. Choose enter to name the numbers in that output for your claims. What the child expected and what came of the step then stand side by side in WHERE YOU STAND: its last report under "episodes", and your command with what it printed under "carried_out".
-For example, "settle" for step 1: "Of the four models in models/, which one should take the first of three submissions to the scorer, worked out by a program that simulates all three submissions and prints the accuracy it expects from each choice; report the exact command that would submit the best one." When it reports "python submit.py models/b.pt" with an expected accuracy of 0.71, you may carry out that command, and enter {"claim": "accuracy", "value": 0.68} from that go if the scorer printed 0.68.
+For example, "settle" for step 1: "Of the four models in models/, which one should take the first of three submissions to the scorer, worked out by a program that simulates all three submissions and prints the accuracy it expects from each choice; report the exact command that would submit the best one." When it reports "python submit.py models/b.pt" with {"expected_accuracy": 0.71}, you may carry out that command, and enter {"claim": "accuracy", "value": 0.68} from that go if the scorer printed 0.68.
 """
 
 CHOICES = f"""\
@@ -184,7 +201,7 @@ Each go you make exactly one choice. They come in no fixed order and each can be
 - read_task: one fixed question is put to the task statement: what does it say the result will be judged on? You are shown one entry for each quantity found, each quoting the sentence it comes from, with "quoted_sentence_found": true when code finds that sentence in the statement and false when it does not.
   {{"choice": "read_task", "why": "one sentence"}}
 
-- design: commission {DESIGN_CHILD}, the Episode that writes and checks one Episode folder, to build a new child Episode for you. You say what the new Episode must settle, what you need back from it and what you will do with it, and what you know that its question needs; {DESIGN_CHILD} writes the folder under the name you give, in the directory that holds the Episodes you build, and checks it. It ends within this go, and you get back the folder's name and what each check saw. The checks are facts for you to weigh, not a verdict. It writes and checks that folder and does nothing else in the task. If {DESIGN_CHILD}'s own run fails, you get back only "failed": what went wrong, in plain words.
+- design: commission {DESIGN_CHILD}, the Episode that writes and checks one Episode folder, to build a new child Episode for you. You say what the new Episode must settle, what you need back from it and what you will do with it, and what you know that its question needs; {DESIGN_CHILD} writes the folder under the name you give, where the Episodes you build are kept, and checks it. It ends within this go, and you get back the folder's name and what each check saw. The checks are facts for you to weigh, not a verdict. It writes and checks that folder and does nothing else in the task. If {DESIGN_CHILD}'s own run fails, you get back only "failed": what went wrong, in plain words.
   {{"choice": "design", "why": "one sentence", "name": "<a new folder name: a letter, then letters, digits and _>", "settle": "<the question the new Episode settles, and what will show it is settled>", "parent_needs": "<what you need back from it and what you will do with the report>", "known": "<what you know that its question needs: where things are, what was tried and what came of it>", "revise": "<optional: the name of an Episode you built, to start from>", "went_wrong": "<optional: what was wrong with that Episode's last run>"}}
   An example of "settle": "Which of the three models in models/ scores best on the files in data/check/, measured by the task's scoring script, shown by that script's printed score for each." A changed Episode is a new Episode: to change one, design a revision under a new name, with the old one in "revise" and what went wrong in "went_wrong". The new one knows nothing of the old one's runs except what you say there and in "known".
 
@@ -192,13 +209,13 @@ Each go you make exactly one choice. They come in no fixed order and each can be
   A run can fail by the child's own doing: its folder does not load, its message or its report is refused (a report is exactly {{"found", "not_settled", "needs"}}, with every asked piece in found or not_settled), or one of its files raises or answers in a form a run cannot take. Then that run came to nothing: you get back only "failed", which says in plain words which Episode failed, in which file where that is known, and what was seen, and it stands under that Episode's "last_run". A built Episode whose run failed is revised by a design choice under a new name, with it in "revise" and what went wrong in "went_wrong"; looking inside shows the goes it made before it failed.
   {{"choice": "run", "why": "one sentence", "runs": [{{"episode": "<the name of an Episode you built>", "settle": "<what you need settled, in your words>", "for": "<what you will do with the report>", "asked": ["<pieces it offers>"], "given": {{"<a piece it accepts>": <its value>}}}}]}}
 
-- carry_out: run one exact command yourself, through the repository's terminal tool, in the run's working folder, with no model in between. It is how you take a step a child Episode prepared. You get back its exit code and everything it printed, and it stays under "carried_out" with the number of this go.
+- carry_out: run one exact command yourself, through the repository's terminal tool, in the run's working folder, with no model in between. It is how you take a step a child Episode prepared. You get back its exit code and everything it printed, and it stays under "carried_out" with the number of this go (your first go is 1).
   {{"choice": "carry_out", "why": "one sentence", "command": "<the one exact command>"}}
 
 - enter: name numbers that a command you carried out printed, each for one of your claims. "from_go" is that command's go number under "carried_out". Code looks for each number in what that command printed: one it printed, and whose command text does not hold it, becomes a row; any other is listed under "written" with why.
   {{"choice": "enter", "why": "one sentence", "from_go": <a go number under carried_out>, "numbers": [{{"claim": "<claim name>", "value": <number>}}]}}
 
-- look_inside: see chosen goes of the last run of an Episode you built, which has ended, each go's outcome as that Episode recorded it; for a go that was a sitting, that is usually the account and the commands it ran with what they printed. Nothing of a run's goes reaches you unless you ask here. You choose which goes, numbered from 0, and how much of each text: "{WHOLE}", or its first n and last m characters with the count of what lies between left in their place.
+- look_inside: see chosen goes of the last run of an Episode you built, which has ended: each go's number, its outcome as that Episode recorded it, and the commands the library's terminal tools ran in it, numbered from 1 as a report names them, with what they printed. Nothing of a run's goes reaches you unless you ask here. You choose which goes, numbered from 1, and how much of each text: "{WHOLE}", or its first n and last m characters with the count of what lies between left in their place.
   {{"choice": "look_inside", "why": "one sentence", "episode": "<the name of an Episode you have run>", "goes": "{ALL}" or [<go numbers>], "text": "{WHOLE}" or {{"first": n, "last": m}}}}
 
 - end: you have nothing further to do. Nothing is done in this go. It does not end you: only your stop rule does.
@@ -213,9 +230,9 @@ WORTH KNOWING
 None of these is a rule. What you commission, and how, is yours to choose.
 - Looking, weighing and computing are best given to a child Episode whole: the looking, the weighing and the choosing. A decision you make without looking and write into a message is tested by nothing.
 - A child Episode knows its goal and what its one message gives it, and nothing else. What helps it choose well is what its question needs of what you know: where things are, what was tried and what came of it, how its result will be judged.
-- A run of an Episode starts from nothing but its message. When a report says what was missing, running the same Episode again with that in the message is a new run, and it counts as one more result toward knowing.
+- When a report says what was missing, running the same Episode again with that in its message is a new run: it remembers nothing of the earlier one but finds the working folder as that left it, and it counts as one more result toward knowing.
 - When a run falls short, its report says what it could not settle and why; looking inside shows what its goes did. A revision under a new name, told what went wrong, starts from that. A run that failed sent no report; what failed is under "failed", and a revision told that starts from it.
-- When WHERE YOU STAND holds "interrupted", this go was begun once before and cut off before it came back, and it is being made again. "interrupted" lists the tool calls that cut-off attempt made, in order, each {"tool", "arguments"}, with "returned" or "raised" when the call came back. A "run_command" call there means that command may already have been carried out, even when nothing came back, and it is not under "carried_out". For example, [{"tool": "run_command", "arguments": {"command": "python submit.py models/b.pt"}}] with nothing returned means that submission may already have been made.
+- When WHERE YOU STAND holds "interrupted", this go was cut off and is being made again. It lists, each as {"tool", "library", "arguments"}, the commands you began then that never came back: one whose arguments are {"command": "python submit.py models/b.pt"} means that submission may already have been made. Choosing carry_out with that command in this go is held back and carries out nothing; choosing it again later carries it out.
 - What you were shown is cut to a length the model can take, its first and last parts kept; the record keeps every text whole.
 - What is handed in at the end is judged by the task, not by your credit.
 """
@@ -261,8 +278,31 @@ class _GoContext:
     built: dict[str, dict[str, Any]]
 
 
+def _commissionable(name: str, path: Path) -> dict[str, Any]:
+    """What can be commissioned of one built Episode, read from its folder.
+
+    The folder is loaded only for this and released at once, so a long run does
+    not pile up a load of every built folder at every go.
+    """
+
+    try:
+        with loaded(path) as folder:
+            reader = folder.parts["read_from_parent"]
+            return {
+                "episode": name,
+                "loads": True,
+                "goal": folder.parts["goal"].GOAL,
+                "result": folder.parts["goal"].RESULT,
+                "accepts": dict(reader.ACCEPTS),
+                "required": list(reader.REQUIRED),
+                "offers": dict(folder.parts["final_to_parent"].OFFERS),
+            }
+    except EpisodeFolderError as error:
+        return {"episode": name, "loads": False, "problems": list(error.problems)}
+
+
 def _built(summary: dict[str, Any], children: Any) -> dict[str, dict[str, Any]]:
-    """Each Episode folder a design go of this root wrote, by name: its path, the loaded folder or None, and its problems.
+    """Each Episode folder a design go of this root wrote, by name, with what can be commissioned of it.
 
     A folder in children.folder that no design go reported, as one left by a
     go cut short before the record was continued, keeps its name taken and is not offered.
@@ -271,10 +311,8 @@ def _built(summary: dict[str, Any], children: Any) -> dict[str, dict[str, Any]]:
     found = {}
     for name in children.names():
         path = Path(children.folder) / name
-        if name not in summary["episodes"] or not path.is_dir():
-            continue
-        wrong = problems(path)
-        found[name] = {"path": path, "folder": None if wrong else load(path), "problems": wrong}
+        if name in summary["episodes"] and path.is_dir():
+            found[name] = _commissionable(name, path)
     return found
 
 
@@ -292,26 +330,42 @@ def _last_goes(children: Any, name: str) -> list[dict[str, Any]] | None:
         return None
 
 
-def _facts(name: str, entry: dict[str, Any], context: _GoContext) -> dict[str, Any]:
-    """What can be commissioned of one built Episode, read from its folder."""
+def _facts(name: str, commissionable: dict[str, Any], context: _GoContext) -> dict[str, Any]:
+    """What can be commissioned of one built Episode, with how many goes its last run made when it has run."""
 
-    if entry["folder"] is None:
-        return {"episode": name, "loads": False, "problems": entry["problems"]}
-    parts = entry["folder"].parts
-    reader = parts["read_from_parent"]
-    facts = {
-        "episode": name,
-        "loads": True,
-        "goal": parts["goal"].GOAL,
-        "result": parts["goal"].RESULT,
-        "accepts": dict(reader.ACCEPTS),
-        "required": list(reader.REQUIRED),
-        "offers": dict(parts["final_to_parent"].OFFERS),
-    }
     goes = _last_goes(context.children, name) if _has_run(context.summary, name) else None
-    if goes is not None:
-        facts["goes_in_last_run"] = len(goes)
-    return facts
+    if goes is None or not commissionable["loads"]:
+        return commissionable
+    return {**commissionable, "goes_in_last_run": len(goes)}
+
+
+def _cut_off_commands(summary: dict[str, Any]) -> list[dict[str, Any]]:
+    """The run_command calls earlier attempts at this go made from which nothing came back.
+
+    The system lists every call of those attempts that never came back; an ask
+    of the model that never came back gave nothing and changed nothing, so only
+    a command, which may have been carried out, bears on the next choice.
+    """
+
+    return [call for call in summary.get("interrupted", ()) if call.get("tool") == RUN_COMMAND]
+
+
+def _unseen(value: Any, hidden: tuple[str, ...]) -> Any:
+    """The value with the directory where Episode folders are written taken out of every text, and any entry that is only it left out.
+
+    Every Episode acts in the run's working folder; a path to that directory,
+    seen and handed on, would send a built Episode to work in the wrong place.
+    """
+
+    if isinstance(value, str):
+        for folder in hidden:
+            value = value.replace(folder + os.sep, "").replace(folder, "")
+        return value
+    if isinstance(value, dict):
+        return {key: _unseen(item, hidden) for key, item in value.items() if item not in hidden}
+    if isinstance(value, list):
+        return [_unseen(item, hidden) for item in value]
+    return value
 
 
 def _trimmed(value: Any, text: Any) -> Any:
@@ -344,14 +398,20 @@ def _within_reach(value: Any) -> Any:
 def _shown(context: _GoContext) -> str:
     """The task statement, where the root stands, and each built Episode as its folder says it can be commissioned."""
 
-    standing = {key: value for key, value in context.summary.items() if key != "task"}
-    episodes = [_facts(name, entry, context) for name, entry in context.built.items()]
+    standing = {key: value for key, value in context.summary.items() if key not in ("task", "interrupted")}
+    cut_off = _cut_off_commands(context.summary)
+    if cut_off:
+        standing["interrupted"] = cut_off
+    episodes = [_facts(name, facts, context) for name, facts in context.built.items()]
+    folder = Path(context.children.folder)
+    # Longest first, so a path that holds the other is taken out whole.
+    hidden = tuple(sorted({str(folder.absolute()), str(folder.resolve())}, key=len, reverse=True))
     return "\n\n".join(
         (
             f"THE TASK STATEMENT\n{context.summary['task']}",
-            f"WHERE YOU STAND\n{json.dumps(_within_reach(standing), indent=1)}",
+            f"WHERE YOU STAND\n{json.dumps(_within_reach(_unseen(standing, hidden)), indent=1)}",
             "THE EPISODES YOU HAVE BUILT, AS THEIR FOLDERS SAY THEY CAN BE COMMISSIONED\n"
-            f"{json.dumps(_within_reach(episodes), indent=1)}",
+            f"{json.dumps(_within_reach(_unseen(episodes, hidden)), indent=1)}",
             "Make your next choice.",
         )
     )
@@ -508,22 +568,22 @@ def _admit_look_inside(value: dict[str, Any], context: _GoContext) -> dict[str, 
     if not _has_run(context.summary, name):
         ran = sorted(episode for episode in context.summary["episodes"] if _has_run(context.summary, episode))
         raise Rejection("not_run", "episode", f"the Episodes you have run: {ran}")
-    outcomes = _last_goes(context.children, name)
-    if outcomes is None:
+    held = _last_goes(context.children, name)
+    if held is None:
         raise Rejection(
             "run_not_kept",
             "episode",
             f"no goes of the last run of {name} are held for this run of yours, so it cannot be looked inside; "
             "running it again makes a run that can",
         )
-    count = len(outcomes)
+    count = len(held)
     goes = value.get("goes")
     if goes == ALL:
-        goes = list(range(count))
+        goes = list(range(1, count + 1))
     elif not isinstance(goes, list) or any(
-        isinstance(go, bool) or not isinstance(go, int) or not 0 <= go < count for go in goes
+        isinstance(go, bool) or not isinstance(go, int) or not 1 <= go <= count for go in goes
     ):
-        raise Rejection("malformed_part", "goes", f'"goes" is "{ALL}" or a list of go numbers from 0; its last run made {count} goes')
+        raise Rejection("malformed_part", "goes", f'"goes" is "{ALL}" or a list of go numbers from 1; its last run made {count} goes')
     text = value.get("text")
     if text != WHOLE and not (
         isinstance(text, dict)
@@ -606,6 +666,7 @@ async def _read_task(chosen: dict[str, Any], context: _GoContext) -> dict[str, A
 
 async def _design(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     # msg_to_child shapes this into the message to design_child; "revise" stays the name of a built Episode.
+    # The directory is added here, by code, and never comes from or goes to the model.
     request = {
         **{piece: chosen[piece] for piece in DESIGN_PIECES if piece in chosen},
         "directory": str(Path(context.children.folder).resolve()),
@@ -622,8 +683,29 @@ async def _run(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     return chosen
 
 
+HELD_BACK = (
+    "this command was begun in a go that was cut off and nothing came back from it, so it may already have been "
+    "carried out; it was not carried out in this go, and choosing it again carries it out"
+)
+
+
+def _begun_before(command: str, summary: dict[str, Any]) -> bool:
+    return any(
+        isinstance(call.get("arguments"), dict) and call["arguments"].get("command") == command
+        for call in _cut_off_commands(summary)
+    )
+
+
 async def _carry_out(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
-    printed = await context.tools["run_command"](chosen["command"])
+    if _begun_before(chosen["command"], context.summary):
+        return {
+            "choice": "carry_out",
+            "why": chosen["why"],
+            "command": chosen["command"],
+            "nothing_done": True,
+            "held_back": HELD_BACK,
+        }
+    printed = await context.tools[RUN_COMMAND](chosen["command"])
     return {
         "choice": "carry_out",
         "why": chosen["why"],
@@ -637,8 +719,8 @@ def entered(numbers: list[dict[str, Any]], step: dict[str, Any], run: int) -> di
     """Rows and written numbers from numbers named for claims out of one carried-out command.
 
     ``step`` is that command as it stands under "carried_out" ({"go", "command", "exit_code", "output"}) and
-    ``run`` is the count of carry_out goes up to and including it. A number is a row when the command printed it
-    and the command's own text does not hold it.
+    ``run`` is its place among the carried-out commands, counted from 1. A number is a row when the command printed
+    it and the command's own text does not hold it; the row names the step's go, its one command (1) and its exit code.
     """
 
     rows: list[dict[str, Any]] = []
@@ -652,7 +734,8 @@ def entered(numbers: list[dict[str, Any]], step: dict[str, Any], run: int) -> di
                 "episode": ROOT,
                 "run": run,
                 "go": step["go"],
-                "command": shown[0]["command"],
+                "command": 1,
+                "exit_code": step["exit_code"],
                 "printed_by": step["command"],
             }
             if row not in rows:
@@ -672,8 +755,15 @@ async def _enter(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
 
 
 async def _look_inside(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
-    outcomes = context.children.goes(chosen["episode"])
-    shown = [{"go": go, "outcome": _trimmed(outcomes[go], chosen["text"])} for go in chosen["goes"]]
+    goes = context.children.goes(chosen["episode"])
+    shown = [
+        {
+            "go": number,
+            "outcome": _trimmed(goes[number - 1]["outcome"], chosen["text"]),
+            "commands": _trimmed(commands_of(goes[number - 1]), chosen["text"]),
+        }
+        for number in chosen["goes"]
+    ]
     return {"choice": "look_inside", "why": chosen["why"], "episode": chosen["episode"], "shown": shown}
 
 

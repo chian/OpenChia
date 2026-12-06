@@ -9,24 +9,30 @@ credit, each fit and stop decision, and each report. Children commissioned in
 one go run at once and interleave their events, each under its own run.
 ``log.txt`` carries the same events as readable lines, one per event.
 
-Continuing after an interruption is the system resuming, not a parent and a
-child exchanging anything. The events are read back into the runs they
-describe and handed to the method loop, which makes again only goes that have
-no recorded outcome: the child runs such a go had commissioned are found again
-by their messages and resumed where they were, and a go that had called tools
-before it was cut short sees those calls in its summary under
-``"interrupted"``, so an Episode whose step cannot be undone can see that the
-step may already have been taken.
+Continuing after a cut is the system resuming, not a parent and a child
+exchanging anything. The events are read back into the runs they describe and
+handed to the method loop, which makes again only goes that have no recorded
+outcome. Such a go is answered from the record for every call its cut-off
+attempts made that came back, for as long as it makes the same calls; it is
+shown under ``"interrupted"`` only the calls that never came back. The child
+runs it had commissioned are taken as the record holds them when they had
+reported or failed, resumed where they were when their folders are unchanged,
+and started anew when their folders have changed: a changed Episode is a new
+Episode. A root whose folder has changed is not continued at all.
+
+Each attempt at a go numbers its calls from 1. Attempts are told apart by the
+``continued`` event each later process writes for a run before its first go.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence
 
-from method_loop.episode_folder import EpisodeFolder, load
+from method_loop.episode_folder import EpisodeFolder, EpisodeFolderError, content_hash, loaded
 from method_loop.episode_folder_run import RecordedRun, run_episode
 
 RECORD = "record.jsonl"
@@ -37,8 +43,11 @@ _RESULT = ("report", "credit", "goes", "ended_by")
 _LOGGED = 400
 
 
-def _folder(root_folder: EpisodeFolder | str | os.PathLike[str]) -> EpisodeFolder:
-    return root_folder if isinstance(root_folder, EpisodeFolder) else load(root_folder)
+def as_loaded(root_folder: EpisodeFolder | str | os.PathLike[str]) -> contextlib.AbstractContextManager[EpisodeFolder]:
+    """The root folder for a block: a loaded folder stays its caller's, one loaded here is released after."""
+    if isinstance(root_folder, EpisodeFolder):
+        return contextlib.nullcontext(root_folder)
+    return loaded(root_folder)
 
 
 def _shortened(text: str) -> str:
@@ -55,13 +64,21 @@ def _go_line(event: Mapping[str, Any]) -> str:
     return f"go {event['go']}: {said}{_json_text(outcome)}"
 
 
+def _from_record(event: Mapping[str, Any]) -> str:
+    return ", answered from the record" if event.get("replayed") else ""
+
+
 def _tool_call_line(event: Mapping[str, Any]) -> str:
-    return f"go {event['go']} call {event['call']}: {event['tool']} called with {_json_text(event['arguments'])}"
+    source = event.get("library") or "the Episode's own folder"
+    return (
+        f"go {event['go']} call {event['call']}: {event['tool']} ({source}) called with "
+        f"{_json_text(event['arguments'])}{_from_record(event)}"
+    )
 
 
 def _tool_return_line(event: Mapping[str, Any]) -> str:
     came = f"raised {_shortened(event['raised'])}" if "raised" in event else f"returned {_json_text(event['returned'])}"
-    return f"go {event['go']} call {event['call']}: {event['tool']} {came}"
+    return f"go {event['go']} call {event['call']}: {event['tool']} {came}{_from_record(event)}"
 
 
 def _commission_line(event: Mapping[str, Any]) -> str:
@@ -151,8 +168,9 @@ async def run_tree(
     record = record_dir / RECORD
     if record.is_file() and record.stat().st_size:
         raise FileExistsError(f"{record} already holds a record; continue it with continue_tree or name another record_dir.")
-    record_dir.mkdir(parents=True, exist_ok=True)
-    return await _run(_folder(root_folder), message, record_dir, supplies, ())
+    with as_loaded(root_folder) as folder:
+        record_dir.mkdir(parents=True, exist_ok=True)
+        return await _run(folder, message, record_dir, supplies, ())
 
 
 async def continue_tree(
@@ -165,41 +183,113 @@ async def continue_tree(
 
     The new events are added to the same record, so it can be continued again.
     A record whose root had already reported gives back that report, and
-    nothing is run.
+    nothing is run. It raises FileNotFoundError when there is no record, and
+    EpisodeFolderError, in plain words, when the record is damaged, holds no
+    run of a root, or was begun by a root folder whose files have changed since.
     """
-    folder = _folder(root_folder)
     record_dir = Path(record_dir)
-    events = _events(record_dir / RECORD)
-    recorded = _read_back(events)
+    record = record_dir / RECORD
+    recorded = recorded_runs(record)
     root = next((run for run in recorded if run.parent_run is None), None)
     if root is None:
-        raise ValueError(f"{record_dir / RECORD} holds no run of a root Episode to continue.")
-    if root.finished_at is not None:
-        reported = events[root.finished_at]
-        return {key: reported[key] for key in _RESULT}
-    return await _run(folder, dict(root.message), record_dir, supplies, recorded)
+        raise EpisodeFolderError([f"{record} holds no run of a root Episode to continue; start a new run directory."])
+    if root.reported is not None:
+        _ready_for_more(record)  # a report written without its line end is given it; nothing else is touched
+        return {key: root.reported[key] for key in _RESULT}
+    with as_loaded(root_folder) as folder:
+        if root.folder != content_hash(folder.path):
+            raise EpisodeFolderError(
+                [
+                    f"The files of the root Episode {folder.path} have changed since the run recorded in {record} "
+                    "began. A changed Episode is a new Episode with a fresh record: start a new run directory."
+                ]
+            )
+        _ready_for_more(record)
+        return await _run(folder, dict(root.message), record_dir, supplies, recorded)
 
 
-def _events(record: Path) -> list[dict[str, Any]]:
-    """The events of ``record``; a last line cut short when the process ended mid-write is removed."""
+def recorded_runs(record: str | os.PathLike[str]) -> list[RecordedRun]:
+    """The runs the record file holds, read without changing it.
+
+    This is how continuing reads a record, so whoever asks what a record holds
+    before deciding to continue it is told what continuing would be told.
+    """
+    events, _ = _events(Path(record))
+    return _read_back(events)
+
+
+def _event(line: bytes) -> Optional[dict[str, Any]]:
+    """The event a line of the record holds; None when it holds none."""
+    try:
+        event = json.loads(line.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return event if isinstance(event, dict) else None
+
+
+def _events(record: Path) -> tuple[list[dict[str, Any]], int]:
+    """The events of ``record`` and how many of its bytes they take, each with its line end.
+
+    Only the last line may hold no event: it was cut short when a process ended
+    while writing it, and it is left out. A line before the last that holds no
+    event is refused with EpisodeFolderError naming the line. Nothing is written.
+    """
     if not record.is_file():
         raise FileNotFoundError(f"There is no record at {record}.")
     data = record.read_bytes()
-    complete = data.rfind(b"\n") + 1
-    if complete < len(data):
+    lines = data.split(b"\n")
+    if not lines[-1]:
+        lines.pop()  # what follows the last line end: nothing
+    events: list[dict[str, Any]] = []
+    end = 0
+    for number, line in enumerate(lines, start=1):
+        event = _event(line)
+        if event is None:
+            if number == len(lines):
+                break
+            raise EpisodeFolderError(
+                [
+                    f"{record} line {number} is not a JSON event, and only the last line of a record can be cut "
+                    "short. The record is damaged and cannot be continued: start a new run directory."
+                ]
+            )
+        events.append(event)
+        end += len(line) + 1
+    return events, end
+
+
+def _ready_for_more(record: Path) -> None:
+    """Leave ``record`` ending right after its last event, so events can be added.
+
+    A last line cut short is removed; a complete last event whose line end was
+    not written yet has its line ended.
+    """
+    _, end = _events(record)
+    size = record.stat().st_size
+    if end < size:
         with record.open("r+b") as written:
-            written.truncate(complete)
-    events = []
-    for number, line in enumerate(data[:complete].decode("utf-8").splitlines(), start=1):
-        try:
-            events.append(json.loads(line))
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"{record} line {number} is not a JSON event: {exc}.") from exc
-    return events
+            written.truncate(end)
+    elif end > size:
+        with record.open("ab") as written:
+            written.write(b"\n")
+
+
+def _read_message(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
+    found.update(
+        path=event["episode"],
+        parent_run=event.get("parent_run"),
+        parent_go=event.get("parent_go"),
+        message=event["message"],
+        folder=event.get("folder"),
+    )
+
+
+def _read_continued(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
+    found["attempt"] += 1
 
 
 def _read_go(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
-    found["outcomes"][event["go"]] = event["outcome"]
+    found["goes"][event["go"]] = {"outcome": event["outcome"], "attempt": found["attempt"]}
 
 
 def _read_credit(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
@@ -212,31 +302,40 @@ def _read_decision(found: dict[str, Any], event: Mapping[str, Any], index: int) 
 
 def _read_report(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
     found["finished_at"] = index
+    found["reported"] = {key: event[key] for key in _RESULT}
+
+
+def _read_failed(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
+    found["failed_at"] = index
+    found["failed"] = event["failed"]
 
 
 def _read_tool_call(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
-    found["calls"].append({"go": event["go"], "call": event["call"], "tool": event["tool"], "arguments": event["arguments"]})
+    calls = found["calls"].setdefault((event["go"], found["attempt"]), {})
+    calls[event["call"]] = {
+        "call": event["call"],
+        "tool": event["tool"],
+        "library": event.get("library"),
+        "arguments": event["arguments"],
+    }
 
 
 def _read_tool_return(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
-    """Attach what came back to its call: the latest call of that go and number not yet come back.
-
-    A go made again numbers its calls from one again, so the latest such call
-    is the one this attempt made.
-    """
-    came = {key: event[key] for key in ("returned", "raised") if key in event}
-    for call in reversed(found["calls"]):
-        if (call["go"], call["call"]) == (event["go"], event["call"]) and "returned" not in call and "raised" not in call:
-            call.update(came)
-            return
+    """Attach what came back to its call, the one of that go, attempt and number."""
+    call = found["calls"].get((event["go"], found["attempt"]), {}).get(event["call"])
+    if call is not None:
+        call.update({key: event[key] for key in ("returned", "raised") if key in event})
 
 
 _READ: dict[str, Callable[[dict[str, Any], Mapping[str, Any], int], None]] = {
+    "message": _read_message,
+    "continued": _read_continued,
     "go": _read_go,
     "credit": _read_credit,
     "fit": _read_decision,
     "stop": _read_decision,
     "report": _read_report,
+    "failed": _read_failed,
     "tool_call": _read_tool_call,
     "tool_return": _read_tool_return,
 }
@@ -246,7 +345,8 @@ def _read_back(events: Sequence[Mapping[str, Any]]) -> list[RecordedRun]:
     """The runs the events describe, each with what it had made when the events end.
 
     A run resumed by a later process keeps its name, so its events from every
-    process gather under it.
+    process gather under it. An event that lacks what its kind holds is refused
+    with EpisodeFolderError naming its line.
     """
     runs: dict[str, dict[str, Any]] = {}
     for index, event in enumerate(events):
@@ -255,53 +355,120 @@ def _read_back(events: Sequence[Mapping[str, Any]]) -> list[RecordedRun]:
         if run not in runs:
             if kind != "message":
                 continue  # a message refused, or a child that could not be started: no run was begun
-            runs[run] = _started(event)
+            runs[run] = _started()
         if kind in _READ:
-            _READ[kind](runs[run], event, index)
+            try:
+                _READ[kind](runs[run], event, index)
+            except (KeyError, TypeError, AttributeError) as exc:
+                raise EpisodeFolderError(
+                    [
+                        f"Line {index + 1} of the record is a {kind} event without what such an event holds "
+                        f"({type(exc).__name__}: {exc}). The record is damaged and cannot be continued: start a new run directory."
+                    ]
+                ) from exc
     return [_recorded_run(run, found) for run, found in runs.items()]
 
 
-def _started(event: Mapping[str, Any]) -> dict[str, Any]:
+def _started() -> dict[str, Any]:
     return {
-        "path": event["episode"],
-        "parent_run": event.get("parent_run"),
-        "parent_go": event.get("parent_go"),
-        "message": event["message"],
-        "outcomes": {},
+        "attempt": 1,
+        "goes": {},
         "credits": {},
         "decided": {},
-        "calls": [],
+        "calls": {},
         "finished_at": None,
+        "reported": None,
+        "failed_at": None,
+        "failed": None,
     }
 
 
+def _calls(found: Mapping[str, Any], go: int, attempt: int) -> list[dict[str, Any]]:
+    """The calls one attempt at a go made, in the order it made them."""
+    made = found["calls"].get((go, attempt), {})
+    return [made[number] for number in sorted(made)]
+
+
+def _same_call(one: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
+    return one["tool"] == other["tool"] and one["arguments"] == other["arguments"]
+
+
+def _earlier_calls(attempts: Sequence[Sequence[Mapping[str, Any]]]) -> list[Mapping[str, Any]]:
+    """The calls a go made again is answered from, gathered over its cut-off attempts in order.
+
+    Each attempt was answered from what the attempts before it gathered: where
+    it made the same call at the same place, what came back before stands
+    unless the call was made again (it had raised or never come back), and then
+    what came of it now stands. From the first call that differs, the attempt's
+    own calls stand and nothing gathered after that place does, since the go
+    went another way. An attempt cut off before it reached the end of what was
+    gathered leaves the rest standing.
+    """
+    gathered: list[Mapping[str, Any]] = []
+    for calls in attempts:
+        merged: list[Mapping[str, Any]] = []
+        differed = False
+        for place, call in enumerate(calls):
+            earlier = gathered[place] if not differed and place < len(gathered) else None
+            if earlier is not None and _same_call(call, earlier):
+                merged.append(earlier if "returned" in earlier else call)
+            else:
+                differed = True
+                merged.append(call)
+        gathered = merged if differed else merged + gathered[len(calls) :]
+    return gathered
+
+
+def _never_came_back(attempts: Sequence[Sequence[Mapping[str, Any]]]) -> list[dict[str, Any]]:
+    """Each call the attempts made that never came back, once, unless the same call came back in one of them."""
+    came_back = [call for calls in attempts for call in calls if "returned" in call]
+    never: list[dict[str, Any]] = []
+    for calls in attempts:
+        for call in calls:
+            if "returned" in call or "raised" in call or any(_same_call(call, back) for back in came_back):
+                continue
+            shown = {"tool": call["tool"], "library": call["library"], "arguments": call["arguments"]}
+            if shown not in never:
+                never.append(shown)
+    return never
+
+
 def _recorded_run(run: str, found: Mapping[str, Any]) -> RecordedRun:
-    goes = sorted(found["outcomes"])
-    if goes != list(range(1, len(goes) + 1)):
-        raise ValueError(f"The record of run {run} of {found['path']} holds goes {goes}, not one after another.")
-    outcomes = tuple(found["outcomes"][go] for go in goes)
+    numbers = sorted(found["goes"])
+    if numbers != list(range(1, len(numbers) + 1)):
+        raise EpisodeFolderError(
+            [
+                f"The record of run {run} of {found['path']} holds goes {numbers}, not one after another from 1. "
+                "The record is damaged and cannot be continued: start a new run directory."
+            ]
+        )
+    goes = tuple(
+        {"go": go, "outcome": found["goes"][go]["outcome"], "calls": _calls(found, go, found["goes"][go]["attempt"])}
+        for go in numbers
+    )
     entries = []
-    for go in goes:
+    for go in numbers:
         if go not in found["credits"]:
             break
         before, after = found["credits"][go]
-        entries.append({"go": go, "credit_before": before, "credit_after": after, "outcome": outcomes[go - 1]})
+        entries.append({"go": go, "credit_before": before, "credit_after": after, "outcome": goes[go - 1]["outcome"]})
     last = len(entries)
-    # Every attempt at the go that has no outcome, in the order its calls were made.
-    interrupted = tuple(
-        {key: value for key, value in call.items() if key not in ("go", "call")}
-        for call in found["calls"]
-        if call["go"] == len(goes) + 1
-    )
+    pending = len(numbers) + 1
+    attempts = [_calls(found, go, attempt) for go, attempt in sorted(found["calls"]) if go == pending]
     return RecordedRun(
         run=run,
         path=found["path"],
         parent_run=found["parent_run"],
         parent_go=found["parent_go"],
         message=found["message"],
-        outcomes=outcomes,
+        folder=found["folder"],
+        goes=goes,
         entries=tuple(entries),
         decided=frozenset(found["decided"].get(last, ())) if last else frozenset({"fit", "stop"}),
         finished_at=found["finished_at"],
-        interrupted=interrupted,
+        reported=found["reported"],
+        failed_at=found["failed_at"],
+        failed=found["failed"],
+        earlier_calls=tuple(_earlier_calls(attempts)),
+        interrupted=tuple(_never_came_back(attempts)),
     )

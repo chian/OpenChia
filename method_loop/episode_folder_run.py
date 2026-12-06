@@ -20,10 +20,16 @@ file where known, and what was seen). A child's run is one go of its parent:
 nothing of it is left running when the go is over, and nothing passes between
 the parent and the child while it runs. Credit is read, the record entry
 appended, the estimator fitted and the stop rule applied after the whole go.
+A child's load is released when its run has ended.
 
 ``children``, the third argument of ``go``, is information only: the names of
 the child Episodes there are, the directory where this run may write new child
-Episode folders, and the outcomes of a child's last run, which has ended.
+Episode folders, and the goes of a child's last run that has ended, whether it
+reported or failed. Goes are handed to a parent one entry per go, in order:
+``{"go", "outcome", "calls"}``, each call ``{"call", "tool", "library",
+"arguments"}`` with ``"returned"`` or ``"raised"``; goes and calls are counted
+from 1. ``library`` is the bound function's ``module.qualname`` when it comes
+from outside the Episode's own folder and None when the folder defines it.
 
 A child whose run fails by its own doing (its folder does not load, the message
 it was sent or the report it sent is refused, one of its parts answers in a form
@@ -36,21 +42,31 @@ that cannot be reached, is a failure of what the run is supplied: it stops the
 whole run and is raised as it was.
 
 Supplies are things of the run, the same for every Episode in it:
-``supplied(name)`` hands out a copy of anything that is plain data, so nothing
-live is shared between Episodes.
+``supplied(name)`` copies every dict, list and tuple in what it hands out and
+hands out anything that is not plain data as it is, so nothing plain is shared
+between Episodes.
 
-Every run gets its own ``Context`` whose boundary path is its parent's path. Every event
-names the run it belongs to (``run``), and a child's first event names the run
+Every run gets its own ``Context`` whose boundary path is its parent's path.
+Every event names the run it belongs to (``run``), and a run's first event
+names the hash of its folder's own files (``folder``) and, for a child, the run
 and go that commissioned it (``parent_run``, ``parent_go``). The events are
 ``message`` (or ``continued``), ``message_refused``, ``tool_call`` (``go``,
-``call``, ``tool``, ``arguments``) when a tool is called and ``tool_return``
-(``go``, ``call``, ``tool`` and ``returned`` or ``raised``) when it comes back,
-``commission``, ``failed``, ``taken``, ``go``, ``credit``, ``fit``, ``stop`` and
-``report``. A tree interrupted part-way is continued from those events, read
-back as ``RecordedRun`` values: the system resumes each run where it was, a go
-that is made again finds the child runs it commissioned before and resumes them
-instead of starting them over, and a go made again after it had called tools
-sees those calls in its summary under ``"interrupted"``.
+``call``, ``tool``, ``library``, ``arguments``) when a tool is called and
+``tool_return`` (``go``, ``call``, ``tool`` and ``returned`` or ``raised``) when
+it comes back, ``commission``, ``failed``, ``taken``, ``go``, ``credit``,
+``fit``, ``stop`` and ``report``.
+
+A tree cut off part-way is continued from those events, read back as
+``RecordedRun`` values. No finished go is made again. A go that is made again
+is answered from the record: each call the cut-off attempts made that came back
+with a return is answered with that return, in order, while the go makes the
+same calls, and both events of such a call are recorded again marked
+``"replayed"``; a call that differs, and every call after it, is made live, and
+so is a call that raised or never came back. The go's summary holds, under
+``"interrupted"``, the calls earlier attempts made that never came back. A child
+run the go had commissioned is taken as the record holds it when it had
+reported or failed, resumed where it was when its folder is unchanged, and
+otherwise started anew.
 """
 
 from __future__ import annotations
@@ -63,9 +79,11 @@ import inspect
 import itertools
 import json
 import math
+import os
+import sys
 import uuid
 from dataclasses import dataclass
-from pathlib import Path, PurePath
+from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from .episode import (
@@ -80,7 +98,7 @@ from .episode import (
     Leaf,
     ResumeUnit,
 )
-from .episode_folder import EpisodeFolder, EpisodeFolderError, folder_paths_in, load
+from .episode_folder import EpisodeFolder, EpisodeFolderError, content_hash, folder_paths_in, load, release
 from .episode_folder_messages import MessageRefused, ReportRefused, message_problems, report_problems
 
 __all__ = [
@@ -98,26 +116,29 @@ _RAISED_BY_TOOL = "_raised_by_episode_tool"
 _WRONG_CALL = (ValueError, TypeError)
 
 
-def _plain(value: Any) -> bool:
-    """Whether ``value`` is plain data: text, numbers, paths and None, in dicts, lists and tuples."""
-    if value is None or isinstance(value, (str, int, float, bool, PurePath)):
-        return True
-    if isinstance(value, (list, tuple)):
-        return all(_plain(item) for item in value)
-    if isinstance(value, dict):
-        return all(_plain(key) and _plain(item) for key, item in value.items())
-    return False
+def _copied(value: Any) -> Any:
+    """``value`` with every dict, list and tuple in it copied; anything else is handed on as it is.
+
+    Text, numbers and paths cannot be changed in place, and what is not plain
+    data (a client, a connection) is meant to be the one thing of the run. A
+    subclass of a container may carry behaviour of its own, so it is handed out
+    as it is too.
+    """
+    if type(value) is dict:
+        return {key: _copied(item) for key, item in value.items()}
+    if type(value) in (list, tuple):
+        return type(value)(_copied(item) for item in value)
+    return value
 
 
 def supplied(name: str) -> Any:
-    """The thing supplied to the run in progress under ``name``; a copy when it is plain data."""
+    """The thing supplied to the run in progress under ``name``, with every container in it copied."""
     supplies = _SUPPLIES.get(None)
     if supplies is None:
         raise LookupError(f"Nothing is supplied: '{name}' was asked for outside a run of an Episode folder.")
     if name not in supplies:
         raise LookupError(f"Nothing is supplied under '{name}'; supplied are: {', '.join(sorted(supplies)) or 'none'}.")
-    value = supplies[name]
-    return copy.deepcopy(value) if _plain(value) else value
+    return _copied(supplies[name])
 
 
 def _raised_in(exc: BaseException, folder: Path) -> Optional[tuple[str, int]]:
@@ -170,10 +191,72 @@ def _json(value: Any, where: str) -> Any:
         raise EpisodeFolderError([f"{where} is not JSON: {exc}."]) from exc
 
 
-def _recordable(value: Any) -> Any:
-    """``value`` as an event can hold it: JSON, with anything JSON cannot hold written as its repr."""
+def _file_of(value: Any) -> Optional[str]:
+    """The file that defines ``value``: its code's file, else its module's; None when there is none."""
+    code = getattr(inspect.unwrap(value), "__code__", None) if callable(value) else None
+    if code is not None:
+        return code.co_filename
+    module = sys.modules.get(getattr(value, "__module__", None) or "")
+    return getattr(module, "__file__", None)
+
+
+def _in_folder(file: Optional[str], folder: Path) -> Optional[str]:
+    """``file`` as a dotted module path inside ``folder`` (``messages.read_from_child``); None when it is not in it."""
+    if not file:
+        return None
+    inside = Path(os.path.realpath(file))
+    root = Path(os.path.realpath(folder))
+    if not inside.is_relative_to(root):
+        return None
+    return ".".join(inside.relative_to(root).with_suffix("").parts)
+
+
+def _named(value: Any, folder: Path) -> str:
+    """``module.qualname`` of a function, a class or what a callable instance is an instance of.
+
+    What is defined in the Episode's own folder is named by its file inside the
+    folder, not by the private module name a load gives it, so the name is the
+    same in every load and every process.
+    """
+    target = value.func if isinstance(value, functools.partial) else value
+    if not isinstance(getattr(target, "__qualname__", None), str):
+        target = type(target)
+    module = _in_folder(_file_of(target), folder) or target.__module__
+    return f"{module}.{target.__qualname__}"
+
+
+def _library(tool: Callable[..., Any], folder: Path) -> Optional[str]:
+    """``module.qualname`` of the function bound as a tool; None when the Episode's own folder defines it.
+
+    A function written in the folder that wraps a library function (functools.wraps
+    gives it the library function's name) is the folder's own: what it returns
+    is what the folder's code made of the library's return, so the file its own
+    code was written in is looked at as well as the file of what it wraps.
+    """
+    target = tool.func if isinstance(tool, functools.partial) else tool
+    written_in = getattr(getattr(target, "__code__", None), "co_filename", None)
+    if any(_in_folder(file, folder) is not None for file in (_file_of(target), written_in)):
+        return None
+    return _named(target, folder)
+
+
+def _recordable(value: Any, folder: Path) -> Any:
+    """``value`` as an event can hold it, reading the same in every process.
+
+    JSON stays as it is. A callable is written as its qualified name; anything
+    else JSON cannot hold is written as its repr, or as its type's name when its
+    repr would only show where it sits in memory.
+    """
+
+    def written(item: Any) -> str:
+        if callable(item):
+            return _named(item, folder)
+        if type(item).__repr__ is object.__repr__:
+            return f"<{_named(type(item), folder)}>"
+        return repr(item)
+
     try:
-        return json.loads(json.dumps(value, default=repr, allow_nan=False))
+        return json.loads(json.dumps(value, default=written, allow_nan=False))
     except (TypeError, ValueError):
         return repr(value)
 
@@ -184,17 +267,25 @@ def _number(value: Any) -> bool:
 
 @dataclass(frozen=True)
 class RecordedRun:
-    """One run of one Episode as the record of an earlier, interrupted process holds it.
+    """One run of one Episode as the record of an earlier process that was cut off holds it.
 
-    ``outcomes`` are the goes it made, in order; ``entries`` are the record
-    entries of those whose credit was read (one fewer when the process ended
-    between a go and its credit). ``decided`` names the decision events
-    (``fit``, ``stop``) the events hold for its last entry. ``finished_at``
-    orders the runs that reported (by where their report sits in the events);
-    None when it did not report. ``interrupted`` are the tool calls recorded
-    for the go after its last outcome, a go that had begun and has no outcome,
-    in the order they were made: each ``{"tool", "arguments"}`` with
-    ``"returned"`` or ``"raised"`` when that call came back.
+    ``folder`` is the hash of the folder's own files its first event recorded.
+    ``goes`` are the goes it made, in order, each ``{"go", "outcome",
+    "calls"}`` as a parent is handed them; ``entries`` are the record entries
+    of those whose credit was read (one fewer when the process ended between a
+    go and its credit). ``decided`` names the decision events (``fit``,
+    ``stop``) the events hold for its last entry. ``finished_at`` is where its
+    report sits in the events and ``reported`` what it returned; both None when
+    it did not report. ``failed_at`` and ``failed`` are where the event saying
+    it failed sits and its words; both None when it did not fail.
+
+    For the go after its last outcome, a go that had begun and has no outcome:
+    ``earlier_calls`` are the calls its cut-off attempts made, in the order a go
+    made again is answered from them, each ``{"call", "tool", "library",
+    "arguments"}`` with ``"returned"`` or ``"raised"`` when it came back; and
+    ``interrupted`` are the calls made in those attempts that never came back
+    and did not come back in any other attempt, each ``{"tool", "library",
+    "arguments"}`` once.
     """
 
     run: str
@@ -202,21 +293,32 @@ class RecordedRun:
     parent_run: Optional[str]
     parent_go: Optional[int]
     message: Mapping[str, Any]
-    outcomes: tuple[Mapping[str, Any], ...]
+    folder: Optional[str]
+    goes: tuple[Mapping[str, Any], ...]
     entries: tuple[Mapping[str, Any], ...]
     decided: frozenset[str]
-    finished_at: Optional[int]
+    finished_at: Optional[int] = None
+    reported: Optional[Mapping[str, Any]] = None
+    failed_at: Optional[int] = None
+    failed: Optional[str] = None
+    earlier_calls: tuple[Mapping[str, Any], ...] = ()
     interrupted: tuple[Mapping[str, Any], ...] = ()
+
+    @property
+    def ended_at(self) -> Optional[int]:
+        """Where the event that ended the run sits in the events; None when it has not ended."""
+        return self.finished_at if self.finished_at is not None else self.failed_at
 
 
 def _resumed(recorded: RecordedRun) -> dict[str, Any]:
     """What a ``_Run`` is given to resume ``recorded`` where it was."""
     return dict(
-        goes_already_made=list(recorded.outcomes),
+        goes_already_made=list(recorded.goes),
         kept_record=list(recorded.entries),
         decided=recorded.decided,
         ident=recorded.run,
-        interrupted=[dict(call) for call in recorded.interrupted],
+        earlier_calls=recorded.earlier_calls,
+        interrupted=recorded.interrupted,
     )
 
 
@@ -330,15 +432,54 @@ async def _each_to_its_end(tasks: list["asyncio.Future[Any]"]) -> list[Any]:
     return [task.result() for task in tasks]
 
 
+class _Answers:
+    """The calls cut-off attempts at a go made, answered from while the go makes the same calls again.
+
+    ``answer`` is asked once per call, in the order the go makes its calls. It
+    gives the earlier call to answer from when that call came back with a
+    return, and None when the call is to be made live: a call that raised or
+    never came back is made again and the go goes on being answered after it,
+    while a call that differs from the earlier one at its place, and every call
+    after it, is made live.
+    """
+
+    def __init__(self, earlier: Sequence[Mapping[str, Any]] = ()) -> None:
+        self._earlier = list(earlier)
+        self._next: Optional[int] = 0 if self._earlier else None
+
+    def answer(self, tool: str, arguments: Any) -> Optional[Mapping[str, Any]]:
+        if self._next is None or self._next >= len(self._earlier):
+            self._next = None
+            return None
+        earlier = self._earlier[self._next]
+        if earlier["tool"] != tool or earlier["arguments"] != arguments:
+            self._next = None
+            return None
+        self._next += 1
+        return earlier if "returned" in earlier else None
+
+
 class _Children:
     """What a go is told of its child Episodes; it reaches none of them."""
 
     def __init__(self, run: "_Run") -> None:
         self._run = run
-        # The outcomes of each child's last run.
-        self._last: dict[str, list[dict[str, Any]]] = {}
+        # Per child, the goes of its last run that has ended, with what orders the ends: a run that ended in
+        # an earlier process by where its last event sits in the record, one that ended here after all of those.
+        self._last: dict[str, tuple[tuple[int, int], list[dict[str, Any]]]] = {}
+        self._ends_here = itertools.count()
         # A directory of this run's own, so a new run does not see what an earlier run left.
         self._folder = run.work_dir.joinpath(*run.path.split("/"), run.ident)
+        for recorded in run.recorded:
+            parent_path, _, name = recorded.path.rpartition("/")
+            if (
+                recorded.parent_run == run.ident
+                and parent_path == run.path
+                and recorded.ended_at is not None
+                and recorded.parent_go is not None
+                and recorded.parent_go <= run.made_before
+            ):
+                self._ended_before(name, recorded)
 
     @property
     def folder(self) -> Path:
@@ -362,33 +503,23 @@ class _Children:
         return sorted(self._paths())
 
     def goes(self, name: str) -> list[dict[str, Any]]:
-        """The outcomes of the last run of the child ``name``, which has ended."""
+        """The goes of the last run of the child ``name`` that has ended, whether it reported or failed.
+
+        One entry per go, in order: ``{"go", "outcome", "calls"}``, counted from 1.
+        """
         if name not in self._last:
-            recorded = self._recorded_last(name)
-            if recorded is None:
-                raise LookupError(f"{self._run.path} has not run a child named '{name}' in this run.")
-            self._last[name] = recorded
-        return copy.deepcopy(self._last[name])
+            raise LookupError(f"{self._run.path} has not run a child named '{name}' to its end in this run.")
+        return copy.deepcopy(self._last[name][1])
 
-    def _ended(self, name: str, outcomes: list[dict[str, Any]]) -> None:
-        self._last[name] = outcomes
+    def _keep(self, name: str, order: tuple[int, int], goes: Sequence[Mapping[str, Any]]) -> None:
+        if name not in self._last or self._last[name][0] < order:
+            self._last[name] = (order, [dict(entry) for entry in goes])
 
-    def _recorded_last(self, name: str) -> Optional[list[dict[str, Any]]]:
-        """The outcomes of the child's last run that an earlier process finished in goes of this run."""
-        path = f"{self._run.path}/{name}"
-        done = [
-            entry
-            for entry in self._run.recorded
-            if entry.parent_run == self._run.ident
-            and entry.path == path
-            and entry.finished_at is not None
-            and entry.parent_go is not None
-            and entry.parent_go <= self._run.kept
-        ]
-        if not done:
-            return None
-        last = max(done, key=lambda entry: entry.finished_at)
-        return [dict(outcome) for outcome in last.outcomes]
+    def _ended_before(self, name: str, recorded: RecordedRun) -> None:
+        self._keep(name, (0, recorded.ended_at), recorded.goes)
+
+    def _ended_now(self, name: str, goes: Sequence[Mapping[str, Any]]) -> None:
+        self._keep(name, (1, next(self._ends_here)), goes)
 
 
 @dataclass(frozen=True)
@@ -400,6 +531,17 @@ class _Commissioned:
     message: Any
     path: Optional[Path]
     replay: Optional[RecordedRun]
+
+
+@dataclass(frozen=True)
+class _Ended:
+    """What came of one child named in a commission: its run (None when none was begun), its goes, and its
+    result when it reported or the words of how it failed."""
+
+    run: Optional[str]
+    goes: list[Mapping[str, Any]]
+    result: Optional[Mapping[str, Any]]
+    failed: Optional[str]
 
 
 class _Run:
@@ -415,16 +557,18 @@ class _Run:
         path: str,
         run_id: str,
         parent: Optional["_Run"],
-        goes_already_made=(),
+        goes_already_made: Sequence[Mapping[str, Any]] = (),
         kept_record: Optional[list[dict[str, Any]]] = None,
         decided: frozenset[str] = _DECIDED,
         ident: Optional[str] = None,
+        earlier_calls: Sequence[Mapping[str, Any]] = (),
         interrupted: Sequence[Mapping[str, Any]] = (),
         origin: Optional[Mapping[str, Any]] = None,
         recorded: Sequence[RecordedRun] = (),
     ) -> None:
         # A run resumed from the record keeps its name, and its message is already recorded.
         self.resumed = ident is not None
+        self.received = False
         self.ident = ident or uuid.uuid4().hex
         self.origin = dict(origin or {})
         self.recorded = tuple(recorded)
@@ -435,16 +579,24 @@ class _Run:
         self.path = path
         self.run_id = run_id
         self.parent = parent
-        self.outcomes = [_json(outcome, f"{path}: a go already made") for outcome in goes_already_made]
+        # One entry per go made, as a parent is handed them: {"go", "outcome", "calls"}.
+        self.made = [_json(entry, f"{path}: a go already made") for entry in goes_already_made]
+        self.made_before = len(self.made)
         self._kept_record = kept_record
         self._decided = decided
-        self._interrupted = [dict(call) for call in interrupted]
+        # For the first go made here, which is the go a cut-off process had begun when there is one.
+        self._answers = _Answers(_json(list(earlier_calls), f"{path}: the calls of a go cut off"))
+        self._interrupted = _json(list(interrupted), f"{path}: the calls of a go cut off that never came back")
         self._credited: Optional[int] = None
         self._replayed: set[str] = set()
         self.record: list[dict[str, Any]] = []
         self._sent = message
         self.summary: dict[str, Any] = {}
         self.children = _Children(self)
+
+    @property
+    def outcomes(self) -> list[dict[str, Any]]:
+        return [entry["outcome"] for entry in self.made]
 
     def _receive(self) -> None:
         """Take the message: refused in plain words when it is not one this Episode can take, else read."""
@@ -458,6 +610,7 @@ class _Run:
         if not isinstance(given, dict):
             raise EpisodeFolderError([f"{self.path}: read_from_parent returned {given!r}; it must return a dict."])
         self.given = given
+        self.received = True
 
     def emit(self, event: str, **fields: Any) -> None:
         self.send({"event": event, "episode": self.path, "run": self.ident, **fields})
@@ -472,48 +625,61 @@ class _Run:
         if inspect.isawaitable(self.on_event(entry)):
             raise TypeError("on_event must be a plain function; it is called from inside the controller step.")
 
-    def _tools(self, number: int) -> dict[str, Callable[..., Any]]:
+    def _tools(self, number: int, answers: _Answers, calls_made: list[dict[str, Any]]) -> dict[str, Callable[..., Any]]:
         """The folder's tools as go ``number`` is handed them.
 
         A go calls every tool the same way, ``await tools["name"](...)``,
         whether the library function bound under that name is a plain function
         or an async one: an Episode binds a tool by name and does not have to
         know which it is. Each call is recorded when it is made and when it
-        comes back. A call the tool cannot take raises as the Episode's own
-        mistake; what a tool raises once called, other than a ValueError or
-        TypeError, is marked as a failure of what the run is supplied.
+        comes back, and entered in ``calls_made``. A call ``answers`` holds a
+        return for is answered with it and not made. A call the tool cannot
+        take raises as the Episode's own mistake; what a tool raises once
+        called, other than a ValueError or TypeError, is marked as a failure of
+        what the run is supplied.
         """
         calls = itertools.count(1)
+        folder = self.folder.path
 
         def recorded(name: str, tool: Callable[..., Any]) -> Callable[..., Any]:
             signature = _signature(tool)
+            library = _library(tool, folder)
 
             @functools.wraps(tool)
             async def call(*args: Any, **kwargs: Any) -> Any:
                 if signature is not None:
-                    arguments: dict[str, Any] = dict(signature.bind(*args, **kwargs).arguments)
+                    bound: dict[str, Any] = dict(signature.bind(*args, **kwargs).arguments)
                 else:
-                    arguments = {"args": list(args), "kwargs": kwargs}
+                    bound = {"args": list(args), "kwargs": kwargs}
+                arguments = _recordable(bound, folder)
                 index = next(calls)
-                self.emit("tool_call", go=number, call=index, tool=name, arguments=_recordable(arguments))
+                made = {"call": index, "tool": name, "library": library, "arguments": arguments}
+                calls_made.append(made)
+                earlier = answers.answer(name, arguments)
+                said = dict(go=number, call=index, tool=name)
+                if earlier is not None:
+                    made["returned"] = earlier["returned"]
+                    self.emit("tool_call", **said, library=library, arguments=arguments, replayed=True)
+                    self.emit("tool_return", **said, returned=made["returned"], replayed=True)
+                    return copy.deepcopy(made["returned"])
+                self.emit("tool_call", **said, library=library, arguments=arguments)
                 try:
                     returned = tool(*args, **kwargs)
                     if inspect.isawaitable(returned):
                         returned = await returned
                 except Exception as exc:
-                    self._tool_raised(number, index, name, exc)
+                    made["raised"] = f"{type(exc).__name__}: {exc}"
+                    self.emit("tool_return", **said, raised=made["raised"])
+                    if not isinstance(exc, _WRONG_CALL) and not hasattr(exc, _RAISED_BY_TOOL):
+                        setattr(exc, _RAISED_BY_TOOL, name)
                     raise
-                self.emit("tool_return", go=number, call=index, tool=name, returned=_recordable(returned))
+                made["returned"] = _recordable(returned, folder)
+                self.emit("tool_return", **said, returned=made["returned"])
                 return returned
 
             return call
 
         return {name: recorded(name, tool) for name, tool in self.folder.parts["episode"].TOOLS.items()}
-
-    def _tool_raised(self, number: int, index: int, name: str, exc: Exception) -> None:
-        self.emit("tool_return", go=number, call=index, tool=name, raised=f"{type(exc).__name__}: {exc}")
-        if not isinstance(exc, _WRONG_CALL) and not hasattr(exc, _RAISED_BY_TOOL):
-            setattr(exc, _RAISED_BY_TOOL, name)
 
     def _summary(self, outcomes: list[dict[str, Any]]) -> dict[str, Any]:
         summary = self.folder.parts["internal_summary"].internal_summary(
@@ -530,21 +696,20 @@ class _Run:
         return float(value)
 
     def _entries_already_made(self) -> list[dict[str, Any]]:
+        outcomes = self.outcomes
         if self._kept_record is not None:
             # A go made whose credit was never read is entered now, not made again.
             entries = copy.deepcopy(self._kept_record)
             self._credited = len(entries)
-            for count in range(len(entries) + 1, len(self.outcomes) + 1):
+            for count in range(len(entries) + 1, len(outcomes) + 1):
                 before = entries[-1]["credit_after"] if entries else self._credit([])
-                after = self._credit(self.outcomes[:count])
-                entries.append(
-                    {"go": count, "credit_before": before, "credit_after": after, "outcome": self.outcomes[count - 1]}
-                )
+                after = self._credit(outcomes[:count])
+                entries.append({"go": count, "credit_before": before, "credit_after": after, "outcome": outcomes[count - 1]})
             return entries
-        credits = [self._credit(self.outcomes[:count]) for count in range(len(self.outcomes) + 1)]
+        credits = [self._credit(outcomes[:count]) for count in range(len(outcomes) + 1)]
         return [
             {"go": index + 1, "credit_before": credits[index], "credit_after": credits[index + 1], "outcome": outcome}
-            for index, outcome in enumerate(self.outcomes)
+            for index, outcome in enumerate(outcomes)
         ]
 
     def _part(self, part: str) -> Callable[..., Any]:
@@ -597,55 +762,65 @@ class _Run:
             [asyncio.ensure_future(self._run_child(number, child, sorted(paths))) for child in prepared]
         )
         commissioned = []
-        for child, (run, came) in zip(prepared, ended):
+        for child, came in zip(prepared, ended):
             entry: dict[str, Any] = {"child": child.name, "request": child.request}
-            if run is not None:
-                self.children._ended(child.name, run.outcomes)
-            if isinstance(came, str):
-                entry["failed"] = came
+            if came.failed is not None:
+                entry["failed"] = came.failed
             else:
                 taken = reader(
-                    child.name, copy.deepcopy(came["report"]), copy.deepcopy(self.summary), copy.deepcopy(run.outcomes)
+                    child.name, copy.deepcopy(came.result["report"]), copy.deepcopy(self.summary), copy.deepcopy(came.goes)
                 )
                 taken = _json(taken, f"{self.path}: what read_from_child took from '{child.name}'")
-                self.emit("taken", go=number, child=child.name, child_run=run.ident, taken=taken)
+                self.emit("taken", go=number, child=child.name, child_run=came.run, taken=taken)
                 entry["taken"] = taken
             commissioned.append(entry)
         return commissioned
 
-    async def _run_child(
-        self, number: int, child: _Commissioned, names: list[str]
-    ) -> tuple[Optional["_Run"], dict[str, Any] | str]:
-        """The child's run and its result, or the plain words of how it failed by its own doing."""
+    async def _run_child(self, number: int, child: _Commissioned, names: list[str]) -> _Ended:
+        """What came of the child: taken as the record holds it when its run had ended, else run to its end."""
+        replay = child.replay
+        if replay is not None and replay.ended_at is not None:
+            self.children._ended_before(child.name, replay)
+            return _Ended(replay.run, list(replay.goes), replay.reported, replay.failed)
         path = f"{self.path}/{child.name}"
         if child.path is None:
             seen = f"there is no child Episode named '{child.name}'; there are: {', '.join(names) or 'none'}."
-            return None, self._not_started(number, path, seen)
+            return _Ended(None, [], None, self._not_started(number, path, seen))
         try:
             folder = load(child.path)
         except EpisodeFolderError as error:
-            return None, self._not_started(number, path, "its folder does not load: " + " ".join(error.problems))
-        run = _Run(
-            folder,
-            child.message,
-            work_dir=self.work_dir,
-            on_event=self.on_event,
-            path=path,
-            run_id=self.run_id,
-            parent=self,
-            origin={"parent_run": self.ident, "parent_go": number},
-            recorded=self.recorded,
-            **(_resumed(child.replay) if child.replay is not None else {}),
-        )
+            return _Ended(None, [], None, self._not_started(number, path, "its folder does not load: " + " ".join(error.problems)))
         try:
-            return run, await run.run()
-        except Exception as exc:
-            failure = _own_failure(run, exc)
-            if failure is None:
-                raise
-            file, words = failure
-            run.emit("failed", parent_run=self.ident, parent_go=number, file=file, failed=words)
-            return run, words
+            # A changed Episode is a new Episode: a run of the folder as it was is not resumed.
+            if replay is not None and replay.folder != content_hash(child.path):
+                replay = None
+            run = _Run(
+                folder,
+                child.message,
+                work_dir=self.work_dir,
+                on_event=self.on_event,
+                path=path,
+                run_id=self.run_id,
+                parent=self,
+                origin={"parent_run": self.ident, "parent_go": number},
+                recorded=self.recorded,
+                **(_resumed(replay) if replay is not None else {}),
+            )
+            try:
+                came = _Ended(run.ident, run.made, await run.run(), None)
+            except Exception as exc:
+                failure = _own_failure(run, exc)
+                if failure is None:
+                    raise
+                file, words = failure
+                run.emit("failed", parent_run=self.ident, parent_go=number, file=file, failed=words)
+                came = _Ended(run.ident, run.made, None, words)
+            # A run whose message was refused never began, as no record of it begins.
+            if run.received:
+                self.children._ended_now(child.name, came.goes)
+            return came
+        finally:
+            release(folder)
 
     def _not_started(self, number: int, path: str, seen: str) -> str:
         words = _failed(path, None, seen)
@@ -666,9 +841,10 @@ class _Run:
         self.summary = self._summary(self.outcomes)
         if self._interrupted:
             self.summary["interrupted"] = self._interrupted
-            self._interrupted = []
+        answers, self._answers, self._interrupted = self._answers, _Answers(), []
+        calls_made: list[dict[str, Any]] = []
         task = self.folder.parts["task"]
-        returned = await task.go(copy.deepcopy(self.summary), self._tools(number), self.children)
+        returned = await task.go(copy.deepcopy(self.summary), self._tools(number, answers, calls_made), self.children)
         where = f"{self.path}: task.py go {number}"
         if not isinstance(returned, dict):
             raise EpisodeFolderError([f"{where} returned {returned!r}; it must return a JSON dict."])
@@ -679,7 +855,7 @@ class _Run:
         outcome = _json({key: value for key, value in returned.items() if key != "commission"}, f"{where}: the outcome")
         if "commission" in returned:
             outcome["commissioned"] = await self._commission(number, returned["commission"])
-        self.outcomes.append(outcome)
+        self.made.append({"go": number, "outcome": outcome, "calls": copy.deepcopy(calls_made)})
         self.emit("go", go=number, outcome=outcome)
         return outcome
 
@@ -721,10 +897,11 @@ class _Run:
         self.goal = self._goal()
         kept = self._entries_already_made()
         self.kept = len(kept)
+        folder = content_hash(self.folder.path)
         if self.resumed:
-            self.emit("continued", goes_already_made=len(kept), **self.origin)
+            self.emit("continued", folder=folder, goes_already_made=len(kept), **self.origin)
         else:
-            self.emit("message", message=self.message, **self.origin)
+            self.emit("message", folder=folder, message=self.message, **self.origin)
         newly_credited = kept[self._credited :] if self._credited is not None else []
         for entry in newly_credited:
             self.emit("credit", go=entry["go"], credit_before=entry["credit_before"], credit_after=entry["credit_after"])
@@ -772,19 +949,28 @@ async def run_episode(
 
     Returns ``{"report", "credit", "goes", "ended_by"}``. ``supplies`` are the
     run's, the same for every Episode in it, and read with ``supplied``. Each
-    run's ``children.folder`` lies under ``work_dir``.
+    run's ``children.folder`` lies under ``work_dir``. The load of each child
+    is released when its run has ended; ``folder`` stays its caller's.
 
-    ``recorded`` resumes a whole tree that was interrupted: the runs the record
-    of an earlier, interrupted process holds. The root resumes its recorded
-    run, and a go made again finds the child runs it commissioned before and
-    resumes them, so no finished go anywhere in the tree is made again.
+    ``recorded`` continues a whole tree that was cut off: the runs the record
+    of an earlier process holds. The root resumes its recorded run; a go made
+    again is answered from the calls its cut-off attempts made, and takes the
+    child runs it had commissioned as the record holds them when they had
+    ended, resumes them when their folders are unchanged and otherwise starts
+    them anew. No finished go anywhere in the tree is made again, and no call
+    that came back is made again while the go makes the same calls.
     """
     recorded = tuple(recorded)
     root = next((entry for entry in recorded if entry.parent_run is None), None)
     resumed: dict[str, Any] = {}
     if root is not None:
         if root.path != folder.name:
-            raise ValueError(f"The recorded runs are of a tree rooted at '{root.path}', not '{folder.name}'.")
+            raise EpisodeFolderError(
+                [
+                    f"The recorded runs are of a tree rooted at '{root.path}', not '{folder.name}': "
+                    "continue a record with the root it was begun by, or start a new run directory."
+                ]
+            )
         resumed = _resumed(root)
     token = _SUPPLIES.set(dict(supplies))
     try:

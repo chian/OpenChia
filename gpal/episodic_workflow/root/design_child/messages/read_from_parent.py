@@ -6,7 +6,10 @@ ACCEPTS = {
     "settle": "What the Episode to design must settle: the question, in the parent's words.",
     "parent_needs": "What the parent needs back from that Episode and what it will do with it.",
     "known": "What is already known that bears on the question: what exists, what has been tried and what came of it.",
-    "directory": "The absolute path of the directory where the folder is to be written.",
+    "directory": (
+        "The absolute path of the directory where the folder is to be written. The parent's code fills it in; it is "
+        "where Episode folders are kept, not the run's working folder the Episode acts in."
+    ),
     "name": "The name of the folder to write inside that directory.",
     "revise": (
         "Optional: the folder of an existing Episode to start from instead of writing a new one: its absolute path, or its "

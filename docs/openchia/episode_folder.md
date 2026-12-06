@@ -56,9 +56,14 @@ instance is dead.
 
 A report may say what could not be settled and what was missing. That is a
 statement in a finished report, not a question. The parent responds only by what
-it commissions next. A new commission is a new run that starts from nothing but
-its message, with an empty record. A parent that wants a child to take into
+it commissions next. A new commission is a new run with an empty record and no
+memory of an earlier run: it starts from its message and finds the working
+folder as the work so far has left it. A parent that wants a child to take into
 account what an earlier run found says so in the message it sends.
+
+Every Episode acts in the run's working folder. None needs an absolute path to
+it, a path in a message is relative to it, and a parent never needs to tell a
+child where it is.
 
 A message is
 
@@ -91,7 +96,7 @@ holding these files. The list of files and the names each must define is
 | `messages/internal_summary.py` | `def internal_summary(given, outcomes) -> dict` | Where the Episode stands, worked out from what it was given and the outcomes of its goes in order. It holds only what the next choice needs. |
 | `messages/final_to_parent.py` | `OFFERS: dict`, `def final_to_parent(summary, asked) -> report` | The pieces it can report (piece to meaning), and the report it builds for the pieces asked. |
 | `messages/msg_to_child.py` | `def msg_to_child(child, summary, request) -> message` | Only when the Episode has or builds children. It makes the message sent down to a child, named by `child`. |
-| `messages/read_from_child.py` | `def read_from_child(child, report, summary, goes) -> dict` | Only when the Episode has or builds children. It decides what to take from a child's report. `goes` are the outcomes of that child's goes, for code that traces a number back to a command that printed it. |
+| `messages/read_from_child.py` | `def read_from_child(child, report, summary, goes) -> dict` | Only when the Episode has or builds children. It decides what to take from a child's report. `goes` is what `children.goes(name)` gives (see below), for code that traces a number back to a command that printed it. |
 | `episode.py` | `TOOLS: dict` | Binds, by name, the library tools this Episode's task uses (name to function). |
 
 A folder's own files may import each other relatively (`from .credit import
@@ -152,8 +157,19 @@ in the order of the commission.
 - `children.folder` is the directory where this Episode may write new child
   Episode folders during this run. Each run of an Episode that builds children
   gets a folder of its own, so a new run does not see what an earlier run left.
-- `children.goes(name)` gives the outcomes of that child's last run in this run
-  of the parent, which has ended, including a run that failed.
+- `children.goes(name)` gives the last run of that child that has ended,
+  whether it reported or failed, and gives the same answer after a run has been
+  continued. It is a list with one entry per go, in order:
+
+      {"go": n, "outcome": {...},
+       "calls": [{"call": k, "tool": name, "library": "module.qualname" or None,
+                  "arguments": {...}, "returned": value}]}
+
+  A call that raised has `"raised": "Type: words"` in place of `"returned"`.
+  `n` and `k` count from 1, as the record does; goes, calls, commands and runs
+  are all counted from 1. `library` says where the tool comes from: the
+  function's `module.qualname` when it is defined outside the Episode's own
+  folder, `None` when the folder's own files define it.
 
 It has no way to run, start, wait for, stop or reach a child.
 
@@ -215,6 +231,13 @@ of an ordinary method-loop `Episode`, and the Episode folder's own `fit` and
   wrong: a missing file, a name it does not define, a name of the wrong kind, a
   file that fails to import, a `REQUIRED` piece that `ACCEPTS` does not list, or
   a function that does not take the arguments the contract gives it.
+  `problems` releases what it loaded.
+- `release(folder)` removes that load's private modules, so a long run does not
+  pile them up. `loaded(path)` is a context manager that yields a loaded folder
+  and releases it; code that only inspects a folder uses it or `problems`.
+  `run_episode` releases a child's load when its run has ended.
+- `content_hash(path)` is the hash of the folder's own files, not those of child
+  Episode folders inside it. A run records it in its first event, as `"folder"`.
 - `load(path)` returns an `EpisodeFolder(name, path, parts)`, where `parts` maps
   each part name to its loaded module. When the folder has problems, `load`
   raises `EpisodeFolderError`, whose `.problems` holds those sentences.
@@ -248,10 +271,15 @@ it and returns
     {"report": report, "credit": <last credit_after>, "goes": <number of goes>, "ended_by": "yield_stop"}
 
 `recorded` holds what an interrupted record already has, so that a continued tree
-makes no finished go again; `continue_tree` passes it. It is how a tree resumes,
-never a way to bring back a child that has ended.
+makes no finished go again and no call that came back twice; `continue_tree`
+passes it. It is how a tree resumes, never a way to bring back a child that has
+ended.
 
 `supplied(name)` returns what the run in progress was supplied under that name.
+
+Every `tool_call` event carries `"library"`, as in `children.goes`. A callable
+among a call's arguments is recorded by its qualified name, so a recorded call
+reads the same in every process.
 
 ## What a run supplies
 
@@ -265,8 +293,9 @@ gets the same ones:
 - `"state_dir"`: where the run keeps its state.
 - `"settings"`: the run's settings.
 
-`supplied(name)` hands out a copy of anything that is plain data, so nothing live
-is shared between Episodes. Nothing is supplied per Episode: a child is not given
+`supplied(name)` copies dicts, lists and tuples at every level and hands out, as
+it is, only a value that is not plain data, so nothing plain is shared between
+Episodes, whatever sits beside it. Nothing is supplied per Episode: a child is not given
 a narrower set than its parent or a wider one, and what it can do is what its own
 `TOOLS` bind.
 
@@ -292,7 +321,10 @@ names (`["file", "terminal"]` or `["file"]`), acting in the run's working folder
 its arguments and result. `commands` are the terminal calls among them. `failure`
 is `None` when the sitting finished, and otherwise says in plain words why it did
 not. A sitting keeps nothing for the next one: build on earlier work through what
-is left in the working folder.
+is left in the working folder. When a sitting ends, whatever it started, in the
+background or marked to persist, has ended too; the model is told so, by example:
+wait for anything you start, because what is still running when you finish is
+stopped.
 
 **The single command: `terminal_command.py`.** `run_command(command)` runs one
 exact command in the working folder and returns `{"command", "exit_code", "output"}`.
@@ -308,24 +340,34 @@ meets a rejection turns it into a go that did nothing:
 so the next go shows the model what was refused and why, and the Episode's own
 estimator sees the go.
 
-**The printed-number check: `printed_numbers.py`.** An Episode
-that credits a reported number needs to know the number came out of a command
-that ran. A number that also stands in that command's own text was written
-there, so its being printed shows nothing.
+**The printed-number check: `printed_numbers.py`.** A number counts only where a
+library terminal tool printed it: `TERMINAL_TOOLS` names `run_command` and the
+sitting. What an Episode's own function returned is not a command of the run,
+whatever the tool is called. A number that also stands in that command's own text
+was written there, so its being printed shows nothing.
 
-- `where_printed(value, commands)` gives every output line of every command that
-  shows `value`, and whether that command's own text holds the number too.
+- `commands_of(go_entry)` gives the commands that go ran through those tools, in
+  order, each `{"command", "exit_code", "output"}`. It never raises.
+- `printed_by(value, goes, go, command)` answers for one command of one go (both
+  counted from 1, the command being the k-th of `commands_of` that go):
+  `{"printed": True, "line", "command", "exit_code"}` or `{"printed": False,
+  "why": ...}`. It never raises. A report that names the go and command where it
+  says a number was printed is checked this way by the parent's `read_from_child`.
+- `where_printed(value, commands)` gives every output line of a plain list of
+  commands that shows `value`, and whether that command's own text holds the
+  number too.
 - `traced(value, goes)` gives the first spot in `goes` where a command printed
   `value` and its own text does not hold it.
 - `numbers_in(value)` lists every number inside a JSON value, with its path.
-- `printed_by(value, goes, go, command)` answers for one named command of one
-  named go (both counted from 0): `{"printed": True, "line": ...}` or
-  `{"printed": False, "why": ...}`. A report that names the go and command where
-  it says a number was printed is checked this way by the parent's
-  `read_from_child`.
 
 A number matches at the precision it was written: 0.5 is shown by "0.5" and
-"0.50", not by "0.51".
+"0.50", not by "0.51". The terminal cuts long output and puts a notice in it; a
+number inside that notice is not printed, and when the output was cut and the
+number is not found, `why` says so.
+
+What an Episode expects from a step is not a row. It is written as a plain number
+in the report (`{"expected_accuracy": 0.71}`) and listed as written; row form is
+only for a value a command of the run printed.
 
 ## The checks of a folder: `episode_folder_checks.py`
 
@@ -335,10 +377,20 @@ The checks give whoever builds or revises an Episode folder facts about it. Each
 returns `{"passed": bool, "tried": ..., "seen": ..., "reason": str}`. A check
 never runs a gate, changes a folder or stops anything. If the Episode's own code
 raises while being tried, that is reported in `seen` rather than crashing the
-check.
+check. There are seven: `folder_loads`, `binds_library_tools`,
+`runs_its_own_chain`, `credit_responds`, `estimator_behaviour`,
+`asked_is_offered` and `report_is_a_report`.
 
 - `folder_loads(path)` loads the folder as a run would. If it fails, `reason`
   holds the loader's sentences.
+- `binds_library_tools(path)` passes when every function in `TOOLS` is defined
+  outside the folder's own files and every tool the task names as
+  `tools["name"]` is bound. `seen` holds where each tool comes from, the names
+  used but not bound, and `reach_a_model`, the bound names that are the sitting
+  or `ask_model`. `reason` says that a function written in the folder does not act
+  through the run's terminal and nothing it returns is a command of the run, so
+  no number from it can become a row; and, when `reach_a_model` is empty, that no
+  go can look at what came back and adjust, because every go is fixed code.
 - `runs_its_own_chain(path, message, outcomes_in_order, asked)` drives the
   folder's own files in the order a run does: `read_from_parent(message)`, then
   `internal_summary(given, outcomes[:k])` and credit for every k, then
@@ -380,8 +432,9 @@ writes:
 - `record.jsonl`: every event, one JSON line each, written as it happens.
 - `log.txt`: the same events, one readable line each, cut at 400 characters (the
   record keeps them whole).
-- `work/`: the run's working folder. Folders that Episodes build during the run
-  are written under it.
+- `work/`: where the run keeps what it writes. Folders that Episodes build
+  during the run are written under it, in `children.folder`; the working folder
+  where every Episode acts is the run's `"terminal"` supply.
 
 `run_tree` will not write over a `record_dir` that already holds a record; it
 raises `FileExistsError`.
@@ -402,21 +455,38 @@ took from one child's report. Children run at once have their events
 interleaved, each under its own `run`.
 
 **Continuing.** `continue_tree` reads the record back and carries on. It never
-makes a finished go again, in the root or in any child. When a parent's go is
-made again, the child runs it had commissioned are found by their messages and
-resumed where they were; one that had already reported makes no go, its own
-stop rule ends it at once on the same record, and its report is built again
-from the same outcomes. A child run that had failed has no outcome for the go it
-failed in, so that go is made again like any other go without one. A go that
-had begun and made tool calls but has no recorded outcome is made again, and its
-summary carries, under `"interrupted"`, the tool calls the earlier attempt had
-made, so an Episode that carries out a step that cannot be undone can see it may
-already have been taken. A last line cut short when the
-process ended is removed first. New events go into the same record and the first
-of them is `continued`. A record whose root had already reported gives back that
-report and nothing runs. It raises `FileNotFoundError` when there is no record,
-and `ValueError` when the record holds no root run or has a line that is not
-JSON.
+makes a finished go again, in the root or in any child.
+
+- A go that had begun but has no recorded outcome is made again, and it answers
+  from the record: each tool call the earlier attempts made that came back is
+  answered with the recorded return, in order, for as long as the go makes the
+  same calls (same tool, same recorded arguments), and the tool is not called
+  again. From the first call that differs or never came back, calls are made
+  live; a call that raised is made live again. However often and wherever a run
+  is cut, a call that once came back is never made twice. A call answered from
+  the record is recorded again with `"replayed": true`.
+- The go's summary carries, under `"interrupted"`, only the calls of earlier
+  attempts that were made and never came back, `{"tool", "library",
+  "arguments"}`, so an Episode that carries out a step that cannot be undone can
+  see it may already have been taken. The key is absent when there is none.
+- When a parent's go is made again, the child runs it had commissioned are found
+  by their messages. One that had reported is not run again and its report is
+  taken as the record holds it. One the record shows as failed stays failed: it
+  is not resumed, and the parent's go receives the same words. One that had not
+  ended is resumed where it was.
+- A changed Episode is a new Episode with a fresh record. A run records, in its
+  first event, `"folder"`, the `content_hash` of its own folder. An unfinished
+  child run whose folder's files have changed since is not resumed: the
+  commission starts a new run. When the root's own folder has changed,
+  `continue_tree` refuses with `EpisodeFolderError`, in words that say to start a
+  new run directory.
+- A last line cut short when the process ended is dropped. A line that is not
+  JSON anywhere else is refused with `EpisodeFolderError` naming the line.
+
+New events go into the same record and the first of them is `continued`. A
+record whose root had already reported gives back that report and nothing runs.
+It raises `FileNotFoundError` when there is no record, and `EpisodeFolderError`
+when the record holds no root run.
 
 ## One example, walked through
 
@@ -450,7 +520,8 @@ The root is started on -4:
 5. Parent go 2: the summary shows the need. The child cannot be asked or
    continued, so the go commissions a new run:
    `{"commission": [{"child": "child", "request": {"number": 4}}]}`. The child
-   starts from nothing but its message, with an empty record, and halves the
+   starts from its message, with an empty record and no memory of the first run,
+   and halves the
    interval until its own estimator expects less than its `enough` setting from
    one more go. It reports `root` found.
 6. Parent go 2 ends with credit 1. The room left is 0, so the expected next gain

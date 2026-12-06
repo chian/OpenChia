@@ -54,7 +54,7 @@ from .episode import (
     UnitView,
     leaves,
 )
-from .episode_folder import EpisodeFolder, EpisodeFolderError
+from .episode_folder import EpisodeFolder, EpisodeFolderError, content_hash, loaded, release
 from .episode_folder_messages import MessageRefused, ReportRefused, message_problems, report_problems
 from .episode_folder_run import run_episode, supplied
 
@@ -108,6 +108,9 @@ __all__ = [
     "leaves",
     "EpisodeFolder",
     "EpisodeFolderError",
+    "content_hash",
+    "loaded",
+    "release",
     "MessageRefused",
     "ReportRefused",
     "message_problems",

@@ -6,9 +6,11 @@ GOAL = """\
 Settle whether one Episode folder, written or changed at the directory your parent \
 gave, is a sound design for the question your parent gave you. A sound design \
 loads, and its parts fit each other and the question: its goal says what is \
-being settled and in which direction work counts as closer; its task says what \
-one go is (for hands-on work, one sitting that looks, writes, runs and reads what \
-came out, with the tools its own files bind); and when it commissions children, \
+being settled and in which direction work counts as closer; its task says how \
+the Episode will work on its question, and its goes do that work (for hands-on \
+work, one go is one sitting that looks, writes and runs the program, reads what \
+came out and fixes it, in the run's working folder, with the library tools its \
+episode.py binds); and when it commissions children, \
 that a go returns the commission and the system runs each child to its own \
 end inside that same go; its credit \
 measures how much is now established about that question and not whether a step \
@@ -20,6 +22,11 @@ and what it needs, so that its parent can choose what to commission next. It \
 never asks its parent anything, and a step that cannot be undone it does not \
 take: it reports that step, prepared and ready, for the root to take.
 
+You design how the Episode works; you do not settle its question yourself. A \
+task.py that holds the answer, for example a finished program pasted in as text \
+or a fixed list of steps, is not an Episode: nothing in it looks at what came \
+back and adjusts.
+
 You are shown the checks the folder passes. They are facts for you to weigh, not \
 a verdict: a folder can pass every check and still not suit its question, and a \
 check that fails can point at something worth keeping. The more of the folder's \
@@ -29,8 +36,8 @@ design cannot work counts as much as finding one that can.\
 
 RESULT = """\
 The folder, by its name, written at the directory your parent gave you, together \
-with what each check saw when the folder was last checked: for each check, \
-whether it passed, what was seen, and the reason. Where a piece your parent \
+with what each check saw when the folder was last checked, as it stands: for each \
+check, whether it passed, what was seen, and the reason. Where a piece your parent \
 asked for could not be settled, say which and why. What a further design would \
 need, for example a revision told which checks failed, is said with why.\
 """

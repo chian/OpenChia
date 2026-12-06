@@ -6,6 +6,10 @@ child narrows an interval by bisection and, given a negative number, reports
 what it needed. The parent meets that need only by commissioning the child
 again, which is a new run. Other folders are written per test with only the
 part under test differing.
+
+Goes, calls and runs are counted from 1 everywhere. What a parent is handed of
+a child's run (``read_from_child``'s ``goes`` and ``children.goes``) is checked
+against the record of that run, event by event.
 """
 
 from __future__ import annotations
@@ -13,13 +17,22 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import sys
 import textwrap
 from pathlib import Path
 
 import pytest
 
 from episode_runtime.folder_runner import continue_tree, run_tree
-from method_loop.episode_folder import EpisodeFolderError, children_in, load, problems
+from method_loop.episode_folder import (
+    EpisodeFolderError,
+    children_in,
+    content_hash,
+    load,
+    loaded,
+    problems,
+    release,
+)
 from method_loop.episode_folder_messages import MessageRefused, ReportRefused, message_problems, report_problems
 from method_loop.episode_folder_run import run_episode
 
@@ -190,6 +203,39 @@ def _marking(marks: Path) -> str:
     """)
 
 
+def _goes_in_record(events, run):
+    """What the record of ``run`` holds per go: its number, its outcome, and its calls with what came back."""
+    calls: dict[tuple[int, int], dict] = {}
+    for entry in events:
+        if entry.get("run") != run:
+            continue
+        if entry["event"] == "tool_call":
+            calls[(entry["go"], entry["call"])] = {
+                key: entry[key] for key in ("call", "tool", "library", "arguments")
+            }
+        elif entry["event"] == "tool_return":
+            calls[(entry["go"], entry["call"])].update(
+                {key: entry[key] for key in ("returned", "raised") if key in entry}
+            )
+    return [
+        {"go": entry["go"], "outcome": entry["outcome"], "calls": [call for (go, _), call in calls.items() if go == entry["go"]]}
+        for entry in events
+        if entry.get("run") == run and entry["event"] == "go" and "outcome" in entry
+    ]
+
+
+def _modules_from(path):
+    """The names in ``sys.modules`` of modules whose file or package folder lies inside ``path``."""
+    path = Path(path).resolve()
+    found = []
+    for name, module in list(sys.modules.items()):
+        held = getattr(module, "__dict__", {})
+        places = [held.get("__file__"), *(held.get("__path__") or [])]
+        if any(place and Path(place).resolve().is_relative_to(path) for place in places):
+            found.append(name)
+    return found
+
+
 def _ended_by_its_own_stop_with_one_report(events, run):
     goes = [entry["go"] for entry in events if entry.get("run") == run and entry["event"] == "go" and "outcome" in entry]
     stops = [entry["stop"] for entry in events if entry.get("run") == run and entry["event"] == "stop"]
@@ -276,6 +322,71 @@ def test_a_folder_is_read_as_it_is_now_and_its_files_import_each_other_privately
     assert load(second).parts["credit"].credit(summary) == 2.0
     (first / "weights.py").write_text("WEIGHT = 3.0\n")  # same size, likely the same second
     assert load(first).parts["credit"].credit(summary) == 3.0
+
+
+# Credit that imports a sibling file only when it is called, so it needs its
+# load's modules to be findable at that moment.
+CREDIT_IMPORTED_WHEN_CALLED = """
+    MEANING = "Taken from a sibling file, imported when credit is read."
+
+    def credit(summary):
+        from .weights import WEIGHT
+
+        return WEIGHT * len(summary["outcomes"])
+"""
+
+
+def test_problems_and_leaving_loaded_remove_the_modules_that_load_made(tmp_path):
+    folder = _write_episode(tmp_path / "inspected", credit=CREDIT_IMPORTED_WHEN_CALLED)
+    (folder / "weights.py").write_text("WEIGHT = 2.0\n")
+    broken = _write_episode(tmp_path / "broken")
+    (broken / "credit.py").unlink()
+
+    assert problems(folder) == []
+    assert _modules_from(folder) == []
+    assert problems(broken)
+    assert _modules_from(broken) == []
+    with loaded(folder) as inspected:
+        assert inspected.parts["credit"].credit({"outcomes": [{}, {}]}) == 4.0
+        assert _modules_from(folder)
+    assert _modules_from(folder) == []
+
+
+def test_releasing_one_load_leaves_another_load_of_the_same_folder_working(tmp_path):
+    folder = _write_episode(tmp_path / "shared", credit=CREDIT_IMPORTED_WHEN_CALLED)
+    (folder / "weights.py").write_text("WEIGHT = 2.0\n")
+    before = set(_modules_from(folder))
+    first = load(folder)
+    made_by_first = set(_modules_from(folder)) - before
+    second = load(folder)
+    made_by_second = set(_modules_from(folder)) - before - made_by_first
+
+    release(first)
+
+    assert made_by_first and not made_by_first & set(_modules_from(folder))
+    assert made_by_second <= set(_modules_from(folder))
+    assert second.parts["credit"].credit({"outcomes": [{}, {}, {}]}) == 6.0
+    release(second)
+    assert set(_modules_from(folder)) == before
+
+
+def test_the_hash_of_a_folder_follows_its_own_files_and_not_those_of_a_child_episode_inside_it(tmp_path):
+    folder = _write_episode(tmp_path / "hashed", **PASSES_COUNT_UP)
+    (folder / "weights.py").write_text("WEIGHT = 1.0\n")
+    inner = _write_episode(folder / "inner")
+    original = content_hash(folder)
+
+    (inner / "goal.py").write_text('GOAL = "Something else."\nRESULT = "Another thing."\n')
+    assert content_hash(folder) == original
+
+    (folder / "weights.py").write_text("WEIGHT = 2.0\n")
+    assert content_hash(folder) != original
+    (folder / "weights.py").write_text("WEIGHT = 1.0\n")
+    assert content_hash(folder) == original
+
+    reader = folder / "messages" / "read_from_child.py"
+    reader.write_text(reader.read_text() + "\nWEIGHT = 1.0\n")
+    assert content_hash(folder) != original
 
 
 # --- one Episode's own run ---------------------------------------------------------
@@ -377,6 +488,98 @@ def test_a_tool_call_is_recorded_when_it_is_made_and_when_it_returns(tmp_path):
     assert any(index < inside and _mentions(log[index], "the first line") for index in about_the_call)
     assert any(inside < index < first_go for index in about_the_call)
     assert log[first_go]["outcome"]["jotted"] == {"jotted": len("the first line")}
+
+
+def test_a_recorded_tool_call_says_where_its_tool_comes_from(tmp_path):
+    folder = _write_episode(
+        tmp_path / "sourcing",
+        episode="""
+            import functools
+            import textwrap
+
+            from .helpers import shout
+
+
+            def whisper(text):
+                return text.lower()
+
+
+            @functools.wraps(textwrap.dedent)
+            def dedent_and_more(text):
+                return textwrap.dedent(text) + " and more"
+
+
+            TOOLS = {"dedent": textwrap.dedent, "shout": shout, "whisper": whisper, "wrapped": dedent_and_more}
+        """,
+        task="""
+            async def go(summary, tools, children):
+                if summary["outcomes"]:
+                    return {"nothing_done": True}
+                return {
+                    "dedented": await tools["dedent"]("  Said"),
+                    "shouted": await tools["shout"]("said"),
+                    "whispered": await tools["whisper"]("SAID"),
+                    "wrapped": await tools["wrapped"]("  Said"),
+                }
+        """,
+        yield_estimator=ENDS_WHEN_GAIN_ENDS,
+    )
+    (folder / "helpers.py").write_text("def shout(text):\n    return text.upper()\n", encoding="utf-8")
+
+    _, events = _run(load(folder), _message(), tmp_path / "work")
+
+    library = {entry["tool"]: entry["library"] for entry in _of(events, "tool_call", "sourcing")}
+    assert library == {
+        "dedent": f"{textwrap.dedent.__module__}.{textwrap.dedent.__qualname__}",
+        "shout": None,
+        "whisper": None,
+        # written in the folder around a library function, and carrying that function's name: still the folder's own
+        "wrapped": None,
+    }
+    assert _outcomes(events, "sourcing")[0] == {
+        "dedented": textwrap.dedent("  Said"),
+        "shouted": "SAID",
+        "whispered": "said",
+        "wrapped": textwrap.dedent("  Said") + " and more",
+    }
+
+
+def test_a_function_handed_to_a_tool_is_recorded_the_same_in_every_run(tmp_path):
+    folder = _write_episode(
+        tmp_path / "applying",
+        episode="""
+            def apply(function, value):
+                return function(value)
+
+
+            TOOLS = {"apply": apply}
+        """,
+        task="""
+            def double(value):
+                return 2 * value
+
+
+            async def go(summary, tools, children):
+                if summary["outcomes"]:
+                    return {"nothing_done": True}
+                return {"applied": await tools["apply"](double, 3)}
+        """,
+        yield_estimator=ENDS_WHEN_GAIN_ENDS,
+    )
+    # Both loads stay held, so their two functions live at two addresses at once.
+    first, second = load(folder), load(folder)
+    assert first.parts["task"].double is not second.parts["task"].double
+
+    _, first_events = _run(first, _message(), tmp_path / "first")
+    _, second_events = _run(second, _message(), tmp_path / "second")
+
+    (first_call,) = _of(first_events, "tool_call", "applying")
+    (second_call,) = _of(second_events, "tool_call", "applying")
+    assert first_call["arguments"] == second_call["arguments"]
+    recorded = first_call["arguments"]["function"]
+    assert isinstance(recorded, str) and first.parts["task"].double.__qualname__ in recorded
+    assert first_call["arguments"]["value"] == 3
+    assert _outcomes(first_events, "applying")[0] == {"applied": 6}
 
 
 @pytest.mark.parametrize("written_as", ["def", "async def"])
@@ -493,7 +696,7 @@ def test_a_commissioned_child_runs_whole_inside_the_go_of_its_parent_that_commis
         assert "commission" not in outcomes[go - 1]
         assert commission["child"] == "child" and commission["request"] == {"number": number}
         assert commission["taken"]["root"] == report["report"]["found"].get("root")
-        assert commission["taken"]["goes"] == len(child_goes)
+        assert commission["taken"]["goes"] == [entry["go"] for entry in child_goes]
     # Credit is read after the whole go, from the outcome that holds what was taken from the child.
     given = parent.parts["read_from_parent"].read_from_parent(message)
     for go, index in enumerate(credit_read, start=1):
@@ -517,10 +720,25 @@ def test_commissioning_the_same_child_again_is_a_new_run_that_starts_from_nothin
     assert [entry["go"] for entry in second_goes] == list(range(1, len(second_goes) + 1))
     assert [entry["outcome"] for entry in second_goes] == _outcomes(fresh_events, "child")
     assert second_credits[0]["credit_before"] == _of(fresh_events, "credit", "child")[0]["credit_before"]
-    assert second_taken["goes"] == fresh["goes"]
+    assert second_taken["goes"] == list(range(1, fresh["goes"] + 1))
     for run in (first, second):
         _ended_by_its_own_stop_with_one_report(events, run)
     assert result["report"]["found"] == {"root": pytest.approx(2.0, abs=1e-3), "sent": [-4, 4]}
+
+
+def test_a_childs_load_is_released_when_its_run_has_ended_and_its_parent_keeps_working(tmp_path):
+    parent_path = shutil.copytree(EXAMPLE, tmp_path / "parent")
+    child_path = parent_path / "child"
+    parent = load(parent_path)
+    message = _message(asked=("root", "sent"), number=-4)
+
+    first, events = _run(parent, message, tmp_path / "work")
+
+    assert len(_runs_of(events, "parent/child")) == 2
+    assert _modules_from(child_path) == []
+    again, _ = _run(parent, message, tmp_path / "again")
+    assert again["report"] == first["report"]
+    assert _modules_from(child_path) == []
 
 
 def test_several_children_named_in_one_commission_all_run_and_each_ends_by_its_own_stop_rule(tmp_path):
@@ -763,20 +981,163 @@ def test_a_child_built_during_a_run_is_found_and_a_new_run_starts_without_it(tmp
     assert first["before"] == ["fixed"] and first["after"] == ["built", "fixed"]
     (built,) = first["commissioned"]
     assert built["taken"] == pytest.approx(3.0, abs=1e-3)
-    assert second["goes"] == _outcomes(events, "builder/built")
+    (built_run,) = _runs_of(events, "builder/built")
+    assert second["goes"] == _goes_in_record(events, built_run)
+    assert [entry["outcome"] for entry in second["goes"]] == _outcomes(events, "builder/built")
     assert _outcomes(later_events, "builder")[0]["before"] == ["fixed"]
 
 
-def test_supplies_handed_to_one_episode_cannot_be_changed_for_another(tmp_path):
+# A child that parses text with a library function and with one of its own:
+# go 1 parses what it can, go 2 hands the library text it refuses and goes on,
+# go 3 does nothing, which ends it.
+PARSES = {
+    "episode": """
+        import json
+
+
+        def count_words(text):
+            return len(text.split())
+
+
+        TOOLS = {"parse": json.loads, "count_words": count_words}
+    """,
+    "task": """
+        async def go(summary, tools, children):
+            done = len(summary["outcomes"])
+            if done == 0:
+                return {"parsed": await tools["parse"]('{"n": 4}'), "words": await tools["count_words"]("two words")}
+            if done == 1:
+                try:
+                    await tools["parse"]("not json")
+                except ValueError as refused:
+                    return {"refused": type(refused).__name__}
+            return {"nothing_done": True}
+    """,
+    "yield_estimator": ENDS_WHEN_GAIN_ENDS,
+}
+
+
+def test_the_goes_a_parent_is_handed_hold_each_go_with_its_outcome_and_its_calls(tmp_path):
+    parent = _write_episode(
+        tmp_path / "reader",
+        task="""
+            async def go(summary, tools, children):
+                done = summary["outcomes"]
+                if not done:
+                    return {"commission": [{"child": "parser", "request": {}}]}
+                if len(done) == 1:
+                    return {"goes": children.goes("parser")}
+                return {"nothing_done": True}
+        """,
+        yield_estimator=ENDS_WHEN_GAIN_ENDS,
+        messages__msg_to_child=PASSES_COUNT_UP["messages__msg_to_child"],
+        messages__read_from_child="""
+            def read_from_child(child, report, summary, goes):
+                return {"goes": goes}
+        """,
+    )
+    _write_episode(parent / "parser", **PARSES)
+
+    _, events = _run(load(parent), _message(), tmp_path / "work")
+
+    first, second = _outcomes(events, "reader")[:2]
+    (taken,) = first["commissioned"]
+    (run,) = _runs_of(events, "reader/parser")
+    handed = taken["taken"]["goes"]
+    assert handed == second["goes"] == _goes_in_record(events, run)
+    assert [entry["go"] for entry in handed] == list(range(1, len(handed) + 1))
+    assert [entry["outcome"] for entry in handed] == _outcomes(events, "reader/parser")
+    for entry in handed:
+        assert [call["call"] for call in entry["calls"]] == list(range(1, len(entry["calls"]) + 1))
+    parsed, counted = handed[0]["calls"]
+    assert parsed["library"] == f"{json.loads.__module__}.{json.loads.__qualname__}"
+    assert parsed["returned"] == json.loads('{"n": 4}') and "raised" not in parsed
+    assert counted["library"] is None and counted["returned"] == len("two words".split())
+    (refused,) = handed[1]["calls"]
+    with pytest.raises(ValueError) as expected:
+        json.loads("not json")
+    assert refused["raised"] == f"{type(expected.value).__name__}: {expected.value}" and "returned" not in refused
+    assert handed[2]["calls"] == []
+
+
+def test_the_goes_of_a_child_whose_last_run_failed_are_those_of_that_run(tmp_path):
+    parent = _write_episode(
+        tmp_path / "watcher",
+        task="""
+            async def go(summary, tools, children):
+                done = summary["outcomes"]
+                if not done:
+                    return {"commission": [{"child": "flaky", "request": {}}]}
+                if len(done) == 1:
+                    return {"commission": [{"child": "flaky", "request": {"fail_at": 2}}]}
+                if len(done) == 2:
+                    return {"goes": children.goes("flaky")}
+                return {"nothing_done": True}
+        """,
+        yield_estimator=ENDS_WHEN_GAIN_ENDS,
+        messages__msg_to_child="""
+            def msg_to_child(child, summary, request):
+                return {"settle": "a count", "for": "the test", "asked": ["count"], "given": request}
+        """,
+        messages__read_from_child=PASSES_COUNT_UP["messages__read_from_child"],
+    )
+    _write_episode(
+        parent / "flaky",
+        episode="""
+            import json
+
+            TOOLS = {"parse": json.loads}
+        """,
+        task="""
+            async def go(summary, tools, children):
+                done = len(summary["outcomes"])
+                if done + 1 == summary["given"].get("fail_at"):
+                    raise RuntimeError("this go fails")
+                return {"parsed": await tools["parse"](f"[{done}]")}
+        """,
+        messages__read_from_parent="""
+            ACCEPTS = {"fail_at": "the go that fails"}
+            REQUIRED = ()
+
+            def read_from_parent(message):
+                return dict(message["given"])
+        """,
+    )
+
+    _, events = _run(load(parent), _message(), tmp_path / "work")
+
+    reported, failed, seen = _outcomes(events, "watcher")[:3]
+    assert "taken" in reported["commissioned"][0] and "failed" in failed["commissioned"][0]
+    first_run, failed_run = _runs_of(events, "watcher/flaky")
+    assert seen["goes"] == _goes_in_record(events, failed_run)
+    assert seen["goes"] and len(seen["goes"]) < len(_goes_in_record(events, first_run))
+    assert [entry["go"] for entry in seen["goes"]] == list(range(1, len(seen["goes"]) + 1))
+    assert all(call["returned"] == [entry["go"] - 1] for entry in seen["goes"] for call in entry["calls"])
+
+
+class _Client:
+    """Something supplied that is not plain data: it is handed out as it is, so what is done to it is seen."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+
+def _plain_settings():
+    return {"value": "original", "nested": {"items": [1, 2]}, "pair": ([1], "fixed")}
+
+
+@pytest.mark.parametrize("with_client", [False, True], ids=["only_plain_data", "beside_something_not_plain"])
+def test_supplies_handed_to_one_episode_cannot_be_changed_for_another(tmp_path, with_client):
     parent = _write_episode(
         tmp_path / "keeper",
         episode="""
             from method_loop.episode_folder_run import supplied
 
-            async def read_setting():
-                return supplied("settings")["value"]
+            async def read_settings():
+                settings = supplied("settings")
+                return [settings["value"], settings["nested"]["items"], settings["pair"][0]]
 
-            TOOLS = {"read_setting": read_setting}
+            TOOLS = {"read_settings": read_settings}
         """,
         task="""
             async def go(summary, tools, children):
@@ -784,7 +1145,7 @@ def test_supplies_handed_to_one_episode_cannot_be_changed_for_another(tmp_path):
                 if not done:
                     return {"commission": [{"child": "changer", "request": {}}]}
                 if len(done) == 1:
-                    return {"value": await tools["read_setting"]()}
+                    return {"read": await tools["read_settings"]()}
                 return {"nothing_done": True}
         """,
         yield_estimator=ENDS_WHEN_GAIN_ENDS,
@@ -798,7 +1159,15 @@ def test_supplies_handed_to_one_episode_cannot_be_changed_for_another(tmp_path):
             async def change():
                 settings = supplied("settings")
                 settings["value"] = "changed"
-                return {"changed_to": settings["value"], "read_again": supplied("settings")["value"]}
+                settings["nested"]["items"].append(3)
+                settings["pair"][0].append(2)
+                if "client" in settings:
+                    settings["client"].calls.append("changer")
+                again = supplied("settings")
+                return {
+                    "changed_to": [settings["value"], settings["nested"]["items"], settings["pair"][0]],
+                    "read_again": [again["value"], again["nested"]["items"], again["pair"][0]],
+                }
 
             TOOLS = {"change": change}
         """,
@@ -807,20 +1176,26 @@ def test_supplies_handed_to_one_episode_cannot_be_changed_for_another(tmp_path):
                 return {"seen": await tools["change"]()}
         """,
     )
-    supplies = {"settings": {"value": "original"}}
+    client = _Client()
+    supplies = {"settings": {**_plain_settings(), **({"client": client} if with_client else {})}}
+    original = [_plain_settings()["value"], _plain_settings()["nested"]["items"], _plain_settings()["pair"][0]]
 
     _, events = _run(load(parent), _message(), tmp_path / "work", supplies=supplies)
 
     changer = _outcomes(events, "keeper/changer")
-    assert changer and all(outcome["seen"] == {"changed_to": "changed", "read_again": "original"} for outcome in changer)
-    assert _outcomes(events, "keeper")[1]["value"] == "original"
-    assert supplies == {"settings": {"value": "original"}}
+    assert changer
+    for outcome in changer:
+        assert outcome["seen"]["read_again"] == original != outcome["seen"]["changed_to"]
+    assert _outcomes(events, "keeper")[1]["read"] == original
+    assert {key: value for key, value in supplies["settings"].items() if key != "client"} == _plain_settings()
+    if with_client:
+        assert supplies["settings"]["client"] is client and client.calls == ["changer"] * len(changer)
 
 
 # --- continuing a run from its record ---------------------------------------------
 
 
-def test_a_run_continued_from_its_record_does_not_repeat_finished_goes_and_remakes_an_interrupted_one(tmp_path):
+def test_a_run_continued_from_its_record_makes_no_finished_go_and_no_call_that_came_back_again(tmp_path):
     marks = tmp_path / "marks.txt"
     folder = _write_episode(
         tmp_path / "careful",
@@ -862,11 +1237,16 @@ def test_a_run_continued_from_its_record_does_not_repeat_finished_goes_and_remak
     result = asyncio.run(continue_tree(folder, record_dir=record_dir, supplies={"settings": {"reachable": True}}))
     events = [json.loads(line) for line in (record_dir / "record.jsonl").read_text().splitlines()]
 
-    # The call that never returned was recorded when it was made.
-    assert any(entry["event"] not in NAMED_EVENTS and _mentions(entry, '"ask"') for entry in cut_short)
+    # The call that raised was recorded when it was made, after the step that came back.
+    calls_cut_short = [entry["tool"] for entry in _of(cut_short, "tool_call", "careful") if entry["go"] == 2]
+    assert calls_cut_short == ["take_step", "ask"]
     assert [entry["go"] for entry in _of(events, "go", "careful") if "outcome" in entry] == [1, 2, 3]
     first, second, _ = _outcomes(events, "careful")
-    assert marks.read_text().splitlines() == ["step 1", "step 2", "step 2"]
-    assert first["interrupted"] is None
-    assert second["interrupted"] and _mentions(second["interrupted"], "take_step", "step 2")
+    # The step that came back is answered from the record, not taken again; the call that raised is made again.
+    assert marks.read_text().splitlines() == ["step 1", "step 2"]
+    assert second["taken"] == {"taken": "step 2"}
+    made_again = [entry for entry in _of(events, "tool_call", "careful") if entry["go"] == 2][len(calls_cut_short) :]
+    assert [(entry["tool"], entry.get("replayed", False)) for entry in made_again] == [("take_step", True), ("ask", False)]
+    # Every call of the cut-off attempt came back, so the go made again is shown none as interrupted.
+    assert first["interrupted"] is None and second["interrupted"] is None
     assert result["ended_by"] == "yield_stop"

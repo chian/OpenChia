@@ -1,12 +1,19 @@
 """Behaviour contracts for running and continuing a tree of Episode folders.
 
-Every tree is written by the test. A child Episode takes the steps its message
-gives it, one per go, each go calling its tool once; a parent's first go
-commissions children by returning ``"commission"``, and its later goes do
-nothing. A process ending at any point is played by cutting the record of an
-uninterrupted run after that many lines (and leaving half of the next line, as
-a write cut short would), which is what a process that ended there leaves,
-since every event is written as it happens.
+Every tree is written by the test. A parent's first go commissions children by
+returning ``"commission"``, its second go writes down what ``children.goes``
+answers for each child that ran, and its third does nothing. A stepping child
+takes the steps its message gives, one per go, each go calling its ``mark``
+tool twice; a breaking child calls ``mark`` once and then raises. ``mark``
+writes a line to the file supplied under ``"marks"`` every time it is really
+called, and every report writes one when it is built, so the marks file says
+what was really done, whatever the record says.
+
+A process ending at any point is played by cutting the record of a run after
+that many lines and leaving half of the next line, as a write cut short would,
+or all of the next event without its line end: that is what a process that
+ended there leaves, since every event is written as it happens. What had really come back before the cut is what the complete lines
+hold: each return of a call made live, and each report.
 """
 
 from __future__ import annotations
@@ -19,8 +26,8 @@ from pathlib import Path
 
 import pytest
 
-from episode_runtime.folder_runner import continue_tree, run_tree
-from method_loop.episode_folder import load
+from episode_runtime.folder_runner import continue_tree, recorded_runs, run_tree
+from method_loop.episode_folder import EpisodeFolderError, load
 from method_loop.episode_folder_run import run_episode
 
 _LAST_GAIN = """
@@ -35,6 +42,21 @@ _LAST_GAIN = """
         return fit_result["expected_next_gain"] <= 0
 """
 
+_MARK = """
+    import asyncio
+    from pathlib import Path
+
+    from method_loop.episode_folder_run import supplied
+
+    async def mark(entry):
+        await asyncio.sleep(0)
+        with Path(supplied("marks")).open("a", encoding="utf-8") as marks:
+            marks.write(entry + "\\n")
+        return {"marked": entry}
+
+    TOOLS = {"mark": mark}
+"""
+
 _STEPPING = {
     "goal.py": """
         GOAL = "Take the steps the message gives, one per go."
@@ -44,18 +66,12 @@ _STEPPING = {
         async def go(summary, tools, children):
             if summary["done"] >= summary["steps"]:
                 return {"nothing_done": True}
-            noted = await tools["note"](summary["done"] + 1)
-            return {"step": noted["step"]}
+            step = summary["done"] + 1
+            first = await tools["mark"](f"{summary['tag']}:{step}:a")
+            second = await tools["mark"](f"{summary['tag']}:{step}:b")
+            return {"step": step, "marked": [first["marked"], second["marked"]]}
     """,
-    "episode.py": """
-        import asyncio
-
-        async def note(step):
-            await asyncio.sleep(0)
-            return {"step": step}
-
-        TOOLS = {"note": note}
-    """,
+    "episode.py": _MARK,
     "credit.py": """
         MEANING = "The share of the steps it was given that have been taken."
 
@@ -64,20 +80,26 @@ _STEPPING = {
     """,
     "yield_estimator.py": _LAST_GAIN,
     "messages/read_from_parent.py": """
-        ACCEPTS = {"steps": "how many steps to take"}
-        REQUIRED = ("steps",)
+        ACCEPTS = {"steps": "how many steps to take", "tag": "the word its marks start with"}
+        REQUIRED = ("steps", "tag")
 
         def read_from_parent(message):
-            return {"steps": message["given"]["steps"]}
+            return {"steps": message["given"]["steps"], "tag": message["given"]["tag"]}
     """,
     "messages/internal_summary.py": """
         def internal_summary(given, outcomes):
-            return {"steps": given["steps"], "done": sum(1 for outcome in outcomes if "step" in outcome)}
+            return {**given, "done": sum(1 for outcome in outcomes if "step" in outcome)}
     """,
     "messages/final_to_parent.py": """
+        from pathlib import Path
+
+        from method_loop.episode_folder_run import supplied
+
         OFFERS = {"done": "how many steps were taken"}
 
         def final_to_parent(summary, asked):
+            with Path(supplied("marks")).open("a", encoding="utf-8") as marks:
+                marks.write(f"report:{summary['tag']}\\n")
             return {"found": {"done": summary["done"]}, "not_settled": {}, "needs": []}
     """,
 }
@@ -86,21 +108,22 @@ _BROKEN = {
     **_STEPPING,
     "task.py": """
         async def go(summary, tools, children):
+            await tools["mark"](f"{summary['tag']}:1:a")
             raise ValueError("this child breaks on its first go")
     """,
 }
 
 _PARENT = {
     "goal.py": """
-        GOAL = "Commission the children named in COMMISSION once."
-        RESULT = "What came of each child it commissioned."
+        GOAL = "Commission the children named in COMMISSION once, then note what each child's last run did."
+        RESULT = "What came of each child it commissioned, and the goes of each."
     """,
     "episode.py": "TOOLS = {}\n",
     "credit.py": """
-        MEANING = "One once the children have been commissioned and what came of them is known."
+        MEANING = "Half once the children have been commissioned, the other half once their goes are noted."
 
         def credit(summary):
-            return 0.0 if summary["commissioned"] is None else 1.0
+            return 0.5 * (summary["commissioned"] is not None) + 0.5 * (summary["seen"] is not None)
     """,
     "yield_estimator.py": _LAST_GAIN,
     "messages/read_from_parent.py": """
@@ -111,18 +134,30 @@ _PARENT = {
             return {}
     """,
     "messages/internal_summary.py": """
+        def _first(outcomes, key):
+            return next((outcome[key] for outcome in outcomes if key in outcome), None)
+
         def internal_summary(given, outcomes):
-            return {"commissioned": next((outcome["commissioned"] for outcome in outcomes if "commissioned" in outcome), None)}
+            return {"commissioned": _first(outcomes, "commissioned"), "seen": _first(outcomes, "seen")}
     """,
     "messages/final_to_parent.py": """
-        OFFERS = {"commissioned": "what came of each child it commissioned"}
+        from pathlib import Path
+
+        from method_loop.episode_folder_run import supplied
+
+        OFFERS = {
+            "commissioned": "what came of each child it commissioned",
+            "seen": "the goes of each child's last run, as children.goes gave them",
+        }
 
         def final_to_parent(summary, asked):
-            return {"found": {"commissioned": summary["commissioned"]}, "not_settled": {}, "needs": []}
+            with Path(supplied("marks")).open("a", encoding="utf-8") as marks:
+                marks.write("report:parent\\n")
+            return {"found": {piece: summary[piece] for piece in asked}, "not_settled": {}, "needs": []}
     """,
     "messages/msg_to_child.py": """
         def msg_to_child(child, summary, request):
-            return {"settle": "the steps", "for": "the parent's report", "asked": ["done"], "given": {"steps": request["steps"]}}
+            return {"settle": "the steps", "for": "the parent's report", "asked": ["done"], "given": {"steps": request["steps"], "tag": child}}
     """,
     "messages/read_from_child.py": """
         def read_from_child(child, report, summary, goes):
@@ -130,7 +165,7 @@ _PARENT = {
     """,
 }
 
-_ASK = {"settle": "what came of the children", "for": "the test", "asked": ["commissioned"], "given": {}}
+_ASK = {"settle": "what came of the children", "for": "the test", "asked": ["commissioned", "seen"], "given": {}}
 
 
 def _write(folder: Path, parts: dict[str, str]) -> None:
@@ -141,20 +176,32 @@ def _write(folder: Path, parts: dict[str, str]) -> None:
 
 
 def _tree(tmp_path: Path, commission: list[dict], children: dict[str, dict[str, str]]) -> Path:
-    """A parent whose first go commissions ``commission``, over the child folders ``children``."""
+    """A parent that commissions ``commission`` in its first go, over the child folders ``children``."""
     root = tmp_path / "parent"
     task = f"""
         COMMISSION = {commission!r}
 
         async def go(summary, tools, children):
-            if summary["commissioned"] is not None:
-                return {{"nothing_done": True}}
-            return {{"commission": COMMISSION}}
+            if summary["commissioned"] is None:
+                return {{"commission": COMMISSION}}
+            if summary["seen"] is None:
+                names = children.names()
+                return {{"seen": {{entry["child"]: children.goes(entry["child"]) for entry in COMMISSION if entry["child"] in names}}}}
+            return {{"nothing_done": True}}
     """
     _write(root, {**_PARENT, "task.py": task})
     for name, parts in children.items():
         _write(root / name, parts)
     return root
+
+
+def _supplies(marks: Path) -> dict[str, str]:
+    return {"marks": str(marks)}
+
+
+def _marks(marks: Path) -> Counter:
+    """What was really done, one mark per tool call made and per report built."""
+    return Counter(marks.read_text(encoding="utf-8").splitlines()) if marks.is_file() else Counter()
 
 
 def _lines(record_dir: Path) -> list[str]:
@@ -169,11 +216,39 @@ def _log(record_dir: Path) -> list[str]:
     return (record_dir / "log.txt").read_text(encoding="utf-8").splitlines()
 
 
-def _cut(source: Path, record_dir: Path, cut: int) -> None:
-    """A record as a process leaves it that ended while writing line ``cut`` of ``source``'s record."""
-    lines = _lines(source)
+def _cut(lines: list[str], record_dir: Path, cut: int, *, all_but_the_line_end: bool = False) -> list[dict]:
+    """Write the record a process leaves that ended while writing line ``cut`` of ``lines``; its complete events.
+
+    The process wrote half of that line, or, with ``all_but_the_line_end``, the
+    whole event and not the line end after it, so that event is complete.
+    """
     record_dir.mkdir()
-    (record_dir / "record.jsonl").write_text("".join(lines[:cut]) + lines[cut][: len(lines[cut]) // 2], encoding="utf-8")
+    if all_but_the_line_end:
+        written, complete = lines[cut].rstrip("\n"), lines[: cut + 1]
+    else:
+        written, complete = lines[cut][: len(lines[cut]) // 2], lines[:cut]
+    (record_dir / "record.jsonl").write_text("".join(lines[:cut]) + written, encoding="utf-8")
+    return [json.loads(line) for line in complete]
+
+
+def _done(events: list[dict]) -> Counter:
+    """What the record shows was really done: each return of a call made live, and each report.
+
+    A call answered from the record is recorded again marked ``"replayed"``;
+    it was not made, so it is not counted.
+    """
+    calls: dict[tuple, dict] = {}
+    done: Counter = Counter()
+    for event in events:
+        key = (event.get("run"), event.get("go"), event.get("call"))
+        if event["event"] == "tool_call":
+            calls[key] = event
+        elif event["event"] == "tool_return" and "returned" in event:
+            if not (event.get("replayed") or calls.get(key, {}).get("replayed")):
+                done[event["returned"]["marked"]] += 1
+        elif event["event"] == "report":
+            done[f"report:{event['episode'].rsplit('/', 1)[-1]}"] += 1
+    return done
 
 
 def _without_run_ids(events: list[dict]) -> list[dict]:
@@ -198,6 +273,13 @@ def _child_runs(events: list[dict]) -> set[str]:
     return {event["run"] for event in events if event["episode"] != "parent" and event.get("run")}
 
 
+def _whole(root: Path, message: dict, tmp_path: Path) -> tuple[dict, list[str], Counter]:
+    """An uncut run of ``root``: its result, its record's lines and what it really did."""
+    marks = tmp_path / "marks_whole"
+    result = asyncio.run(run_tree(root, message, record_dir=tmp_path / "whole", supplies=_supplies(marks)))
+    return result, _lines(tmp_path / "whole"), _marks(marks)
+
+
 def test_the_record_holds_every_event_of_the_tree_in_the_order_it_happened(tmp_path):
     commission = [
         {"child": "stepper", "request": {"steps": 2}},
@@ -206,15 +288,19 @@ def test_the_record_holds_every_event_of_the_tree_in_the_order_it_happened(tmp_p
     ]
     root = _tree(tmp_path, commission, {"stepper": _STEPPING, "broken": _BROKEN})
     seen: list[dict] = []
-    direct = asyncio.run(run_episode(load(root), _ASK, supplies={}, work_dir=tmp_path / "direct", on_event=seen.append))
+    direct = asyncio.run(
+        run_episode(load(root), _ASK, supplies=_supplies(tmp_path / "marks_direct"), work_dir=tmp_path / "direct", on_event=seen.append)
+    )
 
-    result = asyncio.run(run_tree(root, _ASK, record_dir=tmp_path / "record", supplies={}))
+    result = asyncio.run(run_tree(root, _ASK, record_dir=tmp_path / "record", supplies=_supplies(tmp_path / "marks")))
 
     events = _events(tmp_path / "record")
     assert result == direct
     assert _without_run_ids(events) == _without_run_ids(seen)
     assert events[-1]["event"] == "report" and events[-1]["episode"] == "parent"
     assert {key: events[-1][key] for key in result} == result
+    # Each tool call really made is in the record once with what it returned, and each report once.
+    assert _done(events) == _marks(tmp_path / "marks")
     # The commission comes before any child is sent its message, and the parent's go after every child has ended.
     commissioned = _first(events, "commission", "parent")
     parent_go = _first(events, "go", "parent")
@@ -225,7 +311,7 @@ def test_the_record_holds_every_event_of_the_tree_in_the_order_it_happened(tmp_p
     (stepper,) = {event["run"] for event in events if event["episode"] == "parent/stepper"}
     for go in (1, 2):
         kinds = [event["event"] for event in events if event.get("run") == stepper and event.get("go") == go]
-        assert kinds[:3] == ["tool_call", "tool_return", "go"]
+        assert kinds[:5] == ["tool_call", "tool_return", "tool_call", "tool_return", "go"]
     # Both failures are in the record, under the Episode that failed, and in what the parent's go took.
     failed = {event["episode"]: event["failed"] for event in events if event["event"] == "failed"}
     assert set(failed) == {"parent/broken", "parent/absent"}
@@ -248,7 +334,7 @@ def test_children_commissioned_at_once_are_each_recorded_under_their_own_run(tmp
     commission = [{"child": "first", "request": {"steps": 3}}, {"child": "second", "request": {"steps": 2}}]
     root = _tree(tmp_path, commission, {"first": _STEPPING, "second": _STEPPING})
 
-    result = asyncio.run(run_tree(root, _ASK, record_dir=tmp_path / "record", supplies={}))
+    result = asyncio.run(run_tree(root, _ASK, record_dir=tmp_path / "record", supplies=_supplies(tmp_path / "marks")))
 
     events = _events(tmp_path / "record")
     (parent_run,) = {event["run"] for event in events if event["episode"] == "parent"}
@@ -275,33 +361,51 @@ def test_children_commissioned_at_once_are_each_recorded_under_their_own_run(tmp
 
 def test_a_record_already_holding_a_tree_is_not_run_over_and_continuing_it_gives_back_its_report(tmp_path):
     root = _tree(tmp_path, [{"child": "stepper", "request": {"steps": 1}}], {"stepper": _STEPPING})
-    whole = asyncio.run(run_tree(root, _ASK, record_dir=tmp_path / "record", supplies={}))
-    lines = _lines(tmp_path / "record")
+    whole, lines, _ = _whole(root, _ASK, tmp_path)
 
     with pytest.raises(FileExistsError):
-        asyncio.run(run_tree(root, _ASK, record_dir=tmp_path / "record", supplies={}))
-    again = asyncio.run(continue_tree(root, record_dir=tmp_path / "record", supplies={}))
+        asyncio.run(run_tree(root, _ASK, record_dir=tmp_path / "whole", supplies=_supplies(tmp_path / "marks_over")))
+    again = asyncio.run(continue_tree(root, record_dir=tmp_path / "whole", supplies=_supplies(tmp_path / "marks_again")))
 
     assert again == whole
-    assert _lines(tmp_path / "record") == lines
+    assert _lines(tmp_path / "whole") == lines
+    assert _marks(tmp_path / "marks_over") == Counter() and _marks(tmp_path / "marks_again") == Counter()
 
 
-def test_a_run_cut_at_any_line_continues_to_the_same_result_without_repeating_a_finished_go(tmp_path):
-    commission = [{"child": "first", "request": {"steps": 3}}, {"child": "second", "request": {"steps": 2}}]
-    root = _tree(tmp_path, commission, {"first": _STEPPING, "second": _STEPPING})
-    whole = asyncio.run(run_tree(root, _ASK, record_dir=tmp_path / "whole", supplies={}))
-    lines = _lines(tmp_path / "whole")
-    whole_events = _events(tmp_path / "whole")
+_MIXED = [
+    {"child": "first", "request": {"steps": 3}},
+    {"child": "second", "request": {"steps": 2}},
+    {"child": "broken", "request": {"steps": 1}},
+    {"child": "absent", "request": {"steps": 1}},
+]
+
+
+def _mixed_tree(tmp_path: Path) -> Path:
+    return _tree(tmp_path, _MIXED, {"first": _STEPPING, "second": _STEPPING, "broken": _BROKEN})
+
+
+@pytest.mark.parametrize("all_but_the_line_end", [False, True], ids=["half_a_line", "all_but_the_line_end"])
+def test_a_run_cut_at_any_line_continues_to_the_same_result_and_makes_no_call_that_came_back_again(
+    tmp_path, all_but_the_line_end
+):
+    root = _mixed_tree(tmp_path)
+    whole, lines, did = _whole(root, _ASK, tmp_path)
+    whole_events = [json.loads(line) for line in lines]
 
     for cut in range(1, len(lines)):
         record_dir = tmp_path / f"cut_{cut}"
-        _cut(tmp_path / "whole", record_dir, cut)
+        before = _cut(lines, record_dir, cut, all_but_the_line_end=all_but_the_line_end)
+        marks = tmp_path / f"marks_{cut}"
 
-        continued = asyncio.run(continue_tree(root, record_dir=record_dir, supplies={}))
+        continued = asyncio.run(continue_tree(root, record_dir=record_dir, supplies=_supplies(marks)))
 
         events = _events(record_dir)
-        assert _lines(record_dir)[:cut] == lines[:cut], cut
         assert continued == whole, cut
+        # The complete events are kept as they were, each on its own line, and a half line is gone.
+        assert _lines(record_dir)[: len(before)] == lines[: len(before)], cut
+        # Nothing that had come back before the cut was done again, and everything else was done once.
+        assert _marks(marks) + _done(before) == did, cut
+        assert _done(events) == did, cut
         # Every go of every run is made once and credited once, and each Episode makes as many goes as uninterrupted.
         assert set(_per_go(events, "go").values()) == {1}, cut
         assert _per_go(events, "credit") == _per_go(events, "go"), cut
@@ -309,10 +413,69 @@ def test_a_run_cut_at_any_line_continues_to_the_same_result_without_repeating_a_
         assert len(_child_runs(events)) == len(_child_runs(whole_events)), cut
 
 
+def test_children_goes_answers_the_same_after_continuing_as_before_the_cut_also_for_a_run_that_failed(tmp_path):
+    root = _mixed_tree(tmp_path)
+    whole, lines, _ = _whole(root, _ASK, tmp_path)
+    whole_events = [json.loads(line) for line in lines]
+    seen = whole["report"]["found"]["seen"]
+    # Every child that ran is answered for, the one whose last run failed included, its goes counted from 1.
+    assert set(seen) == {"first", "second", "broken"}
+    assert [entry["go"] for entry in seen["first"]] == list(range(1, len(seen["first"]) + 1))
+    assert [call["returned"] for call in seen["first"][0]["calls"]] == [{"marked": "first:1:a"}, {"marked": "first:1:b"}]
+
+    # Every cut after the children's runs had ended and before the go that asked children.goes was recorded:
+    # first with the go that commissioned them made again, then with it kept from the record.
+    commissioning_go = _first(whole_events, "go", "parent")
+    asking_go = next(
+        index
+        for index, event in enumerate(whole_events)
+        if event["event"] == "go" and event["episode"] == "parent" and event["go"] == 2
+    )
+    for cut in range(commissioning_go, asking_go + 1):
+        record_dir = tmp_path / f"cut_{cut}"
+        _cut(lines, record_dir, cut)
+
+        continued = asyncio.run(continue_tree(root, record_dir=record_dir, supplies=_supplies(tmp_path / f"marks_{cut}")))
+
+        assert continued["report"]["found"]["seen"] == seen, cut
+
+
+def test_a_go_cut_twice_still_makes_each_call_that_came_back_once(tmp_path):
+    root = _tree(tmp_path, [{"child": "first", "request": {"steps": 2}}], {"first": _STEPPING})
+    whole, lines, did = _whole(root, _ASK, tmp_path)
+
+    tried = 0
+    for cut in range(1, len(lines)):
+        once = _cut(lines, tmp_path / f"cut_{cut}", cut)
+        begun = {(event["run"], event["go"]) for event in once if event["event"] == "tool_call" and event["episode"] == "parent/first"}
+        made = {(event["run"], event["go"]) for event in once if event["event"] == "go"}
+        if not begun - made:
+            continue  # the cut is not inside a go of the child
+        ((run, go),) = begun - made
+        asyncio.run(continue_tree(root, record_dir=tmp_path / f"cut_{cut}", supplies=_supplies(tmp_path / f"marks_{cut}")))
+        again = _lines(tmp_path / f"cut_{cut}")
+        events = [json.loads(line) for line in again]
+        go_made = next(i for i, event in enumerate(events) if event["event"] == "go" and (event["run"], event["go"]) == (run, go))
+
+        # Every second cut inside the same go, after the first continuing had begun it again.
+        for second in range(cut + 1, go_made + 1):
+            record_dir = tmp_path / f"cut_{cut}_{second}"
+            before = _cut(again, record_dir, second)
+            marks = tmp_path / f"marks_{cut}_{second}"
+
+            continued = asyncio.run(continue_tree(root, record_dir=record_dir, supplies=_supplies(marks)))
+
+            assert continued == whole, (cut, second)
+            assert _marks(marks) + _done(before) == did, (cut, second)
+            assert _done(_events(record_dir)) == did, (cut, second)
+            tried += 1
+    assert tried
+
+
 _MARKING = {
     "goal.py": """
         GOAL = "Mark the ledger with two entries in one go."
-        RESULT = "What the go that marked it saw of an earlier attempt."
+        RESULT = "What the go that marked it was shown of an earlier attempt."
     """,
     "task.py": """
         async def go(summary, tools, children):
@@ -320,14 +483,9 @@ _MARKING = {
                 return {"nothing_done": True}
             await tools["mark"]("the step that cannot be undone")
             await tools["mark"]("the entry after it")
-            return {"saw": summary.get("interrupted", [])}
+            return {"saw": summary["interrupted"] if "interrupted" in summary else "nothing"}
     """,
-    "episode.py": """
-        async def mark(entry):
-            return {"marked": entry}
-
-        TOOLS = {"mark": mark}
-    """,
+    "episode.py": _MARK,
     "credit.py": """
         MEANING = "One once the ledger is marked."
 
@@ -347,39 +505,227 @@ _MARKING = {
             return {"saw": next((outcome["saw"] for outcome in outcomes if "saw" in outcome), None)}
     """,
     "messages/final_to_parent.py": """
-        OFFERS = {"saw": "the tool calls of an earlier attempt at the go that marked the ledger"}
+        from pathlib import Path
+
+        from method_loop.episode_folder_run import supplied
+
+        OFFERS = {"saw": "what the go that marked the ledger was shown of an earlier attempt"}
 
         def final_to_parent(summary, asked):
+            with Path(supplied("marks")).open("a", encoding="utf-8") as marks:
+                marks.write("report:marker\\n")
             return {"found": {"saw": summary["saw"]}, "not_settled": {}, "needs": []}
     """,
 }
 
+_LEDGER = {"settle": "the ledger", "for": "the test", "asked": ["saw"], "given": {}}
 
-def test_an_interrupted_go_that_had_called_a_tool_is_made_again_with_those_calls_shown(tmp_path):
+
+def test_a_go_made_again_is_shown_exactly_the_calls_that_never_came_back(tmp_path):
     root = tmp_path / "marker"
     _write(root, _MARKING)
-    message = {"settle": "the ledger", "for": "the test", "asked": ["saw"], "given": {}}
-    whole = asyncio.run(run_tree(root, message, record_dir=tmp_path / "whole", supplies={}))
-    whole_events = _events(tmp_path / "whole")
-    assert whole["report"]["found"]["saw"] == []
+    whole, lines, did = _whole(root, _LEDGER, tmp_path)
+    whole_events = [json.loads(line) for line in lines]
+    assert whole["report"]["found"]["saw"] == "nothing"
     first_call = _first(whole_events, "tool_call", "marker")
     first_go = _first(whole_events, "go", "marker")
 
     # Every cut after the first call was recorded and before the go's outcome was.
+    shown_any = False
     for cut in range(first_call + 1, first_go + 1):
         record_dir = tmp_path / f"cut_{cut}"
-        _cut(tmp_path / "whole", record_dir, cut)
+        before = _cut(lines, record_dir, cut)
+        marks = tmp_path / f"marks_{cut}"
 
-        continued = asyncio.run(continue_tree(root, record_dir=record_dir, supplies={}))
+        continued = asyncio.run(continue_tree(root, record_dir=record_dir, supplies=_supplies(marks)))
 
-        before = whole_events[:cut]
-        came_back = {event["call"]: event["returned"] for event in before if event["event"] == "tool_return"}
-        shown = [
-            {"tool": "mark", "arguments": event["arguments"]}
-            | ({"returned": came_back[event["call"]]} if event["call"] in came_back else {})
+        came_back = {event["call"] for event in before if event["event"] == "tool_return"}
+        never = [
+            {"tool": event["tool"], "library": event["library"], "arguments": event["arguments"]}
             for event in before
-            if event["event"] == "tool_call"
+            if event["event"] == "tool_call" and event["call"] not in came_back
         ]
-        assert continued["report"]["found"]["saw"] == shown, cut
-        assert shown[0]["arguments"] == {"entry": "the step that cannot be undone"}, cut
+        assert continued["report"]["found"]["saw"] == (never or "nothing"), cut
+        assert _marks(marks) + _done(before) == did, cut
         assert set(_per_go(_events(record_dir), "go").values()) == {1}, cut
+        shown_any = shown_any or bool(never)
+    assert shown_any
+
+
+def test_what_a_go_made_again_is_shown_does_not_grow_over_repeated_cuts(tmp_path):
+    root = tmp_path / "marker"
+    _write(root, _MARKING)
+    whole, lines, did = _whole(root, _LEDGER, tmp_path)
+
+    for turn in range(1, 5):
+        events = [json.loads(line) for line in lines]
+        # Just after the latest record of the first call of the go, which came back: the second call is not made yet.
+        cut = 1 + max(
+            index
+            for index, event in enumerate(events)
+            if event["event"] in ("tool_call", "tool_return") and (event["go"], event["call"]) == (1, 1)
+        )
+        record_dir = tmp_path / f"round_{turn}"
+        before = _cut(lines, record_dir, cut)
+        marks = tmp_path / f"marks_{turn}"
+
+        continued = asyncio.run(continue_tree(root, record_dir=record_dir, supplies=_supplies(marks)))
+
+        assert continued == whole, turn
+        assert _marks(marks) + _done(before) == did, turn
+        lines = _lines(record_dir)
+    # Over every round the first call was made once.
+    assert _done([json.loads(line) for line in lines])["the step that cannot be undone"] == 1
+
+
+def test_a_child_whose_run_failed_stays_failed_with_the_same_words_and_is_not_run_again(tmp_path):
+    root = _mixed_tree(tmp_path)
+    whole, lines, _ = _whole(root, _ASK, tmp_path)
+    whole_events = [json.loads(line) for line in lines]
+    failed_at = _first(whole_events, "failed", "parent/broken")
+    words = whole_events[failed_at]["failed"]
+    parent_go = _first(whole_events, "go", "parent")
+
+    for cut in range(failed_at + 1, parent_go + 1):
+        record_dir = tmp_path / f"cut_{cut}"
+        _cut(lines, record_dir, cut)
+        marks = tmp_path / f"marks_{cut}"
+
+        continued = asyncio.run(continue_tree(root, record_dir=record_dir, supplies=_supplies(marks)))
+
+        after = _events(record_dir)[cut:]
+        ran = [event for event in after if event["episode"] == "parent/broken" and event["event"] != "failed"]
+        assert ran == [], cut
+        assert not any(mark.startswith("broken:") for mark in _marks(marks)), cut
+        (entry,) = [entry for entry in continued["report"]["found"]["commissioned"] if entry["child"] == "broken"]
+        assert entry["failed"] == words, cut
+
+
+def test_a_child_that_had_reported_is_not_run_again_and_its_recorded_report_is_taken(tmp_path):
+    root = _mixed_tree(tmp_path)
+    whole, lines, _ = _whole(root, _ASK, tmp_path)
+    whole_events = [json.loads(line) for line in lines]
+    reported_at = _first(whole_events, "report", "parent/first")
+    first_run = whole_events[reported_at]["run"]
+    parent_go = _first(whole_events, "go", "parent")
+
+    for cut in range(reported_at + 1, parent_go + 1):
+        record_dir = tmp_path / f"cut_{cut}"
+        _cut(lines, record_dir, cut)
+        marks = tmp_path / f"marks_{cut}"
+
+        continued = asyncio.run(continue_tree(root, record_dir=record_dir, supplies=_supplies(marks)))
+
+        after = _events(record_dir)[cut:]
+        assert [event for event in after if event.get("run") == first_run] == [], cut
+        assert not any(mark.startswith(("first:", "report:first")) for mark in _marks(marks)), cut
+        assert continued == whole, cut
+
+    # The parent takes the report as the record holds it: a report that says something else is what it takes.
+    record_dir = tmp_path / "altered"
+    _cut(lines, record_dir, reported_at + 1)
+    held = _lines(record_dir)
+    report = json.loads(held[reported_at])
+    report["report"]["found"]["done"] = 99
+    held[reported_at] = json.dumps(report) + "\n"
+    (record_dir / "record.jsonl").write_text("".join(held), encoding="utf-8")
+
+    continued = asyncio.run(continue_tree(root, record_dir=record_dir, supplies=_supplies(tmp_path / "marks_altered")))
+
+    (entry,) = [entry for entry in continued["report"]["found"]["commissioned"] if entry["child"] == "first"]
+    assert entry["taken"]["done"] == 99
+
+
+def test_an_unfinished_child_run_whose_folder_changed_starts_as_a_new_run(tmp_path):
+    root = _tree(tmp_path, [{"child": "first", "request": {"steps": 3}}], {"first": _STEPPING})
+    whole, lines, _ = _whole(root, _ASK, tmp_path)
+    whole_events = [json.loads(line) for line in lines]
+    first_go = _first(whole_events, "go", "parent/first")
+    old_run = whole_events[first_go]["run"]
+    record_dir = tmp_path / "cut"
+    _cut(lines, record_dir, first_go + 1)
+    goal = root / "first" / "goal.py"
+    goal.write_text(goal.read_text(encoding="utf-8") + "# Changed after the run was cut.\n", encoding="utf-8")
+    marks = tmp_path / "marks"
+
+    continued = asyncio.run(continue_tree(root, record_dir=record_dir, supplies=_supplies(marks)))
+
+    after = [event for event in _events(record_dir)[first_go + 1 :] if event["episode"] == "parent/first"]
+    assert [event for event in after if event["run"] == old_run] == []
+    assert after[0]["event"] == "message" and after[0]["run"] != old_run
+    assert [event["go"] for event in after if event["event"] == "go"] == [1, 2, 3, 4]
+    # The new run starts from its message: its first step is really made again.
+    assert _marks(marks)["first:1:a"] == 1
+    (entry,) = continued["report"]["found"]["commissioned"]
+    assert entry["taken"]["done"] == 3
+
+
+def test_continuing_after_the_root_folder_changed_is_refused(tmp_path):
+    root = _tree(tmp_path, [{"child": "first", "request": {"steps": 2}}], {"first": _STEPPING})
+    _, lines, _ = _whole(root, _ASK, tmp_path)
+    record_dir = tmp_path / "cut"
+    cut = len(lines) // 2
+    _cut(lines, record_dir, cut)
+    goal = root / "goal.py"
+    goal.write_text(goal.read_text(encoding="utf-8") + "# Changed after the run was cut.\n", encoding="utf-8")
+    marks = tmp_path / "marks"
+
+    with pytest.raises(EpisodeFolderError) as refused:
+        asyncio.run(continue_tree(root, record_dir=record_dir, supplies=_supplies(marks)))
+
+    assert all(isinstance(words, str) and words.strip() for words in refused.value.problems) and refused.value.problems
+    assert _marks(marks) == Counter()
+    kept = (record_dir / "record.jsonl").read_text(encoding="utf-8").splitlines(keepends=True)
+    assert [line for line in kept if line.endswith("\n")] == lines[:cut]
+
+
+def test_continuing_with_a_root_of_another_name_is_refused_in_plain_words(tmp_path):
+    root = _tree(tmp_path, [{"child": "first", "request": {"steps": 2}}], {"first": _STEPPING})
+    _, lines, _ = _whole(root, _ASK, tmp_path)
+    record_dir = tmp_path / "cut"
+    cut = len(lines) // 2
+    _cut(lines, record_dir, cut)
+    # The same files under another name: a root the record was not begun by.
+    renamed = root.rename(tmp_path / "renamed")
+    marks = tmp_path / "marks"
+
+    with pytest.raises(EpisodeFolderError) as refused:
+        asyncio.run(continue_tree(renamed, record_dir=record_dir, supplies=_supplies(marks)))
+
+    assert refused.value.problems and all(words.strip() for words in refused.value.problems)
+    assert _marks(marks) == Counter()
+
+
+@pytest.mark.parametrize("all_but_the_line_end", [False, True])
+def test_reading_what_a_record_holds_changes_nothing_and_it_can_still_be_continued(tmp_path, all_but_the_line_end):
+    root = _tree(tmp_path, [{"child": "first", "request": {"steps": 2}}], {"first": _STEPPING})
+    result, lines, _ = _whole(root, _ASK, tmp_path)
+    record_dir = tmp_path / "cut"
+    complete = _cut(lines, record_dir, len(lines) // 2, all_but_the_line_end=all_but_the_line_end)
+    record = record_dir / "record.jsonl"
+    as_left = record.read_bytes()
+
+    runs = recorded_runs(record)
+
+    assert record.read_bytes() == as_left
+    assert {run.run for run in runs} == {event["run"] for event in complete}
+    continued = asyncio.run(continue_tree(root, record_dir=record_dir, supplies=_supplies(tmp_path / "marks_continued")))
+    assert continued["report"] == result["report"]
+
+
+def test_a_record_with_a_damaged_line_before_its_end_is_refused_naming_the_line(tmp_path):
+    root = _tree(tmp_path, [{"child": "first", "request": {"steps": 2}}], {"first": _STEPPING})
+    _, lines, _ = _whole(root, _ASK, tmp_path)
+    record_dir = tmp_path / "damaged"
+    record_dir.mkdir()
+    damaged = len(lines) // 2
+    held = lines[: len(lines) - 1]
+    held[damaged] = "not an event\n"
+    (record_dir / "record.jsonl").write_text("".join(held), encoding="utf-8")
+    marks = tmp_path / "marks"
+
+    with pytest.raises(EpisodeFolderError) as refused:
+        asyncio.run(continue_tree(root, record_dir=record_dir, supplies=_supplies(marks)))
+
+    assert f"{damaged + 1}" in " ".join(refused.value.problems)
+    assert _marks(marks) == Counter()

@@ -9,34 +9,23 @@ import sys
 from pathlib import Path
 from typing import Mapping, Sequence
 
+# config reaches no code of the agent loop, so it can be imported before the process home is set.
+from . import config
+
 REPOSITORY = Path(__file__).resolve().parents[1]
 # The agent loop a sitting runs on keeps process-wide files under HERMES_HOME, which is the user's home
 # directory when it is unset. A run keeps everything inside its own folder.
 PROCESS_HOME = ("state", "process_home")
 
 
-def _out_named(argv: Sequence[str]) -> str | None:
-    """The value of --out, read before the arguments are parsed, so the process home can be set first."""
-
-    for position, argument in enumerate(argv):
-        if argument == "--out" and position + 1 < len(argv):
-            return argv[position + 1]
-        if argument.startswith("--out="):
-            return argument.split("=", 1)[1]
-    return None
-
-
-def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
-    named = _out_named(sys.argv[1:] if argv is None else argv)
-    if named is not None and Path(named).resolve().is_relative_to(REPOSITORY):
-        home = Path(named).resolve().joinpath(*PROCESS_HOME)
-        home.mkdir(parents=True, exist_ok=True)
-        os.environ["HERMES_HOME"] = str(home)
-    # Imported only now: importing the run pulls in the agent loop, which reads its home as it loads.
-    from . import config
-    from .run import RESULT, recorded_run, run_task
-
-    parser = argparse.ArgumentParser(prog="python -m gpal", description=config.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def _parser() -> argparse.ArgumentParser:
+    # No abbreviations: the run's folder is the one value of --out the parser gives, however it is spelt.
+    parser = argparse.ArgumentParser(
+        prog="python -m gpal",
+        description=config.__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        allow_abbrev=False,
+    )
     parser.add_argument("--task-file", required=True, help="a text file holding the task statement")
     parser.add_argument(
         "--out",
@@ -46,25 +35,39 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
             "result.json; when it already holds the record of a run of the same task, that run is continued"
         ),
     )
-    arguments = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
+    arguments = _parser().parse_args(argv)
     out = Path(arguments.out).resolve()
     if not out.is_relative_to(REPOSITORY):
         print(f"gpal: --out must be inside the repository ({REPOSITORY}): run records are kept there, untracked", file=sys.stderr)
         return 2
+    home = out.joinpath(*PROCESS_HOME)
+    os.environ["HERMES_HOME"] = str(home)
+    # Imported only now: the run reaches the agent loop, which reads its home as it loads.
+    from method_loop.episode_folder import EpisodeFolderError
+
+    from .run import RESULT, run_task, run_to_continue
+
     env = os.environ if env is None else env
     try:
         task = Path(arguments.task_file).read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         print(f"gpal: the task file could not be read: {exc}", file=sys.stderr)
         return 2
     try:
-        held = recorded_run(out)
+        held = run_to_continue(task, out)
         transport = config.transport_from(env)
         model = config.sitting_model_from(env)
         terminal = config.terminal_from(env)
         settings = config.settings_from(env)
+        # Made only now that everything a start can be refused for has been looked at: a refused start
+        # leaves nothing behind.
+        home.mkdir(parents=True, exist_ok=True)
         result = asyncio.run(run_task(task, transport=transport, model=model, terminal=terminal, out_dir=out, settings=settings))
-    except config.ConfigError as exc:
+    except (config.ConfigError, EpisodeFolderError) as exc:
         print(f"gpal: {exc}", file=sys.stderr)
         return 2
     where = f"the result is in {out / RESULT}, the log in {out / 'log.txt'}"

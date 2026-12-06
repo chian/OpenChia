@@ -54,6 +54,9 @@ def test_nothing_is_written_under_the_user_home(supply, monkeypatch, tmp_path):
     user_home = tmp_path / "user-home"
     user_home.mkdir()
     monkeypatch.setenv("HOME", str(user_home))
+    # The runner always sets HERMES_HOME; without it a stray write would land
+    # under HOME, which is what this test must be able to see.
+    monkeypatch.delenv("HERMES_HOME", raising=False)
 
     ran = run("echo hello")
 

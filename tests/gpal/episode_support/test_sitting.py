@@ -7,14 +7,14 @@ tool registry, file tools and local terminal run end to end.
 
 import asyncio
 import socket
-from pathlib import Path
+import subprocess
 
 import pytest
 
 import toolsets
 from gpal.episodic_workflow.episode_support import sitting as sitting_module
 from gpal.episodic_workflow.episode_support.sitting import sitting
-from tests.fakes.fake_llm_provider import MODEL_ID, FakeLLMServer, Text, ToolCall
+from tests.fakes.fake_llm_provider import MODEL_ID, Error, FakeLLMServer, Text, ToolCall
 
 
 @pytest.fixture
@@ -66,7 +66,7 @@ def test_reads_writes_patches_and_runs_come_back_in_order_with_the_account(suppl
     assert [(call["tool"], call["arguments"]) for call in result["calls"]] == asked
     assert all(call["result"] is not None for call in result["calls"])
     # The tools acted in the working folder: the patched file is there, and running it printed what it holds.
-    assert (working_folder / "fit.py").read_text() == "print(3)\n"
+    assert (working_folder / "fit.py").read_text(encoding="utf-8-sig") == "print(3)\n"
     assert "3" in result["calls"][-1]["result"]["output"]
 
 
@@ -118,21 +118,71 @@ def test_an_unreachable_model_is_a_failure_in_plain_words_not_an_exception(suppl
     assert result["calls"] == [] and result["commands"] == []
 
 
-def test_nothing_is_written_under_the_user_home_and_the_loop_state_is_under_state_dir(supply, monkeypatch, tmp_path):
+def files_under(folder):
+    return {path for path in folder.rglob("*") if path.is_file()}
+
+
+def test_the_loop_writes_only_under_state_dir_and_the_working_folder(supply, monkeypatch, tmp_path, working_folder):
     user_home = tmp_path / "user-home"
     user_home.mkdir()
     monkeypatch.setenv("HOME", str(user_home))
+    # The runner always sets HERMES_HOME; without it the loop's default home is
+    # under HOME, so a write that missed the sitting's own home lands where this
+    # test looks.
+    monkeypatch.delenv("HERMES_HOME", raising=False)
+    state_dir = tmp_path / "state"
+    elsewhere_before = files_under(tmp_path)
     script = [
         ToolCall("write_file", {"path": "a.txt", "content": "a\n"}),
         ToolCall("terminal", {"command": "cat a.txt"}),
         Text("Wrote and read a.txt."),
     ]
     with FakeLLMServer(script) as server:
-        supplies = supply(server.base_url)
+        supply(server.base_url)
         result = sit("Write a.txt.", ["file", "terminal"])
 
     assert result["failure"] is None
-    assert list(user_home.rglob("*")) == []
+    written_elsewhere = {
+        path for path in files_under(tmp_path) - elsewhere_before
+        if not path.is_relative_to(state_dir) and not path.is_relative_to(working_folder)
+    }
+    assert written_elsewhere == set()
     # The loop's own log of this conversation is kept under the state directory.
-    logs = [path.read_text() for path in Path(supplies["state_dir"]).rglob("*.log")]
+    logs = [path.read_text(encoding="utf-8-sig") for path in state_dir.rglob("*.log")]
     assert any("Write a.txt." in log for log in logs)
+
+
+# Long enough that the background job is still sleeping when the sitting ends.
+LATE_AFTER_SECONDS = 3
+
+
+@pytest.mark.parametrize("persist", [True, False], ids=["marked_to_persist", "background"])
+@pytest.mark.parametrize(
+    "ending",
+    [Text("I started the job and wrote early.txt."), Error(status=400, message="scripted refusal")],
+    ids=["account", "model_error"],
+)
+def test_a_process_the_sitting_started_has_ended_when_the_sitting_returns(
+        supply, monkeypatch, working_folder, ending, persist):
+    # The loop's own patience with a failing provider is not what is tested here.
+    monkeypatch.setitem(sitting_module._HOME_CONFIG, "agent", {"api_max_retries": 1, "auto_recovery_cycles": 0})
+    job = f"sleep {LATE_AFTER_SECONDS}; echo late > late.txt"
+    script = [
+        ToolCall("terminal", {"command": job, "background": True, "persist_on_release": persist}),
+        ToolCall("write_file", {"path": "early.txt", "content": "early\n"}),
+        ending,
+    ]
+    with FakeLLMServer(script) as server:
+        supply(server.base_url)
+        result = sit("Start the job and write early.txt.", ["file", "terminal"])
+
+    # The same job, started only now, has had less time than the sitting's own when it ends.
+    control = subprocess.run(["sh", "-c", job.replace("late.txt", "control.txt")],
+                             cwd=working_folder, timeout=LATE_AFTER_SECONDS + 30)
+
+    assert (result["failure"] is None) == isinstance(ending, Text)
+    started = result["calls"][0]
+    assert started["tool"] == "terminal" and started["result"].get("session_id")
+    assert (working_folder / "early.txt").read_text(encoding="utf-8-sig") == "early\n"
+    assert control.returncode == 0 and (working_folder / "control.txt").read_text(encoding="utf-8-sig") == "late\n"
+    assert not (working_folder / "late.txt").exists()

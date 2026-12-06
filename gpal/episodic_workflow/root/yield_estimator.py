@@ -1,21 +1,26 @@
 """The root Episode's yield estimator and stop rule.
 
-The root's go is one choice, and only some choices bear on what is left to
-earn. An attempt is a go that goes after rows: a run of built Episodes, an
-enter that names numbers from a carried-out step's output, or a design that
-commissions design_child (what it earns shows in the runs that follow, so a
-root that only keeps designing is observed too). What each attempt earned says
-how much of what is left an attempt earns. An attempt that failed brought no
-row, so it earned nothing.
-A go that did nothing, a chosen end or a model answer that was refused, is an
-observed zero: it says nothing about what an attempt earns, so it is fitted
-apart as how often a go attempts at all. It counts from the first go, before
-any claim is named. Every other go (reading the task, naming claims, carrying
-out a step, looking inside) is no observation.
+Every go of the root is observed, because every go is a choice the root made
+and each says something about whether more work will bring more credit. A go
+is idle when the root chose end, and working otherwise: reading the task,
+naming claims, designing, running, carrying out, entering, looking inside. A
+model answer that could not be used is a working go that gained nothing: the
+root tried. So a root that keeps working without gaining is seen to gain
+nothing, and a root that keeps choosing end is seen to stop working; neither
+is hidden from the fit.
+
+Two things are fitted. How much of what is left a working go earns, from what
+each working go gained against what was left before it. And how often a go is
+working at all. Their product with what is left now is what the next go is
+expected to earn.
 
 What there is to earn comes from the claims the root named: its credit (held)
 can reach twice the sum of their weights. With no claims named, what is left
-is taken as one whole.
+is taken as one whole. The stop compares the hopeful end of that expectation
+with the smallest gain worth having: one change that matters on the claim
+where that is least, but never more than a coarse share of the whole limit, so
+a claim that is only pass or fail does not make every small gain look too
+small to wait for.
 """
 
 from __future__ import annotations
@@ -23,21 +28,20 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from .messages.msg_to_child import DESIGN_CHILD
-
 FORMULA = (
-    "expected credit of the next go = share_of_goes_attempting * share_earned_per_attempt * left_to_earn. "
-    "left_to_earn is the limit, twice the sum of the weights of the claims named (1 while none is named), minus "
-    "the credit now. An attempt is a go whose choice was run or enter, or a design that commissioned "
-    "design_child; an attempt that failed gained nothing. share_earned_per_attempt is fitted by least squares "
-    "through the origin to the attempts, gain(attempt) = share_earned_per_attempt * (what was left before it), "
-    "each attempt weighing rate_memory times the one after it, starting from imagined_goes imagined attempts "
-    "that each gained imagined_share of the whole limit. share_of_goes_attempting is the mean of 1 for an "
-    "attempt and 0 for a go that did nothing (chose end, or was refused), over those goes, each weighing acting_memory times the one after "
-    "it, starting from imagined_goes imagined attempts. Other goes are not observed. "
-    "upper = share_of_goes_attempting * (share_earned_per_attempt + error_widths * its standard error) * "
-    "left_to_earn. Stop when upper < stop_below_gains * smallest_gain, where smallest_gain is one change that "
-    "matters on the claim where that is smallest: weight * change_that_matters / |target - without_work| (1 while no claim is named)."
+    "Every go is observed. A go is idle when its choice was end, and working otherwise; an answer that could not "
+    "be used is a working go that gained nothing. limit is twice the sum of the weights of the claims named (1 "
+    "while none is named), and left_to_earn is limit minus the credit now. share_earned_per_working_go is fitted "
+    "by least squares through the origin over all working goes, gain(go) = share_earned_per_working_go * (what "
+    "was left before it), each working go weighing rate_memory times the one after it, starting from "
+    "imagined_goes imagined working goes that each gained imagined_share of the limit. share_of_goes_working is "
+    "the mean of 1 for a working go and 0 for an idle one over all goes, each weighing acting_memory times the "
+    "one after it, starting from imagined_goes imagined working goes. expected_next_gain = share_of_goes_working "
+    "* max(share_earned_per_working_go, 0) * left_to_earn, and upper = share_of_goes_working * "
+    "max(share_earned_per_working_go + error_widths * its standard error, 0) * left_to_earn. It is fitted once "
+    "more than 2 goes are held. smallest_gain is one change that matters on the claim where that is smallest, "
+    "weight * change_that_matters / |target - without_work| (1 while no claim is named). Stop when upper < "
+    "stop_below_gains * min(smallest_gain, coarsest_gain * limit)."
 )
 
 SETTINGS = {
@@ -47,9 +51,9 @@ SETTINGS = {
     "imagined_share": 0.25,
     "error_widths": 2.0,
     "stop_below_gains": 0.5,
+    "coarsest_gain": 0.1,
 }
 
-ATTEMPTS = ("run", "enter")
 FITTED_PARAMETERS = 2
 
 
@@ -66,16 +70,8 @@ def _claims(record: list[dict[str, Any]]) -> list[dict[str, Any]]:
     )
 
 
-def _is_attempt(outcome: dict[str, Any]) -> bool:
-    if outcome.get("nothing_done"):
-        return False
-    if outcome.get("choice") == "design":
-        return any(item.get("child") == DESIGN_CHILD for item in outcome.get("commissioned", []))
-    return outcome.get("choice") in ATTEMPTS
-
-
-def _observed(outcome: dict[str, Any]) -> bool:
-    return bool(outcome.get("nothing_done")) or _is_attempt(outcome)
+def _working(outcome: dict[str, Any]) -> bool:
+    return outcome.get("choice") != "end"
 
 
 def _credit_limit(claims: list[dict[str, Any]]) -> float:
@@ -95,54 +91,62 @@ def _smallest_gain(claims: list[dict[str, Any]]) -> float:
     )
 
 
-def _not_fitted(observed: int) -> dict[str, Any]:
-    return {"fitted": False, "expected_next_gain": None, "upper": None, "observed_goes": observed}
+def _share_earned(working: list[dict[str, Any]], limit: float, settings: dict[str, Any]) -> tuple[float, float]:
+    """The share of what is left that a working go earns, and its standard error."""
+
+    gains = [float(entry["credit_after"]) - float(entry["credit_before"]) for entry in working]
+    left_before = [max(limit - float(entry["credit_before"]), 0.0) for entry in working]
+    count = len(working)
+    weights = [settings["rate_memory"] ** (count - 1 - index) for index in range(count)]
+    imagined_weight = settings["imagined_goes"] * settings["rate_memory"] ** count
+    imagined_gain = settings["imagined_share"] * limit
+    squares = imagined_weight * limit * limit + math.fsum(w * left * left for w, left in zip(weights, left_before))
+    products = imagined_weight * limit * imagined_gain + math.fsum(
+        w * left * gain for w, left, gain in zip(weights, left_before, gains)
+    )
+    share = products / squares
+    spread = imagined_weight * (imagined_gain - share * limit) ** 2 + math.fsum(
+        w * (gain - share * left) ** 2 for w, left, gain in zip(weights, left_before, gains)
+    )
+    # The imagined goes count as observations, so the fit has some freedom even before any go is working.
+    freedom = max(imagined_weight + math.fsum(weights) - 1.0, 1e-9)
+    return share, math.sqrt(spread / freedom / squares)
+
+
+def _share_working(record: list[dict[str, Any]], settings: dict[str, Any]) -> float:
+    """The weighted mean of 1 for a working go and 0 for an idle one, recent goes weighing most."""
+
+    total = len(record)
+    weights = [settings["acting_memory"] ** (total - 1 - index) for index in range(total)]
+    imagined = settings["imagined_goes"] * settings["acting_memory"] ** total
+    working = math.fsum(w for w, entry in zip(weights, record) if _working(entry["outcome"]))
+    return (imagined + working) / (imagined + math.fsum(weights))
 
 
 def fit(record: list[dict[str, Any]], settings: dict[str, Any]) -> dict[str, Any]:
     """Fit FORMULA to the record of the root's goes."""
 
+    if len(record) <= FITTED_PARAMETERS:
+        return {"fitted": False, "expected_next_gain": None, "upper": None, "observed_goes": len(record)}
     claims = _claims(record)
-    observed = [entry for entry in record if _observed(entry["outcome"])]
-    if len(observed) <= FITTED_PARAMETERS:
-        return _not_fitted(len(observed))
-    limit, smallest_gain = _credit_limit(claims), _smallest_gain(claims)
-    attempts = [entry for entry in observed if _is_attempt(entry["outcome"])]
+    limit = _credit_limit(claims)
+    working = [entry for entry in record if _working(entry["outcome"])]
+    share, share_error = _share_earned(working, limit, settings)
+    acting = _share_working(record, settings)
     left_now = max(limit - float(record[-1]["credit_after"]), 0.0)
-
-    gains = [float(entry["credit_after"]) - float(entry["credit_before"]) for entry in attempts]
-    left_before = [max(limit - float(entry["credit_before"]), 0.0) for entry in attempts]
-    count = len(attempts)
-    weights = [settings["rate_memory"] ** (count - 1 - index) for index in range(count)]
-    imagined_weight = settings["imagined_goes"] * settings["rate_memory"] ** count
-    imagined_gain = settings["imagined_share"] * limit
-    squares = imagined_weight * limit * limit + math.fsum(w * left * left for w, left in zip(weights, left_before))
-    products = imagined_weight * limit * imagined_gain + math.fsum(w * left * gain for w, left, gain in zip(weights, left_before, gains))
-    share = products / squares
-    spread = imagined_weight * (imagined_gain - share * limit) ** 2 + math.fsum(
-        w * (gain - share * left) ** 2 for w, left, gain in zip(weights, left_before, gains)
-    )
-    freedom = max(imagined_weight + math.fsum(weights) - 1.0, 1e-9)
-    share_error = math.sqrt(spread / freedom / squares)
-
-    total = len(observed)
-    go_weights = [settings["acting_memory"] ** (total - 1 - index) for index in range(total)]
-    imagined_acting = settings["imagined_goes"] * settings["acting_memory"] ** total
-    attempting = (
-        imagined_acting + math.fsum(w for w, entry in zip(go_weights, observed) if _is_attempt(entry["outcome"]))
-    ) / (imagined_acting + math.fsum(go_weights))
-
     return {
         "fitted": True,
-        "expected_next_gain": attempting * max(share, 0.0) * left_now,
-        "upper": attempting * max(share + settings["error_widths"] * share_error, 0.0) * left_now,
-        "share_earned_per_attempt": share,
-        "share_of_goes_attempting": attempting,
+        "expected_next_gain": acting * max(share, 0.0) * left_now,
+        "upper": acting * max(share + settings["error_widths"] * share_error, 0.0) * left_now,
+        "share_earned_per_working_go": share,
+        "share_of_goes_working": acting,
         "left_to_earn": left_now,
-        "smallest_gain": smallest_gain,
-        "observed_goes": total,
+        "limit": limit,
+        "smallest_gain": _smallest_gain(claims),
+        "observed_goes": len(record),
     }
 
 
 def should_stop(fit_result: dict[str, Any], settings: dict[str, Any]) -> bool:
-    return fit_result["upper"] < settings["stop_below_gains"] * fit_result["smallest_gain"]
+    worth_having = min(fit_result["smallest_gain"], settings["coarsest_gain"] * fit_result["limit"])
+    return fit_result["upper"] < settings["stop_below_gains"] * worth_having

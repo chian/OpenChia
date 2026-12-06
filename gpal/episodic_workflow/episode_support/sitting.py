@@ -17,7 +17,9 @@ Hermes home under the state directory whose ``config.yaml`` holds that setting,
 and the terminal tool's per-profile scope is built from it, so the backend and
 directory are the run's whatever the process environment says. The sitting's
 own task id is registered as an isolated sandbox, so sittings never share a
-shell or container.
+shell or container. When the sitting ends, by its account or by an error, every
+process it started has ended, including one started in the background or marked
+to persist.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -40,6 +42,9 @@ WORKING_HABITS = (
     "to change, not by writing it all again.\n"
     "Run what you wrote and read what it printed before you say it works.\n"
     "When a command fails, read the error and act on what it says.\n"
+    "Whatever is still running when you finish is stopped, so wait for anything you "
+    "start: a program you started in the background is ended when you give your "
+    "account, before it has written what it would have written.\n"
     "End with an account of what you did and what you found. Say what was shown, "
     "by what you ran and what it printed, and keep apart what you did not check."
 )
@@ -76,7 +81,8 @@ async def sitting(text: str, toolsets) -> dict:
 def acting_in(state_dir: Path, terminal: dict) -> Iterator[str]:
     """A fresh Hermes home under ``state_dir`` holding the terminal setting, bound for this thread; yields the task id.
 
-    The task id is registered as an isolated sandbox, which is torn down on exit.
+    The task id is registered as an isolated sandbox, which is torn down on exit,
+    however the sitting ends; every process started under it ends then too.
     """
     from hermes_constants import reset_hermes_home_override, set_hermes_home_override
     from tools.terminal_scope import install_profile_terminal_scope, reset_terminal_scope, terminal_env
@@ -98,12 +104,48 @@ def acting_in(state_dir: Path, terminal: dict) -> Iterator[str]:
         try:
             yield task_id
         finally:
+            # Before the sandbox goes, which a process in a container is ended through.
+            _end_started(task_id)
             # The sandbox is cached under the key the override gives the task id.
             cleanup_vm(_resolve_container_task_id(task_id), force_remove=True)
             clear_task_env_overrides(task_id)
     finally:
         reset_terminal_scope(scope_token)
         reset_hermes_home_override(home_token)
+
+
+def _end_started(task_id: str) -> None:
+    """End every process started under ``task_id``, in the background or marked to persist.
+
+    Nothing a sitting started outlives it, so nothing writes into the working
+    folder after the sitting's account.
+    """
+    import psutil
+    from gateway.status import get_process_start_time
+    from tools.process_registry import process_registry
+
+    # The registry's tree kill asks the outer shell to stop and waits before it
+    # ends what runs under it. The terminal's shell is interactive and ignores the
+    # request, so when the step under it is ended it goes on to the next step of
+    # the command line: "sleep 3; echo late > late.txt" still writes late.txt.
+    # A process tree on this host is ended whole and at once first, so no step
+    # is left to go on to.
+    for session in process_registry.running_owned_by(task_id):
+        if session.pid_scope != "host" or not session.pid:
+            continue
+        # A number the kernel has given to another process since is not this one.
+        if session.host_start_time is not None and get_process_start_time(session.pid) != session.host_start_time:
+            continue
+        with suppress(psutil.Error):
+            root = psutil.Process(session.pid)
+            tree = [root, *root.children(recursive=True)]
+            for process in tree:
+                with suppress(psutil.Error):
+                    process.kill()
+    # The registry then records each as ended, and ends one in a container through
+    # its sandbox. Its own agent-lifecycle sweeps pass over a process marked to
+    # persist; this source is not one of them, so it reaches those too.
+    process_registry.kill_all(task_id, source="sitting_end")
 
 
 def _sit(text: str, toolsets: list[str], terminal: dict, model: dict, state_dir: Path) -> dict:
@@ -136,6 +178,9 @@ def _sit(text: str, toolsets: list[str], terminal: dict, model: dict, state_dir:
         except Exception as error:
             return {"account": "", "calls": [], "commands": [], "failure": _plain_failure(error)}
         finally:
+            # Before the agent closes: its own close ends the processes not marked to
+            # persist the registry's way, which lets a command line go on to its next step.
+            _end_started(task_id)
             if agent is not None:
                 agent.close()
 

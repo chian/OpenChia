@@ -22,10 +22,12 @@ repository, and nothing is written outside it.
   one Episode folder.
 - `gpal/episodic_workflow/episode_support/` is GPAL's support: the reusable tools
   Episodes bind by name (the sitting, the single command, asking the model, the
-  printed-number check, the checks of an Episode folder). Nothing only one
+  printed-number check, the seven checks of an Episode folder). Nothing only one
   Episode uses goes in it.
 - `gpal/run.py`, `config.py`, `__main__.py`, `__init__.py` are the entry; it
-  calls `episode_runtime.folder_runner.run_tree` on the root folder.
+  calls `episode_runtime.folder_runner.run_tree` on the root folder, or
+  `continue_tree` when DIR already holds that task's record. A start it refuses
+  leaves nothing behind.
 - Nothing else lives in `gpal/`. The loop, folder loading and message checks
   live in `method_loop/`.
 
@@ -51,12 +53,23 @@ only, with no way to run, wait for, stop or reach a child. What an Episode can d
 is what its own files bind from the library; what it knows is its goal and what
 its parent's message tells it. That is all the control there is.
 
+**Where an Episode acts.** Every Episode acts in the run's working folder, so none
+needs an absolute path to it; a location in a message is relative to it. A new
+run has no memory of an earlier run: it starts from its message and finds the
+working folder as the work so far has left it. Goes, tool calls, commands and
+runs are all counted from 1. A number counts as a row only where a command of a
+library terminal tool (`run_command`, the sitting) printed it; what an Episode
+expects from a step is written as a plain number and is not a row. A sitting ends
+whatever it started, and a run that is continued answers a call that already came
+back from the record and never makes it twice.
+
 **Rules that always hold:**
 
 - A child Episode reports once, at its end, and can never ask its parent
   anything. It is sent one message when commissioned and sends one report; the
   parent responds only by what it commissions next, and a new commission is a new
-  run that starts from nothing but its message.
+  run that has no memory of an earlier run: it starts from its message and finds
+  the working folder as the work so far has left it.
 - The root does the spending itself. A step that uses up something finite or
   cannot be undone is never given to a child and a child is never told how to take
   it; a child works out what the best move is and reports the exact step, prepared,
@@ -64,7 +77,9 @@ its parent's message tells it. That is all the control there is.
 - Every Episode is stopped only by its own yield estimator and stop rule, never
   by a model saying "done" and never by a counter. The estimator fits a formula
   whose parameters can be tuned.
-- A changed Episode design is a new Episode with a fresh record.
+- A changed Episode design is a new Episode with a fresh record: a continued run
+  does not resume a child run whose folder has changed, and refuses to continue
+  when the root's folder has changed.
 - The model is a swappable transport, never a design decision.
 - A benchmark's answers are kept from Episodes by an enforced sandbox around the
   whole run, never by instruction, and a run follows the rules of the benchmark

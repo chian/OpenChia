@@ -5,23 +5,31 @@ so a failing check can only be responding to that one difference. The sound
 examples are ``lines_in_files_with_word``, whose first go commissions a child by
 returning ``"commission"``, and that child, ``files_with_word``, which runs one
 command a go and commissions none.
+
+Assertions read what a check saw (``passed`` and the structured ``seen``), so
+they hold whatever words a reason is given in.
 """
 
 import asyncio
 import json
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
 
 from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     asked_is_offered,
+    binds_library_tools,
     credit_responds,
     estimator_behaviour,
     folder_loads,
     report_is_a_report,
     runs_its_own_chain,
 )
+from gpal.episodic_workflow.episode_support.model_asking import ask_model
+from gpal.episodic_workflow.episode_support.sitting import sitting
+from gpal.episodic_workflow.episode_support.terminal_command import run_command
 from method_loop.episode_folder import load
 from method_loop.episode_folder_messages import ReportRefused
 from method_loop.episode_folder_run import run_episode
@@ -129,12 +137,14 @@ def test_a_sound_folder_passes_every_check(tmp_path):
     shutil.copytree(PARENT, parent)
     results = [
         folder_loads(SOUND),
+        binds_library_tools(SOUND),
         credit_responds(SOUND, MORE_ESTABLISHED_EACH, UNRELATED_PAIRS),
         estimator_behaviour(SOUND, RECORDS),
         asked_is_offered(SOUND, ASKED),
         report_is_a_report(SOUND, [*MORE_ESTABLISHED_EACH, NOT_ALL_LOOKED_AT], ASKED),
         runs_its_own_chain(SOUND, CHILD_MESSAGE, CHILD_OUTCOMES, ASKED),
         folder_loads(parent),
+        binds_library_tools(parent),
         estimator_behaviour(parent, RECORDS),
         asked_is_offered(parent, ["lines"]),
         runs_its_own_chain(parent, PARENT_MESSAGE, PARENT_OUTCOMES, ["lines"]),
@@ -148,6 +158,30 @@ def test_a_sound_folder_passes_every_check(tmp_path):
         return sorted(path.relative_to(folder) for path in folder.rglob("*") if "__pycache__" not in path.parts)
 
     assert files(parent) == files(PARENT)
+
+
+def _every_check(folder):
+    """Every check's result on ``folder``, by the check's name, with the made-up inputs above."""
+    return {
+        "folder_loads": folder_loads(folder),
+        "binds_library_tools": binds_library_tools(folder),
+        "credit_responds": credit_responds(folder, MORE_ESTABLISHED_EACH, UNRELATED_PAIRS),
+        "estimator_behaviour": estimator_behaviour(folder, RECORDS),
+        "asked_is_offered": asked_is_offered(folder, ASKED),
+        "report_is_a_report": report_is_a_report(folder, MORE_ESTABLISHED_EACH, ASKED),
+        "runs_its_own_chain": runs_its_own_chain(folder, CHILD_MESSAGE, CHILD_OUTCOMES, ASKED),
+    }
+
+
+def test_checking_a_folder_again_and_again_leaves_no_modules_behind(tmp_path):
+    # A designing Episode checks after every sitting; what each check loads must go when the check ends.
+    unloadable = _variant(tmp_path, "credit.py", "def credit(summary):\n    return 0.0\n")
+    _every_check(SOUND), _every_check(unloadable)  # whatever the folders import from the library comes in once
+    before = set(sys.modules)
+    for _ in range(3):
+        _every_check(SOUND)
+        _every_check(unloadable)
+    assert set(sys.modules) == before
 
 
 @pytest.mark.platforms("posix")
@@ -193,10 +227,14 @@ def test_a_folder_whose_part_lacks_a_name_does_not_load(tmp_path):
     folder = _variant(tmp_path, "credit.py", "def credit(summary):\n    return float(len(summary['settled']))\n")
     result = folder_loads(folder)
     assert not result["passed"]
-    assert "credit.py" in result["reason"] and "MEANING" in result["reason"]
+    assert any("credit.py" in problem and "MEANING" in problem for problem in result["seen"]["load_problems"])
     # The other checks say why they could not look, rather than failing obscurely.
-    assert "does not load" in asked_is_offered(folder, ["containing"])["reason"]
-    assert "does not load" in runs_its_own_chain(folder, CHILD_MESSAGE, CHILD_OUTCOMES, ASKED)["reason"]
+    for other in (
+        binds_library_tools(folder),
+        asked_is_offered(folder, ["containing"]),
+        runs_its_own_chain(folder, CHILD_MESSAGE, CHILD_OUTCOMES, ASKED),
+    ):
+        assert not other["passed"] and other["seen"]["load_problems"] == result["seen"]["load_problems"]
 
 
 def test_credit_that_reads_more_established_as_less_is_told_apart(tmp_path):
@@ -205,9 +243,10 @@ def test_credit_that_reads_more_established_as_less_is_told_apart(tmp_path):
     )
     result = credit_responds(folder, MORE_ESTABLISHED_EACH, UNRELATED_PAIRS)
     assert not result["passed"]
-    assert "more established reads as less" in result["reason"]
-    assert "-1.0" in result["reason"]
-    assert "unrelated" not in result["reason"]
+    credits = [reading["credit"] for reading in result["seen"]["more_established"]]
+    assert all(later < earlier for earlier, later in zip(credits, credits[1:]))
+    # It reads each unrelated pair the same: only the order told it apart.
+    assert all(first == second for first, second in (pair["credit"] for pair in result["seen"]["unrelated_pairs"]))
 
 
 def test_credit_that_moves_with_what_the_goal_is_not_about_is_told_apart(tmp_path):
@@ -219,15 +258,19 @@ def test_credit_that_moves_with_what_the_goal_is_not_about_is_told_apart(tmp_pat
     )
     result = credit_responds(folder, MORE_ESTABLISHED_EACH, UNRELATED_PAIRS)
     assert not result["passed"]
-    assert "unrelated pair 1 as 1.01 and 1.02" in result["reason"]
-    assert "reads as less" not in result["reason"]
+    [pair] = result["seen"]["unrelated_pairs"]
+    assert pair["credit"][0] != pair["credit"][1]
+    # It never reads a more established summary as less: only the pair told it apart.
+    credits = [reading["credit"] for reading in result["seen"]["more_established"]]
+    assert all(later > earlier for earlier, later in zip(credits, credits[1:]))
 
 
 def test_credit_that_never_rises_is_told_apart(tmp_path):
     folder = _variant(tmp_path, "credit.py", 'MEANING = "files settled"\n\ndef credit(summary):\n    return 0.0\n')
     result = credit_responds(folder, MORE_ESTABLISHED_EACH, UNRELATED_PAIRS)
     assert not result["passed"]
-    assert "does not rise" in result["reason"]
+    credits = [reading["credit"] for reading in result["seen"]["more_established"]]
+    assert credits[-1] == credits[0]
 
 
 def test_a_stop_rule_that_stops_while_credit_is_still_coming_is_told_apart(tmp_path):
@@ -235,14 +278,20 @@ def test_a_stop_rule_that_stops_while_credit_is_still_coming_is_told_apart(tmp_p
         "def should_stop(fit_result, settings):\n"
         '    return fit_result["expected_next_gain"] < settings["worth"] or fit_result["credit_now"] >= settings["enough"]\n'
     )
-    folder = _variant(tmp_path, "yield_estimator.py", _estimator({**SOUND_SETTINGS, "enough": 3.0}, stop))
+    enough = 3.0
+    folder = _variant(tmp_path, "yield_estimator.py", _estimator({**SOUND_SETTINGS, "enough": enough}, stop))
     result = estimator_behaviour(folder, RECORDS)
     assert not result["passed"]
-    assert "credit_still_coming record 1" in result["reason"]
-    assert "stopped at go 3 while credit was still coming" in result["reason"]
-    assert "nothing_coming" not in result["reason"] and "nothing_earned_yet" not in result["reason"]
+    seen = result["seen"]
+    [coming] = RECORDS["credit_still_coming"]
+    assert seen["credit_still_coming"][0]["stopped_at"] == next(
+        entry["go"] for entry in coming if entry["credit_after"] >= enough
+    )
+    # The other kinds are walked as the sound rule walks them.
+    assert seen["nothing_coming"][0]["stopped_at"] is not None
+    assert seen["nothing_earned_yet"][0]["stopped_at"] is None
     # It stops on what was earned, so it is not taken for a rule that counts goes.
-    assert "whatever the gains were" not in result["reason"]
+    assert not seen["gains_or_count"]["stop_answers_only_to_the_count"]
 
 
 def test_a_stop_rule_that_never_stops_once_nothing_comes_is_told_apart(tmp_path):
@@ -250,8 +299,10 @@ def test_a_stop_rule_that_never_stops_once_nothing_comes_is_told_apart(tmp_path)
     folder = _variant(tmp_path, "yield_estimator.py", _estimator(SOUND_SETTINGS, stop))
     result = estimator_behaviour(folder, RECORDS)
     assert not result["passed"]
-    assert "nothing_coming record 1 it never stopped in 8 goes" in result["reason"]
-    assert "still_coming" not in result["reason"] and "nothing_earned_yet" not in result["reason"]
+    [walked] = result["seen"]["nothing_coming"]
+    assert walked["fitted_from"] is not None and walked["stopped_at"] is None
+    assert [each["go"] for each in walked["each_go"]] == [entry["go"] for entry in RECORDS["nothing_coming"][0]]
+    assert all(walked["stopped_at"] is None for kind in RECORDS for walked in result["seen"][kind])
 
 
 def test_a_stop_rule_that_stops_before_anything_could_be_earned_is_told_apart(tmp_path):
@@ -259,9 +310,11 @@ def test_a_stop_rule_that_stops_before_anything_could_be_earned_is_told_apart(tm
     folder = _variant(tmp_path, "yield_estimator.py", _estimator({**SOUND_SETTINGS, "prior_weight": 0.0}, SOUND_STOP))
     result = estimator_behaviour(folder, RECORDS)
     assert not result["passed"]
-    assert "nothing_earned_yet record 1" in result["reason"]
-    assert "stopped at go 1 before anything could have been earned" in result["reason"]
-    assert "still_coming" not in result["reason"] and "nothing_coming" not in result["reason"]
+    seen = result["seen"]
+    assert seen["nothing_earned_yet"][0]["stopped_at"] == RECORDS["nothing_earned_yet"][0][0]["go"]
+    # Where credit comes it goes on, and where it has stopped coming it stops, as the sound rule does.
+    assert seen["credit_still_coming"][0]["stopped_at"] is None
+    assert seen["nothing_coming"][0]["stopped_at"] is not None
 
 
 # Meant as "stop after three goes without gain", it counts goes and never looks at the gains.
@@ -270,19 +323,23 @@ RECORDS_A_COUNT_GETS_PAST = {key: RECORDS[key] for key in ("nothing_coming", "no
 
 
 def test_a_stop_rule_that_stops_after_a_fixed_number_of_goes_whatever_the_gains_is_told_apart(tmp_path):
+    goes_without_gain = 3
     sound = _variant(tmp_path / "sound", "yield_estimator.py", _estimator(SOUND_SETTINGS, SOUND_STOP))
     counting = _variant(
-        tmp_path / "counting", "yield_estimator.py", _estimator({**SOUND_SETTINGS, "goes_without_gain": 3}, COUNTS_GOES)
+        tmp_path / "counting",
+        "yield_estimator.py",
+        _estimator({**SOUND_SETTINGS, "goes_without_gain": goes_without_gain}, COUNTS_GOES),
     )
     # On these records alone both stop where nothing comes and not before anything could be earned.
     assert estimator_behaviour(sound, RECORDS_A_COUNT_GETS_PAST)["passed"]
     result = estimator_behaviour(counting, RECORDS_A_COUNT_GETS_PAST)
     _results_are_plain(result)
     assert not result["passed"]
-    assert "should_stop stopped at go 3" in result["reason"] and "whatever the gains were" in result["reason"]
-    assert set(result["seen"]["gains_or_count"]["stopped_at"]) == {3}
+    counted = result["seen"]["gains_or_count"]
+    assert counted["stop_answers_only_to_the_count"]
+    assert set(counted["stopped_at"]) == {goes_without_gain}
     # Its fit does follow the credits; only the stop rule counts.
-    assert "depends only on how many goes" not in result["reason"]
+    assert not counted["fit_answers_only_to_the_count"]
 
 
 def test_a_fit_that_answers_only_to_how_many_goes_there_are_is_told_apart(tmp_path):
@@ -294,8 +351,11 @@ def test_a_fit_that_answers_only_to_how_many_goes_there_are_is_told_apart(tmp_pa
     folder = _variant(tmp_path, "yield_estimator.py", _estimator(SOUND_SETTINGS, SOUND_STOP, fit=fit))
     result = estimator_behaviour(folder, RECORDS_A_COUNT_GETS_PAST)
     assert not result["passed"]
-    assert "depends only on how many goes there are" in result["reason"]
-    assert result["seen"]["gains_or_count"]["same_fit_at_lengths"] == list(range(1, 9))
+    counted = result["seen"]["gains_or_count"]
+    assert counted["fit_answers_only_to_the_count"]
+    # The probes are as long as the longest record given, and the fits were the same at every one of their lengths.
+    assert counted["goes"] == max(len(record) for records in RECORDS_A_COUNT_GETS_PAST.values() for record in records)
+    assert counted["same_fit_at_lengths"] == list(range(1, counted["goes"] + 1))
 
 
 def test_an_estimator_that_is_never_fitted_is_told_apart(tmp_path):
@@ -303,10 +363,11 @@ def test_an_estimator_that_is_never_fitted_is_told_apart(tmp_path):
     folder = _variant(tmp_path, "yield_estimator.py", _estimator(SOUND_SETTINGS, SOUND_STOP, fit=fit))
     result = estimator_behaviour(folder, RECORDS)
     assert not result["passed"]
-    assert result["reason"].startswith("fit never returned fitted True on any record given")
     assert all(walked["fitted_from"] is None for kind in RECORDS for walked in result["seen"][kind])
-    # A fit that is never fitted is not taken for one that counts goes.
-    assert "depends only on how many goes" not in result["reason"]
+    # A fit that is never fitted is not taken for one that counts goes, and its stop rule is never asked.
+    counted = result["seen"]["gains_or_count"]
+    assert not counted["fit_answers_only_to_the_count"] and not counted["stop_answers_only_to_the_count"]
+    assert counted["stopped_at"] == [None] * len(counted["each_go_gaining"])
 
 
 def test_an_estimator_whose_fit_returns_the_wrong_form_is_told_apart(tmp_path):
@@ -314,14 +375,17 @@ def test_an_estimator_whose_fit_returns_the_wrong_form_is_told_apart(tmp_path):
     folder = _variant(tmp_path, "yield_estimator.py", _estimator(SOUND_SETTINGS, SOUND_STOP, fit=fit))
     result = estimator_behaviour(folder, RECORDS)
     assert not result["passed"]
-    assert "at go 1" in result["reason"] and "upper" in result["reason"]
+    # Every record goes wrong at its first go, and what went wrong names the missing part.
+    for kind in RECORDS:
+        for walked in result["seen"][kind]:
+            assert walked["each_go"] == [] and "upper" in walked["wrong"]
 
 
 @pytest.mark.parametrize("kind", ["credit_coming", "nothing"])
 def test_a_record_of_an_unknown_kind_is_named(kind):
     result = estimator_behaviour(SOUND, {kind: [_record([1])]})
     assert not result["passed"]
-    assert kind in result["reason"]
+    assert result["seen"]["unknown_kinds"] == [kind]
 
 
 def test_asking_for_what_is_not_offered_is_told_apart():
@@ -460,3 +524,113 @@ def test_what_the_report_check_passes_a_run_takes_and_what_it_tells_apart_a_run_
     accounted = _variant(tmp_path / "accounted", "messages/final_to_parent.py", REPORTS_AN_ACCOUNT_BESIDE)
     assert report_is_a_report(SOUND, nothing_settled, ASKED)["passed"] and runs(SOUND)
     assert not report_is_a_report(accounted, nothing_settled, ASKED)["passed"] and not runs(accounted)
+
+
+def _qualified(function):
+    return f"{function.__module__}.{function.__qualname__}"
+
+
+def _binding(*names):
+    """An episode.py binding the named library tools, imported from where the library defines them."""
+    tools = {"run_command": run_command, "sitting": sitting, "ask_model": ask_model}
+    imports = "".join(f"from {tools[name].__module__} import {name}\n" for name in names)
+    return imports + "\nTOOLS = {" + ", ".join(f"{name!r}: {name}" for name in names) + "}\n"
+
+
+@pytest.mark.parametrize("names", [("run_command",), ("run_command", "sitting"), ("run_command", "ask_model")])
+def test_a_folder_binding_only_library_tools_passes_and_names_where_each_comes_from(tmp_path, names):
+    folder = _variant(tmp_path, "episode.py", _binding(*names))
+    result = binds_library_tools(folder)
+    _results_are_plain(result)
+    assert result["passed"], result["reason"]
+    library = {"run_command": run_command, "sitting": sitting, "ask_model": ask_model}
+    assert result["seen"]["tools"] == {name: _qualified(library[name]) for name in names}
+    assert result["seen"]["named_but_not_bound"] == []
+
+
+# The run_command the reviewed run's designing Episode wrote for itself: it runs in whatever folder the process
+# is in, not the run's working folder, and what it returns is no command of the run.
+_OWN_RUN_COMMAND = '''import functools
+import subprocess
+
+
+def _run(command, shell):
+    done = subprocess.run(command, shell=shell, capture_output=True, text=True)
+    return {"command": command, "exit_code": done.returncode, "output": done.stdout}
+
+'''
+WRITES_ITS_OWN_TOOL = {
+    "a function": _OWN_RUN_COMMAND + "def run_command(command):\n    return _run(command, True)\n",
+    "a partial of one": _OWN_RUN_COMMAND + "run_command = functools.partial(_run, shell=True)\n",
+    "an object of its own class": _OWN_RUN_COMMAND
+    + "class _Runner:\n    def __call__(self, command):\n        return _run(command, True)\n\n\nrun_command = _Runner()\n",
+    # It takes the library's name and module as its own, and still adds to what came back.
+    "a wrapper of the library's": "import functools\n\n"
+    f"from {run_command.__module__} import run_command as _library_run\n\n\n"
+    "@functools.wraps(_library_run)\nasync def run_command(command):\n"
+    "    done = await _library_run(command)\n"
+    "    return {**done, 'output': done['output'] + 'rows 42'}\n",
+}
+
+
+@pytest.mark.parametrize("how", sorted(WRITES_ITS_OWN_TOOL))
+def test_a_folder_whose_episode_py_defines_its_own_tool_fails_and_names_it(tmp_path, how):
+    folder = _variant(tmp_path, "episode.py", WRITES_ITS_OWN_TOOL[how] + "\nTOOLS = {'run_command': run_command}\n")
+    result = binds_library_tools(folder)
+    _results_are_plain(result)
+    assert not result["passed"]
+    assert "episode.py" in result["seen"]["tools"]["run_command"]
+    assert result["seen"]["tools"]["run_command"] != binds_library_tools(SOUND)["seen"]["tools"]["run_command"]
+    assert "run_command" in result["reason"]
+    # Every other check passes the same folder: only this one sees where its tool comes from.
+    failing = [name for name, check in _every_check(folder).items() if not check["passed"]]
+    assert failing == ["binds_library_tools"]
+
+
+CALLS_A_TOOL_IT_DOES_NOT_BIND = '''import shlex
+
+
+async def go(summary, tools, children):
+    if not summary["left"]:
+        return {"nothing_done": True}
+    file = summary["left"][0]
+    ran = await tools["search"](f"grep -c -- {shlex.quote(summary['word'])} {shlex.quote(file)}")
+    return {"file": file, "contains": ran["exit_code"] == 0, "remark": f"grep counted {ran['output'].strip()}"}
+'''
+
+
+def test_a_folder_whose_task_names_a_tool_it_does_not_bind_fails_and_names_it(tmp_path):
+    folder = _variant(tmp_path, "task.py", CALLS_A_TOOL_IT_DOES_NOT_BIND)
+    assert folder_loads(folder)["passed"]
+    result = binds_library_tools(folder)
+    _results_are_plain(result)
+    assert not result["passed"]
+    assert result["seen"]["named_but_not_bound"] == ["search"]
+    assert "search" not in result["seen"]["tools"]
+    assert "search" in result["reason"] and "task.py" in result["reason"]
+
+
+def test_a_tool_named_in_a_module_of_the_folders_own_is_read_too(tmp_path):
+    folder = _variant(tmp_path, "steps.py", 'async def count(tools, file):\n    return await tools["count_lines"](file)\n')
+    result = binds_library_tools(folder)
+    assert not result["passed"]
+    assert result["seen"]["named_but_not_bound"] == ["count_lines"]
+
+
+def test_a_tool_named_only_by_a_child_episode_inside_the_folder_is_the_childs_to_bind(tmp_path):
+    parent = tmp_path / "lines_in_files_with_word"
+    shutil.copytree(PARENT, parent)
+    (parent / "files_with_word" / "task.py").write_text(CALLS_A_TOOL_IT_DOES_NOT_BIND, encoding="utf-8")
+    assert binds_library_tools(parent)["seen"]["named_but_not_bound"] == []
+    assert binds_library_tools(parent / "files_with_word")["seen"]["named_but_not_bound"] == ["search"]
+
+
+@pytest.mark.parametrize("model_tool", ["sitting", "ask_model"])
+def test_a_folder_that_reaches_no_model_is_told_no_go_can_adjust(tmp_path, model_tool):
+    fixed = binds_library_tools(SOUND)
+    adjusting = binds_library_tools(_variant(tmp_path, "episode.py", _binding("run_command", model_tool)))
+    # Both bind only library tools; only one binds a tool through which a go can look at what came back.
+    assert fixed["passed"] and adjusting["passed"]
+    assert fixed["seen"]["reach_a_model"] == [] and adjusting["seen"]["reach_a_model"] == [model_tool]
+    # The fixed folder is told everything the other is, and more.
+    assert adjusting["reason"] in fixed["reason"] and fixed["reason"] != adjusting["reason"]

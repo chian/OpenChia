@@ -1,20 +1,24 @@
-"""What the design Episode's work is worth: the checks its folder passes as it stands.
+"""What the design Episode's work is worth: the checks its folder passed when they were last made.
 
-Credit reads the summary's "checks" (what the last check of the folder saw),
-so a sitting that changes files earns nothing until the folder is checked,
-and a folder that regresses loses credit. Finding that a check fails is not
-credited; passing is.
+Credit reads the summary's "checks", the checks made most recently: by a check
+go, or by code right after a sitting, which checks the folder as that sitting
+left it. So every go changes or confirms the credit at once, and a folder that
+regresses loses credit. Finding that a check fails is not credited; passing is.
+
+The formula is provisional and stays in this form: one point per check passed.
 """
 
 from __future__ import annotations
 
 MEANING = (
-    "How many of the checks the folder passes as it stands. Each check is one fact worked out by code about the "
-    "folder: that it loads, that its own files run in the order a run uses them, that its credit answers to what "
-    "is established, that its yield estimator behaves on records, that what its parent asks for is something it "
-    "offers, and that what its final_to_parent returns is a report a run takes. Before any check has been made "
-    "the credit is zero. A folder that passes more checks than before is closer to done; one "
-    "that passes fewer has lost ground."
+    "How many checks the folder passed when they were last made, as it stands. Code checks the folder right after "
+    "every sitting, and a check go checks it on made-up inputs. Each check is one fact worked out by code about the "
+    "folder: that it loads; that its tools are the library's, bound in TOOLS; that its own files run in the order a "
+    "run uses them; that its credit answers to what is established; that its yield estimator behaves on records; "
+    "that what its parent asks for is something it offers; and that what its final_to_parent returns is a report a "
+    "run takes. Until there has been a check go, a sitting is checked only on the first two, since the others need "
+    "made-up inputs. Zero before any check is made, seven when every check passes. A folder that passes more "
+    "checks than before is closer to done; one that passes fewer has lost ground."
 )
 
 

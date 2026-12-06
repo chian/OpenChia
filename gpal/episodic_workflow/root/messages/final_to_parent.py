@@ -13,7 +13,8 @@ OFFERS = {
         "Each claim the work is judged on, with its meaning, the words of the task statement it was named from, "
         "where it stands (how well it is known, how far it has been shown to move, the latest value) and the rows "
         "shown for it: each row says which run of which built Episode showed it, or that it came from the root's own "
-        "carried-out step, and in which go and command."
+        "carried-out step, and in which go and command, and the exit code of that command. Runs, goes and commands "
+        "are counted from 1; for the root's own step the go is the go it was and the command is 1."
     ),
     "held": "What the root's credit holds, and the most it could hold.",
     "episodes_built": (
@@ -23,8 +24,12 @@ OFFERS = {
         "when that run failed, what went wrong."
     ),
     "carried_out": (
-        "Each step the root carried out itself: the go it was, the command, its exit code and "
+        "Each step the root carried out itself: the go it was (the first go is 1), the command, its exit code and "
         "everything it printed."
+    ),
+    "held_back": (
+        "Each carry_out go that carried nothing out, because its command was begun in a go that was cut off and may "
+        "already have been carried out: the go it was (the first go is 1), the command and the words held back."
     ),
     "unsettled": (
         "What could not be settled: claims with nothing shown for them, what Episodes built could not settle or "
@@ -68,6 +73,10 @@ def _carried_out(summary):
     return list(summary["carried_out"])
 
 
+def _held_back(summary):
+    return list(summary["held_back"])
+
+
 def _unsettled(summary):
     out = []
     if not summary["claims"]:
@@ -98,6 +107,7 @@ PIECES = {
     "held": _held,
     "episodes_built": _episodes_built,
     "carried_out": _carried_out,
+    "held_back": _held_back,
     "unsettled": _unsettled,
 }
 

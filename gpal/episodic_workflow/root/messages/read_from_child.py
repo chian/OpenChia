@@ -1,8 +1,9 @@
 """What the root Episode takes from a child Episode's report.
 
 A child sends its report once, when its own stop rule has ended its run, so
-every report read here closes one whole run, and ``goes`` are the outcomes of
-that run's goes, in order.
+every report read here closes one whole run, and ``goes`` are that run's goes
+in order, one entry each: {"go": n, "outcome", "calls"}, n counted from 1, with
+every tool call the go made and what came back.
 
 From ``design_child`` the root takes what was found as it stands: the name of
 the folder that was written and what each check of it saw, with what could not
@@ -13,28 +14,49 @@ From an Episode built during the run it takes what was found, what could not be
 settled and why, and what is needed, and it sorts every number in what was
 found. A number is reported for a claim when it stands as the value of an
 object ``{"claim": <claim name>, "value": <number>, "go": <go>, "command":
-<command>}`` inside a found piece, where go and command (both counted from 0)
-name the command of that run that printed it. Such a number becomes a row when
-``gpal.episodic_workflow.episode_support.printed_numbers.printed_by`` confirms that this one command
-printed it and that the command's own text does not hold it; the row is
-stamped with the Episode, which of its runs this is, and the text of the
-command. Every other number, whether reported for a claim and not confirmed or
-standing anywhere else, was only written, by whoever wrote the report, and is
-listed under "written" with where it stood and why it is not a row. The go and
-command of a reported number say where to look; they are not numbers of their
-own.
+<command>}`` inside a found piece, where go is the go of that run and command
+which of the commands that go ran through the library's terminal tools, both
+counted from 1. Such a number becomes a row when ``printed_by`` confirms, from
+the recorded calls of the run, that this one command printed it and that the
+command's own text does not hold it. A list of commands the child's own task
+wrote into its outcomes is not looked at: what an Episode's own code returned
+is not a command of the run.
+
+Every other number was only written, by whoever wrote the report, and is listed
+under "written" with where it stood and why it is not a row. What a child
+expects of a step it prepared, such as {"expected_accuracy": 0.71}, is listed
+there too, beside that step in what was found. The go and command of a reported
+number only say where to look; they are listed as written when they cannot be
+that, a go or command number beside a "value" that is a number.
+
+Nothing a child's report or goes hold makes this raise: a report the root
+cannot read as a row is listed as written, with why.
 """
 
 from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 
-from gpal.episodic_workflow.episode_support.printed_numbers import numbers_in, printed_by
+from gpal.episodic_workflow.episode_support.printed_numbers import printed_by
 
 from .msg_to_child import DESIGN_CHILD
 
-# The parts of an object that reports a number for a claim.
-REPORTED = ("claim", "value", "go", "command")
+# The parts of an object that reports a number for a claim; go and command say where to look.
+WHERE_TO_LOOK = ("go", "command")
+NOT_REPORTED = (
+    'it does not stand as "value" in an object {"claim", "value", "go", "command"}, so nothing names the command '
+    "that printed it"
+)
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_count(value: Any) -> bool:
+    """A go or command number: a whole number from 1."""
+
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
 
 
 def _where(path: Sequence[Any]) -> str:
@@ -46,21 +68,8 @@ def _where(path: Sequence[Any]) -> str:
     return text
 
 
-def _at(value: Any, path: Sequence[Any]) -> Any:
-    for step in path:
-        value = value[step]
-    return value
-
-
-def _reported(found: Mapping[str, Any], path: Sequence[Any]) -> Mapping[str, Any] | None:
-    """The object a number stands in, when the number is one of the parts of an object that reports a value for a claim."""
-
-    if len(path) < 2 or path[-1] not in REPORTED:
-        return None
-    holder = _at(found, path[:-1])
-    if isinstance(holder, Mapping) and isinstance(holder.get("claim"), str) and "value" in holder:
-        return holder
-    return None
+def _is_reported(value: Any) -> bool:
+    return isinstance(value, Mapping) and isinstance(value.get("claim"), str) and "value" in value
 
 
 def _run(child: str, summary: Mapping[str, Any]) -> int:
@@ -69,72 +78,96 @@ def _run(child: str, summary: Mapping[str, Any]) -> int:
     return summary["episodes"].get(child, {"runs": 0})["runs"] + 1
 
 
-def _row_or_why(
-    reported: Mapping[str, Any], claims: set[str], goes: Sequence[Mapping[str, Any]], child: str, run: int
-) -> tuple[dict[str, Any] | None, str | None]:
-    """The row a number reported for a claim makes, or why it makes none."""
+class _Sorting:
+    """The rows and the written numbers of one report of a built Episode, sorted as its found pieces are walked."""
 
-    claim, value = reported["claim"], reported["value"]
-    if claim not in claims:
-        return None, f'the root has named no claim "{claim}"'
-    missing = [part for part in ("go", "command") if part not in reported]
-    if missing:
-        return None, (
-            f"it is reported for \"{claim}\" without {' and '.join(missing)}, so nothing names the command that "
-            "printed it"
-        )
-    printed = printed_by(value, goes, reported["go"], reported["command"])
-    if not printed["printed"]:
-        return None, printed["why"]
-    go, command = reported["go"], reported["command"]
-    row = {
-        "claim": claim,
-        "value": value,
-        "episode": child,
-        "run": run,
-        "go": go,
-        "command": command,
-        "printed_by": goes[go]["commands"][command]["command"],
-    }
-    return row, None
+    def __init__(self, child: str, summary: Mapping[str, Any], goes: Any) -> None:
+        self.child = child
+        self.run = _run(child, summary)
+        self.claims = {claim["name"] for claim in summary["claims"]}
+        self.goes = goes
+        self.rows: list[dict[str, Any]] = []
+        self.written: list[dict[str, Any]] = []
 
+    def _write(self, path: Sequence[Any], number: Any, why: str) -> None:
+        self.written.append({"where": _where(path), "value": number, "why": why})
 
-def _from_built(child: str, report: Mapping[str, Any], summary: Mapping[str, Any], goes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    found = report["found"]
-    claims = {claim["name"] for claim in summary["claims"]}
-    run = _run(child, summary)
-    rows: list[dict[str, Any]] = []
-    written: list[dict[str, Any]] = []
-    for path, number in numbers_in(found):
-        reported = _reported(found, path)
-        if reported is not None and path[-1] in ("go", "command"):
-            continue
-        if reported is None:
-            why = (
-                "it does not stand as the value of an object "
-                '{"claim", "value", "go", "command"}, so nothing names the command that printed it'
+    def walk(self, value: Any, path: tuple[Any, ...]) -> None:
+        if _is_number(value):
+            self._write(path, value, NOT_REPORTED)
+        elif _is_reported(value):
+            self._reported(value, path)
+        elif isinstance(value, Mapping):
+            for key, item in value.items():
+                self.walk(item, path + (key,))
+        elif isinstance(value, (list, tuple)):
+            for position, item in enumerate(value):
+                self.walk(item, path + (position,))
+
+    def _row_or_why(self, reported: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str]:
+        """The row a number reported for a claim makes, or why it makes none."""
+
+        claim, value = reported["claim"], reported["value"]
+        if claim not in self.claims:
+            return None, f'the root has named no claim "{claim}"'
+        missing = [part for part in WHERE_TO_LOOK if part not in reported]
+        if missing:
+            return None, (
+                f'it is reported for "{claim}" without {" and ".join(missing)}, so nothing names the command that '
+                "printed it"
             )
-        else:
-            row, why = _row_or_why(reported, claims, goes, child, run)
+        go, command = reported["go"], reported["command"]
+        printed = printed_by(value, self.goes, go, command)
+        if not printed["printed"]:
+            return None, printed["why"]
+        row = {
+            "claim": claim,
+            "value": value,
+            "episode": self.child,
+            "run": self.run,
+            "go": go,
+            "command": command,
+            "exit_code": printed["exit_code"],
+            "printed_by": printed["command"],
+        }
+        if row in self.rows:
+            return None, "this report already gave the same row"
+        return row, ""
+
+    def _reported(self, reported: Mapping[str, Any], path: tuple[Any, ...]) -> None:
+        """An object that reports a value for a claim: its value is a row or written, and so are go and command
+        when they cannot say where to look."""
+
+        claim, value = reported["claim"], reported["value"]
+        if _is_number(value):
+            row, why = self._row_or_why(reported)
             if row is not None:
-                if row not in rows:
-                    rows.append(row)
+                self.rows.append(row)
+            else:
+                self._write(path + ("value",), value, why)
+        else:
+            self.walk(value, path + ("value",))
+        for key, item in reported.items():
+            if key in ("claim", "value"):
                 continue
-        written.append({"where": _where(path), "value": number, "why": why})
-    return {
-        "found": found,
-        "not_settled": report["not_settled"],
-        "needs": report["needs"],
-        "rows": rows,
-        "written": written,
-    }
+            if key in WHERE_TO_LOOK and _is_number(item):
+                if not _is_number(value):
+                    self._write(path + (key,), item, f'it stands under "{key}" beside a "value" for "{claim}" that is not a number')
+                elif not _is_count(item):
+                    self._write(
+                        path + (key,), item, f'it stands under "{key}" for "{claim}" and is not a {key} number (a whole number from 1)'
+                    )
+                continue
+            self.walk(item, path + (key,))
 
 
-def read_from_child(
-    child: str, report: Mapping[str, Any], summary: Mapping[str, Any], goes: Sequence[Mapping[str, Any]]
-) -> dict[str, Any]:
+def read_from_child(child: str, report: Mapping[str, Any], summary: Mapping[str, Any], goes: Any) -> dict[str, Any]:
     """What the root takes from the report of the child Episode named ``child``; for a built Episode, with its rows and what was only written."""
 
+    taken = {"found": report["found"], "not_settled": report["not_settled"], "needs": report["needs"]}
     if child == DESIGN_CHILD:
-        return {"found": report["found"], "not_settled": report["not_settled"], "needs": report["needs"]}
-    return _from_built(child, report, summary, goes)
+        return taken
+    sorting = _Sorting(child, summary, goes)
+    for piece, value in report["found"].items():
+        sorting.walk(value, (piece,))
+    return {**taken, "rows": sorting.rows, "written": sorting.written}

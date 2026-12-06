@@ -2,29 +2,57 @@
 
 The root loads as a folder; its credit is nothing before a row is entered, a
 number the named command printed raises it and one only written does not, and a
-row from the root's own carry_out counts as a result. A design or run go
-returns a commission and holds no child: the system runs the child inside that
-same go. Its estimator reads end as an observed zero, a look as no observation,
-a go that commissions design_child as an attempt, and can stop a root that
-never named a claim.
+row from the root's own carry_out counts as a result. Goes, commands and runs
+are counted from 1 and every row carries the exit code of the command that
+printed it.
+
+The stop: every go is observed, end is an idle go and every other go, a
+refused answer included, is a working go. The cases below are walked through
+the folder's own files, as a run walks them (read_from_parent, internal_summary
+and credit after each go, the record, fit and should_stop), with the settings
+the formula was walked with, and each says where the root stops or that it
+does not.
+
+A go: a design or run go returns a commission and holds no child; carry_out
+runs the model's one command with the bound run_command, unless that command
+was begun in a cut-off attempt at this go and nothing came back; look_inside
+shows each chosen go by its number with the commands the library's terminal
+tools ran in it; the directory where Episode folders are written is in the
+request to design_child and in nothing the model is shown.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
+import math
+import sys
 from pathlib import Path
 
 import pytest
 
-from gpal.episodic_workflow.episode_support.model_asking import Rejection
 from gpal.config import settings_from
+from gpal.episodic_workflow.episode_support.model_asking import Rejection
+from gpal.episodic_workflow.episode_support.printed_numbers import commands_of
+from gpal.episodic_workflow.episode_support.sitting import sitting
+from gpal.episodic_workflow.episode_support.terminal_command import run_command
 from gpal.episodic_workflow.root import task as root_task
 from gpal.episodic_workflow.root.messages import read_from_child as root_read
 from method_loop import episode_folder_run
-from method_loop.episode_folder import load, problems
+from method_loop.episode_folder import loaded, problems
 from method_loop.episode_folder_messages import message_problems, report_problems
 
 ROOT = Path(__file__).resolve().parents[2] / "gpal" / "episodic_workflow" / "root"
+
+
+def _library(function):
+    """The name a recorded tool call carries under "library" for a function bound from the library."""
+
+    return f"{function.__module__}.{function.__qualname__}"
+
+
+SITTING = _library(sitting)
+RUN_COMMAND = _library(run_command)
 
 TASK = (
     "In this directory the file todo.txt holds 6 lines. Copy every one of its lines into done.txt. "
@@ -50,6 +78,7 @@ def _commissioned(child, taken, request=None):
 DESIGNED = {
     "choice": "design",
     "why": "built",
+    "episode": "counter",
     "commissioned": [
         _commissioned(
             "design_child",
@@ -60,29 +89,34 @@ DESIGNED = {
 }
 
 
-def _row(value, episode="counter", run=1, go=0, command=0):
+def _row(value, episode="counter", run=1, go=1, command=1, claim=CLAIM["name"], exit_code=0, printed_by="python count.py"):
     return {
-        "claim": CLAIM["name"],
+        "claim": claim,
         "value": value,
         "episode": episode,
         "run": run,
         "go": go,
         "command": command,
-        "printed_by": "python count.py",
+        "exit_code": exit_code,
+        "printed_by": printed_by,
     }
 
 
-def _ran(rows, run=1, written=()):
-    taken = {"found": {}, "not_settled": {}, "needs": [], "rows": list(rows), "written": list(written)}
+def _ran(rows, written=(), found=None):
+    taken = {"found": found or {}, "not_settled": {}, "needs": [], "rows": list(rows), "written": list(written)}
     return {"choice": "run", "why": "ran", "commissioned": [_commissioned("counter", taken)]}
 
 
-def _carried_out(output="lines 4\n"):
-    return {"choice": "carry_out", "why": "the step", "command": "python step.py", "exit_code": 0, "output": output}
+def _carried_out(output="lines 4\n", command="python step.py", exit_code=0):
+    return {"choice": "carry_out", "why": "the step", "command": command, "exit_code": exit_code, "output": output}
 
 
-def _entered(rows, written=()):
-    return {"choice": "enter", "why": "the numbers", "from_go": 3, "rows": list(rows), "written": list(written)}
+def _entered(rows, from_go, written=()):
+    return {"choice": "enter", "why": "the numbers", "from_go": from_go, "rows": list(rows), "written": list(written)}
+
+
+ENDED = {"choice": "end", "why": "nothing further", "nothing_done": True}
+REFUSED = {"nothing_done": True, "rejected": {"gave": {"choice": "answer"}, "why": "at choice: no such choice"}}
 
 
 @pytest.fixture(autouse=True)
@@ -96,11 +130,17 @@ def supplies():
 
 @pytest.fixture(scope="module")
 def folder():
-    return load(ROOT)
+    with loaded(ROOT) as root:
+        yield root
 
 
-def _summary(folder, outcomes):
-    return folder.parts["internal_summary"].internal_summary({"task": TASK}, outcomes)
+def _given(folder, task=TASK):
+    message = {"settle": task, "for": "the benchmark answer", "asked": [], "given": {"task": task}}
+    return folder.parts["read_from_parent"].read_from_parent(message)
+
+
+def _summary(folder, outcomes, task=TASK):
+    return folder.parts["internal_summary"].internal_summary(_given(folder, task), outcomes)
 
 
 def _credit(folder, outcomes):
@@ -134,26 +174,37 @@ def test_a_number_the_named_command_printed_raises_the_credit_and_a_written_one_
     assert only_written == before
 
 
+def _counted(output="lines 4\n", exit_code=0):
+    """A run of one go whose one sitting, bound from the library, ran the counting command."""
+
+    command = {"command": "python count.py", "exit_code": exit_code, "output": output}
+    returned = {"account": "counted", "calls": [], "commands": [command], "failure": None}
+    call = {"call": 1, "tool": "sitting", "library": SITTING, "arguments": {"text": "count", "toolsets": ["terminal"]}, "returned": returned}
+    return [{"go": 1, "outcome": {"account": "counted"}, "calls": [call]}]
+
+
 def test_a_report_number_becomes_a_row_only_when_the_command_it_names_printed_it(folder):
     summary = _summary(folder, [NAMED, DESIGNED])
-    goes = [{"commands": [{"command": "python count.py", "output": "lines 4\n", "exit_code": 0}]}]
-    named = {"claim": CLAIM["name"], "go": 0, "command": 0}
+    goes = _counted(exit_code=1)
+    named = {"claim": CLAIM["name"], "go": 1, "command": 1}
     report = {"found": {"count": {**named, "value": 4}, "hoped": {**named, "value": 6}}, "not_settled": {}, "needs": []}
     taken = root_read.read_from_child("counter", report, summary, goes)
-    assert [row["value"] for row in taken["rows"]] == [4]
+    assert [(row["value"], row["go"], row["command"], row["exit_code"]) for row in taken["rows"]] == [(4, 1, 1, 1)]
     assert [entry["value"] for entry in taken["written"]] == [6]
     outcome = {"choice": "run", "why": "ran", "commissioned": [_commissioned("counter", taken)]}
     assert _credit(folder, [NAMED, DESIGNED, outcome]) > _credit(folder, [NAMED, DESIGNED])
 
 
 def test_a_row_from_the_roots_own_carry_out_counts_as_a_result(folder):
-    outcomes = [NAMED, _carried_out(), _entered([_row(4, episode="root", run=1, go=3)])]
+    outcomes = [NAMED, _carried_out(), _entered([_row(4, episode="root", run=1, go=2)], from_go=2)]
     assert _credit(folder, outcomes) > _credit(folder, [NAMED, _carried_out()])
 
 
 def test_a_number_entered_but_not_traced_adds_nothing(folder):
-    written = [{"where": "claims[0]", "value": 6, "why": "6 was never printed by a command that ran"}]
-    assert _credit(folder, [NAMED, _carried_out(), _entered([], written=written)]) == _credit(folder, [NAMED, _carried_out()])
+    written = [{"claim": CLAIM["name"], "value": 6, "why": "6 was not printed by the command of go 2"}]
+    assert _credit(folder, [NAMED, _carried_out(), _entered([], from_go=2, written=written)]) == _credit(
+        folder, [NAMED, _carried_out()]
+    )
 
 
 def test_a_second_run_adds_less_than_the_first(folder):
@@ -171,12 +222,6 @@ def test_a_value_past_the_target_moves_no_further_than_the_target(folder):
     assert past == pytest.approx(at_target)
 
 
-def test_what_the_root_is_shown_holds_expected_and_actual_side_by_side(folder):
-    summary = _summary(folder, [NAMED, _carried_out("lines 4\n"), _entered([_row(4, episode="root", go=3)])])
-    assert summary["rows"][0]["value"] == 4
-    assert summary["sheets"][CLAIM["name"]]["stands_at"] == 4
-
-
 def test_report_gives_every_asked_piece_or_why_not(folder):
     final = folder.parts["final_to_parent"]
     asked = list(final.OFFERS)
@@ -185,7 +230,170 @@ def test_report_gives_every_asked_piece_or_why_not(folder):
     assert report_problems(folder, asked, report) == []
 
 
-# The estimator.
+# The stop, walked through the folder's own files.
+
+# The settings the formula was walked with; the folder's own SETTINGS may be tuned without changing what these cases show.
+WALKED = {
+    "rate_memory": 0.7,
+    "acting_memory": 0.5,
+    "imagined_goes": 2.0,
+    "imagined_share": 0.25,
+    "error_widths": 2.0,
+    "stop_below_gains": 0.5,
+    "coarsest_gain": 0.1,
+}
+KNOWING_OF_ONE_RESULT = 1 - 1 / math.sqrt(2)
+KNOWING_OF_TWO_RESULTS = 1 - 1 / math.sqrt(3)
+
+
+def _walk(folder, outcomes, task=TASK):
+    """Each go in turn as a run makes it: credit read on the summary after the go, the record entry, the fit and the stop rule.
+
+    Gives the go (counted from 1) at which the stop rule ended the root, or None, and the record up to there.
+    """
+
+    estimator = folder.parts["yield_estimator"]
+    settings = {**estimator.SETTINGS, **WALKED}
+    record = []
+    before = _credit(folder, [])
+    for number in range(1, len(outcomes) + 1):
+        after = folder.parts["credit"].credit(_summary(folder, outcomes[:number], task))
+        record.append({"go": number, "credit_before": before, "credit_after": after, "outcome": outcomes[number - 1]})
+        before = after
+        fitted = estimator.fit(record, settings)
+        if fitted["fitted"] and estimator.should_stop(fitted, settings):
+            return number, record
+    return None, record
+
+
+def _credits(record):
+    return [entry["credit_after"] for entry in record]
+
+
+LOOKED = {"choice": "look_inside", "why": "see", "episode": "counter", "shown": []}
+HELD_BACK = {"choice": "carry_out", "why": "the step", "command": "python step.py", "nothing_done": True, "held_back": "begun before"}
+FAILED_RUN = {"choice": "run", "why": "ran", "commissioned": [{"child": "counter", "request": {}, "failed": "its report was refused"}]}
+
+WORKING_GOES_THAT_GAIN_NOTHING = {
+    "read_task": {"choice": "read_task", "why": "read", "found": []},
+    "look_inside": LOOKED,
+    "carry_out": _carried_out("nothing to count\n"),
+    "held_back_carry_out": HELD_BACK,
+    "refused_answer": REFUSED,
+    "failed_run": FAILED_RUN,
+    "design": DESIGNED,
+}
+
+
+@pytest.mark.parametrize("working", list(WORKING_GOES_THAT_GAIN_NOTHING), ids=str)
+def test_with_no_claim_named_working_goes_that_gain_nothing_stop_the_root_at_go_10(folder, working):
+    stopped, record = _walk(folder, [WORKING_GOES_THAT_GAIN_NOTHING[working]] * 40)
+    assert set(_credits(record)) == {0.0}
+    assert stopped == 10
+
+
+def test_a_root_that_only_chooses_end_from_the_start_stops_at_go_3(folder):
+    stopped, _ = _walk(folder, [ENDED] * 40)
+    assert stopped == 3
+
+
+def test_three_refused_answers_at_the_start_do_not_stop_the_root_where_three_ends_do(folder):
+    refused, record = _walk(folder, [REFUSED] * 3)
+    ended, _ = _walk(folder, [ENDED] * 3)
+    assert len(record) == 3
+    assert refused is None
+    assert ended == 3
+
+
+PASS_OR_FAIL_TASK = "The work is judged on whether the check passes."
+PASSES = {
+    "name": "passes",
+    "meaning": "1 when the check passes, 0 when it fails",
+    "better": "higher",
+    "without_work": 0,
+    "target": 1,
+    "change_that_matters": 1,
+    "weight": 1,
+    "quoted_from_task": "judged on whether the check passes",
+}
+
+
+def test_a_pass_or_fail_claim_does_not_stop_the_root_at_its_third_go_but_at_go_11_once_gains_end(folder):
+    """The change that matters is the whole way, so every smaller gain is worth waiting for until the goes show none come."""
+
+    named = {"choice": "name_claims", "why": "named", "claims": [PASSES]}
+    failed_check = _ran([_row(0, claim="passes", printed_by="python check.py")])
+    named_again = {**named, "already_fixed": True}
+    nothing = [LOOKED, named_again, {"choice": "read_task", "why": "read", "found": []}, _ran([]), _carried_out("FAIL\n")]
+    stopped, record = _walk(folder, [named, DESIGNED, failed_check, *nothing * 8], PASS_OR_FAIL_TASK)
+    assert _credits(record)[:3] == pytest.approx([0.0, 0.0, KNOWING_OF_ONE_RESULT])
+    assert set(_credits(record)[3:]) == {_credits(record)[2]}
+    assert stopped == 11
+
+
+def test_the_copy_run_stops_at_go_9(folder):
+    """Name, design, a run with no row, a run that copied every line, end, carry out the count, enter it, then ends."""
+
+    count = "python count.py"
+    outcomes = [
+        NAMED,
+        DESIGNED,
+        _ran([]),
+        _ran([_row(6, run=2)]),
+        ENDED,
+        _carried_out("lines 6\n", command=count),
+        _entered([_row(6, episode="root", run=1, go=6, printed_by=count)], from_go=6),
+        *[ENDED] * 10,
+    ]
+    stopped, record = _walk(folder, outcomes)
+    one, two = 1 + KNOWING_OF_ONE_RESULT, 1 + KNOWING_OF_TWO_RESULTS
+    assert _credits(record) == pytest.approx([0.0, 0.0, 0.0, one, one, one, two, two, two])
+    assert stopped == 9
+
+
+def test_end_after_one_working_go_that_gained_is_fitted_and_does_not_stop_the_root(folder):
+    stopped, record = _walk(folder, [NAMED, DESIGNED, _ran([_row(1)]), ENDED])
+    estimator = folder.parts["yield_estimator"]
+    settings = {**estimator.SETTINGS, **WALKED}
+    fitted = estimator.fit(record, settings)
+    assert _credits(record)[2] > 0
+    assert fitted["fitted"]
+    assert stopped is None
+
+
+FINE_TASK = "The work is judged on how many of the 100 items are sorted."
+ITEMS = {
+    "name": "items",
+    "meaning": "how many of the 100 items are sorted",
+    "better": "higher",
+    "without_work": 0,
+    "target": 100,
+    "change_that_matters": 1,
+    "weight": 1,
+    "quoted_from_task": "how many of the 100 items are sorted",
+}
+LAST_GAIN = 120
+
+
+def _one_more_item_every_third_go(goes):
+    """Name the claim, carry out the count, then every third go enter one more sorted item from it, up to LAST_GAIN; look between."""
+
+    count = "python sort.py"
+    outcomes = [{"choice": "name_claims", "why": "named", "claims": [ITEMS]}, _carried_out("sorted items\n", command=count)]
+    for number in range(3, goes + 1):
+        if number % 3 == 0 and number <= LAST_GAIN:
+            outcomes.append(_entered([_row(number // 3, claim="items", episode="root", go=2, printed_by=count)], from_go=2))
+        else:
+            outcomes.append(LOOKED)
+    return outcomes
+
+
+def test_one_change_that_matters_every_third_go_keeps_the_root_working_and_it_stops_soon_after_the_gains_end(folder):
+    stopped, record = _walk(folder, _one_more_item_every_third_go(LAST_GAIN + 40), FINE_TASK)
+    gains = [entry["credit_after"] - entry["credit_before"] for entry in record]
+    assert [number for number, gain in enumerate(gains, start=1) if gain > 0][-1] == LAST_GAIN
+    assert stopped is not None
+    assert LAST_GAIN + 3 < stopped <= LAST_GAIN + 12
 
 
 def _entry(go, outcome, before, after):
@@ -209,88 +417,31 @@ def _then(record, outcome):
 
 def _fit(folder, record):
     estimator = folder.parts["yield_estimator"]
-    return estimator.fit(record, estimator.SETTINGS)
+    return estimator.fit(record, {**estimator.SETTINGS, **WALKED})
 
 
-def _stops(folder, record):
-    estimator = folder.parts["yield_estimator"]
-    result = estimator.fit(record, estimator.SETTINGS)
-    return result["fitted"] and estimator.should_stop(result, estimator.SETTINGS)
-
-
-def test_estimator_is_not_fitted_on_goes_that_are_no_observation(folder):
-    record = [_entry(1, NAMED, 0.0, 0.0)]
-    for choice in ("read_task", "look_inside", "read_task", "look_inside", "read_task"):
-        record = _then(record, {"choice": choice})
-    assert _fit(folder, record)["fitted"] is False
-
-
-def test_a_look_is_no_observation(folder):
+def test_end_is_an_idle_go_and_lowers_what_the_next_go_is_expected_to_earn(folder):
     base = _attempts(0.4, 0.3, 0.2)
-    looked = [base[0]]
-    for entry in base[1:]:
-        looked = _then(looked, {"choice": "look_inside", "episode": "counter", "shown": []})
-        looked.append(entry)
-    looked = _then(looked, {"choice": "read_task", "found": []})
-    plain, seen = _fit(folder, base), _fit(folder, looked)
-    assert plain["fitted"] and seen["fitted"]
-    assert seen["expected_next_gain"] == pytest.approx(plain["expected_next_gain"])
-    assert seen["upper"] == pytest.approx(plain["upper"])
-
-
-def test_end_is_an_observed_zero(folder):
-    base = _attempts(0.4, 0.3, 0.2)
-    ended = _then(base, {"choice": "end", "why": "nothing further", "nothing_done": True})
+    ended = _then(base, ENDED)
     plain, seen = _fit(folder, base), _fit(folder, ended)
     assert seen["fitted"]
     assert seen["expected_next_gain"] < plain["expected_next_gain"]
 
 
-def test_a_root_that_never_named_a_claim_and_only_chose_end_is_observed_and_can_be_stopped(folder):
-    ending = {"choice": "end", "why": "nothing further", "nothing_done": True}
-    record, fits = [], []
-    for go in range(1, 31):
-        record = [*record, _entry(go, ending, 0.0, 0.0)]
-        fits.append(_fit(folder, record))
-    fitted = [fit for fit in fits if fit["fitted"]]
-    assert fitted
-    gains = [fit["expected_next_gain"] for fit in fitted]
-    assert gains == sorted(gains, reverse=True)
-    assert _stops(folder, record)
-
-
-def test_a_root_that_only_keeps_designing_is_observed_as_attempts_that_earned_nothing(folder):
-    designing = {"choice": "design", "why": "again", "commissioned": DESIGNED["commissioned"]}
-    base = _attempts(0.4, 0.3, 0.2)
-    keeps_designing = base
-    for _ in range(3):
-        keeps_designing = _then(keeps_designing, designing)
-    looking = base
-    for _ in range(3):
-        looking = _then(looking, {"choice": "look_inside", "episode": "counter", "shown": []})
-    designed, looked, plain = _fit(folder, keeps_designing), _fit(folder, looking), _fit(folder, base)
-    assert designed["fitted"]
-    assert designed["expected_next_gain"] < looked["expected_next_gain"] == pytest.approx(plain["expected_next_gain"])
-
-
-def test_end_alone_after_one_attempt_does_not_stop_the_root(folder):
-    record = _then(_attempts(0.02), {"choice": "end", "why": "x", "nothing_done": True})
-    assert not _stops(folder, record)
-
-
 def test_stop_follows_what_is_left_to_earn(folder):
     estimator = folder.parts["yield_estimator"]
+    settings = {**estimator.SETTINGS, **WALKED}
     nearly_all_left = _fit(folder, _attempts(0.02, 0.02, 0.02))
     nothing_left = _fit(folder, _attempts(1.0, 0.6, 0.4))
     assert nearly_all_left["fitted"] and nothing_left["fitted"]
-    assert not estimator.should_stop(nearly_all_left, estimator.SETTINGS)
-    assert estimator.should_stop(nothing_left, estimator.SETTINGS)
+    assert not estimator.should_stop(nearly_all_left, settings)
+    assert estimator.should_stop(nothing_left, settings)
     assert nothing_left["upper"] <= nearly_all_left["upper"]
 
 
-def test_the_estimator_reads_a_run_that_failed_as_an_attempt_that_added_nothing(folder):
+def test_a_run_that_failed_reads_as_a_working_go_that_gained_nothing(folder):
     base = _attempts(0.4, 0.3, 0.2)
-    failed = _then(base, {"choice": "run", "commissioned": [{"child": "counter", "request": {}, "failed": "its report was refused"}]})
+    failed = _then(base, FAILED_RUN)
     nothing = _then(base, {"choice": "run", "commissioned": [_commissioned("counter", {"rows": []})]})
     plain, seen, flat = _fit(folder, base), _fit(folder, failed), _fit(folder, nothing)
     assert seen["fitted"] and seen["expected_next_gain"] < plain["expected_next_gain"]
@@ -299,8 +450,9 @@ def test_the_estimator_reads_a_run_that_failed_as_an_attempt_that_added_nothing(
 
 # A go commissions; it never holds a child. The system runs the child inside that same go.
 
+BUILT_GOAL = "Count the lines of todo.txt."
 BUILT_FILES = {
-    "goal.py": 'GOAL = "Count the lines."\nRESULT = "The count."\n',
+    "goal.py": f'GOAL = "{BUILT_GOAL}"\nRESULT = "The count."\n',
     "task.py": "async def go(summary, tools, children):\n    return {'nothing_done': True}\n",
     "credit.py": 'MEANING = "How many lines are counted."\n\n\ndef credit(summary):\n    return 0.0\n',
     "yield_estimator.py": (
@@ -310,8 +462,8 @@ BUILT_FILES = {
     ),
     "episode.py": "TOOLS = {}\n",
     "messages/read_from_parent.py": (
-        'ACCEPTS = {"directory": "where the files are"}\nREQUIRED = ("directory",)\n\n\n'
-        'def read_from_parent(message):\n    return {"directory": message["given"]["directory"]}\n'
+        'ACCEPTS = {"folder": "where the files are, inside the working folder"}\nREQUIRED = ("folder",)\n\n\n'
+        'def read_from_parent(message):\n    return {"folder": message["given"]["folder"]}\n'
     ),
     "messages/internal_summary.py": "def internal_summary(given, outcomes):\n    return {}\n",
     "messages/final_to_parent.py": (
@@ -320,6 +472,48 @@ BUILT_FILES = {
         '    return {"found": {}, "not_settled": {piece: "nothing counted" for piece in asked}, "needs": []}\n'
     ),
 }
+
+
+def _command(text, output, exit_code=0):
+    return {"command": text, "exit_code": exit_code, "output": output}
+
+
+# The last run of counter: go 1 a sitting that ran two commands and a function of counter's own folder that ran
+# nothing through the run's terminal; go 2 the library's run_command.
+COUNTER_GOES = [
+    {
+        "go": 1,
+        "outcome": {"account": "looked and counted"},
+        "calls": [
+            {
+                "call": 1,
+                "tool": "sitting",
+                "library": SITTING,
+                "arguments": {"text": "count", "toolsets": ["file", "terminal"]},
+                "returned": {
+                    "account": "looked and counted",
+                    "calls": [],
+                    "commands": [_command("ls lists", "todo.txt\n"), _command("python count.py", "lines 4\n")],
+                    "failure": None,
+                },
+            },
+            {"call": 2, "tool": "own_count", "library": None, "arguments": {}, "returned": _command("own", "lines 6\n")},
+        ],
+    },
+    {
+        "go": 2,
+        "outcome": {"account": "counted again"},
+        "calls": [
+            {
+                "call": 1,
+                "tool": "run_command",
+                "library": RUN_COMMAND,
+                "arguments": {"command": "wc -l lists/done.txt"},
+                "returned": _command("wc -l lists/done.txt", "4 lists/done.txt\n", exit_code=0),
+            }
+        ],
+    },
+]
 
 
 class _Children:
@@ -332,7 +526,7 @@ class _Children:
         return sorted(path.name for path in Path(self.folder).iterdir())
 
     def goes(self, name):
-        return [{"commands": [{"command": "python count.py", "output": "lines 4\n", "exit_code": 0}]}]
+        return COUNTER_GOES
 
 
 @pytest.fixture
@@ -345,16 +539,35 @@ def children(tmp_path):
     return _Children(tmp_path)
 
 
-def _choosing(answer):
-    """Tools whose ask_model puts one answer through the root's own admission, as the model's choice would be."""
+class _Scripted:
+    """Tools whose ask_model puts one answer through the root's own admission, as the model's choice would be, and
+    keeps what the model was shown; run_command keeps each command it is called with.
 
-    async def ask_model(role, instructions, text, admit):
-        return admit(answer)
+    As the library's ask_model does, a refused answer carries the text the model gave.
+    """
 
-    async def run_command(command):
-        return {"command": command, "exit_code": 0, "output": "lines 4\n"}
+    def __init__(self, answer, printed=lambda command: _command(command, "lines 4\n")):
+        self.answer, self.printed = answer, printed
+        self.shown, self.commands = [], []
 
-    return {"ask_model": ask_model, "run_command": run_command}
+    async def ask_model(self, role, instructions, text, admit):
+        self.shown.append(instructions + "\n" + text)
+        try:
+            return admit(self.answer)
+        except Rejection as rejection:
+            rejection.rejected = json.dumps(self.answer)
+            raise
+
+    async def run_command(self, command):
+        self.commands.append(command)
+        return self.printed(command)
+
+    def tools(self):
+        return {"ask_model": self.ask_model, "run_command": self.run_command}
+
+
+def _go(summary, scripted, children):
+    return asyncio.run(root_task.go(summary, scripted.tools(), children))
 
 
 def _run_answer(given=None):
@@ -363,7 +576,7 @@ def _run_answer(given=None):
         "settle": "count the lines",
         "for": "to enter the count",
         "asked": ["count"],
-        "given": {"directory": "."} if given is None else given,
+        "given": {"folder": "lists"} if given is None else given,
     }
     return {"choice": "run", "why": "see the count", "runs": [run]}
 
@@ -373,72 +586,172 @@ def _commissions(done):
 
 
 def test_a_run_go_returns_a_commission_of_the_built_episode_and_holds_no_child(folder, children):
-    summary = _summary(folder, [NAMED, DESIGNED])
-    done = asyncio.run(root_task.go(summary, _choosing(_run_answer()), children))
+    done = _go(_summary(folder, [NAMED, DESIGNED]), _Scripted(_run_answer()), children)
     request = _commissions(done)["counter"]
     assert list(_commissions(done)) == ["counter"]
-    assert request["given"] == {"directory": "."} and request["asked"] == ["count"]
+    assert request["given"] == {"folder": "lists"} and request["asked"] == ["count"]
     assert "commissioned" not in done and "taken" not in done
 
 
-def test_a_design_go_returns_a_commission_of_design_child_and_holds_no_child(folder, children):
+def test_a_design_go_commissions_design_child_with_the_directory_the_model_never_sees(folder, children):
+    """The only absolute path the root's model could hand a child is the one it is shown, so it is shown none."""
+
+    directory = str(Path(children.folder).resolve())
+    checked = {"folder_loads": {"passed": True, "reason": f"{directory}/counter loads"}}
+    designed_there = {
+        **DESIGNED,
+        "commissioned": [
+            _commissioned(
+                "design_child",
+                {"found": {"episode": "counter", "checks": checked}, "not_settled": {}, "needs": []},
+                {"name": "counter", "settle": "a count", "directory": directory},
+            )
+        ],
+    }
     answer = {"choice": "design", "why": "build it", "name": "tally", "settle": "a count", "parent_needs": "the count", "known": "lists/"}
-    done = asyncio.run(root_task.go(_summary(folder, [NAMED]), _choosing(answer), children))
+    scripted = _Scripted(answer)
+    done = _go(_summary(folder, [NAMED, designed_there]), scripted, children)
     request = _commissions(done)["design_child"]
     assert list(_commissions(done)) == ["design_child"]
-    assert request["name"] == "tally" and request["settle"] == "a count"
-    assert Path(request["directory"]).is_absolute()
+    assert (request["name"], request["settle"], request["known"]) == ("tally", "a count", "lists/")
+    assert request["directory"] == directory
+    assert BUILT_GOAL in scripted.shown[0]
+    assert directory not in scripted.shown[0]
 
 
 def test_what_a_report_needed_is_met_by_what_is_commissioned_next(folder, children):
-    needed = {"found": {}, "not_settled": {}, "needs": [{"what": "a bigger directory", "why": "the files ran out"}]}
-    first = {
-        "choice": "run",
-        "why": "ran",
-        "commissioned": [_commissioned("counter", {**needed, "rows": [], "written": []})],
-    }
-    summary = _summary(folder, [NAMED, DESIGNED, first])
-    done = asyncio.run(root_task.go(summary, _choosing(_run_answer(given={"directory": "big"})), children))
-    assert _commissions(done)["counter"]["given"] == {"directory": "big"}
+    needed = {"found": {}, "not_settled": {}, "needs": [{"what": "a bigger folder", "why": "the files ran out"}]}
+    first = {"choice": "run", "why": "ran", "commissioned": [_commissioned("counter", {**needed, "rows": [], "written": []})]}
+    done = _go(_summary(folder, [NAMED, DESIGNED, first]), _Scripted(_run_answer(given={"folder": "big"})), children)
+    assert _commissions(done)["counter"]["given"] == {"folder": "big"}
 
 
 def test_a_run_that_failed_is_shown_to_the_next_choice_and_holds_nothing(folder, children):
-    failed = {
-        "choice": "run",
-        "why": "ran",
-        "commissioned": [
-            {"child": "counter", "request": {}, "failed": "root/counter: messages/final_to_parent.py: its report was refused"}
-        ],
-    }
+    words = "root/counter: messages/final_to_parent.py: its report was refused"
+    failed = {"choice": "run", "why": "ran", "commissioned": [{"child": "counter", "request": {}, "failed": words}]}
     outcomes = [NAMED, DESIGNED, failed]
     assert _credit(folder, outcomes) == _credit(folder, [NAMED, DESIGNED])
-    shown = []
-
-    async def ask_model(role, instructions, text, admit):
-        shown.append(text)
-        return admit({"choice": "end", "why": "seen"})
-
-    done = asyncio.run(root_task.go(_summary(folder, outcomes), {"ask_model": ask_model}, children))
-    assert "its report was refused" in shown[0]
+    scripted = _Scripted({"choice": "end", "why": "seen"})
+    done = _go(_summary(folder, outcomes), scripted, children)
+    assert words in scripted.shown[0]
     assert done["nothing_done"] is True
 
 
-def test_a_choice_the_root_does_not_have_is_a_go_that_did_nothing_and_commissions_nothing(folder, children):
+def test_what_the_root_is_shown_holds_what_a_child_expected_beside_what_its_own_step_printed(folder, children):
+    """The child prepared the step and wrote what it expects as a plain number; the root carried the step out at go 4."""
+
+    step = {"command": "python step.py", "expected_lines": 6}
+    printed = "copied lines: 4 of 6\n"
+    prepared = _ran([], written=[{"where": "step.expected_lines", "value": 6, "why": "only written"}], found={"step": step})
+    outcomes = [
+        NAMED,
+        DESIGNED,
+        prepared,
+        _carried_out(printed, command=step["command"], exit_code=0),
+        _entered([_row(4, episode="root", go=4, printed_by=step["command"])], from_go=4),
+    ]
+    summary = _summary(folder, outcomes)
+    assert summary["episodes"]["counter"]["last_run"]["found"]["step"] == step
+    assert summary["carried_out"] == [{"go": 4, "command": step["command"], "exit_code": 0, "output": printed}]
+    assert [row["value"] for row in summary["rows"]] == [4]
+    scripted = _Scripted({"choice": "end", "why": "seen"})
+    _go(summary, scripted, children)
+    assert f'"expected_lines": {step["expected_lines"]}' in scripted.shown[0]
+    assert json.dumps(printed) in scripted.shown[0]
+
+
+def test_a_choice_the_root_does_not_have_is_a_go_that_did_nothing_and_carries_what_the_model_gave(folder, children):
     unknown = {"choice": "guess", "why": "no reason", "episode": "counter"}
-    done = asyncio.run(root_task.go(_summary(folder, [NAMED, DESIGNED]), _choosing(unknown), children))
-    assert done["nothing_done"] is True and "commission" not in done and done["rejected"]["why"]
+    done = _go(_summary(folder, [NAMED, DESIGNED]), _Scripted(unknown), children)
+    assert done["nothing_done"] is True and "commission" not in done
+    assert json.loads(done["rejected"]["gave"]) == unknown
 
 
-def test_carry_out_runs_one_exact_command_itself_and_the_outcome_holds_what_it_printed(folder, children):
-    answer = {"choice": "carry_out", "why": "the step", "command": "python step.py"}
-    done = asyncio.run(root_task.go(_summary(folder, [NAMED, DESIGNED]), _choosing(answer), children))
-    assert (done["command"], done["exit_code"], done["output"]) == ("python step.py", 0, "lines 4\n")
+def test_carry_out_runs_the_models_one_command_once_and_the_outcome_holds_what_it_printed(folder, children):
+    answer = {"choice": "carry_out", "why": "the step", "command": "python step.py --all"}
+    returned = []
+
+    def printed(command):
+        returned.append(_command(command, f"ran {command}: lines 4\n", exit_code=3))
+        return returned[-1]
+
+    scripted = _Scripted(answer, printed)
+    done = _go(_summary(folder, [NAMED, DESIGNED]), scripted, children)
+    assert scripted.commands == [answer["command"]]
+    assert (done["command"], done["exit_code"], done["output"]) == tuple(returned[0][part] for part in ("command", "exit_code", "output"))
     assert "commission" not in done
 
 
-def test_a_refused_model_answer_is_a_go_that_did_nothing_and_says_what_was_refused(folder, children):
+def _interrupted(command):
+    return [{"tool": "run_command", "library": RUN_COMMAND, "arguments": {"command": command}}]
+
+
+def test_carry_out_of_a_command_begun_in_a_cut_off_attempt_at_this_go_is_held_back(folder, children):
+    command = "python submit.py models/b.pt"
+    answer = {"choice": "carry_out", "why": "the step", "command": command}
+    summary = _summary(folder, [NAMED, DESIGNED])
+    held, other, plain = _Scripted(answer), _Scripted(answer), _Scripted(answer)
+    done = _go({**summary, "interrupted": _interrupted(command)}, held, children)
+    _go({**summary, "interrupted": _interrupted("python submit.py models/a.pt")}, other, children)
+    _go(summary, plain, children)
+    assert held.commands == []
+    assert done["nothing_done"] is True and done["command"] == command and done["held_back"]
+    assert other.commands == plain.commands == [command]
+
+
+def test_enter_makes_a_row_of_the_carried_out_go_its_one_command_and_its_exit_code(folder, children):
+    outcomes = [NAMED, _carried_out("lines 4\n", command="python step.py", exit_code=3)]
+    answer = {
+        "choice": "enter",
+        "why": "the count",
+        "from_go": 2,
+        "numbers": [{"claim": CLAIM["name"], "value": 4}, {"claim": CLAIM["name"], "value": 6}],
+    }
+    done = _go(_summary(folder, outcomes), _Scripted(answer), children)
+    step = outcomes[1]
+    assert [(row["value"], row["episode"], row["run"], row["go"], row["command"]) for row in done["rows"]] == [(4, "root", 1, 2, 1)]
+    assert (done["rows"][0]["exit_code"], done["rows"][0]["printed_by"]) == (step["exit_code"], step["command"])
+    assert [entry["value"] for entry in done["written"]] == [6]
+    assert _credit(folder, [*outcomes, done]) > _credit(folder, outcomes)
+
+
+def test_look_inside_shows_each_chosen_go_by_its_number_with_the_commands_the_library_ran(folder, children):
+    ran = _ran([])
+    answer = {"choice": "look_inside", "why": "see", "episode": "counter", "goes": [2, 1], "text": "whole"}
+    done = _go(_summary(folder, [NAMED, DESIGNED, ran]), _Scripted(answer), children)
+    by_number = {entry["go"]: entry for entry in COUNTER_GOES}
+    assert [shown["go"] for shown in done["shown"]] == [2, 1]
+    for shown in done["shown"]:
+        assert shown["outcome"] == by_number[shown["go"]]["outcome"]
+        assert shown["commands"] == commands_of(by_number[shown["go"]])
+    assert "lines 6\n" not in [command["output"] for shown in done["shown"] for command in shown["commands"]]
+    every = _go(_summary(folder, [NAMED, DESIGNED, ran]), _Scripted({**answer, "goes": "all"}), children)
+    assert [shown["go"] for shown in every["shown"]] == [entry["go"] for entry in COUNTER_GOES]
+
+
+def test_a_refused_model_answer_is_a_go_that_did_nothing_and_carries_what_the_model_gave_and_why(folder, children):
+    gave = '{"choice": "answer"}'
+
     async def ask_model(role, instructions, text, admit):
-        raise Rejection("malformed_part", "choice", "no such choice", {"choice": "answer"})
+        raise Rejection("malformed_part", "choice", "no such choice", gave)
 
     done = asyncio.run(root_task.go(_summary(folder, [NAMED]), {"ask_model": ask_model}, children))
-    assert done["nothing_done"] is True and done["rejected"]["why"]
+    assert done["nothing_done"] is True
+    assert done["rejected"]["gave"] == gave
+    assert "no such choice" in done["rejected"]["why"]
+
+
+def _private_loads():
+    return sorted(name for name in sys.modules if name.startswith("_episode_folder_"))
+
+
+def test_goes_that_read_a_built_folder_leave_no_load_of_it_behind(folder, children):
+    summary = _summary(folder, [NAMED, DESIGNED])
+    before = _private_loads()
+    shown = []
+    for _ in range(3):
+        scripted = _Scripted({"choice": "end", "why": "nothing further"})
+        _go(summary, scripted, children)
+        shown.extend(scripted.shown)
+    assert all(BUILT_GOAL in text for text in shown)
+    assert _private_loads() == before

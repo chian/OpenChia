@@ -5,6 +5,12 @@ reads the same supplies as a sitting (``gpal.episodic_workflow.episode_support.s
 command acts in ``supplied("terminal")``, the run's terminal setting, in a
 sandbox of its own, and the terminal tool keeps its files under
 ``supplied("state_dir")``.
+
+What this returns is a command of the run: a number counts as printed only
+where a command like this one (or one inside a sitting) printed it. The
+printed-number functions in ``printed_numbers`` recognise the call by where
+this function comes from, so an Episode binds this function itself in its
+``TOOLS`` and does not write its own.
 """
 
 from __future__ import annotations

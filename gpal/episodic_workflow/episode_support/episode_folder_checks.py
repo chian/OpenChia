@@ -6,18 +6,28 @@ in plain words why that passes or not. The results are facts for a designer to
 act on; nothing here refuses, runs or changes a folder, and no go is made.
 
 A file that raises while being tried is something seen, not a crash of the
-check, so a designer learns which file failed and how.
+check, so a designer learns which file failed and how. Every check loads the
+folder only for as long as it looks and releases it after, so checking a folder
+again and again during a long run leaves no modules behind.
 """
 
 from __future__ import annotations
 
+import ast
+import contextlib
 import copy
+import functools
+import inspect
 import json
 import math
+import os
+import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
-from method_loop.episode_folder import EpisodeFolder, EpisodeFolderError, load
+from gpal.episodic_workflow.episode_support.model_asking import ask_model
+from gpal.episodic_workflow.episode_support.sitting import sitting
+from method_loop.episode_folder import EpisodeFolder, EpisodeFolderError, folder_paths_in, loaded
 # The same rules a run applies to a message, a report and a fit result, so a
 # designer is told exactly what a run would refuse.
 from method_loop.episode_folder_messages import message_problems, report_problems
@@ -26,6 +36,7 @@ from method_loop.episode_folder_run import check_fit
 __all__ = [
     "RECORD_KINDS",
     "asked_is_offered",
+    "binds_library_tools",
     "credit_responds",
     "estimator_behaviour",
     "folder_loads",
@@ -46,13 +57,6 @@ def _result(passed: bool, tried: Any, seen: Any, reason: str) -> dict[str, Any]:
     return {"passed": passed, "tried": tried, "seen": seen, "reason": reason}
 
 
-def _loaded(path: str | Path) -> tuple[EpisodeFolder | None, list[str]]:
-    try:
-        return load(path), []
-    except EpisodeFolderError as error:
-        return None, error.problems
-
-
 def _not_loaded(path: str | Path, problems: list[str], tried: Any) -> dict[str, Any]:
     return _result(
         False,
@@ -60,6 +64,16 @@ def _not_loaded(path: str | Path, problems: list[str], tried: Any) -> dict[str, 
         {"load_problems": problems},
         f"The folder at {path} does not load, so nothing else was tried: " + " ".join(problems),
     )
+
+
+def _on_folder(path: str | Path, tried: Any, look: Callable[[EpisodeFolder], dict[str, Any]]) -> dict[str, Any]:
+    """``look(folder)`` on the folder at ``path``, released when it returns; or why the folder does not load."""
+    with contextlib.ExitStack() as stack:
+        try:
+            folder = stack.enter_context(loaded(path))
+        except EpisodeFolderError as error:
+            return _not_loaded(path, error.problems, tried)
+        return look(folder)
 
 
 def _raised(exc: BaseException) -> str:
@@ -78,15 +92,163 @@ def _plain(value: Any) -> Any:
 def folder_loads(path: str | Path) -> dict[str, Any]:
     """Whether the folder loads and each of its files supplies what it must."""
     tried = f"loading the folder at {path} as the method loop loads an Episode folder"
-    folder, problems = _loaded(path)
-    if folder is None:
-        return _not_loaded(path, problems, tried)
-    return _result(
-        True,
-        tried,
-        {"parts": sorted(folder.parts)},
-        f"The folder loads and every part it holds supplies what it must: {', '.join(sorted(folder.parts))}.",
+
+    def look(folder: EpisodeFolder) -> dict[str, Any]:
+        return _result(
+            True,
+            tried,
+            {"parts": sorted(folder.parts)},
+            f"The folder loads and every part it holds supplies what it must: {', '.join(sorted(folder.parts))}.",
+        )
+
+    return _on_folder(path, tried, look)
+
+
+def _layers(tool: Callable[..., Any]) -> list[Any]:
+    """Each function or class that calling ``tool`` passes through, outermost first.
+
+    Partials, bound methods and wrappers (``__wrapped__``) are followed in;
+    an object called through its class's ``__call__`` is its class.
+    """
+    layers: list[Any] = []
+    target: Any = tool
+    while True:
+        if isinstance(target, functools.partial):
+            target = target.func
+        elif inspect.ismethod(target):
+            target = target.__func__
+        elif inspect.isfunction(target) or inspect.isclass(target) or inspect.isbuiltin(target):
+            layers.append(target)
+            inner = getattr(target, "__wrapped__", None)
+            if inner is None or any(inner is seen for seen in layers):
+                return layers
+            target = inner
+        else:
+            layers.append(type(target))
+            return layers
+
+
+def _qualified(target: Any) -> str:
+    return f"{target.__module__}.{target.__qualname__}"
+
+
+def _written_in(target: Any, folder: Path) -> str | None:
+    """The file of ``folder`` that defines ``target``, relative to it; None when it is defined outside.
+
+    Both the file its code was compiled from and the file of the module it
+    names are looked at, so a function a folder's file made with exec is still
+    that folder's. A wrapper copies the module name of what it wraps, so its
+    code's file is looked at first.
+    """
+    code = getattr(target, "__code__", None)
+    module_file = getattr(sys.modules.get(getattr(target, "__module__", None) or ""), "__file__", None)
+    root = Path(os.path.realpath(folder))
+    for file in (code.co_filename if code is not None else None, module_file):
+        if file and Path(os.path.realpath(file)).is_relative_to(root):
+            return Path(os.path.realpath(file)).relative_to(root).as_posix()
+    return None
+
+
+def _own_files(folder: Path) -> list[Path]:
+    """The folder's own Python files: not those of the child Episode folders inside it, not bytecode caches."""
+    children = list(folder_paths_in(folder).values())
+    return sorted(
+        file
+        for file in folder.rglob("*.py")
+        if "__pycache__" not in file.parts and not any(file.is_relative_to(child) for child in children)
     )
+
+
+def _named_tools(folder: Path) -> dict[str, list[str]]:
+    """Each literal name used as ``tools["name"]`` in the folder's own files, with the files that use it."""
+    named: dict[str, list[str]] = {}
+    for file in _own_files(folder):
+        try:
+            tree = ast.parse(file.read_text(encoding="utf-8"), filename=str(file))
+        except SyntaxError:
+            # A file no part imports may be half-written; it names nothing a go can call.
+            continue
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Subscript)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "tools"
+                and isinstance(node.slice, ast.Constant)
+                and isinstance(node.slice.value, str)
+            ):
+                where = named.setdefault(node.slice.value, [])
+                relative = file.relative_to(folder).as_posix()
+                if relative not in where:
+                    where.append(relative)
+    return named
+
+
+# The library tools through which a go can show a model what came back and let it choose what to do next.
+_MODEL_TOOLS = {_qualified(sitting), _qualified(ask_model)}
+
+
+def binds_library_tools(path: str | Path) -> dict[str, Any]:
+    """Whether the folder's TOOLS are the library's and bind every tool its task names.
+
+    A tool counts as the library's when nothing that calling it passes
+    through (partials, bound methods, wrappers) is defined in the folder's own
+    files. Every ``tools["name"]`` with a literal name
+    in the folder's own files must be bound in TOOLS. Seen: where each bound
+    tool comes from, the names used but not bound, and which bound names are
+    the library's sitting or ask_model, the tools through which a go can look
+    at what came back and adjust.
+    """
+    tried = {
+        "how": "where each function in TOOLS of episode.py is defined, and every tools[\"name\"] with a literal "
+        "name in the folder's own files, read with ast"
+    }
+
+    def look(folder: EpisodeFolder) -> dict[str, Any]:
+        tools: dict[str, str] = {}
+        written_here: list[str] = []
+        reach: list[str] = []
+        for name, tool in folder.parts["episode"].TOOLS.items():
+            layers = _layers(tool)
+            # A wrapper written in the folder runs the folder's code first, whatever it wraps.
+            relative = next(
+                (where for where in (_written_in(layer, folder.path) for layer in layers) if where is not None), None
+            )
+            if relative is not None:
+                tools[name] = f"defined in this folder ({relative})"
+                written_here.append(f"{name} ({relative})")
+                continue
+            tools[name] = _qualified(layers[-1])
+            if tools[name] in _MODEL_TOOLS:
+                reach.append(name)
+        named = _named_tools(folder.path)
+        unbound = sorted(name for name in named if name not in tools)
+        seen = {"tools": tools, "named_but_not_bound": unbound, "reach_a_model": reach}
+
+        words: list[str] = []
+        if written_here:
+            words.append(
+                f"TOOLS binds functions written in this folder: {', '.join(written_here)}. A function written in "
+                "the folder does not act through the run's terminal, and nothing it returns is a command of the "
+                "run, so no number from it can become a row. Bind the library's tools instead, imported from "
+                "gpal.episodic_workflow.episode_support, for example "
+                '{"sitting": sitting, "run_command": run_command}.'
+            )
+        if unbound:
+            words.append(
+                "The task names tools TOOLS does not bind, so a go that calls one fails: "
+                + "; ".join(f"tools[{name!r}] in {', '.join(named[name])}" for name in unbound)
+                + "."
+            )
+        if not words:
+            words.append("Every tool in TOOLS comes from outside this folder, and every tool the task names is bound.")
+        if not reach:
+            words.append(
+                "No tool bound is the library's sitting or ask_model, so no go of this Episode can look at what "
+                "came back and adjust: every go is fixed code."
+            )
+        return _result(not written_here and not unbound, tried, seen, " ".join(words))
+
+    return _on_folder(path, tried, look)
 
 
 def _credit_of(folder: EpisodeFolder, summary: Any) -> tuple[float | None, str | None]:
@@ -120,10 +282,10 @@ def credit_responds(
         "unrelated_pairs": len(pairs),
         "how": "credit(summary) on each summary given",
     }
-    folder, problems = _loaded(path)
-    if folder is None:
-        return _not_loaded(path, problems, tried)
+    return _on_folder(path, tried, lambda folder: _credit_responds(folder, summaries, pairs, tried))
 
+
+def _credit_responds(folder: EpisodeFolder, summaries: list[Any], pairs: list[tuple], tried: Any) -> dict[str, Any]:
     failures: list[str] = []
     readings: list[dict[str, Any]] = []
     for index, summary in enumerate(summaries, start=1):
@@ -246,7 +408,14 @@ def _gains_or_count(folder: EpisodeFolder, records: dict[str, list[Any]]) -> tup
     ]
     gain = max([value for value in gains if value > 0], default=1.0)
     levels = [0.0, gain, 10 * gain]
-    seen: dict[str, Any] = {"goes": length, "each_go_gaining": levels, "same_fit_at_lengths": [], "stopped_at": []}
+    seen: dict[str, Any] = {
+        "goes": length,
+        "each_go_gaining": levels,
+        "same_fit_at_lengths": [],
+        "stopped_at": [],
+        "fit_answers_only_to_the_count": False,
+        "stop_answers_only_to_the_count": False,
+    }
     if length == 0:
         return seen, []
     probes = [_steady(level, length) for level in levels]
@@ -268,6 +437,7 @@ def _gains_or_count(folder: EpisodeFolder, records: dict[str, list[Any]]) -> tup
 
     failures: list[str] = []
     if fitted_somewhere and len(seen["same_fit_at_lengths"]) == length:
+        seen["fit_answers_only_to_the_count"] = True
         failures.append(
             f"fit gave the same result on records whose every go gained {named}, at every length from 1 to "
             f"{length} goes: it depends only on how many goes there are, not on the credits in the record."
@@ -279,6 +449,7 @@ def _gains_or_count(folder: EpisodeFolder, records: dict[str, list[Any]]) -> tup
     )
     stopped = seen["stopped_at"][0]
     if stopped is not None and all(at == stopped for at in seen["stopped_at"]):
+        seen["stop_answers_only_to_the_count"] = True
         failures.append(
             f"should_stop stopped at go {stopped} on each of the records whose every go gained {named}: it stops "
             "after a number of goes, whatever the gains were. A stop rule that fits the credits stops sooner "
@@ -301,7 +472,8 @@ def estimator_behaviour(path: str | Path, records: dict[str, list[Any]]) -> dict
     each go of one gaining nothing, of one the largest gain given and of one
     ten times that, must not give the same fit at every length, and the stop
     rule must not stop at the same go on all three. Seen under
-    ``"gains_or_count"``.
+    ``"gains_or_count"``, with ``"fit_answers_only_to_the_count"`` and
+    ``"stop_answers_only_to_the_count"`` saying which, if either, was found.
     """
     tried = {
         "records": {kind: len(given) for kind, given in records.items()},
@@ -319,10 +491,10 @@ def estimator_behaviour(path: str | Path, records: dict[str, list[Any]]) -> dict
             f"No record was tried: {', '.join(unknown)} is not a kind of record; the kinds are "
             f"{', '.join(RECORD_KINDS)}.",
         )
-    folder, problems = _loaded(path)
-    if folder is None:
-        return _not_loaded(path, problems, tried)
+    return _on_folder(path, tried, lambda folder: _estimator_behaviour(folder, records, tried))
 
+
+def _estimator_behaviour(folder: EpisodeFolder, records: dict[str, list[Any]], tried: Any) -> dict[str, Any]:
     failures: list[str] = []
     seen: dict[str, Any] = {}
     for kind, given in records.items():
@@ -369,21 +541,22 @@ def estimator_behaviour(path: str | Path, records: dict[str, list[Any]]) -> dict
 def asked_is_offered(path: str | Path, asked: list[str]) -> dict[str, Any]:
     """Whether every piece a parent would ask of the folder is among what it offers."""
     tried = {"asked": list(asked), "how": "each asked piece against OFFERS in messages/final_to_parent.py"}
-    folder, problems = _loaded(path)
-    if folder is None:
-        return _not_loaded(path, problems, tried)
-    offers = folder.parts["final_to_parent"].OFFERS
-    missing = [piece for piece in asked if piece not in offers]
-    seen = {"offered": sorted(offers), "not_offered": missing}
-    if missing:
-        return _result(
-            False,
-            tried,
-            seen,
-            f"{', '.join(missing)} would be asked but {folder.name} does not offer it; "
-            f"it offers: {', '.join(sorted(offers)) or 'nothing'}.",
-        )
-    return _result(True, tried, seen, f"Every asked piece is offered by {folder.name}.")
+
+    def look(folder: EpisodeFolder) -> dict[str, Any]:
+        offers = folder.parts["final_to_parent"].OFFERS
+        missing = [piece for piece in asked if piece not in offers]
+        seen = {"offered": sorted(offers), "not_offered": missing}
+        if missing:
+            return _result(
+                False,
+                tried,
+                seen,
+                f"{', '.join(missing)} would be asked but {folder.name} does not offer it; "
+                f"it offers: {', '.join(sorted(offers)) or 'nothing'}.",
+            )
+        return _result(True, tried, seen, f"Every asked piece is offered by {folder.name}.")
+
+    return _on_folder(path, tried, look)
 
 
 def _report_refusals(folder: EpisodeFolder, asked: list[str], report: Any) -> list[str]:
@@ -437,23 +610,27 @@ def report_is_a_report(path: str | Path, summaries: list[Any], asked: list[str])
         "asked": list(asked),
         "how": "final_to_parent(summary, asked) on each summary given, judged as a run judges a report",
     }
-    folder, problems = _loaded(path)
-    if folder is None:
-        return _not_loaded(path, problems, tried)
-    seen = [{"summary": index, **_report_seen(folder, summary, asked)} for index, summary in enumerate(summaries, start=1)]
-    seen = _plain(seen)
-    if not summaries:
-        return _result(False, tried, seen, "No summaries were given, so no report was seen.")
-    failures = [_report_failure(each) for each in seen if "raised" in each or each["problems"]]
-    if failures:
-        return _result(False, tried, seen, " ".join(failures))
-    return _result(
-        True,
-        tried,
-        seen,
-        f"On each of the {len(summaries)} summaries final_to_parent returned a report a run takes: exactly found, "
-        "not_settled and needs, with every asked piece in found or in not_settled.",
-    )
+
+    def look(folder: EpisodeFolder) -> dict[str, Any]:
+        seen = [
+            {"summary": index, **_report_seen(folder, summary, asked)}
+            for index, summary in enumerate(summaries, start=1)
+        ]
+        seen = _plain(seen)
+        if not summaries:
+            return _result(False, tried, seen, "No summaries were given, so no report was seen.")
+        failures = [_report_failure(each) for each in seen if "raised" in each or each["problems"]]
+        if failures:
+            return _result(False, tried, seen, " ".join(failures))
+        return _result(
+            True,
+            tried,
+            seen,
+            f"On each of the {len(summaries)} summaries final_to_parent returned a report a run takes: exactly "
+            "found, not_settled and needs, with every asked piece in found or in not_settled.",
+        )
+
+    return _on_folder(path, tried, look)
 
 
 def _raised_in(exc: BaseException, folder: Path) -> tuple[str, int] | None:
@@ -514,9 +691,12 @@ def runs_its_own_chain(
         "the first k outcomes) and credit(summary) for every k from 0 to all of them, then "
         "final_to_parent(summary, asked) judged as a run judges a report",
     }
-    folder, problems = _loaded(path)
-    if folder is None:
-        return _not_loaded(path, problems, tried)
+    return _on_folder(path, tried, lambda folder: _runs_its_own_chain(folder, message, outcomes, asked, tried))
+
+
+def _runs_its_own_chain(
+    folder: EpisodeFolder, message: Any, outcomes: list[Any], asked: list[str], tried: Any
+) -> dict[str, Any]:
     not_outcomes = [index for index, outcome in enumerate(outcomes, start=1) if not isinstance(outcome, dict)]
     if not_outcomes:
         return _result(
