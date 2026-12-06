@@ -70,6 +70,9 @@ class CallOptions:
     timeout: float | None = None
     main_runtime: Mapping[str, Any] | None = None
     launch_configuration_hash: str | None = None
+    # What one answer looks like, as a JSON schema, for a service that takes a
+    # schema with the question. It travels on the transport request.
+    answer_schema: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.tier, ModelTier):
@@ -92,6 +95,14 @@ class CallOptions:
                 self,
                 "main_runtime",
                 MappingProxyType(dict(self.main_runtime)),
+            )
+        if self.answer_schema is not None:
+            if not isinstance(self.answer_schema, Mapping):
+                raise TypeError("answer_schema must be a mapping or None")
+            object.__setattr__(
+                self,
+                "answer_schema",
+                MappingProxyType(dict(self.answer_schema)),
             )
 
 

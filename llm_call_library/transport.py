@@ -15,6 +15,11 @@ from types import MappingProxyType
 from typing import Any, Iterator, Mapping, Protocol, Sequence, runtime_checkable
 
 
+# The key a transport sets in a failure's route when the service refused the request as wrong in itself (too long,
+# or with a schema it cannot take), so that a caller can tell its own mistake from a service out of reach.
+REFUSED_REQUEST = "refused_request"
+
+
 class ModelCallFailed(RuntimeError):
     """An API failure stops execution; it is not a rejected reasoning result.
 
@@ -63,6 +68,10 @@ class ModelTransportRequest:
     call_role: str | None = None
     # Host-stamped invocation identity; never accepted from the worker payload.
     episode_path: tuple[tuple[str, str], ...] = ()
+    # What one answer looks like, as a JSON schema. It reaches a service only
+    # through a transport that reads it here: ResponsesTransport does, the host
+    # transport below and the scoped broker do not.
+    answer_schema: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.task, str) or not self.task.strip():
@@ -85,6 +94,14 @@ class ModelTransportRequest:
                 self,
                 "main_runtime",
                 MappingProxyType(dict(self.main_runtime)),
+            )
+        if self.answer_schema is not None:
+            if not isinstance(self.answer_schema, Mapping):
+                raise TypeError("answer_schema must be a mapping or None")
+            object.__setattr__(
+                self,
+                "answer_schema",
+                MappingProxyType(dict(self.answer_schema)),
             )
 
 

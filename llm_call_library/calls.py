@@ -143,6 +143,7 @@ async def _call_and_admit(
                     else None
                 ),
                 reasoning_config=_reasoning_config(options.tier),
+                answer_schema=options.answer_schema,
             )
         )
     except Exception as exc:

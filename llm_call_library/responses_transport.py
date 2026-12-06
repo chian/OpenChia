@@ -10,11 +10,11 @@ import asyncio
 import json
 import subprocess
 import time
-from typing import Sequence
+from typing import Any, Mapping, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from .transport import ModelCallFailed, ModelTransportRequest, ModelTransportResponse
+from .transport import REFUSED_REQUEST, ModelCallFailed, ModelTransportRequest, ModelTransportResponse
 
 
 def bearer_token(token_command: Sequence[str]) -> str:
@@ -26,6 +26,49 @@ def bearer_token(token_command: Sequence[str]) -> str:
 
 class _NoAnswerText(Exception):
     """The service replied in full, and the reply held no answer text."""
+
+
+# The replies that say what was sent is itself wrong (too long, or with a schema the service cannot take), as
+# against who is asking (401, 403) or where (404). Such a failure names itself in its route under REFUSED_REQUEST.
+_REQUEST_IS_WRONG = (400, 413, 422)
+# How much of what the service said of a refused request is kept in the failure's words.
+_SAID_SHOWN = 400
+
+# The keywords under which a schema holds other schemas: by name, a single one, or a list of them.
+_SCHEMAS_BY_NAME = ("properties", "patternProperties", "$defs", "definitions")
+_ONE_SCHEMA = ("items", "additionalProperties", "contains", "not", "if", "then", "else")
+_LIST_OF_SCHEMAS = ("anyOf", "oneOf", "allOf", "prefixItems")
+
+
+def _further_keys_said(schema: Any) -> Any:
+    """``schema`` as plain dicts, with every object in it saying whether it may hold further keys.
+
+    In JSON Schema an object that does not say allows them. A live service
+    read that silence as "none": sent ``{choice, why}`` as the keys every
+    reply has, two models ended each reply after ``why``, without the command
+    or the claims the choice needed, eighteen times in eighteen. Sent the same
+    schema with ``additionalProperties: true``, all eighteen replies were
+    whole. So what a schema leaves unsaid is sent as what it means; what it
+    says is sent as it says.
+    """
+
+    if not isinstance(schema, Mapping):
+        return schema
+    said = dict(schema)
+    for keyword in _SCHEMAS_BY_NAME:
+        if isinstance(said.get(keyword), Mapping):
+            said[keyword] = {name: _further_keys_said(part) for name, part in said[keyword].items()}
+    for keyword in _ONE_SCHEMA:
+        if keyword in said:
+            said[keyword] = _further_keys_said(said[keyword])
+    for keyword in _LIST_OF_SCHEMAS:
+        if isinstance(said.get(keyword), (list, tuple)):
+            said[keyword] = [_further_keys_said(part) for part in said[keyword]]
+    kinds = said.get("type")
+    is_object = kinds == "object" or (isinstance(kinds, (list, tuple)) and "object" in kinds) or "properties" in said
+    if is_object and "additionalProperties" not in said:
+        said["additionalProperties"] = True
+    return said
 
 
 class ResponsesTransport:
@@ -41,11 +84,22 @@ class ResponsesTransport:
     so the same request is sent again, up to ``answer_attempts`` times and
     without a pause, before the call is given up as failed.
 
-    ``ask_for_json`` adds ``text: {format: {type: json_object}}`` to the
-    request, for a caller whose every answer must be one JSON object. Asked the
-    same question without it, a live model answered in prose four times in
-    twelve (saying what it was about to do, as before a tool call); with it,
-    every one of twelve answers was a JSON object.
+    A request that carries an ``answer_schema`` is posted with ``text:
+    {format: {type: json_schema, name: answer, schema: <that schema>}}``, and
+    one without it is posted with no ``text``. The schema is sent because
+    asking only for "a JSON object" (``type: json_object``) does not say which
+    object. A live model that opens its replies with a sentence about what it
+    will do next, asked that way, turned that sentence into the object, such as
+    ``{"name": "status", "text": "<the sentence>"}``, and the reply ended
+    there, with no answer in it. Asked the same recorded questions with the
+    schema of the answer, every reply of two models opened with the keys the
+    schema names. An object in the schema that does not say whether it may
+    hold further keys is sent saying that it may (``_further_keys_said``).
+
+    A service that replies 400, 413 or 422 is saying that what it was sent is
+    wrong, as it does to a schema it cannot take. That is not repeated, and
+    the failure carries what the service said and names itself in its route
+    under ``REFUSED_REQUEST``.
     """
 
     def __init__(
@@ -58,7 +112,6 @@ class ResponsesTransport:
         answer_attempts: int = 8,
         wait_seconds: float = 900.0,
         pause_seconds: float = 5.0,
-        ask_for_json: bool = False,
     ) -> None:
         if not url.strip() or not model.strip():
             raise ValueError("a model transport needs a URL and a model name")
@@ -68,7 +121,6 @@ class ResponsesTransport:
         self._model, self._effort = model, effort
         self._attempts, self._answer_attempts = attempts, answer_attempts
         self._wait, self._pause = wait_seconds, pause_seconds
-        self._answer_format = {"text": {"format": {"type": "json_object"}}} if ask_for_json else {}
 
     def _headers(self) -> dict[str, str]:
         return {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "openchia"}
@@ -88,16 +140,18 @@ class ResponsesTransport:
             raise _NoAnswerText
         return answer
 
-    def _post(self, instructions: str, text: str) -> str:
-        body = json.dumps(
-            {
-                "model": self._model,
-                "instructions": instructions,
-                "input": text,
-                "reasoning": {"effort": self._effort},
-                **self._answer_format,
+    def _post(self, instructions: str, text: str, answer_schema: Mapping[str, Any] | None) -> str:
+        asked: dict[str, Any] = {
+            "model": self._model,
+            "instructions": instructions,
+            "input": text,
+            "reasoning": {"effort": self._effort},
+        }
+        if answer_schema is not None:
+            asked["text"] = {
+                "format": {"type": "json_schema", "name": "answer", "schema": _further_keys_said(answer_schema)}
             }
-        ).encode("utf-8")
+        body = json.dumps(asked).encode("utf-8")
         failure, failed, unanswered, pause = "", 0, 0, False
         while failed < self._attempts and unanswered < self._answer_attempts:
             if pause:
@@ -110,6 +164,11 @@ class ResponsesTransport:
             except HTTPError as exc:
                 failed, pause = failed + 1, True
                 failure = f"the model service replied HTTP {exc.code}"
+                if exc.code in _REQUEST_IS_WRONG:
+                    said = " ".join(exc.read().decode("utf-8", "replace").split())
+                    raise ModelCallFailed(
+                        f"{failure}: {said[:_SAID_SHOWN]}", {"model": self._model, REFUSED_REQUEST: exc.code}
+                    ) from exc
                 if exc.code < 500 and exc.code != 429:
                     break  # the request itself was refused; repeating it changes nothing
             except (URLError, TimeoutError, ConnectionError, json.JSONDecodeError) as exc:
@@ -120,7 +179,7 @@ class ResponsesTransport:
     async def __call__(self, request: ModelTransportRequest) -> ModelTransportResponse:
         instructions = "\n".join(m["content"] for m in request.messages if m["role"] == "system")
         text = "\n".join(m["content"] for m in request.messages if m["role"] != "system")
-        reply = await asyncio.to_thread(self._post, instructions, text)
+        reply = await asyncio.to_thread(self._post, instructions, text, request.answer_schema)
         return ModelTransportResponse(text=reply, route={"model": self._model, "model_type": request.model_type})
 
 
