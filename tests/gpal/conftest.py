@@ -301,7 +301,11 @@ class ScriptedTools:
 
 
 class ScriptedModel:
-    """Answers each Episode that asks from its own list, in order, by the role it asks under."""
+    """Answers each Episode that asks from its own list, in order, by the role it asks under.
+
+    It keeps what each ask carried: the text shown (``texts``) and the form of the answer, the JSON schema
+    the Episode handed ask_model (``forms``).
+    """
 
     def __init__(self, scripts):
         self._left = {role: list(answers) for role, answers in scripts.items()}
@@ -314,10 +318,15 @@ class ScriptedModel:
     def texts(self, role):
         return [ask["text"] for ask in self.asks if ask["role"] == role]
 
+    def forms(self, role):
+        """The form of the answer each ask of ``role`` carried, in order, each as a plain dict."""
+
+        return [ask["form"] for ask in self.asks if ask["role"] == role]
+
     async def __call__(self, request):
         role = request.call_role
         text = "\n".join(message["content"] for message in request.messages if message["role"] != "system")
-        self.asks.append({"role": role, "text": text})
+        self.asks.append({"role": role, "text": text, "form": dict(request.answer_schema)})
         answers = self._left.get(role)
         if not answers:
             self.unscripted.append(role)

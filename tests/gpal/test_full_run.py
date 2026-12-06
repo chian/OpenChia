@@ -294,6 +294,22 @@ def test_the_root_has_a_copier_designed_runs_it_inside_one_go_takes_its_row_coun
     assert json.loads((toy.out / "result.json").read_text())["credit"] == done.result["credit"]
 
 
+def test_each_go_of_the_root_and_of_design_child_made_a_choice_that_the_form_its_ask_carried_names(toy):
+    """Each ask goes to the model service with the form of its answer, and that form names the choice the go made."""
+
+    done = _copier_run(toy)
+    assert done.model.unscripted == [] and _asks_became_goes(toy, done)
+    made = {
+        toy.roles.root: [event["outcome"].get("choice") for event in toy.events("go", "root")],
+        toy.roles.design: [event["outcome"].get("did") for event in toy.events("go", "root/design_child")],
+    }
+    for role, choices in made.items():
+        forms = done.model.forms(role)
+        assert choices and len(forms) == len(choices), role
+        for form, choice in zip(forms, choices):
+            assert form["type"] == "object" and choice in form["properties"]["choice"]["enum"], (role, choice)
+
+
 def test_the_message_a_built_episode_is_sent_holds_no_path_of_the_episodes_directory_and_not_the_task_statement(toy):
     done = _copier_run(toy)
 

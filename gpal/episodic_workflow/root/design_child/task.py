@@ -11,15 +11,17 @@ sitting ends, code checks the folder as it stands with the checks of
 need nothing but the folder, and the others on the made-up inputs of the
 most recent check go once there has been one, a_go_can_be_made among them,
 which makes one go of the folder's task with stand-ins for its tools on the
-made-up message and outcomes. There are nine checks, and a tenth,
+made-up message and outcomes, and reads each command that go hands
+run_command. There are nine checks, and a tenth,
 reports_rows, when the parent's message gave the claims it counts. A
 check go is the model making up new inputs and code trying the folder with all
 the checks on them; its outcome keeps those inputs, so every later sitting is
 checked on them too.
 So every go changes or confirms the credit at once, and the folder handed back
-has always been checked as it stands. An answer of the model that cannot be
-used makes a go that did nothing, holding what was given and why it was
-refused, so the next go can show it.
+has always been checked as it stands. The model is asked with the form of one
+answer (ANSWER_FORM), which goes to the model service with the question. An
+answer that cannot be used makes a go that did nothing, holding what was given
+and why it was refused, so the next go can show it.
 
 A sitting keeps nothing between sittings, so every sitting is given the whole
 text: what an Episode is, the question, the contract of a folder, the example,
@@ -33,7 +35,9 @@ the kinds of made-up record the estimator check takes from ``RECORD_KINDS``,
 and each library tool is described from its own signature and docstring.
 EXAMPLE is one complete small Episode folder, held here as text and shown to
 the sitting file by file; EXAMPLE_CHECK is a check go's answer for it, shown
-to the model that chooses each go.
+to the model that chooses each go. ASKING_EXAMPLE, MEASURE_EXAMPLE and
+NOT_PYTHON_EXAMPLE are the smaller examples the words show, held as text so
+that what a designer is shown can be tried as it stands.
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ import inspect
 import json
 import math
 import shutil
+import textwrap
 from pathlib import Path
 from typing import Any
 
@@ -179,7 +184,7 @@ You are writing one Episode's folder: {folder}
 That is where Episode folders are kept, not the run's working folder the Episode will act in, so nothing you write in the folder names it: the Episode finds its files in the working folder by paths from there.
 Your work in this sitting is the files of that one folder. You have file tools only: you can read, write, change and search files, and you cannot run a command. You do not run the Episode either: the system loads the folder, sends it the one message from its parent, runs its goes one after another, after every go reads its credit, fits its estimator and asks its stop rule, and when the stop rule ends it, sends its report up.
 
-You keep nothing from earlier sittings. What they did is in the folder's files, each shown below as the last go left it, and what came of it is below too: the account the last sitting gave and what code saw when it last checked the folder. As soon as this sitting ends, code checks the folder as you leave it. Three checks need nothing but the folder: every file loads and defines what it must (folder_loads), TOOLS binds library tools for every tool the task calls (binds_library_tools), and TOOLS binds the library's sitting or ask_model, so that a go can look at what came back and adjust (a_go_can_adjust). Six more try the folder on made-up inputs, once a check go has given some: drive the folder's own files in the order a run drives them (read_from_parent on a made-up message, internal_summary on made-up outcomes, credit on each summary, final_to_parent at the end) and say where that chain breaks or what one file writes that the next cannot read; make one go of the task on the summary a first go would be given and on the summary after the made-up outcomes, with stand-ins for its tools that run nothing, and see whether every tool call fits what the tool takes and go returns a dict (a_go_can_be_made: for example, it says so when task.py calls sitting with 1 argument, where sitting takes text and toolsets, even when the task catches the error itself); call credit on made-up summaries to see that it rises with what is established and ignores what is not; walk the estimator over made-up records to see that it stops when nothing more is coming and not before, that it ends an Episode that never earns anything, and that its fit follows the credits in the record and not only how many goes there were; compare what the parent will ask for with OFFERS; and call final_to_parent on the made-up summaries to see that what it returns is a report a run takes. When you were given the claims your parent counts, a tenth (reports_rows) sees whether any of those reports holds a row for one of them. So write each function to be tried on its own: for example, credit called on two made-up summaries, one further along than the other, gives the further one more.
+You keep nothing from earlier sittings. What they did is in the folder's files, each shown below as the last go left it, and what came of it is below too: the account the last sitting gave and what code saw when it last checked the folder. As soon as this sitting ends, code checks the folder as you leave it. Three checks need nothing but the folder: every file loads and defines what it must (folder_loads), TOOLS binds library tools for every tool the task calls (binds_library_tools), and TOOLS binds the library's sitting or ask_model, so that a go can look at what came back and adjust (a_go_can_adjust). Six more try the folder on made-up inputs, once a check go has given some: drive the folder's own files in the order a run drives them (read_from_parent on a made-up message, internal_summary on made-up outcomes, credit on each summary, final_to_parent at the end) and say where that chain breaks or what one file writes that the next cannot read; make one go of the task on the summary a first go would be given and on the summary after the made-up outcomes, with stand-ins for its tools that run nothing, see whether every tool call fits what the tool takes and go returns a dict, and read each command the go hands run_command, without running it (a_go_can_be_made: for example, it says so when task.py calls sitting with 1 argument, where sitting takes text and toolsets, or ask_model without the form of an answer, even when the task catches the error itself, and when a command hands Python a program that Python cannot read); call credit on made-up summaries to see that it rises with what is established and ignores what is not; walk the estimator over made-up records to see that it stops when nothing more is coming and not before, that it ends an Episode that never earns anything, and at which go, and that its fit follows the credits in the record and not only how many goes there were; compare what the parent will ask for with OFFERS; and call final_to_parent on the made-up summaries to see that what it returns is a report a run takes. When you were given the claims your parent counts, a tenth (reports_rows) sees whether any of those reports holds a row for one of them. So write each function to be tried on its own: for example, credit called on two made-up summaries, one further along than the other, gives the further one more.
 """
 
 BUILDING = """\
@@ -193,7 +198,7 @@ The goal names what is to be settled and what will show that it has been. "Impro
 
 Credit is how the Episode, and its parent, tell a good go from a bad one. Credit that pays the same whatever was done, for a file existing or a command having run, cannot tell them apart. Credit reads the thing the goal is about: how much of it is measured, or how good it is, by the task's own rule where the task gives one, and from numbers the Episode's own commands printed.
 
-The stop rule fits the library's accumulation curve to the credit record, as the example does; write another formula only when the question clearly needs another curve. It is accumulation_yield from numeric_control_library.accumulation, with initial_expectation what one go is expected to add before any go is seen, score_resolution the smallest gain that counts, and max_score the most credit there is, when there is one: say what it is, and the Episode stops at once on reaching it. An Episode at 4 of 4 after its first go has nothing left to gain, and a second sitting is spent for nothing. The first goes of an Episode are often spent looking, before anything can be credited; initial_expectation is what keeps the estimator from stopping on those goes, and every go moves the fit from there. It also sets how many goes without gain it takes to stop, so choose it for that too: the example expects 4 lines of its first go, and stops after its fourth go when it never copies anything, where expecting the whole of a todo.txt of 1000 lines would take a thousand goes. The stop rule must end the Episode also when it never earns anything: on the curve, each go without gain lowers the expected gain until it is below score_resolution, as the example's FORMULA shows. A rule that fits nothing, and so never stops, while nothing has been gained would keep an Episode that never earns going for ever. The estimator fits the credits in the record: two records just as long, one with credit rising and one flat, must not give the same answer. A counter in disguise is no estimator, whatever it is called: a stop after so many goes without gain (a "zero_streak" of 2, say), a mean over the last few goes, a least or a greatest number of goes. Each of these stops by counting goes, whatever the goes found.
+The stop rule fits the library's accumulation curve to the credit record, as the example does; write another formula only when the question clearly needs another curve. It is accumulation_yield from numeric_control_library.accumulation, with initial_expectation what one go is expected to add before any go is seen, score_resolution the smallest gain that counts, and max_score the most credit there is, when there is one: say what it is, and the Episode stops at once on reaching it. An Episode at 4 of 4 after its first go has nothing left to gain, and a second sitting is spent for nothing. The first goes of an Episode are often spent looking, before anything can be credited; initial_expectation is what keeps the estimator from stopping on those goes, and every go moves the fit from there. It also sets how many goes without gain it takes to stop, so choose it for that too: the example expects 4 lines of its first go, and stops after its fourth go when it never copies anything, where expecting the whole of a todo.txt of 1000 lines would take a thousand goes. The stop rule must end the Episode also when it never earns anything: on the curve, each go without gain lowers the expected gain until it is below score_resolution, as the example's FORMULA shows. A rule that fits nothing, and so never stops, while nothing has been gained would keep an Episode that never earns going for ever. The check estimator_behaviour says at which go your rule ends an Episode that never earns anything. Weigh that number against what one go is: initial_expectation and score_resolution are in the units of the Episode's own credit, so an initial_expectation of 40 rows with a score_resolution of 1 row ends it at go 40, and an Episode whose go is a whole sitting then sits forty times over nothing. That is a fact for you to weigh, not a limit. The estimator fits the credits in the record: two records just as long, one with credit rising and one flat, must not give the same answer. A counter in disguise is no estimator, whatever it is called: a stop after so many goes without gain (a "zero_streak" of 2, say), a mean over the last few goes, a least or a greatest number of goes. Each of these stops by counting goes, whatever the goes found.
 
 A child Episode knows its goal and what its message gives it, and nothing else. What helps it choose well is what its parent knows that its question needs: what is asked for and how it will be judged, where things are in the run's working folder, what was tried before and what came of it. A revised design is a new Episode under a new name, with a fresh record, and knows nothing of the earlier one unless its files or its message say so.
 """
@@ -240,12 +245,42 @@ The parent's code finds the command: it reads the commands that go ran through t
 Row form is only for a value the quantity actually took, printed by a command of the run. What an Episode expects is not a row: it writes an expectation as a plain number, for example {"expected_accuracy": 0.71}, and the parent lists it as written.
 """
 
-HANDS_ON = """\
+# The smaller examples the words show, each held as text so that it can be tried as it stands: what a designer
+# copies from these words must be something the library takes.
+
+# A task's whole ask, as the lines stand inside its go.
+ASKING_EXAMPLE = """\
+FORM = {"type": "object", "properties": {"choice": {"type": "string", "enum": ["measure", "fix"]}, "why": {"type": "string"}}, "required": ["choice", "why"]}
+try:
+    choice = await tools["ask_model"]("chooses the next step", INSTRUCTIONS, shown(summary), admit, FORM)
+except Rejection as rejection:
+    return {"nothing_done": True, "rejected": {"gave": rejection.rejected, "why": rejection.detail}}
+"""
+# A measuring command that hands Python a program of several statements. Its own text holds no number, so a number
+# it prints is one it measured.
+MEASURE_EXAMPLE = """\
+python3 - <<'PY'
+import csv
+try:
+    rows = list(csv.reader(open("clean.csv", newline="")))
+except FileNotFoundError:
+    rows = []
+print("rows", len(rows))
+PY"""
+# How the design of a real run began its measuring program. No Python reads it, so every go of that Episode
+# measured nothing and it made forty goes at zero credit.
+NOT_PYTHON_EXAMPLE = 'python3 -c "import csv; rows = []; try: ..."'
+
+HANDS_ON = f"""\
 A HANDS-ON EPISODE
 
 Most Episodes worth writing work hands-on in the run's working folder. Such an Episode's go is one sitting (the library tool sitting): its task writes the text the sitting is given, saying what the Episode is settling and where it stands, and calls await tools["sitting"](text, ["file", "terminal"]). In the sitting the model looks, writes, runs, reads what came out, fixes, and gives its account. A sitting keeps nothing from one sitting to the next: the Episode's memory is its own summary, and its task puts into the text what the next sitting needs of it. Whatever is still running when a sitting ends is stopped, a program started in the background or marked to persist included, so a sitting waits for anything it starts; its task's words say so, as the example's do.
 
 The go's measurement is taken by code from what a command printed. After the sitting, the task runs the Episode's own measuring command itself, await tools["run_command"](command), and reads the numbers from its output. The outcome holds the account; "failure"; the measurement; and "nothing_done". Its credit rests on the measurement, not on what the account says. The example folder further down is such an Episode.
+
+A measuring command that cannot run measures nothing on every go, and the credit stays at zero however good the work is. The check a_go_can_be_made reads each command a go hands run_command, without running it: the command as a shell line (quotes that do not close cannot be read), and every Python program its own text hands to Python, which this machine's Python compiles and never runs. What it saw of each such call holds "reads": true, or "reads": false with "cannot_read", which says what could not be read; one that reads may still fail when it runs. Hand Python a program of more than one statement as a here-document with a quoted tag, the program's lines and the closing tag at the left edge of the text:
+MEASURE = \"\"\"{MEASURE_EXAMPLE}\"\"\"
+{NOT_PYTHON_EXAMPLE} is not Python, because a try:, for or with cannot follow a semicolon. The program is part of the command's own text, so a number written in it (the 30 of day <= 30, say) is not counted as a row when the command prints it; the 3 of python3 is part of a word and is no number.
 
 Its tools are the library's, bound in TOOLS: sitting, run_command, ask_model and the printed-number functions, each imported by the line THE LIBRARY TOOLS gives for it, and episode.py defines no function of its own. A write_file or a run_command written in episode.py acts wherever the process happens to be, not through the run's terminal in the run's working folder, and nothing it returns is a command of the run, so no number from it can become a row.
 
@@ -256,9 +291,8 @@ The words its task gives the sitting are its own, written for its question. Habi
 - When a command fails, read the error and act on what it says before trying something else.
 - In the account, say what was shown and how: the command and what it printed. Say what was hoped or expected only as that, and say what is still unknown.
 
-A task that asks the model for a choice uses ask_model, which asks once and returns the admitted answer or raises Rejection carrying what the model gave. The task turns a rejection into a go that did nothing, for example:
-    except Rejection as rejection:
-        return {"nothing_done": True, "rejected": {"gave": rejection.rejected, "why": rejection.detail}}
+A task that asks the model for a choice uses ask_model, which asks once and returns the admitted answer or raises Rejection carrying what the model gave. It is given, in this order, a name for the ask, the instructions, the text shown, the function that admits an answer, and the form of one answer as a JSON schema. The form goes to the model service with the question: asked without one, a model that opens every reply with a sentence about what it will do next gave that sentence as its answer, and no choice. The form is an object at its top (an answer that is a list goes under one key of it), and holds the keys every answer has, in the order an answer opens with them, and the choice names admit accepts; what else each choice must hold, admit checks. The task turns a rejection into a go that did nothing, for example:
+{textwrap.indent(ASKING_EXAMPLE, "    ").rstrip()}
 and its internal_summary keeps the last "rejected", so the next go shows the model what was refused and why.
 
 Whatever an Episode is, these hold for it. Its estimator fits a formula to how credit has been coming and never counts goes; nothing else stops it: no limit on goes, cost or time, and no rule that forces or forbids a choice. It credits its own work. Any fact its task shows a model is worked out by its code, and its words to the model are plain, with an example where an idea is new.
@@ -783,13 +817,15 @@ You are the Episode that designs one child Episode folder for its parent. Each g
   binds_library_tools: every function in TOOLS is the very function the library holds under its name (one made in the folder is its own, whatever name it is given), and every tool the task calls as tools["name"] is bound in TOOLS.
   a_go_can_adjust: TOOLS binds the library's sitting or ask_model, so that a go can look at what came back and adjust. With neither, every go is fixed code: a finished program held as text in task.py and run step by step is a script, not an Episode.
   runs_its_own_chain: the folder's own files are driven in the order a run drives them. Its read_from_parent reads a message made of what you were given to settle, what your parent needs, your "asked" and your "given"; then its internal_summary is worked out on what that gave with the first k of your "outcomes", for every k from none to all, and credit is read on each summary; then final_to_parent is called on the last summary with "asked", and the report is judged as a run judges one. It says where that chain breaks, or what one file writes that another cannot read.
-  a_go_can_be_made: one go of the folder's task is made on the summary a first go would be given (read_from_parent on that same message, then internal_summary with no outcomes) and once on the summary after all your "outcomes". Its tools are stand-ins that run nothing: a sitting, run_command or ask_model is not called, but takes its arguments as the real tool would and answers in the form the real one does (ask_model as a refused answer, raising Rejection); a printed-number function is called for real; children has none. It says whether every call fits what the tool takes, for example that task.py calls sitting with 1 argument where sitting takes text and toolsets, even when the task catches the error itself, and whether go returned a dict without raising (a go still calling its tools after 200 calls is ended there and does not pass).
+  a_go_can_be_made: one go of the folder's task is made on the summary a first go would be given (read_from_parent on that same message, then internal_summary with no outcomes) and once on the summary after all your "outcomes". Its tools are stand-ins that run nothing: a sitting, run_command or ask_model is not called, but takes its arguments as the real tool would and answers in the form the real one does (ask_model as a refused answer, raising Rejection); a printed-number function is called for real; children has none. It says whether every call fits what the tool takes, for example that task.py calls sitting with 1 argument where sitting takes text and toolsets, or ask_model without the form of an answer, even when the task catches the error itself, and whether go returned a dict without raising (a go still calling its tools after 200 calls is ended there and does not pass). Each command a go hands run_command is read without being run: as a shell line, whose quotes must close, and every Python program the command's own text hands to Python (the word after python3 -c, unless it holds $ or a backquote, which the shell may change before Python sees it; or the lines of a here-document with a quoted tag fed to python3 - or to python3), which this machine's Python compiles and never runs. What it saw of each call of run_command holds "reads": true, or "reads": false with "cannot_read": which quote never closes, or what Python said of which program and the line it stopped at. When one cannot be read the check does not pass; nothing else in a command is read, so one that reads may still fail when it runs. For example, """
+    + NOT_PYTHON_EXAMPLE
+    + """ cannot be read, because a try: cannot follow a semicolon; a task that measures with it measures nothing on any go. The sitting is shown how a program of more than one statement is handed to Python, as a here-document.
   credit_responds: credit is asked of each summary in "more_established", which you list from least established to most, and should rise along that list; and of the two summaries of each pair in "unrelated_pairs", which differ only in something the goal does not care about, and should get the same credit.
   estimator_behaviour: fit and should_stop are walked go by go over each made-up record in "records", as a run would walk them, and code also tries whether the fit follows the credits in a record or only how many goes it has. "records" groups the records by what each asks of the stop rule:
 """
     + "\n".join(f"    {kind}: {meaning}" for kind, meaning in RECORD_KINDS.items())
     + """
-  It also walks records it makes itself, to see what a sound rule does: it ends an Episode that never earns anything, and once gains end it waits longer the more had been coming, since a rule that waits the same number of goes however much had come is counting goes without gain. For example, the example's rule, on a todo.txt of 1000 lines, stops after the fourth go when nothing is ever copied; after a line copied in each of the first two goes, it stops four goes after the last line; after ten copied in each, twenty-two goes after.
+  It also walks records it makes itself, to see what a sound rule does: it ends an Episode that never earns anything, and once gains end it waits longer the more had been coming, since a rule that waits the same number of goes however much had come is counting goes without gain. For example, the example's rule, on a todo.txt of 1000 lines, stops after the fourth go when nothing is ever copied; after a line copied in each of the first two goes, it stops four goes after the last line; after ten copied in each, twenty-two goes after. Its reason says at which go the rule ended the record in which nothing was ever gained ("stopped_at" under "never_earning" in what it saw): that is how many goes the Episode makes when its work never earns anything. For example, a rule that ends such a run at go 40, in an Episode whose go is a whole sitting, has it sit forty times over nothing. The settings that decide it are in the units of the Episode's own credit: an initial expectation of 40 rows with a resolution of 1 row waits forty goes. Weigh that number; it is not a limit, and the check passes whatever it is.
   asked_is_offered: the pieces in "asked", the ones the parent will ask the Episode for, are compared with its OFFERS.
   report_is_a_report: final_to_parent is called on each summary in "more_established" and in "unrelated_pairs", with "asked", and what it returns is judged as a run judges a report: exactly "found", "not_settled" and "needs" and no other part, every asked piece in "found" or in "not_settled", a reason for each piece not settled, each need a "what" and a "why", only pieces OFFERS lists, and JSON throughout. A run whose report is refused fails, and its parent receives only that it failed.
   reports_rows, only when you were given "claims": the reports final_to_parent builds from those summaries must hold, in at least one, a row {"claim": one of the claims' names, "value": a number, "go": a whole number from 1}. A plain number such as {"undamaged_rows": 240} is not a row, and the parent counts nothing from it. So when the Episode accepts the name of a claim, put it in "given", and give some summaries a measurement to build the row from.
@@ -870,7 +906,9 @@ def _library() -> str:
         '["file"], and the sitting acts in the run\'s working folder. When a sitting ends, whatever it started has '
         'ended. run_command(command) runs that one command in the run\'s working folder and returns {"command", '
         '"exit_code", "output"}; an Episode you design uses it to measure, never to take a step that cannot be '
-        "undone. printed_by is what a parent's code uses on a row: given the go, counted from 1, it finds the last "
+        "undone. ask_model asks the model once; the last thing it is given, form, is the form of one answer as a "
+        "JSON schema, which goes to the model service with the question, and A HANDS-ON EPISODE shows a whole call. "
+        "printed_by is what a parent's code uses on a row: given the go, counted from 1, it finds the last "
         "command of that go that printed the number and whose own text does not hold it.\n\n" + "\n\n".join(blocks)
     )
 
@@ -1098,6 +1136,16 @@ def _admit_check(value: dict[str, Any]) -> dict[str, Any]:
 
 _ADMIT = {"sitting": _admit_sitting, "check": _admit_check}
 
+# The form of one answer, sent to the model service with the question: asked only for "a JSON object", a model
+# that opens every reply with a sentence about what it will do next gave that sentence as the object, and no
+# choice. The choice names are read from the table the admitter reads, so the two cannot drift apart. What else
+# each choice must hold is left to the admitter, and further keys are not forbidden.
+ANSWER_FORM = {
+    "type": "object",
+    "properties": {"choice": {"type": "string", "enum": list(_ADMIT)}, "why": {"type": "string"}},
+    "required": ["choice", "why"],
+}
+
 
 def _admit_choice(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict) or value.get("choice") not in _ADMIT:
@@ -1216,7 +1264,7 @@ async def go(summary: dict[str, Any], tools: dict[str, Any], children: Any) -> d
     # The summary already shows the folder being revised as the folder before the first go.
     _copy(source, folder)
     try:
-        choice = await tools["ask_model"](ROLE, _choosing(), _shown(summary), _admit_choice)
+        choice = await tools["ask_model"](ROLE, _choosing(), _shown(summary), _admit_choice, ANSWER_FORM)
     except Rejection as rejection:
         return {
             "did": "nothing",

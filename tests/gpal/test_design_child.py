@@ -25,6 +25,13 @@ and run with run_command alone, which no go can adjust, and one whose task
 calls the sitting with its text alone and catches the error that gives, so no
 go of it can be made. A check go tries a go of the folder with tools that
 stand in for the bound ones, and sees what the library's a_go_can_be_made sees.
+
+Its own ask is made through the library's ask_model with a scripted service
+behind it: the form the service is handed offers the choices the task carries
+out and no other. The smaller examples its words show are tried as they stand:
+the ask is a call the library's ask_model takes, and the measuring command
+runs, prints a count that can be a row, and is one a_go_can_be_made reads,
+where the command the words warn against is one it says it cannot read.
 """
 
 from __future__ import annotations
@@ -34,10 +41,12 @@ import copy
 import inspect
 import json
 import subprocess
+import textwrap
 from pathlib import Path
 
 import pytest
 
+from gpal.episodic_workflow.episode_support import model_asking
 from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     RECORD_KINDS,
     a_go_can_adjust,
@@ -51,7 +60,15 @@ from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     reports_rows,
     runs_its_own_chain,
 )
-from gpal.episodic_workflow.root.design_child.task import EXAMPLE, EXAMPLE_NAME
+from gpal.episodic_workflow.episode_support.printed_numbers import where_printed
+from gpal.episodic_workflow.root.design_child.task import (
+    ASKING_EXAMPLE,
+    EXAMPLE,
+    EXAMPLE_NAME,
+    MEASURE_EXAMPLE,
+    NOT_PYTHON_EXAMPLE,
+)
+from llm_call_library import ModelTransportResponse
 from method_loop.episode_folder import loaded, problems
 from method_loop.episode_folder_messages import message_problems, report_problems
 
@@ -93,9 +110,22 @@ class ScriptedModel:
         self._answers = list(answers)
         self.shown = []
 
-    async def __call__(self, role, instructions, text, admit):
+    async def __call__(self, role, instructions, text, admit, form):
         self.shown.append(f"{instructions}\n{text}")
         return admit(copy.deepcopy(self._answers.pop(0)))
+
+
+class ScriptedService:
+    """The model service behind the library's ask_model: it gives the answers handed to it, in order, and keeps the
+    form each ask carried."""
+
+    def __init__(self):
+        self.answers = []
+        self.forms = []
+
+    async def __call__(self, request):
+        self.forms.append(_plain(dict(request.answer_schema)))
+        return ModelTransportResponse(json.dumps(self.answers.pop(0)), {})
 
 
 class DesignSittings:
@@ -359,16 +389,28 @@ def _summaries(check):
     return [*check["more_established"], *(summary for pair in check["unrelated_pairs"] for summary in pair)]
 
 
+def _made_up_message(check):
+    """A message a parent might send the example, with the asked and given of ``check``."""
+
+    return {"settle": "copy the lines", "for": "to enter the count", "asked": check["asked"], "given": check["given"]}
+
+
+def _go_made(path, check):
+    """What a_go_can_be_made sees of the folder at ``path`` with the made-up inputs of ``check``."""
+
+    return asyncio.run(a_go_can_be_made(path, _made_up_message(check), check["outcomes"]))
+
+
 def _every_check(path, check, records, claims):
     """What each check sees of the folder at ``path`` with the made-up inputs of ``check``, the records ``records``
     and the parent's claim names ``claims``."""
 
-    message = {"settle": "copy the lines", "for": "to enter the count", "asked": check["asked"], "given": check["given"]}
+    message = _made_up_message(check)
     return {
         "folder_loads": folder_loads(path),
         "binds_library_tools": binds_library_tools(path),
         "a_go_can_adjust": a_go_can_adjust(path),
-        "a_go_can_be_made": asyncio.run(a_go_can_be_made(path, message, check["outcomes"])),
+        "a_go_can_be_made": _go_made(path, check),
         "runs_its_own_chain": runs_its_own_chain(path, message, check["outcomes"], check["asked"]),
         "credit_responds": credit_responds(path, check["more_established"], check["unrelated_pairs"]),
         "estimator_behaviour": estimator_behaviour(path, records),
@@ -533,6 +575,62 @@ async def sitting(text, toolsets):
 TOOLS = {"sitting": sitting, "run_command": run_command}
 ''',
 }
+
+# The example's task kept as example_task.py, and a task.py whose go first asks the model with the very lines
+# design_child's words show a task asking with, standing inside its go; episode.py binds the library's ask_model too.
+ASKS_AS_SHOWN = {
+    "example_task.py": EXAMPLE["task.py"],
+    "episode.py": '''"""The example's tools, and the library's ask_model."""
+
+from gpal.episodic_workflow.episode_support.model_asking import ask_model
+from gpal.episodic_workflow.episode_support.sitting import sitting
+from gpal.episodic_workflow.episode_support.terminal_command import run_command
+
+TOOLS = {"sitting": sitting, "run_command": run_command, "ask_model": ask_model}
+''',
+    "task.py": '''"""The example's task, whose go first asks the model as design_child's words show a task asking."""
+
+from gpal.episodic_workflow.episode_support.model_asking import Rejection
+
+from .example_task import go as example_go
+
+INSTRUCTIONS = "Choose the next step."
+
+
+def shown(summary):
+    return str(summary)
+
+
+def admit(value):
+    return value
+
+
+async def go(summary, tools, children):
+'''
+    + textwrap.indent(ASKING_EXAMPLE, "    ")
+    + """    return await example_go(summary, tools, children)
+""",
+}
+
+
+def _measures_with(command):
+    """The example's task kept as example_task.py, and a task.py whose go also hands ``command`` to run_command."""
+
+    return {
+        "example_task.py": EXAMPLE["task.py"],
+        "task.py": f'''"""The example's task, whose go also measures with one more command."""
+
+from .example_task import go as example_go
+
+COMMAND = {command!r}
+
+
+async def go(summary, tools, children):
+    outcome = await example_go(summary, tools, children)
+    outcome["also_measured"] = await tools["run_command"](COMMAND)
+    return outcome
+''',
+    }
 
 
 # -- fixtures -----------------------------------------------------------------------
@@ -777,6 +875,33 @@ def test_what_it_shows_does_not_grow_when_its_summary_holds_interrupted(design, 
         assert held_outcome == plain_outcome
 
 
+def test_its_ask_hands_the_service_a_form_that_offers_the_choices_it_carries_out_and_no_other(design, good_check, monkeypatch, tmp_path):
+    """The form says to the service what one answer looks like: a choice the form left out would be one the model
+    was told is no answer, and one it offered that the task refused would be offered for nothing."""
+
+    service = ScriptedService()
+    monkeypatch.setattr(model_asking, "supplied", {"model_transport": service, "settings": {}}.__getitem__)
+    _variant(tmp_path, {})
+    run = Designing(design, tmp_path, name=EXAMPLE_NAME)
+    # The folder's own tools: the ask goes through the library's ask_model to the scripted service.
+    tools = _handed({**design.parts["episode"].TOOLS, "sitting": DesignSittings(run.folder, [])})
+
+    def did(answer):
+        service.answers.append(answer)
+        return asyncio.run(design.parts["task"].go(run.summary(), tools, NoChildren()))["did"]
+
+    assert did(REFUSED) == "nothing"
+    form = service.forms[0]
+    offered = form["properties"]["choice"]["enum"]
+    assert REFUSED["choice"] not in offered
+    carried_out = {answer["choice"]: answer for answer in (SITTING, good_check)}
+    assert set(offered) == set(carried_out)
+    assert [did(carried_out[name]) for name in offered] == offered
+    # The form requires the choice, and every ask carried that same form.
+    assert "choice" in form["required"]
+    assert len(service.forms) == len(offered) + 1 and all(asked == form for asked in service.forms)
+
+
 # -- design_child's stop rule ------------------------------------------------------------
 
 
@@ -993,6 +1118,56 @@ def test_the_designing_episode_does_not_stop_on_a_task_whose_go_cannot_be_made_u
     fixed = run.go(SITTING, {"task.py": EXAMPLE["task.py"]})
     assert _not_passed(fixed["checks"]) == {} and set(fixed["checks"]) == set(checked["checks"])
     assert _walked(estimator, run.record) == len(run.record)
+
+
+# -- the smaller examples the words show -----------------------------------------------
+
+
+def _command_calls(found):
+    """Every call of run_command that a_go_can_be_made saw a go make."""
+
+    return [call for call in _calls_seen(found["seen"]) if call["tool"] == "run_command"]
+
+
+def test_the_ask_the_words_show_is_a_call_the_librarys_ask_model_takes(good_check, tmp_path):
+    made = _go_made(_variant(tmp_path, ASKS_AS_SHOWN), good_check)
+    assert made["passed"] is True, made["reason"]
+    asks = [call for call in _calls_seen(made["seen"]) if call["tool"] == "ask_model"]
+    assert asks and all(call["fits"] for call in asks)
+    # The stand-in refuses the answer, as the library's ask_model does one it cannot use, and the lines shown turn
+    # that into a go that did nothing.
+    assert all("rejected" in each["returned"] for each in made["seen"].values())
+
+
+@pytest.mark.platforms("posix")  # the command is run by bash, with the python3 it finds
+def test_the_measuring_command_the_words_show_runs_and_prints_a_count_that_can_be_a_row(tmp_path):
+    def measured():
+        ran = subprocess.run(["bash", "-c", MEASURE_EXAMPLE], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+        return {"command": MEASURE_EXAMPLE, "exit_code": ran.returncode, "output": ran.stdout + ran.stderr}
+
+    # Before the file it measures is there, the program still runs to its end.
+    assert measured()["exit_code"] == 0
+    rows = ["sensor,day,value", "north,1,2.5", "south,2,3.5"]
+    (tmp_path / "clean.csv").write_text("".join(f"{row}\n" for row in rows))
+    command = measured()
+    assert command["exit_code"] == 0, command["output"]
+    # Its count is printed, and the command's own text does not hold it: python3 names no number.
+    printed = where_printed(len(rows), [command])
+    assert printed and not any(line["also_in_command_text"] for line in printed)
+
+
+def test_a_go_can_be_made_reads_the_measuring_command_the_words_show_and_not_the_one_they_warn_against(good_check, tmp_path):
+    read = _go_made(_variant(tmp_path / "read", _measures_with(MEASURE_EXAMPLE)), good_check)
+    assert read["passed"] is True, read["reason"]
+    assert _command_calls(read) and all(call["reads"] for call in _command_calls(read))
+
+    unread = _go_made(_variant(tmp_path / "unread", _measures_with(NOT_PYTHON_EXAMPLE)), good_check)
+    assert unread["passed"] is False
+    # Every call fits and the example's own measuring command reads: only the command warned against cannot be read.
+    commands = _command_calls(unread)
+    assert all(call["fits"] for call in commands)
+    assert {call["reads"] for call in commands} == {True, False}
+    assert all(call["cannot_read"] for call in commands if not call["reads"])
 
 
 def test_reports_rows_tells_a_report_that_gives_its_count_as_a_plain_number_and_the_other_checks_still_pass(example_path, shown_records, good_check, tmp_path):

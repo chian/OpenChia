@@ -208,8 +208,9 @@ before it failed are still in `children.goes(name)`.
 A tool called with values it cannot take is the calling Episode's own doing
 too: a call that does not fit the tool's arguments, or a `ValueError` or
 `TypeError` the tool raises (a refused model answer, `Rejection`, is a
-`ValueError`). A task that catches the rejection turns it into a go that did
-nothing; one that does not fails its run.
+`ValueError`, and so is `RequestRefused`, a request the model service refuses
+as wrong in itself). A task that catches the rejection turns it into a go that
+did nothing; one that does not fails its run.
 
 A system failure is not turned into this. Anything else a tool raises, such as
 `ModelUnavailable` when the model cannot be reached, is a failure of what the
@@ -349,10 +350,50 @@ Like the sitting, it loads the agent loop's modules only inside the call and,
 when `HERMES_HOME` is unset, first sets it to a folder under `state_dir`.
 
 **Asking the model: `model_asking.py`.** `await
-ask_model(role, instructions, text, admit)` asks the run's model once and returns
-the admitted value, or raises `Rejection(code, where, detail, rejected)` that
-carries what the model gave. There is no asking again inside it. A task that
-meets a rejection turns it into a go that did nothing:
+ask_model(role, instructions, text, admit, form)` asks the run's model once and
+returns the admitted value, or raises `Rejection(code, where, detail, rejected)`
+that carries what the model gave. There is no asking again inside it.
+
+`form` is the JSON schema of one answer, as a dict. It holds the keys every
+reply has, in the order a reply opens with them. For a choice among "look",
+"write" and "end":
+
+    {"type": "object",
+     "properties": {"choice": {"type": "string", "enum": ["look", "write", "end"]},
+                    "why": {"type": "string"}},
+     "required": ["choice", "why"]}
+
+It goes to the model service with the question. It need not spell out the further
+pieces of each choice or forbid further keys: `admit(value)` still decides what
+is admitted. As `form`, `None` or anything else that is not a dict or other
+mapping raises `TypeError`. A form is written as an object at its top, which
+every Responses service takes, where some refuse a list there: an answer that is
+a list goes under one key, as the root Episode's question to the task statement
+does with `{"judged_on": [...]}`.
+
+A form the service cannot take makes it refuse the request (HTTP 400): a live
+service did so for `"type": "objekt"`, for an `"enum"` that is not a list and
+for a `"pattern"` that is not a pattern. So does a text longer than the model
+reads. `ask_model` then raises `RequestRefused` with what the service said. It
+is a `ValueError`, so it is the asking Episode's own doing: that Episode's run
+fails, its parent is told why in its outcome, and the rest of the run goes on.
+`ModelUnavailable`, when the model cannot be reached, is a failure of what the
+run is supplied and stops the whole run.
+
+An object in a form that does not say whether it may hold further keys is sent
+saying that it may, which is what JSON Schema means by saying nothing. A live
+service read the silence as "no further keys": sent the form above, two models
+ended every reply after `"why"`, without the command or the claims the choice
+needed, and with `"additionalProperties": true` every reply was whole.
+
+The form is sent because asking only for "a JSON object" does not say which
+object. Asked that way, a model that opens every reply with a sentence about what
+it will do next made that sentence the object,
+`{"name": "status", "text": "Existing output verified ..."}`, and its reply ended
+there with no choice in it. Asked the same recorded questions with the form, two
+models gave 46 answers and every one could be used.
+
+A task that meets a rejection turns it into a go that did nothing:
 
     {"nothing_done": True, "rejected": {"gave": ..., "why": ...}}
 
@@ -440,8 +481,38 @@ check. There are ten: `folder_loads`, `binds_library_tools`, `a_go_can_adjust`,
   call's arguments to the real function's own signature, so a call the real tool
   could not take is seen as the real tool would refuse it, and gives back what
   the real one gives in form (`ask_model`'s raises `Rejection`, as a refused
-  answer does). Any other bound library function is called for real, since it
-  only works things out. The stand-ins count their calls; after 200, the check's
+  answer does). `ask_model`'s takes the real one's five arguments, so a call
+  that gives no `form` does not fit; nor does one whose `form` is not a dict,
+  or other mapping, that JSON can carry, and `reason` then says what a form is,
+  with an example.
+  Any other bound library function is called for real, since it only works
+  things out.
+  Each command a go hands the stand-in of `run_command` is read and not run. It
+  is read as a shell takes a line in (text with a quote that never closes cannot
+  be read, nor can a command that is not text), and so is every Python program
+  the command's own text hands to Python: the word after `-c` where the word
+  before it is a Python (`python`, `python3`, `python3.12`, with or without a
+  path in front), and the lines of a here-document with a quoted tag fed to such
+  a Python that reads its program from standard input (`python3 - <<'PY'`,
+  `python3 <<'PY'`). Each program is compiled by this machine's Python and never
+  run. A word after `-c` that holds `$` or a backquote is not read, because a
+  shell may put something else there before Python sees it. A program is found
+  wherever it stands on the line: `$( ... )` inside double quotes is followed,
+  and what joins commands (`;`, `&&`, `|`, brackets) is kept apart from words,
+  so the programs in `ROWS=$(python3 -c "...")` and `(cd data && python3 -c
+  "...")` are read. Where shells do not agree on how far something reaches (a
+  `${ ... }` that holds a quote, say), the command is read only up to there and
+  nothing is said of the rest. Nothing else in a command is read, so that a
+  command reads does not say that it works. The
+  call's record holds `"reads": true`, or `"reads": false` with `"cannot_read"`,
+  plain words: which quote never closes, or that this machine's Python, with its
+  version, cannot read which program, what it said and where in which line of
+  the program it stopped. For example,
+  `python3 -c "import csv; rows = 0; try: ..."` cannot be read: Python said
+  SyntaxError: invalid syntax, at line 1 of the program, where it reached
+  'try: ...', and it takes try only at the start of a line, never after a
+  semicolon. An Episode that measured with such a command made 40 goes at zero
+  credit. The stand-ins count their calls; after 200, the check's
   own walk length, the next call ends that go: the check is not passed, `seen`
   holds `kept_calling`, how many calls were made and of which tools, and `reason`
   says the go kept calling its tools without returning, and that a go which waits
@@ -449,13 +520,14 @@ check. There are ten: `folder_loads`, `binds_library_tools`, `a_go_can_adjust`,
   answers a running Episode. This is the walk's length, not a limit on any
   Episode. A function that is not the library's is not called; its
   stand-in gives back `{}` and is noted. `children` is one that has run no child.
-  `seen` holds, for each summary, the calls made (`{"tool", "fits", "why"}`) and
-  either `"returned"`, the keys of the dict `go` returned, or `"raised"`, with
-  the folder's file and line. It passes when in both every call fits, `go`
-  returned a dict, and `go` neither raised nor was ended by the walk. A call that does not fit is recorded
-  even when the task catches the error itself, and `reason` says it in plain
-  words, for example: task.py calls sitting with 1 argument; sitting takes text
-  and toolsets.
+  `seen` holds, for each summary, the calls made (`{"tool", "fits", "why"}`, and
+  on a call of `run_command` `"reads"`) and either `"returned"`, the keys of the
+  dict `go` returned, or `"raised"`, with the folder's file and line. It passes
+  when in both every call fits, every command reads, `go` returned a dict, and
+  `go` neither raised nor was ended by the walk. A call that does not fit is
+  recorded even when the task catches the error itself, and `reason` says it in
+  plain words, for example: task.py calls sitting with 1 argument; sitting takes
+  text and toolsets.
 - `runs_its_own_chain(path, message, outcomes_in_order, asked)` drives the
   folder's own files in the order a run does: `read_from_parent(message)`, then
   `internal_summary(given, outcomes[:k])` and credit for every k, then
@@ -481,7 +553,11 @@ check. There are ten: `folder_loads`, `binds_library_tools`, `a_go_can_adjust`,
     `seen["never_earning"]` is `{"goes_walked", "fitted_from", "stopped_at",
     "wrong"}`, `stopped_at` being the go or `None`. When it never stops the
     check is not passed: an Episode with this rule that never earned anything
-    would never end.
+    would never end. When it stops, `reason` says at which go, passed or not:
+    that is the last go an Episode with this rule makes when its work never
+    earns anything, a number for its designer to weigh (one rule that passed
+    ended such an Episode only at go 40). Which go it is changes nothing about
+    what passes.
   - After gains end: three records that each gain the same amount every go, for
     as many goes as the longest record given, and then gain nothing for as many
     goes as the walk without gain; the amount is 1, 4 and 16 times the smallest

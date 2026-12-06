@@ -10,6 +10,15 @@ Episode, only the yield estimator and stop rule do. An answer of the model that
 cannot be used as it stands is a go that did nothing too: its outcome holds
 what the model gave and why it could not be used, so the next go shows both.
 
+Each ask of the model goes with the form of its answer as a JSON schema, which
+is sent to the model service with the question. For a choice it is
+CHOICE_SCHEMA: "choice", one of the names in ADMIT, the table the admitter
+reads, and "why". For read_task's question it is READ_TASK_SCHEMA: an object
+whose one part, JUDGED_ON, is the list of entries. Every form is an object at
+its top, which every Responses service takes. A form holds
+only what every reply has; the further parts of each choice are the admitter's
+to check.
+
 A design or run go does not run anything itself: it returns a "commission",
 and the system, as part of that same go, runs each commissioned child to its
 own end and records what read_from_child took from its report, or, when the
@@ -257,20 +266,41 @@ INSTRUCTIONS = "\n".join(
 )
 
 READ_TASK_ROLE = "reads the task statement for what the result is judged on"
+# The one part of the reply, which holds the list of entries, and what each entry holds: _judged reads these, the
+# form sent with the question requires them, and the words to the model are written from them.
+JUDGED_ON = "judged_on"
+JUDGED_PARTS = ("quantity", "sentence")
 READ_TASK_FORM = (
-    'a JSON list, [] when the statement names nothing the result is judged on; each entry is {"quantity": text, '
-    '"sentence": text}'
+    f'one JSON object, {{"{JUDGED_ON}": [entries]}}: the list is [] when the statement names nothing the result is '
+    "judged on, and each entry is {" + ", ".join(f'"{part}": text' for part in JUDGED_PARTS) + "}"
 )
+# That form as a JSON schema, which goes to the model service with the question. The reply is an object that holds
+# the list, not the list itself: every Responses service takes an object at the top, where some refuse a list
+# there, and a request the service refuses fails the run of the Episode that asked.
+READ_TASK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        JUDGED_ON: {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {part: {"type": "string"} for part in JUDGED_PARTS},
+                "required": list(JUDGED_PARTS),
+            },
+        }
+    },
+    "required": [JUDGED_ON],
+}
 READ_TASK_INSTRUCTIONS = f"""You are reading the statement of a task. Say what the result of the work will be judged on.
 
 For each quantity the statement says the result is judged on, give:
 - "quantity": what is measured, in a few words.
 - "sentence": the sentence of the statement that says so, copied exactly as it is written there.
 
-Only quantities the statement itself names. If it names none, reply [].
+Only quantities the statement itself names. If it names none, reply {{"{JUDGED_ON}": []}}.
 
 Example reply:
-[{{"quantity": "lines copied unchanged", "sentence": "The result is judged on how many lines are copied unchanged."}}]
+{{"{JUDGED_ON}": [{{"quantity": "lines copied unchanged", "sentence": "The result is judged on how many lines are copied unchanged."}}]}}
 
 The reply is {READ_TASK_FORM}."""
 
@@ -653,6 +683,17 @@ ADMIT: dict[str, Callable[[dict[str, Any], _GoContext], dict[str, Any]]] = {
     "end": _admit_nothing,
 }
 
+# The form of a choice as a JSON schema, which goes to the model service with each ask. Asked only for a JSON
+# object, a model that opens every reply with a sentence about what it will do next gave that sentence as the
+# object, and no choice; asked the same questions with a form like this one, it gave a choice every time. The
+# names are ADMIT's own, so the form names exactly the choices the admitter takes. It holds the two parts every
+# choice opens with and forbids no other: the further parts of each are the admitter's.
+CHOICE_SCHEMA = {
+    "type": "object",
+    "properties": {"choice": {"type": "string", "enum": list(ADMIT)}, "why": {"type": "string"}},
+    "required": ["choice", "why"],
+}
+
 
 def _admitter(context: _GoContext) -> Callable[[Any], dict[str, Any]]:
     def admit(value: Any) -> dict[str, Any]:
@@ -675,15 +716,16 @@ def refused(rejection: Rejection) -> dict[str, Any]:
 
 
 def _judged(value: Any) -> list[dict[str, str]]:
-    """The reply to read_task's question, each entry with its quantity and the sentence it quotes."""
+    """The entries of the reply to read_task's question, each with its quantity and the sentence it quotes."""
 
-    if not isinstance(value, list):
+    if not isinstance(value, dict) or not isinstance(value.get(JUDGED_ON), list):
         raise Rejection("malformed_part", "reply", f"the reply is {READ_TASK_FORM}")
     entries = []
-    for index, entry in enumerate(value):
+    for index, entry in enumerate(value[JUDGED_ON]):
+        where = f"{JUDGED_ON}[{index}]"
         if not isinstance(entry, dict):
-            raise Rejection("malformed_part", f"reply[{index}]", f"the reply is {READ_TASK_FORM}")
-        entries.append({name: _text(entry, name, f"reply[{index}].{name}") for name in ("quantity", "sentence")})
+            raise Rejection("malformed_part", where, f"the reply is {READ_TASK_FORM}")
+        entries.append({name: _text(entry, name, f"{where}.{name}") for name in JUDGED_PARTS})
     return entries
 
 
@@ -705,7 +747,7 @@ async def _read_task(chosen: dict[str, Any], context: _GoContext) -> dict[str, A
     statement = context.summary["task"]
     try:
         entries = await context.tools["ask_model"](
-            READ_TASK_ROLE, READ_TASK_INSTRUCTIONS, f"THE STATEMENT OF THE TASK\n\n{statement}", _judged
+            READ_TASK_ROLE, READ_TASK_INSTRUCTIONS, f"THE STATEMENT OF THE TASK\n\n{statement}", _judged, READ_TASK_SCHEMA
         )
     except Rejection as rejection:
         return {**chosen, "nothing_done": True, "rejected": refused(rejection)}
@@ -838,7 +880,7 @@ async def go(summary: dict[str, Any], tools: dict[str, Callable[..., Any]], chil
 
     context = _GoContext(summary, tools, children, _built(summary, children))
     try:
-        chosen = await tools["ask_model"](ROLE, INSTRUCTIONS, _shown(context), _admitter(context))
+        chosen = await tools["ask_model"](ROLE, INSTRUCTIONS, _shown(context), _admitter(context), CHOICE_SCHEMA)
     except Rejection as rejection:
         outcome = {"nothing_done": True, "rejected": refused(rejection)}
     else:

@@ -9,18 +9,33 @@ run_command, so a_go_can_adjust does not pass them; its tests rewrite their
 episode.py. The third, ``files_with_word_in_a_sitting``, settles the same files
 with a go that is a sitting; a_go_can_be_made's tests rewrite its task.py.
 
+One folder is kept as a real model designed it, cut down:
+``clean_rows_measured_by_python``. Its go is a sitting and then a measuring
+command, ``python3 -c "..."``, whose program Python cannot read, and its stop
+rule ends a run that never earns anything only at go 40. All ten checks had
+passed the folder it is cut down from. The tests of how a command is read
+rewrite its task.py with another command.
+
 Assertions read what a check saw (``passed`` and the structured ``seen``), so
-they hold whatever words a reason is given in.
+they hold whatever words a reason is given in; where a reason must carry a
+fact, the assertion is that the fact seen is in it.
 """
 
 import asyncio
+import inspect
 import json
+import platform
+import re
+import shlex
 import shutil
+import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
 
+from gpal.episodic_workflow.episode_support import model_asking
 from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     a_go_can_adjust,
     a_go_can_be_made,
@@ -36,13 +51,15 @@ from gpal.episodic_workflow.episode_support.episode_folder_checks import (
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
 from gpal.episodic_workflow.episode_support.sitting import sitting
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
-from method_loop.episode_folder import load
+from llm_call_library import ModelTransportResponse
+from method_loop.episode_folder import load, loaded
 from method_loop.episode_folder_messages import ReportRefused
 from method_loop.episode_folder_run import run_episode
 
 PARENT = Path(__file__).parent / "episode_folders" / "lines_in_files_with_word"
 SOUND = PARENT / "files_with_word"
 IN_A_SITTING = Path(__file__).parent / "episode_folders" / "files_with_word_in_a_sitting"
+MEASURED = Path(__file__).parent / "episode_folders" / "clean_rows_measured_by_python"
 ASKED = ["containing", "not_containing"]
 
 
@@ -478,6 +495,8 @@ def test_a_stop_rule_that_stops_after_two_goes_without_gain_whatever_came_before
     # It ends an Episode that never earns, stops where nothing comes and not before, and the check that tells a
     # fit from a count of goes does not see it: only the records whose gains end tell it apart.
     assert result["seen"]["never_earning"]["stopped_at"] == zero_streak
+    # A reason that says what is wrong still says at which go the record that never earns was ended.
+    assert result["seen"]["never_earning"]["stopped_at"] in _goes_named(result["reason"])
     seen = result["seen"]
     assert all(walked["stopped_at"] is None for walked in seen["credit_still_coming"] + seen["nothing_earned_yet"])
     assert all(walked["stopped_at"] is not None for walked in seen["nothing_coming"])
@@ -553,6 +572,40 @@ def test_a_stop_rule_that_fits_the_gains_ends_an_episode_that_never_earns_and_wa
     assert gains == sorted(gains)
     waits = [wait for wait in _waits(result) if wait is not None]
     assert len(waits) >= 2 and waits == sorted(set(waits))
+
+
+def _measured_summary(rows, go, account=""):
+    return {"file": "data/readings.csv", "undamaged_rows": rows, "measured_in_go": go, "last_account": account, "last_failure": None}
+
+
+# Made-up inputs for the measured example, whose credit is the rows its measuring command counted.
+MEASURED_MORE_ESTABLISHED_EACH = [_measured_summary(None, None), _measured_summary(100, 1), _measured_summary(240, 2)]
+MEASURED_UNRELATED_PAIRS = [(_measured_summary(100, 1, "wrote clean.csv"), _measured_summary(100, 1, "a long account"))]
+MEASURED_RECORDS = {
+    "credit_still_coming": [_record([40, 40, 40])],
+    "nothing_coming": [_record([120, 120])],
+    "nothing_earned_yet": [_record([0, 0])],
+}
+
+
+def _goes_named(reason):
+    return [int(go) for go in re.findall(r"\bgo (\d+)", reason)]
+
+
+def test_the_reason_says_at_which_go_a_record_that_never_earns_was_ended(tmp_path):
+    # The measured example hopes for 40 rows of a go, as a real model set it, and one row is the least that
+    # counts: in the run it was designed for it made 40 goes that measured nothing before its rule ended it.
+    hoping_for_fewer = tmp_path / "clean_rows_measured_by_python"
+    shutil.copytree(MEASURED, hoping_for_fewer)
+    with open(hoping_for_fewer / "yield_estimator.py", "a", encoding="utf-8") as estimator:
+        estimator.write('\nSETTINGS = {**SETTINGS, "initial_expectation": 4.0}\n')
+    as_designed, fewer = estimator_behaviour(MEASURED, MEASURED_RECORDS), estimator_behaviour(hoping_for_fewer, MEASURED_RECORDS)
+    for result in (as_designed, fewer):
+        _results_are_plain(result)
+        # Whatever the go, the check passes: the go is a fact for the designer to weigh, and the only go named.
+        assert result["passed"], result["reason"]
+        assert _goes_named(result["reason"]) == [result["seen"]["never_earning"]["stopped_at"]]
+    assert fewer["seen"]["never_earning"]["stopped_at"] < as_designed["seen"]["never_earning"]["stopped_at"]
 
 
 @pytest.mark.parametrize("kind", ["credit_coming", "nothing"])
@@ -1169,6 +1222,8 @@ def test_a_go_that_returns_what_is_not_a_dict_is_told_apart(tmp_path):
 
 _ASKS_THE_MODEL = '''from gpal.episodic_workflow.episode_support.model_asking import Rejection
 
+FORM = {"type": "object", "properties": {"contains": {"type": "boolean"}}, "required": ["contains"]}
+
 
 def _admit(value):
     if not (isinstance(value, dict) and isinstance(value.get("contains"), bool)):
@@ -1182,23 +1237,29 @@ async def go(summary, tools, children):
     file = summary["left"][0]
     question = f"Does {file} hold the word {summary['word']!r}?"
 '''
+# Each asks once, with ARGUMENTS standing for what its call gives ask_model.
 ASKS_THE_MODEL = {
     "turns a refused answer into a go that did nothing": _ASKS_THE_MODEL + '''    try:
-        contains = await tools["ask_model"]("files_with_word", "Answer in JSON.", question, _admit)
+        contains = await tools["ask_model"](ARGUMENTS)
     except Rejection as refused:
         return {"nothing_done": True, "remark": f"the answer was refused: {refused.detail}"}
     return {"file": file, "contains": contains, "remark": "the model answered"}
 ''',
-    "lets a refused answer raise": _ASKS_THE_MODEL + '''    contains = await tools["ask_model"]("files_with_word", "Answer in JSON.", question, _admit)
+    "lets a refused answer raise": _ASKS_THE_MODEL + '''    contains = await tools["ask_model"](ARGUMENTS)
     return {"file": file, "contains": contains, "remark": "the model answered"}
 ''',
 }
 
 
+def _asking(tmp_path, how, form=", FORM"):
+    """The sitting example, its go asking the model instead; ``form`` is how its call ends after the admit function."""
+    task = ASKS_THE_MODEL[how].replace("ARGUMENTS", '"files_with_word", "Answer in JSON.", question, _admit' + form)
+    return _in_a_sitting(tmp_path, {"episode.py": _binding("ask_model"), "task.py": task})
+
+
 @pytest.mark.parametrize("how", sorted(ASKS_THE_MODEL))
 def test_a_go_that_asks_the_model_meets_a_refused_answer(tmp_path, how):
-    folder = _in_a_sitting(tmp_path, {"episode.py": _binding("ask_model"), "task.py": ASKS_THE_MODEL[how]})
-    result = _made(folder)
+    result = _made(_asking(tmp_path, how))
     calls = _calls(result)
     assert calls and all(call["tool"] == "ask_model" and call["fits"] for call in calls)
     if how == "turns a refused answer into a go that did nothing":
@@ -1207,6 +1268,66 @@ def test_a_go_that_asks_the_model_meets_a_refused_answer(tmp_path, how):
     else:
         assert not result["passed"]
         assert all(each["raised"].startswith("Rejection") and each["file"] == "task.py" for each in result["seen"].values())
+
+
+@pytest.mark.parametrize("how", sorted(ASKS_THE_MODEL))
+def test_a_task_that_asks_the_model_without_the_form_of_an_answer_is_told_what_ask_model_takes(tmp_path, how):
+    # What every designed task did before an answer's form went to the model service: four arguments.
+    result = _made(_asking(tmp_path / "without", how, form=""))
+    assert not result["passed"]
+    calls = _calls(result)
+    assert calls and all(call["tool"] == "ask_model" and not call["fits"] for call in calls)
+    assert all(call["at"].startswith("task.py") and "form" in call["why"] for call in calls)
+    # The stand-in takes what the real ask_model takes, and says so by name, the form among the rest.
+    takes = list(inspect.signature(ask_model).parameters)
+    assert "form" in takes and all(name in call["takes"] for call in calls for name in takes)
+    assert "form" in result["reason"]
+    # The call is refused before any answer could be, so a task that catches a refused answer still does not pass.
+    assert all(each["raised"].startswith("TypeError") for each in result["seen"].values())
+    # The same task giving a form is called as ask_model takes it: only the missing form told it apart.
+    assert all(call["fits"] for call in _calls(_made(_asking(tmp_path / "with", how))))
+
+
+# What a call gave for form, as its task wrote it, and the word for it that the refusal carries.
+NOT_A_FORM = {
+    "words about the answer": ('"an object that holds contains, true or false"', "str"),
+    "nothing": ("None", "None"),
+    "a dict that holds a set, which JSON cannot carry": ('{"type": "object", "required": {"contains"}}', "set"),
+}
+
+
+@pytest.mark.parametrize("what", sorted(NOT_A_FORM))
+def test_a_form_that_is_not_a_dict_json_can_carry_does_not_fit(tmp_path, what):
+    written, named = NOT_A_FORM[what]
+    result = _made(_asking(tmp_path, "lets a refused answer raise", form=f", {written}"))
+    assert not result["passed"]
+    calls = _calls(result)
+    assert calls and all(call["tool"] == "ask_model" and not call["fits"] for call in calls)
+    # The refusal says what a form is and what this call gave instead, and the reason carries it with the call.
+    for call in calls:
+        assert "form" in call["why"] and named in call["why"]
+        assert call["at"].startswith("task.py") and call["at"] in result["reason"] and call["why"] in result["reason"]
+    # It was called with as many arguments as ask_model takes: what it gave for one of them is what does not fit.
+    assert all("called_with" not in call for call in calls)
+    assert all(each["raised"].startswith("TypeError") for each in result["seen"].values())
+
+
+def test_a_read_only_mapping_the_real_ask_model_sends_as_a_form_fits_its_stand_in_too(tmp_path, monkeypatch):
+    # The stand-in takes its arguments as the real tool takes them, no narrower: a form need not be a dict itself.
+    form = {"type": "object", "properties": {"contains": {"type": "boolean"}}, "required": ["contains"]}
+    sent = []
+
+    async def service(request):
+        sent.append(dict(request.answer_schema))
+        return ModelTransportResponse(json.dumps({"contains": True}), {})
+
+    monkeypatch.setattr(model_asking, "supplied", {"model_transport": service, "settings": {}}.__getitem__)
+    asyncio.run(ask_model("files_with_word", "Answer in JSON.", "Does it?", dict, types.MappingProxyType(form)))
+    assert sent == [form]
+
+    read_only = ", __import__('types').MappingProxyType(FORM)"
+    calls = _calls(_made(_asking(tmp_path, "lets a refused answer raise", form=read_only)))
+    assert calls and all(call["tool"] == "ask_model" and call["fits"] for call in calls)
 
 
 def test_a_tool_written_in_the_folder_is_not_called_and_gives_back_nothing(tmp_path):
@@ -1292,3 +1413,244 @@ def test_a_go_that_makes_a_handful_of_calls_and_returns_is_made_whole(tmp_path):
     for each in result["seen"].values():
         assert "kept_calling" not in each and "returned" in each
         assert [call["tool"] for call in each["calls"]] == ["run_command"] * len(files)
+
+
+MEASURED_MESSAGE = {
+    "settle": "how many rows of the readings are undamaged",
+    "for": "the test",
+    "asked": ["undamaged_rows"],
+    "given": {"file": "data/readings.csv"},
+}
+MEASURED_OUTCOMES = [
+    {"account": "wrote clean.csv", "failure": None, "printed": "clean_csv_exists True\nundamaged_rows 240\n", "nothing_done": False}
+]
+
+# A go of the measured example's shape, a sitting and then one measuring command, with the command to be filled in.
+_MEASURES = '''MEASURE = {command!r}
+
+
+async def go(summary, tools, children):
+    sat = await tools["sitting"](f"Write clean.csv from {{summary['file']}}.", ["file", "terminal"])
+    measured = await tools["run_command"](MEASURE)
+    return {{
+        "account": sat["account"],
+        "failure": sat["failure"],
+        "printed": measured["output"],
+        "nothing_done": not sat["calls"],
+    }}
+'''
+
+
+def _measuring(tmp_path, command):
+    """The measured example copied, its go measuring with ``command`` instead."""
+    folder = tmp_path / "clean_rows_measured_by_python"
+    shutil.copytree(MEASURED, folder)
+    (folder / "task.py").write_text(_MEASURES.format(command=command), encoding="utf-8")
+    return folder
+
+
+def _measured(folder):
+    """What a_go_can_be_made says of ``folder``, and the call of run_command each of its two goes made."""
+    result = _made(folder, MEASURED_MESSAGE, MEASURED_OUTCOMES)
+    commands = [call for call in _calls(result) if call["tool"] == "run_command"]
+    assert len(commands) == len(result["seen"])
+    return result, commands
+
+
+def _real_command():
+    """The measuring command of the measured example, as its task.py holds it."""
+    with loaded(MEASURED) as folder:
+        return folder.parts["task"].MEASURE
+
+
+# The measuring command of the copy_lines example a designing Episode is shown: no Python program is in it.
+COUNTS_WITH_AWK = (
+    "for f in todo.txt done.txt; do "
+    "if [ -f \"$f\" ]; then echo \"$f $(awk 'END {print NR}' \"$f\")\"; else echo \"$f missing\"; fi; done; "
+    "if [ -f todo.txt ] && [ -f done.txt ]; then "
+    "awk -F '\\n' 'NR == FNR {left[$NF]++; next} left[$NF] {left[$NF]--; n++} END {printf \"copied %d\\n\", n}' "
+    "todo.txt done.txt; fi"
+)
+
+# A program that counts the rows of clean.csv, with its try on a line of its own; and one whose for follows a
+# semicolon, which Python does not take.
+COUNTS_ROWS = '''import csv
+try:
+    rows = sum(len(row) == 3 for row in list(csv.reader(open("clean.csv", newline="")))[1:])
+except FileNotFoundError:
+    rows = 0
+print("undamaged_rows", rows)'''
+FOR_AFTER_A_SEMICOLON = '''import csv; rows = 0; for row in csv.reader(open("clean.csv")): rows += len(row) == 3
+print("undamaged_rows", rows)'''
+WHILE_AFTER_A_SEMICOLON = "rows = 3; while rows: rows -= 1"
+
+# Commands a shell and Python read, each written so that it also ends well in a folder that holds no file.
+READS = {
+    "a program of several lines after -c": 'python3 -c "' + COUNTS_ROWS.replace('"', "'") + '"',
+    "a here-document with a quoted tag that Python reads": f"python3 - <<'PY'\n{COUNTS_ROWS}\nPY",
+    "a here-document whose program holds an apostrophe": "python3 - <<'PY'\nprint(\"it's 0 rows\")\nPY\necho 'measured'",
+    "no Python program at all": COUNTS_WITH_AWK,
+    "a comment that holds an apostrophe": "# don't count the header\necho 'undamaged_rows' 0",
+    # What the shell puts for $ROWS is not in the command's text, so the word after -c is not the program.
+    "a program the shell fills in before Python sees it": 'ROWS=4; python3 -c "print($ROWS + 1)"',
+    "a here-document that is data for the program after -c": (
+        "python3 -c 'import sys; print(len(sys.stdin.read().split()))' <<'ROWS'\nnot python: at all\nROWS"
+    ),
+    "a here-document fed to another program": "cat <<'EOF'\nthis is: not python\nEOF",
+    "a shift written inside a program": 'python3 -c "print(1 << 3)"',
+    "a backslash at its end": "echo undamaged_rows 0 \\",
+    "an apostrophe inside double quotes": 'echo "undamaged_rows: it\'s 0"',
+    # Inside $( ... ) quotes start afresh, so the apostrophe is inside double quotes here too.
+    "an apostrophe in double quotes inside a command substitution inside double quotes": (
+        'echo "undamaged_rows $(echo "it\'s 0")"'
+    ),
+    "a program followed at once by the bracket that ends a subshell": (
+        '(cd . && python3 -c "\nprint(\'undamaged_rows\', 0)\n")'
+    ),
+    "a command whose lines a backslash joins": 'python3 \\\n  -c "print(\'undamaged_rows\', 0)" \\\n  | cat',
+    "a program followed at once by what joins the next command": 'python3 -c "print(1)"&& echo undamaged_rows 0',
+    # Each of the rest was taken for a quote left open while the check was being written.
+    "quotes inside backquotes inside double quotes": 'echo "undamaged_rows `echo "it\'s 0"`"',
+    "a sum that shifts, with a quoted word on the next line": "echo $((1 << 3))\necho 'undamaged_rows' 0",
+    "the shell's own number before a bracket inside double quotes": 'echo "$$(it\'s 0)" > /dev/null',
+    "a hash inside a word, after a semicolon that a backslash made part of it": 'echo \\;#"it\'s 0"',
+    "a hash straight after the bracket that closes a command substitution": 'echo $(echo undamaged_rows)#"it\'s 0"',
+    "two here-documents begun on one line, each with an apostrophe": "cat <<'ONE' <<TWO\nit's\nONE\nit's 0\nTWO",
+    "a here-document whose line a backslash joins to the line that looks like its end": (
+        "cat <<EOF\nit's \\\nEOF\nEOF\necho 'undamaged_rows' 0"
+    ),
+}
+
+# Commands that hand Python a program it cannot read: each with that program, as the command's text hands it over.
+PYTHON_CANNOT_READ = {
+    "the program a real model wrote after -c": lambda: (_real_command(), shlex.split(_real_command())[2]),
+    "a program after -c in single quotes": lambda: (
+        f"cd . && python3 -c {shlex.quote(FOR_AFTER_A_SEMICOLON)}",
+        FOR_AFTER_A_SEMICOLON,
+    ),
+    "a here-document with a quoted tag fed to python3 -": lambda: (
+        f"python3 - <<'PY'\n{FOR_AFTER_A_SEMICOLON}\nPY",
+        FOR_AFTER_A_SEMICOLON,
+    ),
+    "a here-document fed to a python3 with nothing after it": lambda: (
+        f'cd . && python3 <<"EOF"\n{COUNTS_ROWS}\nprint("undamaged_rows", rows\nEOF',
+        f'{COUNTS_ROWS}\nprint("undamaged_rows", rows',
+    ),
+    "a program whose output the command keeps": lambda: (
+        f"ROWS=$(python3 -c {shlex.quote(FOR_AFTER_A_SEMICOLON)}) && echo undamaged_rows $ROWS",
+        FOR_AFTER_A_SEMICOLON,
+    ),
+    "a program in double quotes inside a command substitution inside double quotes": lambda: (
+        f'echo "undamaged_rows $(python3 -c "{WHILE_AFTER_A_SEMICOLON}")"',
+        WHILE_AFTER_A_SEMICOLON,
+    ),
+    # A shell joins a line that ends in a backslash to the next, so this while follows the semicolon after all.
+    "a program whose two lines a backslash joins": lambda: (
+        'python3 -c "' + WHILE_AFTER_A_SEMICOLON.replace("; ", "; \\\n") + '"',
+        WHILE_AFTER_A_SEMICOLON,
+    ),
+}
+# Single quotes around words that hold an apostrophe: the apostrophe closes the quote, and the last one opens another.
+QUOTES_DO_NOT_CLOSE = "echo 'undamaged_rows: it's 0'"
+
+
+@pytest.mark.parametrize("what", sorted(READS))
+def test_a_command_a_shell_and_python_read_says_no_more_than_that_it_reads(tmp_path, what):
+    result, commands = _measured(_measuring(tmp_path, READS[what]))
+    assert result["passed"], result["reason"]
+    for each in result["seen"].values():
+        sat, measured = each["calls"]
+        # The record of a command that reads holds what the record of any call that fits holds, and that it reads.
+        assert measured["reads"] is True and set(measured) == set(sat) | {"reads"}
+
+
+def test_the_measuring_command_a_real_model_wrote_is_told_apart_only_by_reading_it():
+    result, commands = _measured(MEASURED)
+    assert not result["passed"]
+    for each in result["seen"].values():
+        sat, measured = each["calls"]
+        # Both calls are made as their tools take them, and the go returns its outcome: nothing but what the
+        # command holds is wrong, which the stand-ins, running nothing, had never looked at.
+        assert sat["tool"] == "sitting" and sat["fits"] and measured["fits"] and "returned" in each
+        assert measured["reads"] is False and measured["cannot_read"]
+    # Every other check passes it, as all ten passed the folder a real model designed.
+    asked = MEASURED_MESSAGE["asked"]
+    others = [
+        folder_loads(MEASURED),
+        binds_library_tools(MEASURED),
+        a_go_can_adjust(MEASURED),
+        credit_responds(MEASURED, MEASURED_MORE_ESTABLISHED_EACH, MEASURED_UNRELATED_PAIRS),
+        estimator_behaviour(MEASURED, MEASURED_RECORDS),
+        asked_is_offered(MEASURED, asked),
+        report_is_a_report(MEASURED, MEASURED_MORE_ESTABLISHED_EACH, asked),
+        reports_rows(MEASURED, MEASURED_MORE_ESTABLISHED_EACH, asked, asked),
+        runs_its_own_chain(MEASURED, MEASURED_MESSAGE, MEASURED_OUTCOMES, asked),
+    ]
+    assert all(other["passed"] for other in others), [other["reason"] for other in others if not other["passed"]]
+
+
+@pytest.mark.parametrize("what", sorted(PYTHON_CANNOT_READ))
+def test_a_command_whose_program_python_cannot_read_is_told_what_python_said_and_where(tmp_path, what):
+    command, program = PYTHON_CANNOT_READ[what]()
+    result, commands = _measured(_measuring(tmp_path, command))
+    assert not result["passed"]
+    with pytest.raises(SyntaxError) as said:
+        compile(program, "<the program>", "exec")
+    for call in commands:
+        assert call["fits"] and call["reads"] is False
+        # What this machine's Python says of the program, the line it stopped at, and which Python it is.
+        assert said.value.msg in call["cannot_read"] and f"line {said.value.lineno} " in call["cannot_read"]
+        assert platform.python_version() in call["cannot_read"]
+        # The reason names the call and carries what could not be read.
+        assert call["at"].startswith("task.py") and call["at"] in result["reason"] and call["cannot_read"] in result["reason"]
+    # Only the command is wrong: both goes were made, and returned their outcome.
+    assert all("returned" in each and "raised" not in each for each in result["seen"].values())
+
+
+def test_a_command_whose_quotes_do_not_close_is_told_so(tmp_path):
+    result, commands = _measured(_measuring(tmp_path, QUOTES_DO_NOT_CLOSE))
+    assert not result["passed"]
+    for call in commands:
+        assert call["fits"] and call["reads"] is False
+        assert "quote" in call["cannot_read"] and call["at"] in result["reason"] and call["cannot_read"] in result["reason"]
+
+
+def test_a_command_that_is_not_text_is_told_so(tmp_path):
+    result, commands = _measured(_measuring(tmp_path, ["wc", "-l", "clean.csv"]))
+    assert not result["passed"]
+    assert all(call["reads"] is False and "list" in call["cannot_read"] for call in commands)
+
+
+def _runs(command, folder):
+    """``command`` run for real in ``folder`` by a shell, with this test's own Python wherever it says python3."""
+    return subprocess.run(
+        command.replace("python3", shlex.quote(sys.executable)), shell=True, cwd=folder, capture_output=True, text=True, timeout=60
+    )
+
+
+def _reads(tmp_path, command):
+    """Whether the check says ``command`` reads, as the measuring command of a copy of the measured example."""
+    _, calls = _measured(_measuring(tmp_path / str(len(list(tmp_path.iterdir()))), command))
+    [reads] = {call["reads"] for call in calls}
+    return reads
+
+
+@pytest.mark.platforms("posix")
+def test_what_the_check_reads_a_real_shell_and_python_run_and_what_it_cannot_read_they_refuse(tmp_path):
+    # Reading stands in for running, so it must tell commands apart as running them does. Each is run in a
+    # folder that holds no file.
+    empty = tmp_path / "working"
+    empty.mkdir()
+    for what, command in READS.items():
+        ran = _runs(command, empty)
+        assert _reads(tmp_path, command) and ran.returncode == 0 and ran.stderr == "", (what, ran.returncode, ran.stderr)
+    for what, made in PYTHON_CANNOT_READ.items():
+        command, program = made()
+        ran = _runs(command, empty)
+        # The real Python refuses the program with the error the check was given by this one.
+        with pytest.raises(SyntaxError) as said:
+            compile(program, "<the program>", "exec")
+        assert not _reads(tmp_path, command) and f"{type(said.value).__name__}: {said.value.msg}" in ran.stderr, (what, ran.stderr)
+    ran = _runs(QUOTES_DO_NOT_CLOSE, empty)
+    assert not _reads(tmp_path, QUOTES_DO_NOT_CLOSE) and ran.returncode != 0 and ran.stdout == "", ran
+    assert list(empty.iterdir()) == []

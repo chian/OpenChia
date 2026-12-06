@@ -27,6 +27,13 @@ and in nothing the model is shown, and the message to design_child carries the
 claims the root has named that the design choice asks rows for (all of them
 when it does not say). A claim, an enter or a report row holding a number too
 large for a float adds nothing and raises nothing.
+
+A go is made through the library's own ask_model, asking the scripted model of
+conftest.py, so each ask is seen as the model service would get it: with the
+form of its answer. The form of a choice names exactly the choices the root
+carries out, read_task's question goes with the form of an object that holds a
+list, and every form is an object at its top. One go is handed a refusal
+directly, to see it kept as it was raised.
 """
 
 from __future__ import annotations
@@ -34,13 +41,15 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
 import pytest
 
+from conftest import ScriptedModel
 from gpal.config import settings_from
-from gpal.episodic_workflow.episode_support.model_asking import Rejection
+from gpal.episodic_workflow.episode_support.model_asking import Rejection, ask_model
 from gpal.episodic_workflow.episode_support.printed_numbers import commands_of
 from gpal.episodic_workflow.episode_support.sitting import sitting
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
@@ -615,34 +624,44 @@ def children(tmp_path):
 
 
 class _Scripted:
-    """Tools whose ask_model puts one answer through the root's own admission, as the model's choice would be, and
-    keeps what the model was shown; run_command keeps each command it is called with.
+    """The root's tools for one go: the library's own ask_model, and a run_command that keeps each command it is
+    called with.
 
-    As the library's ask_model does, a refused answer carries the text the model gave.
+    ``model`` is the scripted model that go asks. It gives ``answer`` as the root's choice and, when the choice is
+    read_task, ``judged`` as what the task statement was read to say; it keeps what each ask showed and the form
+    each carried.
     """
 
-    def __init__(self, answer, printed=lambda command: _command(command, "lines 4\n")):
-        self.answer, self.printed = answer, printed
-        self.shown, self.commands = [], []
+    def __init__(self, answer, printed=lambda command: _command(command, "lines 4\n"), judged=None):
+        scripts = {ROOT_ROLE: [answer]}
+        if judged is not None:
+            scripts[root_task.READ_TASK_ROLE] = [judged]
+        self.model = ScriptedModel(scripts)
+        self.printed = printed
+        self.commands = []
 
-    async def ask_model(self, role, instructions, text, admit):
-        self.shown.append(instructions + "\n" + text)
-        try:
-            return admit(self.answer)
-        except Rejection as rejection:
-            rejection.rejected = json.dumps(self.answer)
-            raise
+    @property
+    def shown(self):
+        """What the root's model was shown at each ask of a choice."""
+
+        return self.model.texts(ROOT_ROLE)
 
     async def run_command(self, command):
         self.commands.append(command)
         return self.printed(command)
 
     def tools(self):
-        return {"ask_model": self.ask_model, "run_command": self.run_command}
+        return {"ask_model": ask_model, "run_command": self.run_command}
 
 
 def _go(summary, scripted, children):
-    return asyncio.run(root_task.go(summary, scripted.tools(), children))
+    """One go of the root on ``summary``, its scripted model supplied as a run supplies the model."""
+
+    token = episode_folder_run._SUPPLIES.set({**episode_folder_run._SUPPLIES.get(), "model_transport": scripted.model})
+    try:
+        return asyncio.run(root_task.go(summary, scripted.tools(), children))
+    finally:
+        episode_folder_run._SUPPLIES.reset(token)
 
 
 def _run_answer(given=None):
@@ -939,10 +958,10 @@ def test_look_inside_shows_each_chosen_go_by_its_number_with_the_commands_the_li
 def test_a_refused_model_answer_is_a_go_that_did_nothing_and_carries_what_the_model_gave_and_why(folder, children):
     gave = '{"choice": "answer"}'
 
-    async def ask_model(role, instructions, text, admit):
+    async def refuses(role, instructions, text, admit, form):
         raise Rejection("malformed_part", "choice", "no such choice", gave)
 
-    done = asyncio.run(root_task.go(_summary(folder, [NAMED]), {"ask_model": ask_model}, children))
+    done = asyncio.run(root_task.go(_summary(folder, [NAMED]), {"ask_model": refuses}, children))
     assert done["nothing_done"] is True
     assert done["rejected"]["gave"] == gave
     assert "no such choice" in done["rejected"]["why"]
@@ -962,3 +981,104 @@ def test_goes_that_read_a_built_folder_leave_no_load_of_it_behind(folder, childr
         shown.extend(scripted.shown)
     assert all(BUILT_GOAL in text for text in shown)
     assert _private_loads() == before
+
+
+# The form of the answer, which goes to the model service with each ask.
+
+READ = {"choice": "read_task", "why": "see what the statement says the work is judged on"}
+JUDGED = {"quantity": "lines in done.txt", "sentence": "Report how many lines done.txt holds."}
+
+
+def _listing(entries):
+    """A reply to read_task's question that lists ``entries``, written to the form that goes with the question."""
+
+    (part,) = root_task.READ_TASK_SCHEMA["required"]
+    return {part: entries}
+
+
+def _replies_shown():
+    """Every whole reply the words of read_task's question show its model, each on a line of its own."""
+
+    return [json.loads(line) for line in root_task.READ_TASK_INSTRUCTIONS.splitlines() if line.startswith("{")]
+
+
+def _choice_names(scripted):
+    """The choices the form of the root's one ask of a choice names."""
+
+    (form,) = scripted.model.forms(ROOT_ROLE)
+    return form["properties"]["choice"]["enum"]
+
+
+def _refused_as_no_choice(done):
+    return done.get("rejected", {}).get("why", "").startswith("at choice:")
+
+
+def _parts_in_words(name):
+    """The parts, in order, of the form the root's words give its model for the choice ``name``."""
+
+    opening = f'{{"choice": "{name}"'
+    assert opening in root_task.CHOICES, f"the root's words give no form for the choice {name}"
+    form = root_task.CHOICES[root_task.CHOICES.index(opening) :].splitlines()[0]
+    return re.findall(r'"(\w+)": ', form)
+
+
+def test_every_ask_the_root_makes_carries_the_form_of_its_answer(folder, children):
+    """A go that chooses read_task asks twice, its choice and then its question to the statement, each with a form."""
+
+    scripted = _Scripted(READ, judged=_listing([JUDGED]))
+    done = _go(_summary(folder, []), scripted, children)
+    assert [entry["quantity"] for entry in done["found"]] == [JUDGED["quantity"]]
+    assert [ask["role"] for ask in scripted.model.asks] == [ROOT_ROLE, root_task.READ_TASK_ROLE]
+    # Every Responses service takes an object at the top of a form, where some refuse a list there, and a request
+    # the service refuses fails the root's run: so every form is one, the form of a reply that is a list too.
+    assert [ask["form"]["type"] for ask in scripted.model.asks] == ["object"] * len(scripted.model.asks)
+
+
+def test_the_form_of_a_choice_names_exactly_the_choices_the_root_carries_out_and_its_words_give_each_its_form(folder, children):
+    scripted = _Scripted({"choice": "end", "why": "seen"})
+    _go(_summary(folder, [NAMED, DESIGNED]), scripted, children)
+    (form,) = scripted.model.forms(ROOT_ROLE)
+    names = _choice_names(scripted)
+    assert sorted(names) == sorted(root_task.CARRY)
+    # The form holds the parts every reply opens with: each is required, and the words open every choice with them.
+    required = form["required"]
+    assert list(form["properties"]) == required
+    for name in names:
+        assert _parts_in_words(name)[: len(required)] == required, name
+
+
+def test_a_reply_naming_a_choice_of_the_form_is_taken_as_that_choice_and_any_other_name_is_refused_as_no_choice(folder, children):
+    """A choice named with none of its further parts may be refused for the missing part, never as no choice."""
+
+    summary = _summary(folder, [NAMED, DESIGNED])
+    asked = _Scripted({"choice": "end", "why": "seen"})
+    _go(summary, asked, children)
+    names = _choice_names(asked)
+    for name in names:
+        done = _go(summary, _Scripted({"choice": name, "why": "try it"}, judged=_listing([])), children)
+        assert not _refused_as_no_choice(done), name
+        assert done.get("choice", name) == name
+    unnamed = "_".join(names) + "_"
+    assert _refused_as_no_choice(_go(summary, _Scripted({"choice": unnamed, "why": "try it"}), children))
+
+
+def test_read_task_asks_for_an_object_holding_a_list_whose_entries_must_hold_exactly_what_it_refuses_an_entry_without(folder, children):
+    def read(reply):
+        scripted = _Scripted(READ, judged=reply)
+        return _go(_summary(folder, []), scripted, children), scripted.model.forms(root_task.READ_TASK_ROLE)
+
+    done, (form,) = read(_listing([JUDGED]))
+    # The form requires one part, a list. A reply written to it is read, one whose list is empty too.
+    (part,) = form["required"]
+    assert form["properties"][part]["type"] == "array"
+    assert [{name: entry[name] for name in JUDGED} for entry in done["found"]] == [JUDGED]
+    assert read(_listing([]))[0]["found"] == []
+    # The list standing alone is not the form, nor is one entry that stands in no list: each is refused.
+    for reply in ([JUDGED], JUDGED, _listing(JUDGED)):
+        assert read(reply)[0]["nothing_done"] is True, reply
+    without = {name: _listing([{kept: text for kept, text in JUDGED.items() if kept != name}]) for name in JUDGED}
+    required = form["properties"][part]["items"]["required"]
+    assert set(required) == {name for name, reply in without.items() if "rejected" in read(reply)[0]}
+    # The reply the words show the model is written to the form, and is read.
+    shown = _replies_shown()
+    assert shown and all(part in reply and "rejected" not in read(reply)[0] for reply in shown)

@@ -14,6 +14,11 @@ place of ``gpal.episodic_workflow.episode_support.sitting.sitting`` and
 working folder of the run's terminal, as the tools do. The model transport is
 scripted with no answers: the small Episode never asks the model.
 
+One test gives the small Episode a go that asks the model, and runs it from
+the command line with the model address set to a Responses service on the
+loopback interface: the form of the answer that the go hands ``ask_model`` is
+the schema that service is sent.
+
 The command line is run in process with the repository taken to be the test's
 temporary directory, so every run folder it names is inside it.
 """
@@ -23,6 +28,9 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -106,6 +114,39 @@ OFFERS = {"lines": "How many lines numbers.txt holds, as the last count found it
 def final_to_parent(summary, asked):
     found = {"lines": summary["counted"]} if "lines" in asked else {}
     return {"found": found, "not_settled": {}, "needs": []}
+''',
+}
+
+# What one answer of the asking go looks like, and an answer in that form.
+FORM = {
+    "type": "object",
+    "properties": {"choice": {"type": "string", "enum": ["write", "end"]}, "why": {"type": "string"}},
+    "required": ["choice", "why"],
+}
+ANSWER = {"choice": "write", "why": "the next number is not written yet"}
+
+# The files of the small Episode that differ when each go first asks the model, handing ask_model FORM.
+ASKING = {
+    "task.py": f"FORM = {FORM!r}\n"
+    + '''\
+
+
+async def go(summary, tools, children):
+    """The model is asked about the next number; one sitting writes it; one command counts the lines."""
+    number = summary["counted"] + 1
+    chosen = await tools["ask_model"](
+        "counter", "Answer with one JSON object.", f"Write the number {number} next, or end?", dict, FORM
+    )
+    sat = await tools["sitting"](f"Write the number {number} as a new last line of numbers.txt.", ["file"])
+    counted = await tools["run_command"]("wc -l < numbers.txt")
+    return {"number": number, "chosen": chosen, "account": sat["account"], "counted": int(counted["output"])}
+''',
+    "episode.py": '''\
+from gpal.episodic_workflow.episode_support.model_asking import ask_model
+from gpal.episodic_workflow.episode_support.sitting import sitting
+from gpal.episodic_workflow.episode_support.terminal_command import run_command
+
+TOOLS = {"ask_model": ask_model, "sitting": sitting, "run_command": run_command}
 ''',
 }
 
@@ -220,6 +261,35 @@ def counter(tmp_path, monkeypatch):
     )
 
 
+@pytest.fixture
+def responses_service():
+    """A Responses service on the loopback interface: it answers every request with ANSWER, and keeps what each
+    request held and how it was authorised."""
+
+    asked, authorised = [], []
+    reply = {"status": "completed", "output": [{"type": "message", "content": [{"type": "output_text", "text": json.dumps(ANSWER)}]}]}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            authorised.append(self.headers["Authorization"])
+            payload = json.dumps(reply).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield SimpleNamespace(url=f"http://127.0.0.1:{server.server_port}", asked=asked, authorised=authorised)
+    server.shutdown()
+    server.server_close()
+
+
 def _entry_env(working):
     return {"GPAL_MODEL_URL": "http://127.0.0.1:9", "GPAL_MODEL_NAME": "scripted", "GPAL_WORKING_DIRECTORY": str(working)}
 
@@ -241,6 +311,34 @@ def test_every_tool_of_the_run_reaches_what_the_run_was_supplied_and_acts_in_the
         assert (call["model"], call["settings"], call["terminal"]) == (model, settings, terminal)
         assert Path(call["state_dir"]) == counter.out.resolve() / STATE
     assert transport.asked == []
+
+
+# The two ways the environment names the service: behind a gateway that holds the credentials, and with a
+# command that prints the bearer token of each request.
+TOKEN = "made-up-token"
+TOKEN_COMMANDS = {"no token command": None, "a token command": [sys.executable, "-c", f"print({TOKEN!r})"]}
+
+
+@pytest.mark.parametrize("named", TOKEN_COMMANDS)
+def test_the_form_a_go_hands_ask_model_is_the_schema_the_service_named_in_the_environment_is_sent(counter, responses_service, named):
+    for name, text in ASKING.items():
+        (counter.root / name).write_text(text, encoding="utf-8")
+    counter.stand_in()
+    env = {**_entry_env(counter.working), "GPAL_MODEL_URL": responses_service.url}
+    if TOKEN_COMMANDS[named]:
+        env["GPAL_MODEL_TOKEN_COMMAND"] = json.dumps(TOKEN_COMMANDS[named])
+
+    assert entry.main(["--task-file", str(counter.task_file), "--out", str(counter.out)], env=env) == 0
+
+    events = [json.loads(line) for line in (counter.out / "record.jsonl").read_text().splitlines()]
+    chosen = [event["outcome"]["chosen"] for event in events if event["event"] == "go"]
+    # Every go asked once, was answered by the service, and sent it the form with the question.
+    assert chosen and all(answer == ANSWER for answer in chosen)
+    schemas = [sent["text"]["format"]["schema"] for sent in responses_service.asked]
+    # The service is sent everything the form says; what the form leaves unsaid is the transport's to say.
+    assert [{key: schema[key] for key in FORM} for schema in schemas] == [FORM] * len(chosen)
+    assert {sent["text"]["format"]["type"] for sent in responses_service.asked} == {"json_schema"}
+    assert set(responses_service.authorised) == {f"Bearer {TOKEN}" if TOKEN_COMMANDS[named] else None}
 
 
 def test_the_working_folder_is_the_terminal_directory_and_further_terminal_settings_are_kept(tmp_path):

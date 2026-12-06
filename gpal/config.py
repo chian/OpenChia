@@ -75,14 +75,14 @@ def _effort(env: Mapping[str, str]) -> str:
 def transport_from(env: Mapping[str, str]) -> ModelTransport:
     """The transport every ``ask_model`` of the run goes through.
 
-    Every ``ask_model`` asks for one JSON object, so the service is asked for one.
+    Each ``ask_model`` carries the form of its answer, and the transport sends that form to the service with the question.
     """
 
     url, model = _required(env, "GPAL_MODEL_URL"), _required(env, "GPAL_MODEL_NAME")
     token_command = _token_command(env)
     if token_command:
-        return TokenCommandTransport(url, model, token_command, effort=_effort(env), ask_for_json=True)
-    return ResponsesTransport(url, model, effort=_effort(env), ask_for_json=True)
+        return TokenCommandTransport(url, model, token_command, effort=_effort(env))
+    return ResponsesTransport(url, model, effort=_effort(env))
 
 
 class SittingModel(MappingABC):
