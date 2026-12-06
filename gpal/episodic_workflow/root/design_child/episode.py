@@ -5,7 +5,7 @@ the checks report facts about the folder. Imports nothing from another
 Episode.
 """
 
-from function_library.episode_folder_checks import (
+from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     asked_is_offered,
     credit_responds,
     estimator_behaviour,
@@ -13,8 +13,8 @@ from function_library.episode_folder_checks import (
     report_is_a_report,
     runs_its_own_chain,
 )
-from function_library.model_asking import ask_model
-from function_library.sitting import sitting
+from gpal.episodic_workflow.episode_support.model_asking import ask_model
+from gpal.episodic_workflow.episode_support.sitting import sitting
 
 TOOLS = {
     "sitting": sitting,

@@ -5,7 +5,7 @@ it is shown the contract of a folder to choose by. A sitting is the
 repository's own agent loop with the "file" tool set: it reads, writes and
 changes the files of that one folder and gives its account; which files it
 changed is seen by code, from the folder before and after. A check is code
-trying the folder with the checks of ``function_library.episode_folder_checks``
+trying the folder with the checks of ``gpal.episodic_workflow.episode_support.episode_folder_checks``
 on inputs the model made up, so what a sitting did is seen by code and not
 only by what its account says. An answer of the model that cannot be used
 makes a go that did nothing, holding what was given and why it was refused,
@@ -33,8 +33,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from function_library.episode_folder_checks import RECORD_KINDS
-from function_library.model_asking import Rejection
+from gpal.episodic_workflow.episode_support.episode_folder_checks import RECORD_KINDS
+from gpal.episodic_workflow.episode_support.model_asking import Rejection
 from method_loop.episode_folder import PARTS, PARTS_FOR_CHILDREN
 
 from .messages.internal_summary import internal_summary
@@ -56,10 +56,10 @@ CHECKS = (
 
 # The library tools a built Episode may bind in its TOOLS, by module.
 LIBRARY = {
-    "function_library.sitting": ("sitting",),
-    "function_library.terminal_command": ("run_command",),
-    "function_library.model_asking": ("ask_model", "Rejection"),
-    "function_library.printed_numbers": ("printed_by", "where_printed", "traced", "numbers_in"),
+    "gpal.episodic_workflow.episode_support.sitting": ("sitting",),
+    "gpal.episodic_workflow.episode_support.terminal_command": ("run_command",),
+    "gpal.episodic_workflow.episode_support.model_asking": ("ask_model", "Rejection"),
+    "gpal.episodic_workflow.episode_support.printed_numbers": ("printed_by", "where_printed", "traced", "numbers_in"),
 }
 # What each name a folder file defines is, exactly. The files and which names each must define come from PARTS.
 NAME_MEANINGS = {
@@ -196,7 +196,7 @@ NUMBERS = """\
 NUMBERS A PARENT COUNTS
 
 A parent that keeps claims (quantities the task says the work is judged on; the root Episode keeps them) names them in its message, and a report gives a number for one as a row {"claim": the claim's name, "value": the number, "go": the go, "command": the command} inside a found piece. "go" is the go of the Episode's own run, counted from 0 (the first go is 0: the position of its outcome among the outcomes internal_summary is given), and "command" is the position, counted from 0, of the command in that go's outcome's "commands" whose output printed the number. For example: "found": {"error_on_heldout": {"claim": "held-out error", "value": 0.142, "go": 2, "command": 4}} says the fifth command of the third go printed 0.142.
-The parent's code counts the number only when that one command printed it and the command's own text does not hold it (printed_by in function_library.printed_numbers). A number written in an account, in the report, or in the command that printed it (as in echo 0.142) counts for nothing, and so does a number another command printed. So every go's outcome holds "commands", every command the go ran as {"command", "exit_code", "output"}, in the order they ran, and the Episode's code reads the number, and where it stood, from that output.
+The parent's code counts the number only when that one command printed it and the command's own text does not hold it (printed_by in gpal.episodic_workflow.episode_support.printed_numbers). A number written in an account, in the report, or in the command that printed it (as in echo 0.142) counts for nothing, and so does a number another command printed. So every go's outcome holds "commands", every command the go ran as {"command", "exit_code", "output"}, in the order they ran, and the Episode's code reads the number, and where it stood, from that output.
 """
 
 HANDS_ON = """\
@@ -650,8 +650,8 @@ def final_to_parent(summary: dict, asked: list) -> dict:
 ''',
     "episode.py": r'''"""The library tools the copy_lines task uses, bound by name."""
 
-from function_library.sitting import sitting
-from function_library.terminal_command import run_command
+from gpal.episodic_workflow.episode_support.sitting import sitting
+from gpal.episodic_workflow.episode_support.terminal_command import run_command
 
 TOOLS = {
     "sitting": sitting,

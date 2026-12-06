@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from function_library.model_asking import Rejection
+from gpal.episodic_workflow.episode_support.model_asking import Rejection
 from gpal.config import settings_from
 from gpal.episodic_workflow.root import task as root_task
 from gpal.episodic_workflow.root.messages import read_from_child as root_read

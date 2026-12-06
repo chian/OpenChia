@@ -46,7 +46,7 @@ FORMULA = (
 )
 
 SETTINGS: dict[str, Any] = {
-    # The checks of function_library.episode_folder_checks: folder_loads, runs_its_own_chain, credit_responds,
+    # The checks of gpal.episodic_workflow.episode_support.episode_folder_checks: folder_loads, runs_its_own_chain, credit_responds,
     # estimator_behaviour, asked_is_offered, report_is_a_report. A check that makes more than this many raises
     # the ceiling to what it made.
     "credit_ceiling": 6,

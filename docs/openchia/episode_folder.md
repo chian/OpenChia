@@ -203,8 +203,8 @@ unchanged. It records, as events, every message, go, tool call (once when it is
 made and once when it returns, so an interrupted go shows what it had already
 done), commission, child failure, credit, fit, stop decision and report.
 
-The code lives in `method_loop`, `episode_runtime` and `function_library`. It
-adds modules beside OpenChia's method loop and runs on it: each go is a `Leaf`
+The code that finds, loads and runs a folder lives in `method_loop` and
+`episode_runtime`. It adds modules beside OpenChia's method loop and runs on it: each go is a `Leaf`
 of an ordinary method-loop `Episode`, and the Episode folder's own `fit` and
 `should_stop` are its controller.
 
@@ -275,14 +275,15 @@ a narrower set than its parent or a wider one, and what it can do is what its ow
 Tools are library functions that an Episode binds in `TOOLS`. A go calls every
 tool the same way, `await tools["name"](...)`, whether the function bound under
 that name is a plain one or an async one. They return JSON dicts and reach the
-run's supplies through `supplied(name)`. They are reusable
-library code in `function_library`; an Episode's own code that only it uses stays
-in its own folder.
+run's supplies through `supplied(name)`.
 
-**The sitting: `function_library/sitting.py`.** One go at a hands-on task is a
-sitting. It runs the repository's own agent loop with the repository's tool sets
-that the task names (`["file", "terminal"]` or `["file"]`), acting in the run's
-working folder.
+The tools below are GPAL's reusable ones. They live in GPAL's support folder,
+`gpal/episodic_workflow/episode_support/`, one file each; code that only one
+Episode uses stays in that Episode's own folder.
+
+**The sitting: `sitting.py`.** One go at a hands-on task is a sitting. It runs
+the repository's own agent loop with the repository's tool sets that the task
+names (`["file", "terminal"]` or `["file"]`), acting in the run's working folder.
 
     out = await sitting(text, toolsets)
     # {"account", "calls", "commands": [{"command", "exit_code", "output"}], "failure"}
@@ -293,10 +294,10 @@ is `None` when the sitting finished, and otherwise says in plain words why it di
 not. A sitting keeps nothing for the next one: build on earlier work through what
 is left in the working folder.
 
-**`function_library/terminal_command.py`.** `run_command(command)` runs one exact
-command in the working folder and returns `{"command", "exit_code", "output"}`.
+**The single command: `terminal_command.py`.** `run_command(command)` runs one
+exact command in the working folder and returns `{"command", "exit_code", "output"}`.
 
-**Asking the model: `function_library/model_asking.py`.** `await
+**Asking the model: `model_asking.py`.** `await
 ask_model(role, instructions, text, admit)` asks the run's model once and returns
 the admitted value, or raises `Rejection(code, where, detail, rejected)` that
 carries what the model gave. There is no asking again inside it. A task that
@@ -307,7 +308,7 @@ meets a rejection turns it into a go that did nothing:
 so the next go shows the model what was refused and why, and the Episode's own
 estimator sees the go.
 
-**The printed-number check: `function_library/printed_numbers.py`.** An Episode
+**The printed-number check: `printed_numbers.py`.** An Episode
 that credits a reported number needs to know the number came out of a command
 that ran. A number that also stands in that command's own text was written
 there, so its being printed shows nothing.
@@ -326,7 +327,9 @@ there, so its being printed shows nothing.
 A number matches at the precision it was written: 0.5 is shown by "0.5" and
 "0.50", not by "0.51".
 
-## The checks of a folder: `function_library/episode_folder_checks.py`
+## The checks of a folder: `episode_folder_checks.py`
+
+The checks are in GPAL's support folder too (`gpal/episodic_workflow/episode_support/`).
 
 The checks give whoever builds or revises an Episode folder facts about it. Each
 returns `{"passed": bool, "tried": ..., "seen": ..., "reason": str}`. A check

@@ -1,6 +1,6 @@
 """A reported number counts only if a command printed it and did not also have it typed in."""
 
-from function_library.printed_numbers import numbers_in, printed_by, traced, where_printed
+from gpal.episodic_workflow.episode_support.printed_numbers import numbers_in, printed_by, traced, where_printed
 
 
 def _command(text, output, exit_code=0):

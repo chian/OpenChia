@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from function_library.episode_folder_checks import (
+from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     asked_is_offered,
     credit_responds,
     estimator_behaviour,

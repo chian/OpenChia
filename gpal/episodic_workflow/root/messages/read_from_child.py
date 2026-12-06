@@ -15,7 +15,7 @@ found. A number is reported for a claim when it stands as the value of an
 object ``{"claim": <claim name>, "value": <number>, "go": <go>, "command":
 <command>}`` inside a found piece, where go and command (both counted from 0)
 name the command of that run that printed it. Such a number becomes a row when
-``function_library.printed_numbers.printed_by`` confirms that this one command
+``gpal.episodic_workflow.episode_support.printed_numbers.printed_by`` confirms that this one command
 printed it and that the command's own text does not hold it; the row is
 stamped with the Episode, which of its runs this is, and the text of the
 command. Every other number, whether reported for a claim and not confirmed or
@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 
-from function_library.printed_numbers import numbers_in, printed_by
+from gpal.episodic_workflow.episode_support.printed_numbers import numbers_in, printed_by
 
 from .msg_to_child import DESIGN_CHILD
 

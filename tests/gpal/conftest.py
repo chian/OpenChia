@@ -11,13 +11,13 @@ Three things are plain functions supplied instead of the real ones:
 * the model answers each Episode that asks from that Episode's own list, in
   order, keyed by the role it asks under (the ROLE of its own task.py); an
   Episode whose list is used up finds the model gone away;
-* ``function_library.sitting.sitting(text, toolsets)`` plays the next scripted
+* ``gpal.episodic_workflow.episode_support.sitting.sitting(text, toolsets)`` plays the next scripted
   sitting: a sitting with the "file" tool set alone is design_child writing a
   folder, and one with "file" and "terminal" is a built Episode working in the
   run's working folder. It writes the scripted sitting's files when it has the
   "file" tool set, and runs its commands with bash in the working folder when it
   has "terminal";
-* ``function_library.terminal_command.run_command(command)`` runs the one
+* ``gpal.episodic_workflow.episode_support.terminal_command.run_command(command)`` runs the one
   command with bash in the working folder.
 
 design_child's first scripted sitting writes design_child's own EXAMPLE folder
@@ -38,8 +38,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import function_library.sitting
-import function_library.terminal_command
+import gpal.episodic_workflow.episode_support.sitting
+import gpal.episodic_workflow.episode_support.terminal_command
 from gpal.config import settings_from, terminal_from
 from gpal.episodic_workflow.root.design_child.task import EXAMPLE
 from gpal.run import ROOT_FOLDER, run_task
@@ -316,8 +316,8 @@ def toy(tmp_path, monkeypatch):
 
         model = ScriptedModel({roles.root: root_answers, roles.design: design_answers})
         scripted = ScriptedTools(design_sittings, work_sittings)
-        monkeypatch.setattr(function_library.sitting, "sitting", scripted.sitting)
-        monkeypatch.setattr(function_library.terminal_command, "run_command", scripted.run_command)
+        monkeypatch.setattr(gpal.episodic_workflow.episode_support.sitting, "sitting", scripted.sitting)
+        monkeypatch.setattr(gpal.episodic_workflow.episode_support.terminal_command, "run_command", scripted.run_command)
         result = asyncio.run(
             run_task(
                 task_statement(),

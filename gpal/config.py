@@ -108,7 +108,7 @@ class SittingModel(MappingABC):
 
 
 def sitting_model_from(env: Mapping[str, str]) -> SittingModel:
-    """What ``function_library.sitting`` reads as ``supplied("model")``."""
+    """What ``gpal.episodic_workflow.episode_support.sitting`` reads as ``supplied("model")``."""
 
     connection = {
         "base_url": _required(env, "GPAL_MODEL_URL").rstrip("/"),
@@ -120,7 +120,7 @@ def sitting_model_from(env: Mapping[str, str]) -> SittingModel:
 
 
 def terminal_from(env: Mapping[str, str]) -> dict[str, Any]:
-    """What ``function_library.sitting`` and ``function_library.terminal_command`` read as ``supplied("terminal")``.
+    """What ``gpal.episodic_workflow.episode_support.sitting`` and ``gpal.episodic_workflow.episode_support.terminal_command`` read as ``supplied("terminal")``.
 
     A ``terminal:`` section of the repository's ``config.yaml``: which backend
     runs commands, with the run's working folder as its ``cwd``.

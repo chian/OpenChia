@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from function_library import sitting as sitting_module
-from function_library import terminal_command
-from function_library.terminal_command import run_command
+from gpal.episodic_workflow.episode_support import sitting as sitting_module
+from gpal.episodic_workflow.episode_support import terminal_command
+from gpal.episodic_workflow.episode_support.terminal_command import run_command
 
 
 @pytest.fixture

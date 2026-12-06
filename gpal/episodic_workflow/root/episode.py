@@ -9,8 +9,8 @@ directly. Nothing is imported from another Episode.
 
 from __future__ import annotations
 
-from function_library.model_asking import ask_model
-from function_library.terminal_command import run_command
+from gpal.episodic_workflow.episode_support.model_asking import ask_model
+from gpal.episodic_workflow.episode_support.terminal_command import run_command
 
 TOOLS = {
     "ask_model": ask_model,

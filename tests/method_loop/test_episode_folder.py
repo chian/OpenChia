@@ -19,7 +19,6 @@ from pathlib import Path
 import pytest
 
 from episode_runtime.folder_runner import continue_tree, run_tree
-from function_library.model_asking import ModelUnavailable
 from method_loop.episode_folder import EpisodeFolderError, children_in, load, problems
 from method_loop.episode_folder_messages import MessageRefused, ReportRefused, message_problems, report_problems
 from method_loop.episode_folder_run import run_episode
@@ -700,10 +699,8 @@ def test_a_failure_of_the_system_inside_a_child_stops_the_run_and_is_raised(tmp_
     _write_episode(
         parent / "broken",
         episode="""
-            from function_library.model_asking import ModelUnavailable
-
             async def ask(question):
-                raise ModelUnavailable("the model cannot be reached")
+                raise ConnectionError("the model cannot be reached")
 
             TOOLS = {"ask": ask}
         """,
@@ -715,7 +712,7 @@ def test_a_failure_of_the_system_inside_a_child_stops_the_run_and_is_raised(tmp_
     _write_episode(parent / "sound")
     events: list[dict] = []
 
-    with pytest.raises(ModelUnavailable, match="cannot be reached"):
+    with pytest.raises(ConnectionError, match="cannot be reached"):
         asyncio.run(run_episode(load(parent), _message(), supplies={}, work_dir=tmp_path / "work", on_event=events.append))
 
     assert _outcomes(events, "parent") == [] and _of(events, "credit", "parent") == []
@@ -829,7 +826,6 @@ def test_a_run_continued_from_its_record_does_not_repeat_finished_goes_and_remak
         tmp_path / "careful",
         episode=_marking(marks)
         + textwrap.dedent("""
-            from function_library.model_asking import ModelUnavailable
             from method_loop.episode_folder_run import supplied
 
 
@@ -840,7 +836,7 @@ def test_a_run_continued_from_its_record_does_not_repeat_finished_goes_and_remak
 
             async def ask(question):
                 if not supplied("settings")["reachable"]:
-                    raise ModelUnavailable("the model cannot be reached")
+                    raise ConnectionError("the model cannot be reached")
                 return {"answer": "yes"}
 
 
@@ -860,7 +856,7 @@ def test_a_run_continued_from_its_record_does_not_repeat_finished_goes_and_remak
     )
     record_dir = tmp_path / "record"
 
-    with pytest.raises(ModelUnavailable):
+    with pytest.raises(ConnectionError):
         asyncio.run(run_tree(folder, _message(), record_dir=record_dir, supplies={"settings": {"reachable": False}}))
     cut_short = [json.loads(line) for line in (record_dir / "record.jsonl").read_text().splitlines()]
     result = asyncio.run(continue_tree(folder, record_dir=record_dir, supplies={"settings": {"reachable": True}}))

@@ -1,7 +1,7 @@
 """One exact command, run through the repository's own terminal tool in the run's working folder, with no model.
 
 For an Episode that must carry out one step itself, and for measuring. It
-reads the same supplies as a sitting (``function_library.sitting``): the
+reads the same supplies as a sitting (``gpal.episodic_workflow.episode_support.sitting``): the
 command acts in ``supplied("terminal")``, the run's terminal setting, in a
 sandbox of its own, and the terminal tool keeps its files under
 ``supplied("state_dir")``.
@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from function_library.sitting import acting_in, command_record
+from gpal.episodic_workflow.episode_support.sitting import acting_in, command_record
 from method_loop.episode_folder_run import supplied
 
 

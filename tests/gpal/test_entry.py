@@ -7,8 +7,8 @@ The small Episode writes one number a go into numbers.txt with a sitting and
 counts the lines with a single command; its credit is the count over the number
 the task statement names, and its stop rule ends it when the fitted gain of
 the next go is nil. The sitting and the single command are stand-ins supplied in
-place of ``function_library.sitting.sitting`` and
-``function_library.terminal_command.run_command``, in their forms
+place of ``gpal.episodic_workflow.episode_support.sitting.sitting`` and
+``gpal.episodic_workflow.episode_support.terminal_command.run_command``, in their forms
 ``sitting(text, toolsets)`` and ``run_command(command)``; they act in the
 working folder of the run's terminal, as the tools do. The model transport is
 scripted with no answers: the small Episode never asks the model.
@@ -24,8 +24,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import function_library.sitting
-import function_library.terminal_command
+import gpal.episodic_workflow.episode_support.sitting
+import gpal.episodic_workflow.episode_support.terminal_command
 import gpal.__main__ as entry
 import gpal.run
 from gpal.config import ConfigError, settings_from, terminal_from
@@ -75,8 +75,8 @@ def should_stop(fit_result, settings):
     return fit_result["expected_next_gain"] <= settings["enough"]
 ''',
     "episode.py": '''\
-from function_library.sitting import sitting
-from function_library.terminal_command import run_command
+from gpal.episodic_workflow.episode_support.sitting import sitting
+from gpal.episodic_workflow.episode_support.terminal_command import run_command
 
 TOOLS = {"sitting": sitting, "run_command": run_command}
 ''',
@@ -162,8 +162,8 @@ def counter(tmp_path, monkeypatch):
 
     def stand_in(fail_at=None):
         tools = StandIns(fail_at)
-        monkeypatch.setattr(function_library.sitting, "sitting", tools.sitting)
-        monkeypatch.setattr(function_library.terminal_command, "run_command", tools.run_command)
+        monkeypatch.setattr(gpal.episodic_workflow.episode_support.sitting, "sitting", tools.sitting)
+        monkeypatch.setattr(gpal.episodic_workflow.episode_support.terminal_command, "run_command", tools.run_command)
         return tools
 
     def run(tools, transport=None):

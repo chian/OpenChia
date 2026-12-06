@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from function_library import model_asking
-from function_library.model_asking import ModelUnavailable, Rejection, ask_model
+from gpal.episodic_workflow.episode_support import model_asking
+from gpal.episodic_workflow.episode_support.model_asking import ModelUnavailable, Rejection, ask_model
 from llm_call_library import ModelTransportResponse
 
 

@@ -45,8 +45,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from function_library.model_asking import Rejection
-from function_library.printed_numbers import where_printed
+from gpal.episodic_workflow.episode_support.model_asking import Rejection
+from gpal.episodic_workflow.episode_support.printed_numbers import where_printed
 from method_loop.episode_folder import load, problems
 from method_loop.episode_folder_run import supplied
 

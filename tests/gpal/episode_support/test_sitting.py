@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 
 import toolsets
-from function_library import sitting as sitting_module
-from function_library.sitting import sitting
+from gpal.episodic_workflow.episode_support import sitting as sitting_module
+from gpal.episodic_workflow.episode_support.sitting import sitting
 from tests.fakes.fake_llm_provider import MODEL_ID, FakeLLMServer, Text, ToolCall
 
 
