@@ -1,0 +1,30 @@
+"""One exact command, run through the repository's own terminal tool in the run's working folder, with no model.
+
+For an Episode that must carry out one step itself, and for measuring. It
+reads the same supplies as a sitting (``function_library.sitting``): the
+command acts in ``supplied("terminal")``, the run's terminal setting, in a
+sandbox of its own, and the terminal tool keeps its files under
+``supplied("state_dir")``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+from function_library.sitting import acting_in, command_record
+from method_loop.episode_folder_run import supplied
+
+
+async def run_command(command: str) -> dict:
+    """``{"command", "exit_code", "output"}``: the command, its exit code and what it printed."""
+    terminal = dict(supplied("terminal"))
+    state_dir = Path(supplied("state_dir"))
+    return await asyncio.to_thread(_run, command, terminal, state_dir)
+
+
+def _run(command: str, terminal: dict, state_dir: Path) -> dict:
+    with acting_in(state_dir, terminal) as task_id:
+        from tools.terminal_tool import terminal_tool
+
+        return command_record(command, terminal_tool(command=command, task_id=task_id))

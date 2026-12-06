@@ -2,7 +2,8 @@
 
 ``Episode`` owns the method loop and tree. Surfaces compose sources, leaves,
 result projections, controller functions, compact nested messages, and
-post-controller hooks around it.
+post-controller hooks around it. An Episode folder (``episode_folder``) is
+run on the same loop by ``run_episode``.
 """
 
 from .runtime import Controller, ControllerFactory, ControllerRuntime, Path, Scope
@@ -53,6 +54,9 @@ from .episode import (
     UnitView,
     leaves,
 )
+from .episode_folder import EpisodeFolder, EpisodeFolderError
+from .episode_folder_messages import MessageRefused, ReportRefused, message_problems, report_problems
+from .episode_folder_run import run_episode, supplied
 
 __all__ = [
     "ParentReport",
@@ -102,4 +106,12 @@ __all__ = [
     "UnitSource",
     "UnitView",
     "leaves",
+    "EpisodeFolder",
+    "EpisodeFolderError",
+    "MessageRefused",
+    "ReportRefused",
+    "message_problems",
+    "report_problems",
+    "run_episode",
+    "supplied",
 ]

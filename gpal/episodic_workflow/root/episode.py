@@ -1,0 +1,18 @@
+"""What the root Episode's task calls through ``tools``, bound by name.
+
+``ask_model`` puts each choice to the model. ``run_command`` is how the root
+carries out, itself, the one exact command a built Episode prepared. Everything
+else the root does (reading the task statement, admitting claims, tracing
+printed numbers) is in the root's own files, which import what they use
+directly. Nothing is imported from another Episode.
+"""
+
+from __future__ import annotations
+
+from function_library.model_asking import ask_model
+from function_library.terminal_command import run_command
+
+TOOLS = {
+    "ask_model": ask_model,
+    "run_command": run_command,
+}

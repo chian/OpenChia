@@ -1,0 +1,325 @@
+"""GPAL's entry: what a run is supplied, what it says when it cannot start, and running again to continue.
+
+These tests run a small Episode folder of their own, written under a
+temporary directory and passed to ``gpal.run.run_task`` as the root, not the
+root in ``gpal/episodic_workflow/root``: what is tested is the entry itself.
+The small Episode writes one number a go into numbers.txt with a sitting and
+counts the lines with a single command; its credit is the count over the number
+the task statement names, and its stop rule ends it when the fitted gain of
+the next go is nil. The sitting and the single command are stand-ins supplied in
+place of ``function_library.sitting.sitting`` and
+``function_library.terminal_command.run_command``, in their forms
+``sitting(text, toolsets)`` and ``run_command(command)``; they act in the
+working folder of the run's terminal, as the tools do. The model transport is
+scripted with no answers: the small Episode never asks the model.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import function_library.sitting
+import function_library.terminal_command
+import gpal.__main__ as entry
+import gpal.run
+from gpal.config import ConfigError, settings_from, terminal_from
+from gpal.run import RESULT, STATE, recorded_run, run_task, supplies_for
+from method_loop.episode_folder_run import supplied
+
+NUMBERS = 4
+TASK = f"Write the numbers from 1 to {NUMBERS} into numbers.txt, one a line."
+
+COUNTER = {
+    "goal.py": '''\
+GOAL = "Every number from one to the count the task statement names, written into numbers.txt, one a line."
+RESULT = "How many lines numbers.txt holds, as a single command counted them."
+''',
+    "task.py": '''\
+async def go(summary, tools, children):
+    """One sitting writes the next number; one command counts the lines."""
+    number = summary["counted"] + 1
+    sat = await tools["sitting"](f"Write the number {number} as a new last line of numbers.txt.", ["file"])
+    counted = await tools["run_command"]("wc -l < numbers.txt")
+    return {"number": number, "account": sat["account"], "counted": int(counted["output"])}
+''',
+    "credit.py": '''\
+MEANING = "The share of the numbers named that numbers.txt holds, as the last count found it."
+
+
+def credit(summary):
+    return min(1.0, summary["counted"] / summary["target"])
+''',
+    "yield_estimator.py": '''\
+FORMULA = (
+    "The expected next gain is the mean credit gain per go so far, capped by the room left below the "
+    "ceiling credit of one; the Episode stops when it is at most SETTINGS['enough']."
+)
+SETTINGS = {"enough": 1e-9}
+
+
+def fit(record, settings):
+    if not record:
+        return {"fitted": False, "expected_next_gain": None, "upper": None}
+    mean = sum(entry["credit_after"] - entry["credit_before"] for entry in record) / len(record)
+    room = 1.0 - record[-1]["credit_after"]
+    return {"fitted": True, "expected_next_gain": max(0.0, min(mean, room)), "upper": 1.0}
+
+
+def should_stop(fit_result, settings):
+    return fit_result["expected_next_gain"] <= settings["enough"]
+''',
+    "episode.py": '''\
+from function_library.sitting import sitting
+from function_library.terminal_command import run_command
+
+TOOLS = {"sitting": sitting, "run_command": run_command}
+''',
+    "messages/read_from_parent.py": '''\
+import re
+
+ACCEPTS = {"task": "The task statement; its last number is how many numbers are to be written."}
+REQUIRED = ("task",)
+
+
+def read_from_parent(message):
+    return {"target": int(re.findall(r"[0-9]+", message["given"]["task"])[-1])}
+''',
+    "messages/internal_summary.py": '''\
+def internal_summary(given, outcomes):
+    return {"target": given["target"], "counted": outcomes[-1]["counted"] if outcomes else 0}
+''',
+    "messages/final_to_parent.py": '''\
+OFFERS = {"lines": "How many lines numbers.txt holds, as the last count found it."}
+
+
+def final_to_parent(summary, asked):
+    found = {"lines": summary["counted"]} if "lines" in asked else {}
+    return {"found": found, "not_settled": {}, "needs": []}
+''',
+}
+
+
+class StandIns:
+    """The sitting and the single command, acting in the working folder of the run's terminal.
+
+    Each call keeps what the run in progress was supplied. ``fail_at`` is the
+    sitting, counted from one, at which the model cannot be reached.
+    """
+
+    def __init__(self, fail_at=None):
+        self.calls = []
+        self._fail_at = fail_at
+
+    def _seen(self, kind, **what):
+        self.calls.append({"kind": kind, "terminal": supplied("terminal"), "state_dir": supplied("state_dir"), **what})
+
+    async def sitting(self, text, toolsets):
+        self._seen("sitting", text=text, toolsets=list(toolsets))
+        if sum(call["kind"] == "sitting" for call in self.calls) == self._fail_at:
+            raise ConnectionError("the model cannot be reached")
+        number = re.findall(r"[0-9]+", text)[-1]
+        with (Path(supplied("terminal")["cwd"]) / "numbers.txt").open("a", encoding="utf-8") as numbers:
+            numbers.write(f"{number}\n")
+        return {"account": f"Wrote {number}.", "calls": [], "commands": [], "failure": None}
+
+    async def run_command(self, command):
+        self._seen("command", command=command)
+        numbers = Path(supplied("terminal")["cwd"]) / "numbers.txt"
+        lines = len(numbers.read_text(encoding="utf-8").splitlines()) if numbers.exists() else 0
+        return {"command": command, "exit_code": 0, "output": f"{lines}\n"}
+
+    def numbers_written(self):
+        return [int(re.findall(r"[0-9]+", call["text"])[-1]) for call in self.calls if call["kind"] == "sitting"]
+
+
+class Unasked:
+    """A scripted model transport with no answers."""
+
+    def __init__(self):
+        self.asked = []
+
+    async def __call__(self, request):
+        self.asked.append(request)
+        raise RuntimeError("the scripted model has no answer")
+
+
+@pytest.fixture
+def counter(tmp_path, monkeypatch):
+    root = tmp_path / "counter"
+    for name, text in COUNTER.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    working = tmp_path / "working"
+    working.mkdir()
+    env = {"GPAL_WORKING_DIRECTORY": str(working)}
+    out = tmp_path / "run"
+
+    def stand_in(fail_at=None):
+        tools = StandIns(fail_at)
+        monkeypatch.setattr(function_library.sitting, "sitting", tools.sitting)
+        monkeypatch.setattr(function_library.terminal_command, "run_command", tools.run_command)
+        return tools
+
+    def run(tools, transport=None):
+        return asyncio.run(
+            run_task(
+                TASK,
+                transport=transport or Unasked(),
+                model={},
+                terminal=terminal_from(env),
+                out_dir=out,
+                settings=settings_from({}),
+                root=root,
+            )
+        )
+
+    def goes():
+        events = [json.loads(line) for line in (out / "record.jsonl").read_text().splitlines()]
+        return [event["go"] for event in events if event["event"] == "go"]
+
+    return SimpleNamespace(root=root, working=working, env=env, out=out, stand_in=stand_in, run=run, goes=goes)
+
+
+def test_the_run_is_supplied_its_model_its_terminal_its_state_and_its_settings_and_every_tool_acts_in_the_working_folder(counter):
+    transport = Unasked()
+    terminal = terminal_from(counter.env)
+    supplies = supplies_for(transport=transport, model={}, terminal=terminal, out_dir=counter.out, settings=settings_from({}))
+    assert set(supplies) == {"model_transport", "model", "terminal", "state_dir", "settings"}
+    assert supplies["model_transport"] is transport
+
+    tools = counter.stand_in()
+    result = counter.run(tools, transport)
+
+    assert result["report"]["found"] == {"lines": NUMBERS}
+    assert (counter.working / "numbers.txt").read_text().splitlines() == [str(number) for number in range(1, NUMBERS + 1)]
+    assert {call["kind"] for call in tools.calls} == {"sitting", "command"}
+    assert all(call["terminal"] == terminal for call in tools.calls)
+    assert all(Path(call["state_dir"]) == counter.out.resolve() / STATE for call in tools.calls)
+    assert transport.asked == []
+
+
+def test_the_working_folder_is_the_terminal_directory_and_further_terminal_settings_are_kept(tmp_path):
+    further = {"backend": "docker", "docker_image": "python:3.12"}
+    terminal = terminal_from({"GPAL_WORKING_DIRECTORY": "/workspace", "GPAL_TERMINAL": json.dumps(further)})
+    assert terminal["cwd"] == "/workspace"
+    assert further.items() <= terminal.items()
+
+    local = terminal_from({"GPAL_WORKING_DIRECTORY": str(tmp_path)})
+    assert Path(local["cwd"]) == tmp_path.resolve()
+
+    with pytest.raises(ConfigError, match="GPAL_WORKING_DIRECTORY"):
+        terminal_from({"GPAL_WORKING_DIRECTORY": str(tmp_path), "GPAL_TERMINAL": json.dumps({"cwd": "/elsewhere"})})
+    with pytest.raises(ConfigError, match="not a directory"):
+        terminal_from({"GPAL_WORKING_DIRECTORY": str(tmp_path / "absent")})
+
+
+def _entry_env(working):
+    return {"GPAL_MODEL_URL": "http://127.0.0.1:9", "GPAL_MODEL_NAME": "scripted", "GPAL_WORKING_DIRECTORY": str(working)}
+
+
+def test_a_missing_working_directory_is_said_in_plain_words_and_nothing_runs(counter, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(entry, "REPOSITORY", tmp_path)
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    task_file = tmp_path / "task.md"
+    task_file.write_text(TASK)
+    env = _entry_env(counter.working)
+    del env["GPAL_WORKING_DIRECTORY"]
+    tools = counter.stand_in()
+
+    assert entry.main(["--task-file", str(task_file), "--out", str(counter.out)], env=env) == 2
+
+    said = capsys.readouterr().err
+    assert "GPAL_WORKING_DIRECTORY is not set" in said and "working folder" in said
+    assert tools.calls == [] and recorded_run(counter.out) is None
+
+
+def test_an_out_directory_outside_the_repository_is_refused_in_plain_words(tmp_path, capsys):
+    task_file = tmp_path / "task.md"
+    task_file.write_text(TASK)
+    out = tmp_path / "run"
+
+    assert entry.main(["--task-file", str(task_file), "--out", str(out)], env=_entry_env(tmp_path)) == 2
+
+    assert "--out must be inside the repository" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_running_again_continues_an_unfinished_run_without_making_a_finished_go_again(counter):
+    with pytest.raises(ConnectionError):
+        counter.run(counter.stand_in(fail_at=3))
+    assert recorded_run(counter.out) == {"task": TASK, "ended": False}
+    assert counter.goes() == [1, 2]
+
+    again = counter.stand_in()
+    result = counter.run(again)
+
+    assert again.numbers_written() == [3, 4]
+    assert counter.goes() == list(range(1, NUMBERS + 1))
+    assert (counter.working / "numbers.txt").read_text().splitlines() == [str(number) for number in range(1, NUMBERS + 1)]
+    assert json.loads((counter.out / RESULT).read_text())["report"] == result["report"]
+    assert recorded_run(counter.out) == {"task": TASK, "ended": True}
+
+
+def test_running_again_on_a_finished_run_changes_nothing(counter):
+    first = counter.run(counter.stand_in())
+    kept = {path: path.read_bytes() for path in counter.out.rglob("*") if path.is_file()}
+    numbers = (counter.working / "numbers.txt").read_bytes()
+
+    again = counter.stand_in()
+    result = counter.run(again)
+
+    assert again.calls == []
+    assert result == {key: first[key] for key in result}
+    assert {path: path.read_bytes() for path in counter.out.rglob("*") if path.is_file()} == kept
+    assert (counter.working / "numbers.txt").read_bytes() == numbers
+
+
+def test_running_again_with_another_task_statement_is_refused_and_the_record_is_kept(counter):
+    counter.run(counter.stand_in())
+    record = (counter.out / "record.jsonl").read_bytes()
+
+    with pytest.raises(ConfigError, match="another task statement"):
+        asyncio.run(
+            run_task(
+                "Write the numbers from 1 to 9 into numbers.txt, one a line.",
+                transport=Unasked(),
+                model={},
+                terminal=terminal_from(counter.env),
+                out_dir=counter.out,
+                root=counter.root,
+            )
+        )
+    assert (counter.out / "record.jsonl").read_bytes() == record
+
+
+def test_the_command_line_says_whether_it_ran_continued_or_found_the_run_ended(counter, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(entry, "REPOSITORY", tmp_path)
+    monkeypatch.setattr(gpal.run, "ROOT_FOLDER", counter.root)
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    task_file = tmp_path / "task.md"
+    task_file.write_text(TASK)
+    argv = ["--task-file", str(task_file), "--out", str(counter.out)]
+    env = _entry_env(counter.working)
+
+    counter.stand_in(fail_at=2)
+    with pytest.raises(ConnectionError):
+        entry.main(argv, env=env)
+    capsys.readouterr()
+
+    continued = counter.stand_in()
+    assert entry.main(argv, env=env) == 0
+    said = capsys.readouterr().out
+    assert said.startswith(f"continued the run in {counter.out}") and str(counter.out / RESULT) in said
+    assert continued.numbers_written() == [2, 3, 4]
+
+    ended = counter.stand_in()
+    assert entry.main(argv, env=env) == 0
+    said = capsys.readouterr().out
+    assert "had already ended" in said and "nothing was run" in said and str(counter.out / RESULT) in said
+    assert ended.calls == []

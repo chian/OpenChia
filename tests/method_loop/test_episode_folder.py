@@ -1,0 +1,876 @@
+"""Behaviour contracts for Episode folders run on the method loop.
+
+The example tree under ``episode_folder_example/`` is a parent Episode that
+commissions its child Episode for a square root by returning a commission; the
+child narrows an interval by bisection and, given a negative number, reports
+what it needed. The parent meets that need only by commissioning the child
+again, which is a new run. Other folders are written per test with only the
+part under test differing.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from episode_runtime.folder_runner import continue_tree, run_tree
+from function_library.model_asking import ModelUnavailable
+from method_loop.episode_folder import EpisodeFolderError, children_in, load, problems
+from method_loop.episode_folder_messages import MessageRefused, ReportRefused, message_problems, report_problems
+from method_loop.episode_folder_run import run_episode
+
+EXAMPLE = Path(__file__).parent / "episode_folder_example" / "parent"
+CHILD = EXAMPLE / "child"
+
+DEFAULT_PARTS = {
+    "goal.py": """
+        GOAL = "A test Episode."
+        RESULT = "How many goes did something."
+    """,
+    "task.py": """
+        async def go(summary, tools, children):
+            return {"value": len(summary["outcomes"])}
+    """,
+    "credit.py": """
+        MEANING = "How many goes did something."
+
+        def credit(summary):
+            return float(sum(1 for outcome in summary["outcomes"] if not outcome.get("nothing_done")))
+    """,
+    "yield_estimator.py": """
+        FORMULA = "Expected next gain is the distance from credit to SETTINGS['target']."
+        SETTINGS = {"target": 3}
+
+        def fit(record, settings):
+            room = settings["target"] - record[-1]["credit_after"]
+            return {"fitted": True, "expected_next_gain": room, "upper": settings["target"]}
+
+        def should_stop(fit_result, settings):
+            return fit_result["expected_next_gain"] <= 0
+    """,
+    "messages/read_from_parent.py": """
+        ACCEPTS = {"number": "a number"}
+        REQUIRED = ()
+
+        def read_from_parent(message):
+            return dict(message["given"])
+    """,
+    "messages/internal_summary.py": """
+        def internal_summary(given, outcomes):
+            return {"given": given, "outcomes": outcomes}
+    """,
+    "messages/final_to_parent.py": """
+        OFFERS = {"count": "how many goes did something"}
+
+        def final_to_parent(summary, asked):
+            count = sum(1 for outcome in summary["outcomes"] if not outcome.get("nothing_done"))
+            return {"found": {piece: count for piece in asked}, "not_settled": {}, "needs": []}
+    """,
+    "episode.py": """
+        TOOLS = {}
+    """,
+}
+
+# The next gain is expected to equal the last one, so an Episode with this
+# estimator stops at its first go that gained nothing.
+ENDS_WHEN_GAIN_ENDS = """
+    FORMULA = "The next gain is expected to equal the last one."
+    SETTINGS = {}
+
+    def fit(record, settings):
+        last = record[-1]["credit_after"] - record[-1]["credit_before"]
+        return {"fitted": True, "expected_next_gain": last, "upper": record[-1]["credit_after"] + last}
+
+    def should_stop(fit_result, settings):
+        return fit_result["expected_next_gain"] <= 0
+"""
+
+PASSES_COUNT_UP = {
+    "messages__msg_to_child": """
+        def msg_to_child(child, summary, request):
+            return {"settle": "a count", "for": "the test", "asked": ["count"], "given": {}}
+    """,
+    "messages__read_from_child": """
+        def read_from_child(child, report, summary, goes):
+            return report["found"]
+    """,
+}
+
+# The events every run records under these names; everything else a run
+# records (tool calls, commissions, failures) is found by what it mentions.
+NAMED_EVENTS = {"message", "go", "credit", "fit", "stop", "report"}
+
+
+def _write_episode(folder: Path, **overrides: str) -> Path:
+    files = {**DEFAULT_PARTS, **{key.replace("__", "/") + ".py": value for key, value in overrides.items()}}
+    for file, source in files.items():
+        target = folder / file
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(textwrap.dedent(source).lstrip(), encoding="utf-8")
+    return folder
+
+
+def _message(asked=("count",), **given):
+    return {"settle": "what the test checks", "for": "the test asserts on it", "asked": list(asked), "given": given}
+
+
+def _run(folder, message, work_dir, supplies=None, on_event=None):
+    events: list[dict] = []
+    result = asyncio.run(
+        run_episode(
+            folder, message, supplies=supplies or {}, work_dir=work_dir, on_event=on_event or events.append
+        )
+    )
+    return result, events
+
+
+def _of(events, event, episode):
+    return [entry for entry in events if entry.get("event") == event and entry.get("episode") == episode]
+
+
+def _outcomes(events, episode):
+    """The outcomes of the goes of ``episode``, in the order they were recorded."""
+    return [entry["outcome"] for entry in _of(events, "go", episode) if "outcome" in entry]
+
+
+def _runs_of(events, episode):
+    """The runs of ``episode`` in the order they first appear."""
+    return list(dict.fromkeys(entry["run"] for entry in events if entry.get("episode") == episode))
+
+
+def _index(events, predicate):
+    return next(index for index, entry in enumerate(events) if predicate(entry))
+
+
+def _mentions(entry, *words):
+    text = json.dumps(entry)
+    return all(word in text for word in words)
+
+
+class _Merged:
+    """The events of a run, with each line Episode code wrote to ``marks`` put where it was written.
+
+    A line is taken in just before the next event, so it stands after every
+    event that came before it was written and before every event after.
+    """
+
+    def __init__(self, marks: Path) -> None:
+        self.marks = marks
+        self.entries: list[dict] = []
+        self._taken = 0
+
+    def _take_marks(self) -> None:
+        if self.marks.is_file():
+            lines = self.marks.read_text(encoding="utf-8").splitlines()
+            self.entries.extend({"mark": line} for line in lines[self._taken :])
+            self._taken = len(lines)
+
+    def __call__(self, event: dict) -> None:
+        self._take_marks()
+        self.entries.append(event)
+
+    def done(self) -> list[dict]:
+        self._take_marks()
+        return self.entries
+
+
+def _marking(marks: Path) -> str:
+    """Source for a function ``mark(text)`` that appends ``text`` as one line of ``marks``."""
+    return textwrap.dedent(f"""
+        from pathlib import Path
+
+
+        def mark(text):
+            with Path({str(marks)!r}).open("a", encoding="utf-8") as handle:
+                handle.write(text + "\\n")
+    """)
+
+
+def _ended_by_its_own_stop_with_one_report(events, run):
+    goes = [entry["go"] for entry in events if entry.get("run") == run and entry["event"] == "go" and "outcome" in entry]
+    stops = [entry["stop"] for entry in events if entry.get("run") == run and entry["event"] == "stop"]
+    reports = [entry for entry in events if entry.get("run") == run and entry["event"] == "report"]
+    assert goes == list(range(1, len(goes) + 1))
+    assert stops[-1] is True and not any(stops[:-1])
+    assert len(reports) == 1 and reports[0]["goes"] == len(goes)
+    return reports[0]["report"]
+
+
+# --- the folder ---------------------------------------------------------------
+
+
+def test_a_folder_missing_a_part_is_named_with_the_file_and_what_is_missing(tmp_path):
+    folder = _write_episode(tmp_path / "broken")
+    (folder / "credit.py").unlink()
+    (folder / "yield_estimator.py").write_text("FORMULA = 'x'\nSETTINGS = {}\ndef fit(record, settings):\n    return {}\n")
+    _write_episode(folder / "inner")
+
+    found = problems(folder)
+
+    assert any("credit.py" in line and "missing" in line and "credit" in line.split("define", 1)[1] for line in found)
+    assert any("yield_estimator.py" in line and "should_stop" in line for line in found)
+    assert any("msg_to_child.py" in line and "inner" in line for line in found)
+    with pytest.raises(EpisodeFolderError) as refused:
+        load(folder)
+    assert refused.value.problems == found
+    assert problems(_write_episode(tmp_path / "whole")) == []
+
+
+@pytest.mark.parametrize(
+    ("part", "source"),
+    [
+        ("messages__internal_summary", "def internal_summary(given, outcomes, extra):\n    return {}\n"),
+        ("messages__internal_summary", "def internal_summary(summary):\n    return {}\n"),
+        ("messages__internal_summary", "def internal_summary(given, *, outcomes):\n    return {}\n"),
+        ("task", "async def go(summary, tools):\n    return {}\n"),
+        ("credit", "MEANING = 'Nothing.'\n\ndef credit(summary, record):\n    return 0.0\n"),
+    ],
+)
+def test_a_function_part_that_takes_other_arguments_is_named(tmp_path, part, source):
+    folder = _write_episode(tmp_path / "other", **{part: source})
+    file = part.replace("__", "/") + ".py"
+    function = "go" if part == "task" else part.rsplit("__", 1)[-1]
+
+    found = problems(folder)
+
+    assert any(file in line and function in line for line in found)
+    with pytest.raises(EpisodeFolderError):
+        load(folder)
+
+
+def test_two_episodes_with_the_same_file_names_stay_separate(tmp_path):
+    copy = tmp_path / "copy"
+    shutil.copytree(CHILD, copy)
+    (copy / "goal.py").write_text('GOAL = "Something else entirely."\nRESULT = "Another thing."\n')
+
+    original, copied = load(CHILD), load(copy)
+    original_again = load(CHILD)
+    original.parts["credit"].MEANING = "changed in one load"
+
+    assert copied.parts["goal"].GOAL == "Something else entirely."
+    assert original.parts["goal"].GOAL != copied.parts["goal"].GOAL
+    assert original_again.parts["goal"].GOAL == original.parts["goal"].GOAL
+    assert original_again.parts["credit"].MEANING != "changed in one load"
+    assert original.parts["task"] is not original_again.parts["task"]
+    assert set(children_in(EXAMPLE)) == {"child"}
+
+
+def test_a_folder_is_read_as_it_is_now_and_its_files_import_each_other_privately(tmp_path):
+    first = _write_episode(tmp_path / "first", credit="""
+        MEANING = "Taken from a sibling file."
+        from .weights import WEIGHT
+
+        def credit(summary):
+            return WEIGHT * len(summary["outcomes"])
+    """)
+    (first / "weights.py").write_text("WEIGHT = 1.0\n")
+    second = shutil.copytree(first, tmp_path / "second")
+    (second / "weights.py").write_text("WEIGHT = 2.0\n")
+
+    summary = {"outcomes": [{}]}
+    assert load(first).parts["credit"].credit(summary) == 1.0
+    assert load(second).parts["credit"].credit(summary) == 2.0
+    (first / "weights.py").write_text("WEIGHT = 3.0\n")  # same size, likely the same second
+    assert load(first).parts["credit"].credit(summary) == 3.0
+
+
+# --- one Episode's own run ---------------------------------------------------------
+
+
+def test_the_episode_stops_only_by_its_own_stop_rule_and_a_go_that_did_nothing_does_not_stop_it(tmp_path):
+    folder = load(_write_episode(tmp_path / "alternating", task="""
+        async def go(summary, tools, children):
+            if len(summary["outcomes"]) % 2 == 0:
+                return {"nothing_done": True}
+            return {"value": len(summary["outcomes"])}
+    """))
+
+    result, events = _run(folder, _message(), tmp_path / "work")
+
+    stops = _of(events, "stop", "alternating")
+    outcomes = _outcomes(events, "alternating")
+    assert [entry["stop"] for entry in stops] == [False] * (len(stops) - 1) + [True]
+    assert result["goes"] == stops[-1]["go"] == len(outcomes)
+    assert result["ended_by"] == "yield_stop"
+    assert any(outcome.get("nothing_done") for outcome in outcomes[:-1])
+    assert result["report"]["found"]["count"] == folder.parts["yield_estimator"].SETTINGS["target"]
+
+
+def test_the_stop_rule_is_not_consulted_until_the_estimator_has_fitted(tmp_path):
+    folder = load(_write_episode(tmp_path / "eager", yield_estimator="""
+        FORMULA = "Fitted once two goes have done something; then nothing more is expected."
+        SETTINGS = {"needed": 2}
+
+        def fit(record, settings):
+            if record[-1]["credit_after"] < settings["needed"]:
+                return {"fitted": False, "expected_next_gain": None, "upper": None}
+            return {"fitted": True, "expected_next_gain": 0.0, "upper": record[-1]["credit_after"]}
+
+        def should_stop(fit_result, settings):
+            return True
+    """))
+
+    result, events = _run(folder, _message(), tmp_path / "work")
+
+    fits = _of(events, "fit", "eager")
+    stops = _of(events, "stop", "eager")
+    assert [entry["go"] for entry in stops] == [next(entry["go"] for entry in fits if entry["fit"]["fitted"])]
+    assert result["goes"] == stops[0]["go"]
+
+
+def test_credit_is_read_after_every_go(tmp_path):
+    child = load(CHILD)
+    message = _message(asked=("root",), number=2)
+
+    result, events = _run(child, message, tmp_path / "work")
+
+    credits = _of(events, "credit", "child")
+    given = child.parts["read_from_parent"].read_from_parent(message)
+    summary_of = child.parts["internal_summary"].internal_summary
+    measure = child.parts["credit"].credit
+    outcomes = _outcomes(events, "child")
+    assert [entry["go"] for entry in credits] == list(range(1, len(outcomes) + 1))
+    for index, entry in enumerate(credits):
+        assert entry["credit_after"] == measure(summary_of(given, outcomes[: index + 1]))
+        expected_before = credits[index - 1]["credit_after"] if index else measure(summary_of(given, []))
+        assert entry["credit_before"] == expected_before
+    assert result["credit"] == credits[-1]["credit_after"]
+
+
+def test_a_tool_call_is_recorded_when_it_is_made_and_when_it_returns(tmp_path):
+    marks = tmp_path / "marks.txt"
+    folder = _write_episode(
+        tmp_path / "jotting",
+        episode=_marking(marks)
+        + textwrap.dedent("""
+
+            async def jot(text):
+                mark("inside jot")
+                return {"jotted": len(text)}
+
+            TOOLS = {"jot": jot}
+        """),
+        task="""
+            async def go(summary, tools, children):
+                if summary["outcomes"]:
+                    return {"nothing_done": True}
+                return {"jotted": await tools["jot"]("the first line")}
+        """,
+        yield_estimator=ENDS_WHEN_GAIN_ENDS,
+    )
+    merged = _Merged(marks)
+
+    _run(load(folder), _message(), tmp_path / "work", on_event=merged)
+
+    log = merged.done()
+    inside = log.index({"mark": "inside jot"})
+    first_go = _index(log, lambda entry: entry.get("event") == "go" and "outcome" in entry)
+    about_the_call = [
+        index
+        for index, entry in enumerate(log)
+        if entry.get("event") not in NAMED_EVENTS and "mark" not in entry and _mentions(entry, '"jot"')
+    ]
+    assert any(index < inside and _mentions(log[index], "the first line") for index in about_the_call)
+    assert any(inside < index < first_go for index in about_the_call)
+    assert log[first_go]["outcome"]["jotted"] == {"jotted": len("the first line")}
+
+
+@pytest.mark.parametrize("written_as", ["def", "async def"])
+def test_a_go_awaits_a_bound_tool_the_same_way_whether_it_is_a_plain_function_or_an_async_one(tmp_path, written_as):
+    folder = _write_episode(
+        tmp_path / "measuring",
+        episode=f"""
+            {written_as} length(text):
+                return {{"length": len(text)}}
+
+            TOOLS = {{"length": length}}
+        """,
+        task="""
+            async def go(summary, tools, children):
+                if summary["outcomes"]:
+                    return {"nothing_done": True}
+                return {"measured": await tools["length"]("four")}
+        """,
+        yield_estimator=ENDS_WHEN_GAIN_ENDS,
+    )
+
+    _, events = _run(load(folder), _message(), tmp_path / "work")
+
+    assert _outcomes(events, "measuring")[0]["measured"] == {"length": len("four")}
+
+
+def test_a_message_with_a_piece_the_receiver_does_not_accept_is_refused_in_plain_words(tmp_path):
+    child = load(CHILD)
+    message = _message(asked=("root",), number=2, colour="red")
+
+    with pytest.raises(MessageRefused) as refused:
+        _run(child, message, tmp_path / "work")
+
+    assert any("'colour'" in line and "does not accept" in line for line in refused.value.problems)
+    assert refused.value.problems == message_problems(child, message)
+    (not_offered,) = message_problems(child, _message(asked=("weight",), number=2))
+    assert "'weight'" in not_offered and all(piece in not_offered for piece in child.parts["final_to_parent"].OFFERS)
+
+
+@pytest.mark.parametrize("number", [2, -4])
+def test_a_report_carries_each_asked_piece_or_why_not(tmp_path, number):
+    asked = ["root", "interval"]
+
+    result, _ = _run(load(CHILD), _message(asked=asked, number=number), tmp_path / "work")
+
+    report = result["report"]
+    assert set(report) == {"found", "not_settled", "needs"}
+    for piece in asked:
+        assert piece in report["found"] or report["not_settled"][piece].strip()
+    assert report_problems(load(CHILD), asked, report) == []
+    assert any("'interval'" in line for line in report_problems(load(CHILD), asked, {**report, "found": {}, "not_settled": {}}))
+
+
+def test_a_report_that_drops_an_asked_piece_is_refused(tmp_path):
+    folder = load(_write_episode(tmp_path / "forgetful", messages__final_to_parent="""
+        OFFERS = {"count": "how many goes did something"}
+
+        def final_to_parent(summary, asked):
+            return {"found": {}, "not_settled": {}, "needs": []}
+    """))
+
+    with pytest.raises(ReportRefused) as refused:
+        _run(folder, _message(), tmp_path / "work")
+
+    assert any("'count'" in line for line in refused.value.problems)
+
+
+# --- commissioning children -------------------------------------------------------
+
+
+def test_a_commissioned_child_runs_whole_inside_the_go_of_its_parent_that_commissioned_it(tmp_path):
+    marks = tmp_path / "marks.txt"
+    parent_path = shutil.copytree(EXAMPLE, tmp_path / "parent")
+    (parent_path / "task.py").rename(parent_path / "example_task.py")
+    (parent_path / "marking.py").write_text(_marking(marks), encoding="utf-8")
+    (parent_path / "task.py").write_text(
+        textwrap.dedent("""
+            from .example_task import go as example_go
+            from .marking import mark
+
+
+            async def go(summary, tools, children):
+                mark("parent go entered")
+                return await example_go(summary, tools, children)
+        """).lstrip(),
+        encoding="utf-8",
+    )
+    parent = load(parent_path)
+    message = _message(asked=("root",), number=-4)
+    merged = _Merged(marks)
+
+    result, _ = _run(parent, message, tmp_path / "work", on_event=merged)
+
+    log = merged.done()
+    events = [entry for entry in log if "event" in entry]
+    entered = [index for index, entry in enumerate(log) if entry.get("mark") == "parent go entered"]
+    outcomes = _outcomes(events, "parent")
+    assert len(entered) == len(outcomes)
+    credit_read = [
+        _index(log, lambda entry, go=go: entry.get("event") == "credit" and entry.get("episode") == "parent" and entry["go"] == go)
+        for go in range(1, len(outcomes) + 1)
+    ]
+    commissioning = [go for go, outcome in enumerate(outcomes, start=1) if outcome.get("commissioned")]
+    child_runs = _runs_of(events, "parent/child")
+    assert len(child_runs) == len(commissioning) == 2
+    for run, go, number in zip(child_runs, commissioning, (-4, 4)):
+        span = [index for index, entry in enumerate(log) if entry.get("run") == run]
+        # The whole child run, its report included, lies between its parent's go being entered and that go's credit.
+        assert entered[go - 1] < span[0] and span[-1] < credit_read[go - 1]
+        assert not any(entered[go - 1] < index < credit_read[go - 1] for index in entered)
+        (report,) = [log[index] for index in span if log[index]["event"] == "report"]
+        child_goes = [log[index] for index in span if log[index]["event"] == "go" and "outcome" in log[index]]
+        (commission,) = outcomes[go - 1]["commissioned"]
+        assert "commission" not in outcomes[go - 1]
+        assert commission["child"] == "child" and commission["request"] == {"number": number}
+        assert commission["taken"]["root"] == report["report"]["found"].get("root")
+        assert commission["taken"]["goes"] == len(child_goes)
+    # Credit is read after the whole go, from the outcome that holds what was taken from the child.
+    given = parent.parts["read_from_parent"].read_from_parent(message)
+    for go, index in enumerate(credit_read, start=1):
+        summary = parent.parts["internal_summary"].internal_summary(given, outcomes[:go])
+        assert log[index]["credit_after"] == parent.parts["credit"].credit(summary)
+    assert result["ended_by"] == "yield_stop"
+
+
+def test_commissioning_the_same_child_again_is_a_new_run_that_starts_from_nothing(tmp_path):
+    result, events = _run(load(EXAMPLE), _message(asked=("root", "sent"), number=-4), tmp_path / "work")
+
+    first, second = _runs_of(events, "parent/child")
+    second_goes = [entry for entry in events if entry["run"] == second and entry["event"] == "go" and "outcome" in entry]
+    second_credits = [entry for entry in events if entry["run"] == second and entry["event"] == "credit"]
+    fresh, fresh_events = _run(load(CHILD), _message(asked=("root",), number=4), tmp_path / "fresh")
+    first_taken, second_taken = [
+        commission["taken"] for outcome in _outcomes(events, "parent") for commission in outcome.get("commissioned", [])
+    ]
+
+    assert first_taken["needs"] and first_taken["root"] is None
+    assert [entry["go"] for entry in second_goes] == list(range(1, len(second_goes) + 1))
+    assert [entry["outcome"] for entry in second_goes] == _outcomes(fresh_events, "child")
+    assert second_credits[0]["credit_before"] == _of(fresh_events, "credit", "child")[0]["credit_before"]
+    assert second_taken["goes"] == fresh["goes"]
+    for run in (first, second):
+        _ended_by_its_own_stop_with_one_report(events, run)
+    assert result["report"]["found"] == {"root": pytest.approx(2.0, abs=1e-3), "sent": [-4, 4]}
+
+
+def test_several_children_named_in_one_commission_all_run_and_each_ends_by_its_own_stop_rule(tmp_path):
+    parent = _write_episode(
+        tmp_path / "both",
+        task="""
+            async def go(summary, tools, children):
+                if summary["outcomes"]:
+                    return {"nothing_done": True}
+                return {
+                    "why": "both at once",
+                    "commission": [{"child": "three", "request": {}}, {"child": "two", "request": {}}],
+                }
+        """,
+        yield_estimator=ENDS_WHEN_GAIN_ENDS,
+        **PASSES_COUNT_UP,
+    )
+    _write_episode(parent / "three")
+    _write_episode(parent / "two", yield_estimator=DEFAULT_PARTS["yield_estimator.py"].replace('"target": 3', '"target": 2'))
+
+    result, events = _run(load(parent), _message(), tmp_path / "work")
+
+    outcome = _outcomes(events, "both")[0]
+    assert outcome["why"] == "both at once" and "commission" not in outcome
+    taken = {commission["child"]: commission["taken"] for commission in outcome["commissioned"]}
+    (three,) = _runs_of(events, "both/three")
+    (two,) = _runs_of(events, "both/two")
+    assert taken == {
+        "three": _ended_by_its_own_stop_with_one_report(events, three)["found"],
+        "two": _ended_by_its_own_stop_with_one_report(events, two)["found"],
+    }
+    assert taken["three"] != taken["two"]
+    assert result["ended_by"] == "yield_stop"
+
+
+# A parent whose first go commissions "broken" and whose second commissions
+# "sound", keeping what it was told of the first; then it does nothing.
+COMMISSIONS_AGAIN = {
+    "task": """
+        async def go(summary, tools, children):
+            done = summary["outcomes"]
+            if not done:
+                return {"commission": [{"child": "broken", "request": {}}]}
+            if len(done) == 1:
+                (first,) = done[0]["commissioned"]
+                return {"seen": first, "commission": [{"child": "sound", "request": {}}]}
+            return {"nothing_done": True}
+    """,
+    "yield_estimator": ENDS_WHEN_GAIN_ENDS,
+    **PASSES_COUNT_UP,
+}
+
+
+def _refuses_its_report(broken: Path) -> None:
+    _write_episode(broken, messages__final_to_parent="""
+        OFFERS = {"count": "how many goes did something"}
+
+        def final_to_parent(summary, asked):
+            count = sum(1 for outcome in summary["outcomes"] if not outcome.get("nothing_done"))
+            return {"found": {piece: count for piece in asked}, "not_settled": {}, "needs": [], "account": "all done"}
+    """)
+
+
+def _task_raises(broken: Path) -> None:
+    _write_episode(broken, task="""
+        async def go(summary, tools, children):
+            if summary["outcomes"]:
+                return summary["given"]["missing"]
+            return {"value": 0}
+    """)
+
+
+def _credit_raises(broken: Path) -> None:
+    _write_episode(broken, credit="""
+        MEANING = "How many goes did something, divided by none."
+
+        def credit(summary):
+            return len(summary["outcomes"]) / 0
+    """)
+
+
+def _summary_is_not_a_dict(broken: Path) -> None:
+    _write_episode(broken, messages__internal_summary="""
+        def internal_summary(given, outcomes):
+            return [given, outcomes]
+    """)
+
+
+def _does_not_load(broken: Path) -> None:
+    _write_episode(broken)
+    (broken / "credit.py").unlink()
+
+
+def _calls_a_tool_wrongly(broken: Path) -> None:
+    _write_episode(
+        broken,
+        episode="""
+            async def measure(width):
+                if width < 0:
+                    raise ValueError(f"a width cannot be {width}")
+                return width
+
+            TOOLS = {"measure": measure}
+        """,
+        task="""
+            async def go(summary, tools, children):
+                return {"width": await tools["measure"](-1)}
+        """,
+    )
+
+
+def _is_not_there(broken: Path) -> None:
+    """No folder is written: the commission names a child Episode there is not."""
+
+
+def _is_sent_what_it_does_not_accept(broken: Path) -> None:
+    _write_episode(broken)
+    (broken.parent / "messages" / "msg_to_child.py").write_text(
+        textwrap.dedent("""
+            def msg_to_child(child, summary, request):
+                given = {"colour": "red"} if child == "broken" else {}
+                return {"settle": "a count", "for": "the test", "asked": ["count"], "given": given}
+        """).lstrip(),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize(
+    ("spoil", "words"),
+    [
+        (_refuses_its_report, ["final_to_parent", "account"]),
+        (_task_raises, ["task.py", "KeyError"]),
+        (_credit_raises, ["credit.py", "ZeroDivisionError"]),
+        (_summary_is_not_a_dict, ["internal_summary"]),
+        (_does_not_load, ["credit.py"]),
+        (_is_not_there, ["sound"]),
+        (_calls_a_tool_wrongly, ["episode.py", "ValueError", "a width cannot be -1"]),
+        (_is_sent_what_it_does_not_accept, ["colour"]),
+    ],
+    ids=[
+        "report_refused",
+        "task_raises",
+        "credit_raises",
+        "summary_not_a_dict",
+        "does_not_load",
+        "not_there",
+        "tool_called_wrongly",
+        "message_refused",
+    ],
+)
+def test_a_child_that_fails_by_its_own_doing_is_failed_in_its_parents_outcome_and_the_parent_goes_on(
+    tmp_path, spoil, words
+):
+    parent = _write_episode(tmp_path / "parent", **COMMISSIONS_AGAIN)
+    _write_episode(parent / "sound")
+    spoil(parent / "broken")
+
+    result, events = _run(load(parent), _message(), tmp_path / "work")
+
+    first, second = _outcomes(events, "parent")[:2]
+    (failed,) = first["commissioned"]
+    assert failed["child"] == "broken" and "taken" not in failed
+    assert isinstance(failed["failed"], str) and "broken" in failed["failed"]
+    assert all(word in failed["failed"] for word in words)
+    assert _of(events, "report", "parent/broken") == []
+    # The parent saw the failure in its next go and commissioned again.
+    assert second["seen"] == failed
+    (sound,) = second["commissioned"]
+    (sound_run,) = _runs_of(events, "parent/sound")
+    assert sound["taken"] == _ended_by_its_own_stop_with_one_report(events, sound_run)["found"]
+    assert result["ended_by"] == "yield_stop"
+
+
+def test_a_failure_of_the_system_inside_a_child_stops_the_run_and_is_raised(tmp_path):
+    parent = _write_episode(tmp_path / "parent", **COMMISSIONS_AGAIN)
+    _write_episode(
+        parent / "broken",
+        episode="""
+            from function_library.model_asking import ModelUnavailable
+
+            async def ask(question):
+                raise ModelUnavailable("the model cannot be reached")
+
+            TOOLS = {"ask": ask}
+        """,
+        task="""
+            async def go(summary, tools, children):
+                return {"answer": await tools["ask"]("anything")}
+        """,
+    )
+    _write_episode(parent / "sound")
+    events: list[dict] = []
+
+    with pytest.raises(ModelUnavailable, match="cannot be reached"):
+        asyncio.run(run_episode(load(parent), _message(), supplies={}, work_dir=tmp_path / "work", on_event=events.append))
+
+    assert _outcomes(events, "parent") == [] and _of(events, "credit", "parent") == []
+    assert _outcomes(events, "parent/broken") == [] and _runs_of(events, "parent/sound") == []
+
+
+def test_a_child_built_during_a_run_is_found_and_a_new_run_starts_without_it(tmp_path):
+    parent = _write_episode(
+        tmp_path / "builder",
+        task="""
+            import shutil
+            from pathlib import Path
+
+            async def go(summary, tools, children):
+                done = summary["outcomes"]
+                if not done:
+                    before = children.names()
+                    shutil.copytree(Path(summary["given"]["source"]), Path(children.folder) / "built")
+                    return {"before": before, "after": children.names(), "commission": [{"child": "built", "request": 9}]}
+                if len(done) == 1:
+                    return {"goes": children.goes("built")}
+                return {"nothing_done": True}
+        """,
+        yield_estimator=ENDS_WHEN_GAIN_ENDS,
+        messages__read_from_parent="""
+            ACCEPTS = {"source": "a child Episode folder to copy in"}
+            REQUIRED = ("source",)
+
+            def read_from_parent(message):
+                return dict(message["given"])
+        """,
+        messages__msg_to_child="""
+            def msg_to_child(child, summary, request):
+                return {"settle": "a root", "for": "the test", "asked": ["root"], "given": {"number": request}}
+        """,
+        messages__read_from_child="""
+            def read_from_child(child, report, summary, goes):
+                return report["found"]["root"]
+        """,
+    )
+    shutil.copytree(CHILD, parent / "fixed")
+    message = _message(source=str(CHILD))
+
+    _, events = _run(load(parent), message, tmp_path / "work")
+    _, later_events = _run(load(parent), message, tmp_path / "work")
+
+    first, second = _outcomes(events, "builder")[:2]
+    assert first["before"] == ["fixed"] and first["after"] == ["built", "fixed"]
+    (built,) = first["commissioned"]
+    assert built["taken"] == pytest.approx(3.0, abs=1e-3)
+    assert second["goes"] == _outcomes(events, "builder/built")
+    assert _outcomes(later_events, "builder")[0]["before"] == ["fixed"]
+
+
+def test_supplies_handed_to_one_episode_cannot_be_changed_for_another(tmp_path):
+    parent = _write_episode(
+        tmp_path / "keeper",
+        episode="""
+            from method_loop.episode_folder_run import supplied
+
+            async def read_setting():
+                return supplied("settings")["value"]
+
+            TOOLS = {"read_setting": read_setting}
+        """,
+        task="""
+            async def go(summary, tools, children):
+                done = summary["outcomes"]
+                if not done:
+                    return {"commission": [{"child": "changer", "request": {}}]}
+                if len(done) == 1:
+                    return {"value": await tools["read_setting"]()}
+                return {"nothing_done": True}
+        """,
+        yield_estimator=ENDS_WHEN_GAIN_ENDS,
+        **PASSES_COUNT_UP,
+    )
+    _write_episode(
+        parent / "changer",
+        episode="""
+            from method_loop.episode_folder_run import supplied
+
+            async def change():
+                settings = supplied("settings")
+                settings["value"] = "changed"
+                return {"changed_to": settings["value"], "read_again": supplied("settings")["value"]}
+
+            TOOLS = {"change": change}
+        """,
+        task="""
+            async def go(summary, tools, children):
+                return {"seen": await tools["change"]()}
+        """,
+    )
+    supplies = {"settings": {"value": "original"}}
+
+    _, events = _run(load(parent), _message(), tmp_path / "work", supplies=supplies)
+
+    changer = _outcomes(events, "keeper/changer")
+    assert changer and all(outcome["seen"] == {"changed_to": "changed", "read_again": "original"} for outcome in changer)
+    assert _outcomes(events, "keeper")[1]["value"] == "original"
+    assert supplies == {"settings": {"value": "original"}}
+
+
+# --- continuing a run from its record ---------------------------------------------
+
+
+def test_a_run_continued_from_its_record_does_not_repeat_finished_goes_and_remakes_an_interrupted_one(tmp_path):
+    marks = tmp_path / "marks.txt"
+    folder = _write_episode(
+        tmp_path / "careful",
+        episode=_marking(marks)
+        + textwrap.dedent("""
+            from function_library.model_asking import ModelUnavailable
+            from method_loop.episode_folder_run import supplied
+
+
+            async def take_step(text):
+                mark(text)
+                return {"taken": text}
+
+
+            async def ask(question):
+                if not supplied("settings")["reachable"]:
+                    raise ModelUnavailable("the model cannot be reached")
+                return {"answer": "yes"}
+
+
+            TOOLS = {"take_step": take_step, "ask": ask}
+        """),
+        task="""
+            async def go(summary, tools, children):
+                done = len(summary["outcomes"])
+                if done >= 2:
+                    return {"nothing_done": True}
+                taken = await tools["take_step"](f"step {done + 1}")
+                if done == 1:
+                    await tools["ask"]("is it settled")
+                return {"taken": taken, "interrupted": summary.get("interrupted")}
+        """,
+        yield_estimator=ENDS_WHEN_GAIN_ENDS,
+    )
+    record_dir = tmp_path / "record"
+
+    with pytest.raises(ModelUnavailable):
+        asyncio.run(run_tree(folder, _message(), record_dir=record_dir, supplies={"settings": {"reachable": False}}))
+    cut_short = [json.loads(line) for line in (record_dir / "record.jsonl").read_text().splitlines()]
+    result = asyncio.run(continue_tree(folder, record_dir=record_dir, supplies={"settings": {"reachable": True}}))
+    events = [json.loads(line) for line in (record_dir / "record.jsonl").read_text().splitlines()]
+
+    # The call that never returned was recorded when it was made.
+    assert any(entry["event"] not in NAMED_EVENTS and _mentions(entry, '"ask"') for entry in cut_short)
+    assert [entry["go"] for entry in _of(events, "go", "careful") if "outcome" in entry] == [1, 2, 3]
+    first, second, _ = _outcomes(events, "careful")
+    assert marks.read_text().splitlines() == ["step 1", "step 2", "step 2"]
+    assert first["interrupted"] is None
+    assert second["interrupted"] and _mentions(second["interrupted"], "take_step", "step 2")
+    assert result["ended_by"] == "yield_stop"

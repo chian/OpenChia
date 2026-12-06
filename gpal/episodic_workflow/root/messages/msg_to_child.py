@@ -1,0 +1,110 @@
+"""What the root Episode sends down to a child Episode it commissions.
+
+A child is sent this one message when it is commissioned; it works until its
+own stop rule ends it and then sends one report. Nothing passes between them in
+between, so everything the child is to know from the root is here, and nothing
+more than its question needs: never the whole task statement, and never how to
+take a step that uses up something finite or cannot be undone. Such a step is
+the root's to take.
+
+The model chose, in its go, what the child is to settle and what the root will
+do with the report; the task hands that choice here as ``request``. This file
+only shapes it into a message, keeping the model's words as they are, so that
+whatever is wrong with them is named back by the system's check of the message
+rather than hidden here.
+
+Two kinds of child are sent to. ``design_child`` is the root's own child that
+writes one child Episode folder; it is given the pieces it accepts, with the
+directory the folder goes in as an absolute path, and asked for every piece it
+offers. Every other child is an Episode built during the run; the model wrote
+its message whole, and what the report is for is told the claims the root
+counts and how a number is reported for one.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+# The root's child that writes and checks one Episode folder, found in the root's own folder.
+DESIGN_CHILD = "design_child"
+# What the root asks of design_child: every piece it offers.
+DESIGN_ASKED = ("episode", "checks")
+# The pieces of the request that design_child is given as they are.
+DESIGN_PIECES = ("settle", "parent_needs", "known", "name", "went_wrong")
+# The pieces of a message.
+MESSAGE = ("settle", "for", "asked", "given")
+
+DESIGN_SETTLE = "Write the Episode folder '{name}' in {directory} so that, run by the root Episode, it settles: {settle}"
+DESIGN_REVISE_SETTLE = (
+    "Write the Episode folder '{name}' in {directory}, starting from the folder {revise}, so that, run by the root "
+    "Episode, it settles: {settle}"
+)
+DESIGN_FOR = (
+    "The root reads your report once, when your run has ended: the name of the folder and what each check saw of "
+    "it. Then it commissions what it chooses next: a run of the Episode in that folder, with one message the folder "
+    "accepts, or a new run of this designing Episode that revises the folder under a new name. The root runs the "
+    "Episode in the folder to its own stop as one go of the root; that Episode sends one report at its end and can "
+    "never ask the root anything, so what it could not settle and what it needs belong in that report. The root "
+    "counts a number for one of its claims only when the report gives it as "
+    '{"claim": <claim name>, "value": <number>, "go": <go>, "command": <command>}, where go and command (both '
+    "counted from 0) name the command of that Episode's own run that printed the number. A step that uses up "
+    "something finite or cannot be undone is the root's to take: the Episode reports such a step prepared and "
+    "ready (the files and the one command) with what it expects of it, as numbers its own program printed."
+)
+BUILT_FOR = (
+    " The root reads your report once, when your run has ended, and answers only by what it commissions next. A "
+    "step that uses up something finite or cannot be undone is the root's to take: when the best move is such a "
+    "step, report it prepared and ready (the files and the one command) with what you expect of it, as numbers "
+    "your own program printed."
+)
+CLAIMS_FOR = (
+    " The root counts numbers for these claims: {claims}. To report a number for a claim, put "
+    '{{"claim": <claim name>, "value": <number>, "go": <go>, "command": <command>}} inside a piece you found, '
+    "where go is the go of your run and command the command of that go whose output printed the number, both "
+    "counted from 0; a go's commands are the list its outcome holds under \"commands\". For example "
+    '{{"claim": "{example}", "value": 0.5, "go": 2, "command": 0}} says that the first command of your third go '
+    "printed 0.5. The number counts when that command printed it and the command's own text does not hold it; "
+    "any other number in your report is read as only written."
+)
+
+
+def _design_message(request: dict[str, Any]) -> dict[str, Any]:
+    directory = os.path.abspath(request["directory"])
+    given = {piece: request[piece] for piece in DESIGN_PIECES if piece in request}
+    given["directory"] = directory
+    revise = request.get("revise")
+    if revise:
+        # The model names the folder to start from as the Episode it built; the designing Episode is given where it is.
+        given["revise"] = os.path.join(directory, revise)
+        settle = DESIGN_REVISE_SETTLE.format(
+            name=request["name"], directory=directory, revise=given["revise"], settle=request["settle"]
+        )
+    else:
+        settle = DESIGN_SETTLE.format(name=request["name"], directory=directory, settle=request["settle"])
+    return {"settle": settle, "for": DESIGN_FOR, "asked": list(DESIGN_ASKED), "given": given}
+
+
+def _claims(summary: dict[str, Any]) -> str:
+    return "; ".join(f'"{claim["name"]}" ({claim["meaning"]})' for claim in summary["claims"])
+
+
+def msg_to_child(child: str, summary: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """The message to the child Episode named ``child`` that carries what the root chose in ``request``.
+
+    For design_child the request holds the pieces it is given, with "directory" the directory the folder goes in
+    and "revise" the name of a built Episode in it; both are given as absolute paths.
+    For a built Episode the request is the message the model wrote; what the report is for is told that the root
+    reads it once, that a step that cannot be undone is the root's to take, and the claims with how to report a
+    number for one.
+    """
+
+    if child == DESIGN_CHILD:
+        return _design_message(request)
+    # A piece the model left out or gave in the wrong form stays so, for the system's check of the message to name.
+    message = {piece: request[piece] for piece in MESSAGE if piece in request}
+    if isinstance(message.get("for"), str):
+        message["for"] += BUILT_FOR
+        if summary["claims"]:
+            message["for"] += CLAIMS_FOR.format(claims=_claims(summary), example=summary["claims"][0]["name"])
+    return message

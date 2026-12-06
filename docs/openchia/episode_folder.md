@@ -1,0 +1,466 @@
+# Episode folders
+
+An Episode is a bounded attempt to settle one question when nobody knows in
+advance how to settle it. It has to try something, look at what came back, and
+adjust. If nothing needs repeating and adjusting, the work is a procedure, not
+an Episode.
+
+This document covers what an Episode is, the folder that holds it, what a go is
+(including how a parent commissions children), what crosses an Episode's edge,
+what a parent receives when a child's run fails, what a run supplies, the tools,
+the checks of a folder, and how to run a tree, read its record and continue it.
+It ends with one example walked through.
+
+## What an Episode is, and why it is not supervised
+
+The common picture of a parent with something under it is a parent that starts
+the thing, holds a handle to it, watches it, limits what it may touch and can
+stop it. An Episode is not that, and nothing of that picture is in the code.
+
+An Episode is one question with its own measure of progress and its own stop.
+Nobody supervises it: its credit and its yield estimator do. It is designed, not
+trusted or distrusted. What it can do is what its own files bind from the
+library, and what it knows is its goal and what its parent's message tells it.
+That is all the control there is.
+
+The parts of an Episode:
+
+- **Goal: what is being settled.** It fixes a direction, so any piece of work can
+  be judged as toward it or away from it.
+- **Task: how this Episode works on the goal.** This is the part that repeats,
+  and its form belongs to the Episode. One go at a hands-on task is a sitting of
+  work, not one command: look, write, run, read what came out, fix, and come back
+  with something that bears on the question.
+- **Credit: what counts as closer.** The Episode's own measure, in the terms of
+  its own question, of how much is now established that was not before. Finding
+  out that an approach fails counts.
+- **Yield estimator and stop: when another go is not worth it.** The estimator
+  fits a formula to how credit has been coming in and judges what one more go
+  would likely add. The Episode ends itself on its own evidence, never because a
+  model said "done" and never because a counter ran out.
+- **Messages: what crosses its edge.** Downward, what the parent needs settled
+  and what it will do with what comes back. Upward, what was found, what could
+  not be settled and what was missing. To itself, only what its next choice
+  needs.
+
+Every Episode owns its parts and can be tuned on its own. Episodes share only
+reusable library tools, each bound by name. An Episode is found by its folder,
+and its children are folders. The same shape holds at every depth.
+
+## One message in, one report out
+
+A child is sent one message when it is commissioned. It works until its own stop
+rule ends it, and then it sends one report, once, at its end. It can never ask
+its parent anything: there is no channel for a question. After the report that
+instance is dead.
+
+A report may say what could not be settled and what was missing. That is a
+statement in a finished report, not a question. The parent responds only by what
+it commissions next. A new commission is a new run that starts from nothing but
+its message, with an empty record. A parent that wants a child to take into
+account what an earlier run found says so in the message it sends.
+
+A message is
+
+    {"settle": str, "for": str, "asked": [piece names], "given": {piece: value}}
+
+`settle` is what the parent needs settled and `for` is what it will do with what
+comes back. `asked` names pieces from the receiver's `OFFERS`, and `given`
+carries pieces from the receiver's `ACCEPTS`.
+
+A report is exactly
+
+    {"found": {piece: value}, "not_settled": {piece: why}, "needs": [{"what": str, "why": str}]}
+
+Every asked piece is in `found` or in `not_settled`, and every piece reported is
+one the Episode offers.
+
+## The folder
+
+Every Episode, whether fixed in advance or written during a run, is a folder
+holding these files. The list of files and the names each must define is
+`PARTS` in `method_loop/episode_folder.py`, and nowhere else.
+
+| File | Defines | What it supplies |
+|---|---|---|
+| `goal.py` | `GOAL: str`, `RESULT: str` | What is being settled, and the form of what the Episode comes back with. |
+| `task.py` | `async def go(summary, tools, children) -> dict` | One go at the task; it returns the go's outcome (see below). |
+| `credit.py` | `MEANING: str`, `def credit(summary) -> float` | How much is established as the Episode stands, as a finite number. `MEANING` says in words what the number measures. |
+| `yield_estimator.py` | `FORMULA: str`, `SETTINGS: dict`, `def fit(record, settings) -> dict`, `def should_stop(fit_result, settings) -> bool` | When another go is not worth it. |
+| `messages/read_from_parent.py` | `ACCEPTS: dict`, `REQUIRED: tuple`, `def read_from_parent(message) -> dict` | The pieces a message may give (piece to meaning), which are required, and what the Episode takes from a message. |
+| `messages/internal_summary.py` | `def internal_summary(given, outcomes) -> dict` | Where the Episode stands, worked out from what it was given and the outcomes of its goes in order. It holds only what the next choice needs. |
+| `messages/final_to_parent.py` | `OFFERS: dict`, `def final_to_parent(summary, asked) -> report` | The pieces it can report (piece to meaning), and the report it builds for the pieces asked. |
+| `messages/msg_to_child.py` | `def msg_to_child(child, summary, request) -> message` | Only when the Episode has or builds children. It makes the message sent down to a child, named by `child`. |
+| `messages/read_from_child.py` | `def read_from_child(child, report, summary, goes) -> dict` | Only when the Episode has or builds children. It decides what to take from a child's report. `goes` are the outcomes of that child's goes, for code that traces a number back to a command that printed it. |
+| `episode.py` | `TOOLS: dict` | Binds, by name, the library tools this Episode's task uses (name to function). |
+
+A folder's own files may import each other relatively (`from .credit import
+credit`). They import nothing of another Episode. A file that is not in `PARTS`
+is simply a module of that Episode.
+
+### The yield estimator
+
+`fit(record, settings)` receives one entry per go:
+
+    {"go": int, "credit_before": float, "credit_after": float, "outcome": dict}
+
+It returns a dict with `"fitted"` (a bool), `"expected_next_gain"` and `"upper"`,
+and may add more. Once fitted, the last two are finite numbers; before that they
+may be `None`. `FORMULA` says in words which formula is fitted, and `SETTINGS`
+holds the parameters that can be tuned; the Episode's own `SETTINGS` go to both
+functions. `should_stop(fit_result, settings)` is not consulted until `fit` has
+returned `fitted: True`, and its `True` is the only thing that ends an Episode.
+
+An estimator fits a formula to how credit has been coming in. It never counts
+goes.
+
+## What a go is
+
+`go(summary, tools, children)` returns one dict, the go's outcome. A go is
+either the Episode's own work with its bound tools, or the commissioning of
+children. It is never both mixed by a task that holds a running child, because
+there is no running child for a task to hold.
+
+**Own work.** The go uses its tools (`await tools["sitting"](text, ["file"])`)
+and returns what came of it. `"nothing_done": True` in the outcome says the go
+did nothing; it does not end the Episode.
+
+**Commissioning.** The go returns a dict with the key `"commission"`:
+
+    {"commission": [{"child": "child", "request": {...}}, ...]}
+
+There may be one entry or several; several are run at once. The system then does
+the rest, as part of that same go. For each entry it makes the message with
+`msg_to_child(child, summary, request)`, checks it against what the child
+accepts, runs the child Episode to its own stop, checks its report, and reads it
+with `read_from_child(child, report, summary, goes)`. The child's whole run is
+one go of its parent. Nothing is left running when the go ends, and the task
+holds no handle to anything, so there is nothing to wait for, cancel or stop.
+
+The go's recorded outcome is the returned dict without `"commission"`, plus
+
+    "commissioned": [{"child", "request", "taken": <what read_from_child took>}
+                     or {"child", "request", "failed": <plain words>}]
+
+in the order of the commission.
+
+**What `children` is.** `children` is information only:
+
+- `children.names()` lists the child Episodes there are: the folders inside the
+  Episode's own folder and inside `children.folder`, read again before every go,
+  so a folder written during the run is found at once.
+- `children.folder` is the directory where this Episode may write new child
+  Episode folders during this run. Each run of an Episode that builds children
+  gets a folder of its own, so a new run does not see what an earlier run left.
+- `children.goes(name)` gives the outcomes of that child's last run in this run
+  of the parent, which has ended, including a run that failed.
+
+It has no way to run, start, wait for, stop or reach a child.
+
+**After the go.** Credit is read on the summary that now includes the go, the
+record entry is appended, the estimator is fitted and, once fitted, the stop rule
+is applied. This happens after the whole go, commissioned children included.
+
+## When a child's run fails
+
+A child whose run fails by its own doing is over, and what came of that run is
+that it failed. That is: its folder does not load; the message it was sent does
+not fit what it accepts (`MessageRefused`); the report it sent does not fit what
+was asked and offered (`ReportRefused`); one of its parts answers in a form a run
+cannot take, such as a credit that is not a finite number; or one of its files
+raises while it runs.
+
+The parent does not stop. Its go's outcome holds, for that child,
+
+    {"child": ..., "request": ..., "failed": "<plain words>"}
+
+where the words name the Episode, the file where it is known, and what was seen,
+for example "The run of root/copier failed in messages/final_to_parent.py: its
+report was refused: The report has parts that are not part of a report:
+account." Nothing is taken from that child. The parent's next summary sees the
+failure and its next go commissions what it chooses. The goes that run made
+before it failed are still in `children.goes(name)`.
+
+A tool called with values it cannot take is the calling Episode's own doing
+too: a call that does not fit the tool's arguments, or a `ValueError` or
+`TypeError` the tool raises (a refused model answer, `Rejection`, is a
+`ValueError`). A task that catches the rejection turns it into a go that did
+nothing; one that does not fails its run.
+
+A system failure is not turned into this. Anything else a tool raises, such as
+`ModelUnavailable` when the model cannot be reached, is a failure of what the
+run is supplied: the whole run stops and the error is raised to the caller.
+
+## What the system does around the files
+
+The system finds an Episode and its children by folder and loads each folder's
+files privately. It says in plain words which file is missing what, and which
+function does not take the arguments the contract gives it, because the system
+calls it that way. It drives the goes, and ends an Episode only when that
+Episode's own stop rule says so. It checks a message against what the receiver
+accepts and a report against what was asked and offered, and delivers both
+unchanged. It records, as events, every message, go, tool call (once when it is
+made and once when it returns, so an interrupted go shows what it had already
+done), commission, child failure, credit, fit, stop decision and report.
+
+The code lives in `method_loop`, `episode_runtime` and `function_library`. It
+adds modules beside OpenChia's method loop and runs on it: each go is a `Leaf`
+of an ordinary method-loop `Episode`, and the Episode folder's own `fit` and
+`should_stop` are its controller.
+
+### Loading: `method_loop/episode_folder.py`
+
+- `PARTS` is the list of files and the names each defines.
+- `problems(path)` returns plain sentences, each naming the file and what is
+  wrong: a missing file, a name it does not define, a name of the wrong kind, a
+  file that fails to import, a `REQUIRED` piece that `ACCEPTS` does not list, or
+  a function that does not take the arguments the contract gives it.
+- `load(path)` returns an `EpisodeFolder(name, path, parts)`, where `parts` maps
+  each part name to its loaded module. When the folder has problems, `load`
+  raises `EpisodeFolderError`, whose `.problems` holds those sentences.
+- `children_in(directory)` loads the Episode folders directly inside a directory
+  and returns them by name; `folder_paths_in(directory)` gives their paths.
+- `msg_to_child.py` and `read_from_child.py` are required for the folder to
+  load only when it holds child folders. An Episode that builds its children
+  during a run needs them too: a go that commissions a child without them fails
+  as that Episode's own doing.
+
+### Messages: `method_loop/episode_folder_messages.py`
+
+`message_problems(folder, message)` checks a message against the receiver's
+`ACCEPTS`, `REQUIRED` and, for `asked`, its `OFFERS`. `report_problems(folder,
+asked, report)` checks a report against what was asked and offered. Both return a
+list of sentences; an empty list means the message or report is well formed.
+`MessageRefused` and `ReportRefused` are what a run raises for a message or
+report that is not.
+
+### Running: `method_loop/episode_folder_run.py`
+
+    result = await run_episode(folder, message, *, supplies, work_dir,
+                               on_event=None, recorded=())
+
+`run_episode` checks the message and reads it with `read_from_parent`. Then it
+repeats: compute `summary = internal_summary(given, outcomes)`; call `go`; read
+credit, append the record entry, fit, and, once fitted, apply `should_stop`. When
+`should_stop` returns `True` it builds `final_to_parent(summary, asked)`, checks
+it and returns
+
+    {"report": report, "credit": <last credit_after>, "goes": <number of goes>, "ended_by": "yield_stop"}
+
+`recorded` holds what an interrupted record already has, so that a continued tree
+makes no finished go again; `continue_tree` passes it. It is how a tree resumes,
+never a way to bring back a child that has ended.
+
+`supplied(name)` returns what the run in progress was supplied under that name.
+
+## What a run supplies
+
+Supplies belong to the run, not to any Episode, and every Episode of the run
+gets the same ones:
+
+- `"model_transport"` and `"model"`: how the model is reached, and the connection
+  a sitting's agent loop uses.
+- `"terminal"`: the run's one working folder and backend, `{"backend", "cwd",
+  ...}`. Every Episode that acts on files or runs commands does so there.
+- `"state_dir"`: where the run keeps its state.
+- `"settings"`: the run's settings.
+
+`supplied(name)` hands out a copy of anything that is plain data, so nothing live
+is shared between Episodes. Nothing is supplied per Episode: a child is not given
+a narrower set than its parent or a wider one, and what it can do is what its own
+`TOOLS` bind.
+
+## Tools
+
+Tools are library functions that an Episode binds in `TOOLS`. A go calls every
+tool the same way, `await tools["name"](...)`, whether the function bound under
+that name is a plain one or an async one. They return JSON dicts and reach the
+run's supplies through `supplied(name)`. They are reusable
+library code in `function_library`; an Episode's own code that only it uses stays
+in its own folder.
+
+**The sitting: `function_library/sitting.py`.** One go at a hands-on task is a
+sitting. It runs the repository's own agent loop with the repository's tool sets
+that the task names (`["file", "terminal"]` or `["file"]`), acting in the run's
+working folder.
+
+    out = await sitting(text, toolsets)
+    # {"account", "calls", "commands": [{"command", "exit_code", "output"}], "failure"}
+
+`account` is the model's final message. `calls` are every tool call in order with
+its arguments and result. `commands` are the terminal calls among them. `failure`
+is `None` when the sitting finished, and otherwise says in plain words why it did
+not. A sitting keeps nothing for the next one: build on earlier work through what
+is left in the working folder.
+
+**`function_library/terminal_command.py`.** `run_command(command)` runs one exact
+command in the working folder and returns `{"command", "exit_code", "output"}`.
+
+**Asking the model: `function_library/model_asking.py`.** `await
+ask_model(role, instructions, text, admit)` asks the run's model once and returns
+the admitted value, or raises `Rejection(code, where, detail, rejected)` that
+carries what the model gave. There is no asking again inside it. A task that
+meets a rejection turns it into a go that did nothing:
+
+    {"nothing_done": True, "rejected": {"gave": ..., "why": ...}}
+
+so the next go shows the model what was refused and why, and the Episode's own
+estimator sees the go.
+
+**The printed-number check: `function_library/printed_numbers.py`.** An Episode
+that credits a reported number needs to know the number came out of a command
+that ran. A number that also stands in that command's own text was written
+there, so its being printed shows nothing.
+
+- `where_printed(value, commands)` gives every output line of every command that
+  shows `value`, and whether that command's own text holds the number too.
+- `traced(value, goes)` gives the first spot in `goes` where a command printed
+  `value` and its own text does not hold it.
+- `numbers_in(value)` lists every number inside a JSON value, with its path.
+- `printed_by(value, goes, go, command)` answers for one named command of one
+  named go (both counted from 0): `{"printed": True, "line": ...}` or
+  `{"printed": False, "why": ...}`. A report that names the go and command where
+  it says a number was printed is checked this way by the parent's
+  `read_from_child`.
+
+A number matches at the precision it was written: 0.5 is shown by "0.5" and
+"0.50", not by "0.51".
+
+## The checks of a folder: `function_library/episode_folder_checks.py`
+
+The checks give whoever builds or revises an Episode folder facts about it. Each
+returns `{"passed": bool, "tried": ..., "seen": ..., "reason": str}`. A check
+never runs a gate, changes a folder or stops anything. If the Episode's own code
+raises while being tried, that is reported in `seen` rather than crashing the
+check.
+
+- `folder_loads(path)` loads the folder as a run would. If it fails, `reason`
+  holds the loader's sentences.
+- `runs_its_own_chain(path, message, outcomes_in_order, asked)` drives the
+  folder's own files in the order a run does: `read_from_parent(message)`, then
+  `internal_summary(given, outcomes[:k])` and credit for every k, then
+  `final_to_parent` and `report_problems`. It says where the chain breaks, or
+  what one file writes that another cannot read.
+- `credit_responds(path, ...)` takes summaries ordered from least to most
+  established. Credit must never read a later one lower, and must read the last
+  higher than the first. Summaries that differ only in something the goal is not
+  about must read the same.
+- `estimator_behaviour(path, records)` walks made-up records go by go with the
+  folder's own `SETTINGS`: where credit is still coming in the stop rule must not
+  stop; where nothing is coming it must stop; before anything is earned it must
+  not. It also says, under `seen["gains_or_count"]`, whether the estimator
+  depends on the credits in the record or only on how many goes there are. It
+  makes three records as long as the longest given, every go of one gaining
+  nothing, of one the largest gain given and of one ten times that. A fit that
+  gives the same result on all three at every length is named as depending only
+  on the count, and a stop rule that stops at the same go on all three is named
+  as counting goes.
+- `asked_is_offered(path, asked)` checks that every piece a parent would ask for
+  is in `OFFERS`.
+- `report_is_a_report(path, summaries, asked)` calls `final_to_parent(summary,
+  asked)` on each made-up summary and judges what comes back with
+  `report_problems`, as a run judges a report.
+
+## Running a tree and reading its record
+
+`episode_runtime/folder_runner.py` runs a root folder and every child it
+commissions:
+
+    from episode_runtime.folder_runner import run_tree, continue_tree
+
+    result = await run_tree(root_folder, message, record_dir=..., supplies={...})
+    result = await continue_tree(root_folder, record_dir=..., supplies={...})
+
+Both return what `run_episode` returns for the root. Under `record_dir` the run
+writes:
+
+- `record.jsonl`: every event, one JSON line each, written as it happens.
+- `log.txt`: the same events, one readable line each, cut at 400 characters (the
+  record keeps them whole).
+- `work/`: the run's working folder. Folders that Episodes build during the run
+  are written under it.
+
+`run_tree` will not write over a `record_dir` that already holds a record; it
+raises `FileExistsError`.
+
+**Reading a record.** Each line carries `event`, `episode` (the path of folder
+names from the root) and `run` (an id). The events are `message` (or `continued`
+when a run is resumed), `message_refused`, `tool_call` and `tool_return`,
+`commission`, `failed`, `taken`, `go`, `credit`, `fit`, `stop` and `report`.
+Filtering on `episode` pulls out one Episode's goes, credit, fits and stop
+decisions. Filtering on `run` separates two runs of the same child. A child's run
+starts with a `message` event that names the run and go that commissioned it
+(`parent_run`, `parent_go`) and ends with one `report`, or, when it failed, with
+a `failed` event holding the words the parent received. Between them come its
+`tool_call` and `tool_return` (`go`, `call`, `tool`, and `arguments`, or
+`returned` or `raised`), `go`, `credit`, `fit` and `stop` events. A parent's
+`commission` event shows what a go commissioned, and each `taken` event what it
+took from one child's report. Children run at once have their events
+interleaved, each under its own `run`.
+
+**Continuing.** `continue_tree` reads the record back and carries on. It never
+makes a finished go again, in the root or in any child. When a parent's go is
+made again, the child runs it had commissioned are found by their messages and
+resumed where they were; one that had already reported makes no go, its own
+stop rule ends it at once on the same record, and its report is built again
+from the same outcomes. A child run that had failed has no outcome for the go it
+failed in, so that go is made again like any other go without one. A go that
+had begun and made tool calls but has no recorded outcome is made again, and its
+summary carries, under `"interrupted"`, the tool calls the earlier attempt had
+made, so an Episode that carries out a step that cannot be undone can see it may
+already have been taken. A last line cut short when the
+process ended is removed first. New events go into the same record and the first
+of them is `continued`. A record whose root had already reported gives back that
+report and nothing runs. It raises `FileNotFoundError` when there is no record,
+and `ValueError` when the record holds no root run or has a line that is not
+JSON.
+
+## One example, walked through
+
+A parent Episode settles the square root of a number. Its folder holds one child
+Episode folder, `child/`, which settles it by bisection. The child accepts a
+`number` and offers `root`.
+
+The root is started on -4:
+
+    message = {"settle": "the square root of -4", "for": "shown here",
+               "asked": ["root"], "given": {"number": -4}}
+    result = await run_tree(parent_folder, message, record_dir=DIR, supplies={})
+
+1. The message is checked against the parent's `ACCEPTS`, `REQUIRED` (`number`)
+   and `OFFERS` (`root`), and a `message` event is written.
+2. Parent go 1: nothing has been taken yet, so the go returns
+   `{"commission": [{"child": "child", "request": {"number": -4}}]}`. In that same
+   go the system makes the child's message with `msg_to_child`, which asks for
+   `root`, and runs the child to its own stop.
+3. The child works alone. Each of its goes finds that -4 is negative and returns
+   `nothing_done`. Credit stays at 0, `fit` becomes fitted with an expected next
+   gain of 0, and `should_stop` returns `True`. The child reports once:
+   `{"found": {}, "not_settled": {"root": "-4 is negative"}, "needs": [{"what":
+   "a non-negative number", "why": "the root of a negative number is not real"}]}`.
+   That instance is dead.
+4. `read_from_child` reads the report. The go's outcome is
+   `{"commissioned": [{"child": "child", "request": {"number": -4}, "taken":
+   ...}]}`. Credit goes from 0 to 0.5, because finding out that the child cannot
+   take the number counts. The parent's estimator still expects a gain, so it
+   does not stop.
+5. Parent go 2: the summary shows the need. The child cannot be asked or
+   continued, so the go commissions a new run:
+   `{"commission": [{"child": "child", "request": {"number": 4}}]}`. The child
+   starts from nothing but its message, with an empty record, and halves the
+   interval until its own estimator expects less than its `enough` setting from
+   one more go. It reports `root` found.
+6. Parent go 2 ends with credit 1. The room left is 0, so the expected next gain
+   is 0 and the parent stops. Its report is
+   `{"found": {"root": 2.0002...}, "not_settled": {}, "needs": []}`.
+
+Had the child's `final_to_parent` written a report with a stray part, its run
+would have failed in step 3 or 5 and the parent's outcome for that go would hold
+`{"child": "child", "request": ..., "failed": "The run of parent/child failed in
+messages/final_to_parent.py: ..."}`. The parent would go on, and its next go
+would commission what it chose.
+
+In `DIR/record.jsonl`, filtering on `episode` = `parent/child` shows both runs,
+and filtering on `run` separates the first (stopped after reporting a need) from
+the second (the one that found the root). `DIR/log.txt` reads the same in one
+line per event.

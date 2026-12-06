@@ -1,0 +1,592 @@
+"""Checks of an Episode folder, for whoever builds or revises one.
+
+Each check tries the folder's own files on what the caller gives and returns
+``{"passed", "tried", "seen", "reason"}``: what was tried, what came back, and
+in plain words why that passes or not. The results are facts for a designer to
+act on; nothing here refuses, runs or changes a folder, and no go is made.
+
+A file that raises while being tried is something seen, not a crash of the
+check, so a designer learns which file failed and how.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+from method_loop.episode_folder import EpisodeFolder, EpisodeFolderError, load
+# The same rules a run applies to a message, a report and a fit result, so a
+# designer is told exactly what a run would refuse.
+from method_loop.episode_folder_messages import message_problems, report_problems
+from method_loop.episode_folder_run import check_fit
+
+__all__ = [
+    "RECORD_KINDS",
+    "asked_is_offered",
+    "credit_responds",
+    "estimator_behaviour",
+    "folder_loads",
+    "report_is_a_report",
+    "runs_its_own_chain",
+]
+
+# The kinds of made-up record estimator_behaviour takes, and what each asks of
+# the stop rule.
+RECORD_KINDS = {
+    "credit_still_coming": "credit is still coming in these records, so the stop rule should not stop on any of their goes",
+    "nothing_coming": "credit has stopped coming in these records, so the stop rule should stop by their last go",
+    "nothing_earned_yet": "nothing could have been earned yet in these records, so the stop rule should not stop on any of their goes",
+}
+
+
+def _result(passed: bool, tried: Any, seen: Any, reason: str) -> dict[str, Any]:
+    return {"passed": passed, "tried": tried, "seen": seen, "reason": reason}
+
+
+def _loaded(path: str | Path) -> tuple[EpisodeFolder | None, list[str]]:
+    try:
+        return load(path), []
+    except EpisodeFolderError as error:
+        return None, error.problems
+
+
+def _not_loaded(path: str | Path, problems: list[str], tried: Any) -> dict[str, Any]:
+    return _result(
+        False,
+        tried,
+        {"load_problems": problems},
+        f"The folder at {path} does not load, so nothing else was tried: " + " ".join(problems),
+    )
+
+
+def _raised(exc: BaseException) -> str:
+    return f"raised {type(exc).__name__}: {exc}"
+
+
+def _finite(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _plain(value: Any) -> Any:
+    """``value`` as JSON carries it; what JSON cannot carry is shown as its repr."""
+    return json.loads(json.dumps(value, default=repr))
+
+
+def folder_loads(path: str | Path) -> dict[str, Any]:
+    """Whether the folder loads and each of its files supplies what it must."""
+    tried = f"loading the folder at {path} as the method loop loads an Episode folder"
+    folder, problems = _loaded(path)
+    if folder is None:
+        return _not_loaded(path, problems, tried)
+    return _result(
+        True,
+        tried,
+        {"parts": sorted(folder.parts)},
+        f"The folder loads and every part it holds supplies what it must: {', '.join(sorted(folder.parts))}.",
+    )
+
+
+def _credit_of(folder: EpisodeFolder, summary: Any) -> tuple[float | None, str | None]:
+    try:
+        value = folder.parts["credit"].credit(copy.deepcopy(summary))
+    except Exception as exc:  # the Episode's own code: report it to the designer
+        return None, _raised(exc)
+    if not _finite(value):
+        return None, f"returned {value!r}, which is not a finite number"
+    return float(value), None
+
+
+def credit_responds(
+    path: str | Path,
+    summaries_more_established_each: list[Any],
+    unrelated_pairs: list[Any],
+) -> dict[str, Any]:
+    """Whether the folder's credit follows what its goal is about.
+
+    A summary here is what the folder's ``internal_summary(given, outcomes)``
+    would return. ``summaries_more_established_each`` are made-up summaries,
+    each more established than the one before it: credit must never read one
+    as less than the one before, and must read the last as more than the first.
+    ``unrelated_pairs`` are pairs of summaries that differ only in something the
+    goal is not about: credit must read both of a pair the same.
+    """
+    summaries = list(summaries_more_established_each)
+    pairs = [tuple(pair) for pair in unrelated_pairs]
+    tried = {
+        "summaries_more_established_each": len(summaries),
+        "unrelated_pairs": len(pairs),
+        "how": "credit(summary) on each summary given",
+    }
+    folder, problems = _loaded(path)
+    if folder is None:
+        return _not_loaded(path, problems, tried)
+
+    failures: list[str] = []
+    readings: list[dict[str, Any]] = []
+    for index, summary in enumerate(summaries, start=1):
+        value, wrong = _credit_of(folder, summary)
+        readings.append({"summary": index, "credit": value} if wrong is None else {"summary": index, "wrong": wrong})
+        if wrong is not None:
+            failures.append(f"credit on summary {index} {wrong}.")
+    numbers = [reading.get("credit") for reading in readings]
+    for index in range(1, len(numbers)):
+        before, after = numbers[index - 1], numbers[index]
+        if before is not None and after is not None and after < before:
+            failures.append(
+                f"credit read summary {index + 1} as {after} and summary {index} as {before}, "
+                f"though summary {index + 1} is the more established: more established reads as less."
+            )
+    if len(numbers) >= 2 and None not in numbers and not numbers[-1] > numbers[0]:
+        failures.append(
+            f"credit read the last summary as {numbers[-1]} and the first as {numbers[0]}: "
+            "it does not rise as the summaries become more established."
+        )
+
+    pair_readings: list[dict[str, Any]] = []
+    for index, pair in enumerate(pairs, start=1):
+        if len(pair) != 2:
+            failures.append(f"unrelated pair {index} holds {len(pair)} summaries, not two.")
+            pair_readings.append({"pair": index, "wrong": f"holds {len(pair)} summaries"})
+            continue
+        (first, first_wrong), (second, second_wrong) = (_credit_of(folder, summary) for summary in pair)
+        pair_readings.append({"pair": index, "credit": [first, second]})
+        if first_wrong or second_wrong:
+            pair_readings[-1]["wrong"] = [first_wrong, second_wrong]
+            failures.append(f"credit on unrelated pair {index} {first_wrong or second_wrong}.")
+        elif not math.isclose(first, second, rel_tol=1e-9, abs_tol=1e-12):
+            failures.append(
+                f"credit read unrelated pair {index} as {first} and {second}: "
+                "it changed with something the goal is not about."
+            )
+
+    seen = {"more_established": readings, "unrelated_pairs": pair_readings}
+    if not summaries and not pairs:
+        return _result(False, tried, seen, "No summaries were given, so nothing about credit was seen.")
+    if failures:
+        return _result(False, tried, seen, " ".join(failures))
+    return _result(
+        True,
+        tried,
+        seen,
+        "credit never read a more established summary as less, rose from the first to the last, "
+        "and read each unrelated pair the same.",
+    )
+
+
+def _fit_on(folder: EpisodeFolder, record: list[Any]) -> dict[str, Any]:
+    """What fit returns on ``record``, as a run takes it; raises EpisodeFolderError saying what is wrong."""
+    estimator = folder.parts["yield_estimator"]
+    try:
+        fit_result = estimator.fit(copy.deepcopy(record), copy.deepcopy(estimator.SETTINGS))
+        fit_result = json.loads(json.dumps(fit_result, allow_nan=False))
+    except Exception as exc:  # the Episode's own code, or a fit result JSON cannot carry
+        raise EpisodeFolderError([f"fit {_raised(exc)}"]) from exc
+    check_fit(fit_result, f"{folder.name}: yield_estimator.py")
+    return fit_result
+
+
+def _walk(folder: EpisodeFolder, record: list[Any]) -> dict[str, Any]:
+    """Fit and stop on every prefix of ``record``, as a run does after each go."""
+    estimator = folder.parts["yield_estimator"]
+    goes: list[dict[str, Any]] = []
+    walked = {"goes": len(record), "fitted_from": None, "stopped_at": None, "wrong": None, "each_go": goes}
+    for count in range(1, len(record) + 1):
+        try:
+            fit_result = _fit_on(folder, record[:count])
+        except EpisodeFolderError as error:
+            walked["wrong"] = f"at go {count}: " + " ".join(error.problems)
+            return walked
+        stop = None
+        if fit_result["fitted"]:
+            if walked["fitted_from"] is None:
+                walked["fitted_from"] = count
+            try:
+                stop = estimator.should_stop(copy.deepcopy(fit_result), copy.deepcopy(estimator.SETTINGS))
+            except Exception as exc:  # the Episode's own code: report it to the designer
+                walked["wrong"] = f"at go {count}: should_stop {_raised(exc)}"
+                return walked
+            if not isinstance(stop, bool):
+                walked["wrong"] = f"at go {count}: should_stop returned {stop!r}; it must return True or False"
+                return walked
+        goes.append({"go": count, "fit": fit_result, "stop": stop})
+        if stop:
+            walked["stopped_at"] = count
+            return walked
+    return walked
+
+
+def _steady(gain: float, length: int) -> list[dict[str, Any]]:
+    """A record of ``length`` goes from credit 0, each gaining ``gain``."""
+    return [
+        {"go": go, "credit_before": gain * (go - 1), "credit_after": gain * go, "outcome": {}}
+        for go in range(1, length + 1)
+    ]
+
+
+def _gains_or_count(folder: EpisodeFolder, records: dict[str, list[Any]]) -> tuple[dict[str, Any], list[str]]:
+    """Whether the fit and the stop rule answer to the credits in a record or only to how many goes it has.
+
+    Three records as long as the longest given are tried, each go of one
+    gaining the same: nothing, the largest gain in the given records (1 when
+    none gains), and ten times that. Their fits are compared at every length,
+    and each is walked as a run walks it. A stop rule that stops at the same
+    go on all three stops by the count of goes; two would not tell that from a
+    rule that happens to stop at the same go for two different reasons.
+    """
+    given = [record for kind_records in records.values() for record in kind_records]
+    length = max((len(record) for record in given), default=0)
+    gains = [
+        entry["credit_after"] - entry["credit_before"]
+        for record in given
+        for entry in record
+        if isinstance(entry, dict) and _finite(entry.get("credit_after")) and _finite(entry.get("credit_before"))
+    ]
+    gain = max([value for value in gains if value > 0], default=1.0)
+    levels = [0.0, gain, 10 * gain]
+    seen: dict[str, Any] = {"goes": length, "each_go_gaining": levels, "same_fit_at_lengths": [], "stopped_at": []}
+    if length == 0:
+        return seen, []
+    probes = [_steady(level, length) for level in levels]
+    named = ", ".join(str(level) for level in levels)
+
+    fitted_somewhere = False
+    for count in range(1, length + 1):
+        try:
+            fits = [_fit_on(folder, probe[:count]) for probe in probes]
+        except EpisodeFolderError as error:
+            wrong = f"at go {count}: " + " ".join(error.problems)
+            seen["wrong"] = wrong
+            return seen, [f"On the records whose every go gained {named} the estimator went wrong {wrong}."]
+        fitted_somewhere = fitted_somewhere or any(fit_result["fitted"] for fit_result in fits)
+        if all(fit_result == fits[0] for fit_result in fits):
+            seen["same_fit_at_lengths"].append(count)
+    walks = [_walk(folder, probe) for probe in probes]
+    seen["stopped_at"] = [walked["stopped_at"] for walked in walks]
+
+    failures: list[str] = []
+    if fitted_somewhere and len(seen["same_fit_at_lengths"]) == length:
+        failures.append(
+            f"fit gave the same result on records whose every go gained {named}, at every length from 1 to "
+            f"{length} goes: it depends only on how many goes there are, not on the credits in the record."
+        )
+    failures.extend(
+        f"On the record whose every go gained {level} the estimator went wrong {walked['wrong']}."
+        for level, walked in zip(levels, walks)
+        if walked["wrong"] is not None
+    )
+    stopped = seen["stopped_at"][0]
+    if stopped is not None and all(at == stopped for at in seen["stopped_at"]):
+        failures.append(
+            f"should_stop stopped at go {stopped} on each of the records whose every go gained {named}: it stops "
+            "after a number of goes, whatever the gains were. A stop rule that fits the credits stops sooner "
+            "when nothing comes than when credit keeps coming."
+        )
+    return seen, failures
+
+
+def estimator_behaviour(path: str | Path, records: dict[str, list[Any]]) -> dict[str, Any]:
+    """Whether the folder's estimator can be fitted and what its stop rule does.
+
+    ``records`` maps a kind of made-up record to a list of records, each a list
+    of record entries ``{"go", "credit_before", "credit_after", "outcome"}`` as a
+    run makes them. The kinds are ``RECORD_KINDS``. Each record is walked go by
+    go as a run would be, fitting after every go and asking the stop rule once
+    fitted, until it stops or the record ends.
+
+    It also sees whether the estimator answers to the credits in a record or
+    only to how many goes it has: three records as long as the longest given,
+    each go of one gaining nothing, of one the largest gain given and of one
+    ten times that, must not give the same fit at every length, and the stop
+    rule must not stop at the same go on all three. Seen under
+    ``"gains_or_count"``.
+    """
+    tried = {
+        "records": {kind: len(given) for kind, given in records.items()},
+        "how": "fit and should_stop after each go of each record, with the folder's own SETTINGS, "
+        "until the stop rule stops or the record ends; then the same on three records as long as the longest "
+        "given, each go of one gaining nothing, of one the largest gain given and of one ten times that",
+        "kinds": RECORD_KINDS,
+    }
+    unknown = sorted(kind for kind in records if kind not in RECORD_KINDS)
+    if unknown:
+        return _result(
+            False,
+            tried,
+            {"unknown_kinds": unknown},
+            f"No record was tried: {', '.join(unknown)} is not a kind of record; the kinds are "
+            f"{', '.join(RECORD_KINDS)}.",
+        )
+    folder, problems = _loaded(path)
+    if folder is None:
+        return _not_loaded(path, problems, tried)
+
+    failures: list[str] = []
+    seen: dict[str, Any] = {}
+    for kind, given in records.items():
+        seen[kind] = []
+        for index, record in enumerate(given, start=1):
+            walked = _walk(folder, record)
+            seen[kind].append(walked)
+            name = f"{kind} record {index}"
+            if walked["wrong"] is not None:
+                failures.append(f"On {name} the estimator went wrong {walked['wrong']}.")
+            elif kind == "nothing_coming" and walked["stopped_at"] is None:
+                if walked["fitted_from"] is None:
+                    failures.append(f"On {name} fit never returned fitted True in {walked['goes']} goes, so it never stopped.")
+                else:
+                    last = walked["each_go"][-1]["fit"] if walked["each_go"] else None
+                    failures.append(
+                        f"On {name} it never stopped in {walked['goes']} goes, though nothing was coming; "
+                        f"the last fit was {last}."
+                    )
+            elif kind != "nothing_coming" and walked["stopped_at"] is not None:
+                stopped = walked["each_go"][-1]["fit"]
+                what = "while credit was still coming" if kind == "credit_still_coming" else "before anything could have been earned"
+                failures.append(f"On {name} it stopped at go {walked['stopped_at']} {what}; the fit there was {stopped}.")
+
+    walks = [walked for kind_walks in seen.values() for walked in kind_walks]
+    if not walks:
+        return _result(False, tried, seen, "No records were given, so nothing about the estimator was seen.")
+    if all(walked["fitted_from"] is None for walked in walks):
+        failures.insert(0, "fit never returned fitted True on any record given, so the stop rule was never asked.")
+    seen["gains_or_count"], counting = _gains_or_count(folder, records)
+    failures.extend(counting)
+    if failures:
+        return _result(False, tried, seen, " ".join(failures))
+    return _result(
+        True,
+        tried,
+        seen,
+        "The estimator was fitted, did not stop where credit was still coming or nothing could have been "
+        "earned yet, stopped where nothing was coming, and answered to the credits in a record, not only to "
+        "how many goes it had.",
+    )
+
+
+def asked_is_offered(path: str | Path, asked: list[str]) -> dict[str, Any]:
+    """Whether every piece a parent would ask of the folder is among what it offers."""
+    tried = {"asked": list(asked), "how": "each asked piece against OFFERS in messages/final_to_parent.py"}
+    folder, problems = _loaded(path)
+    if folder is None:
+        return _not_loaded(path, problems, tried)
+    offers = folder.parts["final_to_parent"].OFFERS
+    missing = [piece for piece in asked if piece not in offers]
+    seen = {"offered": sorted(offers), "not_offered": missing}
+    if missing:
+        return _result(
+            False,
+            tried,
+            seen,
+            f"{', '.join(missing)} would be asked but {folder.name} does not offer it; "
+            f"it offers: {', '.join(sorted(offers)) or 'nothing'}.",
+        )
+    return _result(True, tried, seen, f"Every asked piece is offered by {folder.name}.")
+
+
+def _report_refusals(folder: EpisodeFolder, asked: list[str], report: Any) -> list[str]:
+    """Why a run would refuse ``report`` from ``folder``; empty when it takes it."""
+    problems = report_problems(folder, asked, report)
+    try:
+        json.dumps(report, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        problems.append(f"The report is not JSON: {exc}.")
+    return problems
+
+
+def _report_seen(folder: EpisodeFolder, summary: Any, asked: list[str]) -> dict[str, Any]:
+    """What final_to_parent returned for ``summary`` and, as a run would judge it, what is wrong with it as a report."""
+    try:
+        report = folder.parts["final_to_parent"].final_to_parent(copy.deepcopy(summary), list(asked))
+    except Exception as exc:  # the Episode's own code: report it to the designer
+        return {"raised": _raised(exc)}
+    parts = sorted(str(part) for part in report) if isinstance(report, dict) else None
+    return {"parts": parts, "problems": _report_refusals(folder, asked, report)}
+
+
+def _report_failure(each: dict[str, Any]) -> str:
+    if "raised" in each:
+        return f"On summary {each['summary']} final_to_parent {each['raised']}."
+    if each["parts"] is None:
+        returned = "something that is not a dict"
+    elif each["parts"]:
+        returned = f"a dict with the parts {', '.join(each['parts'])}"
+    else:
+        returned = "an empty dict"
+    return f"On summary {each['summary']} final_to_parent returned {returned}, which a run would refuse: {' '.join(each['problems'])}"
+
+
+def report_is_a_report(path: str | Path, summaries: list[Any], asked: list[str]) -> dict[str, Any]:
+    """Whether what the folder's final_to_parent returns is a report a run takes from it.
+
+    A summary here is what the folder's ``internal_summary(given, outcomes)``
+    would return, as credit_responds takes them; ``asked`` is what a parent
+    would ask for. On each summary ``final_to_parent(summary, asked)`` is
+    called and what it returns is judged as a run judges a report: exactly
+    the parts found, not_settled and needs, every asked piece in found or in
+    not_settled, a reason for each piece not settled, each need a "what" and a
+    "why", only offered pieces, and JSON throughout. A run whose report is
+    refused fails, and its parent's go records it as failed, in words, with
+    nothing taken from it.
+    """
+    summaries = list(summaries)
+    tried = {
+        "summaries": len(summaries),
+        "asked": list(asked),
+        "how": "final_to_parent(summary, asked) on each summary given, judged as a run judges a report",
+    }
+    folder, problems = _loaded(path)
+    if folder is None:
+        return _not_loaded(path, problems, tried)
+    seen = [{"summary": index, **_report_seen(folder, summary, asked)} for index, summary in enumerate(summaries, start=1)]
+    seen = _plain(seen)
+    if not summaries:
+        return _result(False, tried, seen, "No summaries were given, so no report was seen.")
+    failures = [_report_failure(each) for each in seen if "raised" in each or each["problems"]]
+    if failures:
+        return _result(False, tried, seen, " ".join(failures))
+    return _result(
+        True,
+        tried,
+        seen,
+        f"On each of the {len(summaries)} summaries final_to_parent returned a report a run takes: exactly found, "
+        "not_settled and needs, with every asked piece in found or in not_settled.",
+    )
+
+
+def _raised_in(exc: BaseException, folder: Path) -> tuple[str, int] | None:
+    """The file of ``folder``, and the line, where ``exc`` was raised in that folder's own files."""
+    found = None
+    trace = exc.__traceback__
+    while trace is not None:
+        file = Path(trace.tb_frame.f_code.co_filename)
+        if file.is_relative_to(folder):
+            found = (file.relative_to(folder).as_posix(), trace.tb_lineno)
+        trace = trace.tb_next
+    return found
+
+
+def _keys(value: Any) -> str:
+    return ", ".join(sorted(str(key) for key in value)) or "nothing"
+
+
+def _said(folder: EpisodeFolder, exc: Exception, file: str) -> str:
+    """Which file of the folder, at which line, raised ``exc`` and what it raised."""
+    raised = _raised_in(exc, folder.path)
+    return f"{f'{raised[0]} line {raised[1]}' if raised else file} {_raised(exc)}"
+
+
+def _broke(folder: EpisodeFolder, exc: Exception, file: str, reads: str, holder: str, value: Any) -> str:
+    """``exc``, raised by ``file`` on ``value`` (``reads``, which ``holder`` wrote), in plain words."""
+    said = _said(folder, exc, file)
+    if isinstance(exc, KeyError) and exc.args and isinstance(value, dict) and exc.args[0] not in value:
+        return (
+            f"{file} reads '{exc.args[0]}' from {reads}, which {holder} does not write; it writes: {_keys(value)}. "
+            f"({said})"
+        )
+    return f"{said}, on {reads}, which {holder} wrote."
+
+
+def runs_its_own_chain(
+    path: str | Path, message: Any, outcomes_in_order: list[Any], asked: list[str]
+) -> dict[str, Any]:
+    """Whether each of the folder's files reads what the one before it writes, driven in the order a run drives them.
+
+    ``message`` is a message a parent would send (``{"settle", "for", "asked",
+    "given"}``); ``outcomes_in_order`` are made-up outcomes of its goes, in the
+    order they would come, each a dict as a run records it (a commissioning
+    go's with ``"commissioned"``); ``asked`` is what final_to_parent is asked
+    for. As a run does: the message is judged as a run judges it, then
+    ``read_from_parent(message)`` gives what the Episode was given; for every k
+    from 0 to the number of outcomes, ``internal_summary(given, the first k
+    outcomes)`` is made and credit read on it; last, ``final_to_parent(the
+    summary of all the outcomes, asked)`` is judged as a run judges a report.
+    Seen: each step in order, and where the chain broke. When a file raises on
+    a key another file did not write, the reason names both files and the key.
+    """
+    outcomes = list(outcomes_in_order)
+    tried = {
+        "outcomes": len(outcomes),
+        "asked": list(asked),
+        "how": "the message judged as a run judges it, read_from_parent(message), then internal_summary(given, "
+        "the first k outcomes) and credit(summary) for every k from 0 to all of them, then "
+        "final_to_parent(summary, asked) judged as a run judges a report",
+    }
+    folder, problems = _loaded(path)
+    if folder is None:
+        return _not_loaded(path, problems, tried)
+    not_outcomes = [index for index, outcome in enumerate(outcomes, start=1) if not isinstance(outcome, dict)]
+    if not_outcomes:
+        return _result(
+            False,
+            tried,
+            {"not_dicts": not_outcomes},
+            f"No chain was tried: outcome {', '.join(map(str, not_outcomes))} is not a dict, and the outcome of "
+            "a go is always a dict.",
+        )
+
+    steps: list[dict[str, Any]] = []
+
+    def broke(step: dict[str, Any], why: str) -> dict[str, Any]:
+        steps.append({**step, "broke": why})
+        return _result(False, tried, _plain({"steps": steps}), f"The chain broke at {step['step']}: {why}")
+
+    refused = message_problems(folder, message)
+    if refused:
+        return broke({"step": "the message"}, "a run would refuse it: " + " ".join(refused))
+    steps.append({"step": "the message", "taken": True})
+
+    try:
+        given = folder.parts["read_from_parent"].read_from_parent(copy.deepcopy(message))
+    except Exception as exc:  # the Episode's own code: report it to the designer
+        why = f"{_said(folder, exc, 'read_from_parent.py')}, on a message a run takes."
+        return broke({"step": "read_from_parent"}, why)
+    if not isinstance(given, dict):
+        return broke({"step": "read_from_parent"}, f"it returned {given!r}; it must return a dict.")
+    steps.append({"step": "read_from_parent", "returned": sorted(map(str, given))})
+
+    summary: dict[str, Any] = {}
+    for count in range(len(outcomes) + 1):
+        stage = {"outcomes": count}
+        try:
+            summary = folder.parts["internal_summary"].internal_summary(copy.deepcopy(given), copy.deepcopy(outcomes[:count]))
+        except Exception as exc:  # the Episode's own code: report it to the designer
+            if count == 0:
+                why = _broke(folder, exc, "internal_summary.py", "what it was given", "read_from_parent.py", given)
+            else:
+                why = (
+                    f"{_said(folder, exc, 'internal_summary.py')}, on what read_from_parent.py returned (which "
+                    f"holds: {_keys(given)}) and the first {count} outcomes."
+                )
+            return broke({"step": "internal_summary", **stage}, why)
+        if not isinstance(summary, dict):
+            return broke({"step": "internal_summary", **stage}, f"it returned {summary!r}; it must return a dict.")
+        steps.append({"step": "internal_summary", **stage, "wrote": summary})
+        try:
+            value = folder.parts["credit"].credit(copy.deepcopy(summary))
+        except Exception as exc:  # the Episode's own code: report it to the designer
+            reads = f"the summary of the first {count} outcomes" if count else "the summary made before any go"
+            return broke({"step": "credit", **stage}, _broke(folder, exc, "credit.py", reads, "internal_summary.py", summary))
+        if not _finite(value):
+            return broke({"step": "credit", **stage}, f"it returned {value!r}, which is not a finite number.")
+        steps.append({"step": "credit", **stage, "credit": float(value)})
+
+    try:
+        report = folder.parts["final_to_parent"].final_to_parent(copy.deepcopy(summary), list(asked))
+    except Exception as exc:  # the Episode's own code: report it to the designer
+        reads = f"the summary of all {len(outcomes)} outcomes"
+        return broke({"step": "final_to_parent"}, _broke(folder, exc, "final_to_parent.py", reads, "internal_summary.py", summary))
+    refused = _report_refusals(folder, asked, report)
+    if refused:
+        return broke({"step": "final_to_parent", "returned": report}, "a run would refuse the report: " + " ".join(refused))
+    steps.append({"step": "final_to_parent", "returned": report})
+    return _result(
+        True,
+        tried,
+        _plain({"steps": steps}),
+        f"Driven as a run drives it, each file read what the one before it wrote: read_from_parent took the "
+        f"message, internal_summary and credit took every stage from no outcome to all {len(outcomes)}, and "
+        "final_to_parent returned a report a run takes.",
+    )

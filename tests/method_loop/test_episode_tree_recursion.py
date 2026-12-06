@@ -16,6 +16,7 @@ from method_loop import (
     EpisodeTree,
     Grain,
     Leaf,
+    ReportContract,
 )
 
 
@@ -25,6 +26,10 @@ class _Message(ClosedRecord):
 
     def as_record(self):
         return {"value": self.value}
+
+
+# What a parent in these trees wants back from its child: the loop requires every child edge to say it.
+_WANTED_BACK = ReportContract("Take the child's value", {}, {"value": "The value the child returned"})
 
 
 @dataclass(frozen=True)
@@ -97,7 +102,7 @@ def _nested_run(*, run_id: str):
                 label="leaf",
             )
         ),
-        request=EpisodeRequest(goal=child_goal, message=_Message(1)),
+        request=EpisodeRequest(goal=child_goal, message=_Message(1), report_contract=_WANTED_BACK),
         build_result=lambda record: _Message(record.units_consumed),
     )
     root = Episode(
@@ -109,6 +114,7 @@ def _nested_run(*, run_id: str):
                 receive_result=lambda result, completion, request: _Message(
                     result.value
                 ),
+                synthesize_report=lambda result, completion, request: {"value": result.value},
             )
         ),
         request=EpisodeRequest(goal=root_goal, message=_Message(0)),
@@ -162,6 +168,7 @@ def test_child_goal_must_refine_the_containing_goal():
                 objective={"task": "child"},
             ),
             message=_Message(1),
+            report_contract=_WANTED_BACK,
         ),
         build_result=lambda record: _Message(record.units_consumed),
     )
@@ -172,6 +179,7 @@ def test_child_goal_must_refine_the_containing_goal():
             ChildEpisodeUnit(
                 child=wrong_child,
                 receive_result=lambda result, completion, request: result,
+                synthesize_report=lambda result, completion, request: {"value": result.value},
             )
         ),
         request=EpisodeRequest(goal=actual_goal, message=_Message(0)),
