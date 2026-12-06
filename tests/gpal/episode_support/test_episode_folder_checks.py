@@ -4,7 +4,9 @@ Each wrong folder is a sound example copied with exactly one file rewritten,
 so a failing check can only be responding to that one difference. The sound
 examples are ``lines_in_files_with_word``, whose first go commissions a child by
 returning ``"commission"``, and that child, ``files_with_word``, which runs one
-command a go and commissions none.
+command a go and commissions none. Every go of both is fixed code, binding only
+run_command, so a_go_can_adjust does not pass them; its tests rewrite their
+episode.py.
 
 Assertions read what a check saw (``passed`` and the structured ``seen``), so
 they hold whatever words a reason is given in.
@@ -19,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from gpal.episodic_workflow.episode_support.episode_folder_checks import (
+    a_go_can_adjust,
     asked_is_offered,
     binds_library_tools,
     credit_responds,
@@ -132,7 +135,7 @@ def _results_are_plain(result):
     assert json.loads(json.dumps(result)) == result
 
 
-def test_a_sound_folder_passes_every_check(tmp_path):
+def test_a_sound_folder_passes_every_check_but_whether_a_go_can_adjust(tmp_path):
     beside = tmp_path / "beside"
     parent = beside / "lines_in_files_with_word"
     shutil.copytree(PARENT, parent)
@@ -153,6 +156,10 @@ def test_a_sound_folder_passes_every_check(tmp_path):
     for result in results:
         _results_are_plain(result)
         assert result["passed"], result["reason"]
+    for fixed in (SOUND, parent):
+        result = a_go_can_adjust(fixed)
+        _results_are_plain(result)
+        assert not result["passed"]
     # The checks leave nothing behind beside the folder they looked at, or in it.
     assert [path.name for path in beside.iterdir()] == ["lines_in_files_with_word"]
     def files(folder):
@@ -166,6 +173,7 @@ def _every_check(folder):
     return {
         "folder_loads": folder_loads(folder),
         "binds_library_tools": binds_library_tools(folder),
+        "a_go_can_adjust": a_go_can_adjust(folder),
         "credit_responds": credit_responds(folder, MORE_ESTABLISHED_EACH, UNRELATED_PAIRS),
         "estimator_behaviour": estimator_behaviour(folder, RECORDS),
         "asked_is_offered": asked_is_offered(folder, ASKED),
@@ -232,6 +240,7 @@ def test_a_folder_whose_part_lacks_a_name_does_not_load(tmp_path):
     # The other checks say why they could not look, rather than failing obscurely.
     for other in (
         binds_library_tools(folder),
+        a_go_can_adjust(folder),
         asked_is_offered(folder, ["containing"]),
         runs_its_own_chain(folder, CHILD_MESSAGE, CHILD_OUTCOMES, ASKED),
     ):
@@ -844,9 +853,11 @@ def test_a_folder_whose_episode_py_defines_its_own_tool_fails_and_names_it(tmp_p
     assert "episode.py" in result["seen"]["tools"]["run_command"]
     assert result["seen"]["tools"]["run_command"] != binds_library_tools(SOUND)["seen"]["tools"]["run_command"]
     assert "run_command" in result["reason"]
-    # Every other check passes the same folder: only this one sees where its tool comes from.
-    failing = [name for name, check in _every_check(folder).items() if not check["passed"]]
-    assert failing == ["binds_library_tools"]
+    # Every other check judges the same folder as it judges the sound example: only this one sees where its
+    # tool comes from.
+    sound = _every_check(SOUND)
+    told_apart = [name for name, check in _every_check(folder).items() if check["passed"] != sound[name]["passed"]]
+    assert told_apart == ["binds_library_tools"]
 
 
 CALLS_A_TOOL_IT_DOES_NOT_BIND = '''import shlex
@@ -888,11 +899,61 @@ def test_a_tool_named_only_by_a_child_episode_inside_the_folder_is_the_childs_to
 
 
 @pytest.mark.parametrize("model_tool", ["sitting", "ask_model"])
-def test_a_folder_that_reaches_no_model_is_told_no_go_can_adjust(tmp_path, model_tool):
-    fixed = binds_library_tools(SOUND)
-    adjusting = binds_library_tools(_variant(tmp_path, "episode.py", _binding("run_command", model_tool)))
-    # Both bind only library tools; only one binds a tool through which a go can look at what came back.
-    assert fixed["passed"] and adjusting["passed"]
-    assert fixed["seen"]["reach_a_model"] == [] and adjusting["seen"]["reach_a_model"] == [model_tool]
-    # The fixed folder is told everything the other is, and more.
-    assert adjusting["reason"] in fixed["reason"] and fixed["reason"] != adjusting["reason"]
+def test_a_folder_binding_a_library_tool_that_reaches_a_model_can_adjust(tmp_path, model_tool):
+    folder = _variant(tmp_path, "episode.py", _binding("run_command", model_tool))
+    result = a_go_can_adjust(folder)
+    _results_are_plain(result)
+    assert result["passed"], result["reason"]
+    assert result["seen"] == {"reach_a_model": [model_tool], "tools": ["run_command", model_tool]}
+
+
+def test_a_folder_binding_only_run_command_is_told_every_go_is_fixed_code():
+    result = a_go_can_adjust(SOUND)
+    _results_are_plain(result)
+    assert not result["passed"]
+    assert result["seen"] == {"reach_a_model": [], "tools": ["run_command"]}
+    # The reason names what is bound, so a designer sees which binding to change.
+    assert all(name in result["reason"] for name in result["seen"]["tools"])
+    # It binds a library tool for every tool its task calls: only whether a go can adjust tells it apart.
+    bound = binds_library_tools(SOUND)
+    assert bound["passed"] and bound["seen"]["reach_a_model"] == []
+
+
+_LIBRARY_SITTING = f"import functools\n\nfrom {sitting.__module__} import sitting as _library_sitting\n\n\n"
+WRAPS_THE_LIBRARYS_SITTING = {
+    "a function calling it": _LIBRARY_SITTING
+    + "async def sitting(text, toolsets):\n    return await _library_sitting(text, toolsets)\n",
+    # It takes the library's name and module as its own.
+    "a wrapper of it": _LIBRARY_SITTING
+    + "@functools.wraps(_library_sitting)\nasync def sitting(text, toolsets):\n"
+    "    return await _library_sitting(text, toolsets)\n",
+}
+
+
+@pytest.mark.parametrize("how", sorted(WRAPS_THE_LIBRARYS_SITTING))
+def test_a_function_of_the_folders_own_that_wraps_the_librarys_sitting_does_not_count(tmp_path, how):
+    text = WRAPS_THE_LIBRARYS_SITTING[how] + "\nTOOLS = {'run_command': run_command, 'sitting': sitting}\n"
+    folder = _variant(tmp_path, "episode.py", f"from {run_command.__module__} import run_command\n" + text)
+    result = a_go_can_adjust(folder)
+    _results_are_plain(result)
+    assert not result["passed"]
+    assert result["seen"] == {"reach_a_model": [], "tools": ["run_command", "sitting"]}
+    assert "episode.py" in result["reason"]
+
+
+@pytest.mark.parametrize(
+    "episode",
+    [
+        _binding("run_command"),
+        _binding("run_command", "sitting"),
+        _binding("ask_model"),
+        WRAPS_THE_LIBRARYS_SITTING["a wrapper of it"] + "\nTOOLS = {'sitting': sitting}\n",
+        WRITES_ITS_OWN_TOOL["a function"] + "\nTOOLS = {'run_command': run_command}\n",
+    ],
+)
+def test_both_checks_tell_which_bound_tools_reach_a_model_alike(tmp_path, episode):
+    folder = _variant(tmp_path, "episode.py", episode)
+    adjust, bound = a_go_can_adjust(folder), binds_library_tools(folder)
+    assert adjust["seen"]["reach_a_model"] == bound["seen"]["reach_a_model"]
+    assert adjust["passed"] is bool(bound["seen"]["reach_a_model"])
+    assert adjust["seen"]["tools"] == list(bound["seen"]["tools"])

@@ -12,12 +12,14 @@ and its credit and its stop follow every check it makes.
 The example Episode folder a designer is shown is written out and run with
 scripted tools in a working folder: a sitting runs its scripted commands with
 bash there, and run_command runs its one command there, as the run's terminal
-would. It loads, binds only library tools, passes every check with the records
-the words show, takes its folder relative to the working folder, and stops once
-every line is copied and not before. Copies of it that differ in one file are
-told apart by the checks: one whose report gives its count as a plain number,
-one whose stop rule never ends an Episode that never earned anything, and one
-that stops after so many goes without gain.
+would. It loads, binds only library tools, one of which reaches a model,
+passes every check with the records the words show, takes its folder relative
+to the working folder, and stops once every line is copied and not before.
+Copies of it that differ in one or two files are told apart by the checks: one
+whose report gives its count as a plain number, one whose stop rule never ends
+an Episode that never earned anything, one that stops after so many goes
+without gain, and one whose task is a script, a finished program held as text
+and run with run_command alone, which no go can adjust.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ import pytest
 
 from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     RECORD_KINDS,
+    a_go_can_adjust,
     asked_is_offered,
     binds_library_tools,
     credit_responds,
@@ -356,6 +359,7 @@ def _every_check(path, check, records, claims):
     return {
         "folder_loads": folder_loads(path),
         "binds_library_tools": binds_library_tools(path),
+        "a_go_can_adjust": a_go_can_adjust(path),
         "runs_its_own_chain": runs_its_own_chain(path, message, check["outcomes"], check["asked"]),
         "credit_responds": credit_responds(path, check["more_established"], check["unrelated_pairs"]),
         "estimator_behaviour": estimator_behaviour(path, records),
@@ -432,6 +436,64 @@ def fit(record, settings):
 
 def should_stop(fit_result, settings):
     return fit_result["streak"] >= settings["zero_streak"]
+''',
+}
+
+# A script in the example's place: episode.py binds only run_command, and every go writes out a finished program
+# held as text in task.py and runs it, the same whatever came back before. Its outcome is in the example's form.
+SCRIPTED = {
+    "episode.py": '''"""The one library tool the scripted task uses."""
+
+from gpal.episodic_workflow.episode_support.terminal_command import run_command
+
+TOOLS = {"run_command": run_command}
+''',
+    "task.py": '''"""A copy_lines task that is a script: a finished program held as text, written out and run by every go."""
+
+import shlex
+
+COPY_SH = """cp todo.txt done.txt
+echo "todo.txt $(awk 'END {print NR}' todo.txt)"
+echo "done.txt $(awk 'END {print NR}' done.txt)"
+echo "copied $(awk 'END {print NR}' done.txt)"
+"""
+
+
+def _count(printed, label):
+    for line in printed.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == label and parts[1].isdigit():
+            return int(parts[1])
+    return None
+
+
+async def go(summary, tools, children):
+    folder = shlex.quote(summary["folder"])
+    await tools["run_command"](f"cd {folder} && printf %s {shlex.quote(COPY_SH)} > copy.sh")
+    ran = await tools["run_command"](f"cd {folder} && bash copy.sh")
+    counts = {key: _count(ran["output"], label) for key, label in (("todo", "todo.txt"), ("done", "done.txt"), ("copied", "copied"))}
+    return {
+        "account": "wrote copy.sh and ran it",
+        "failure": None,
+        "measurement": {"command": 2, "exit_code": ran["exit_code"], "output": ran["output"], **counts},
+        "nothing_done": False,
+    }
+''',
+}
+
+# The example's tools with its sitting wrapped by a function written in the folder.
+OWN_SITTING = {
+    "episode.py": '''"""The example's tools, with the sitting passed through a function written in this folder."""
+
+from gpal.episodic_workflow.episode_support.sitting import sitting as library_sitting
+from gpal.episodic_workflow.episode_support.terminal_command import run_command
+
+
+async def sitting(text, toolsets):
+    return await library_sitting(text, toolsets)
+
+
+TOOLS = {"sitting": sitting, "run_command": run_command}
 ''',
 }
 
@@ -632,6 +694,22 @@ def test_a_sitting_is_checked_at_once_and_credit_follows_what_was_seen(design, t
     assert run.record[-1]["credit_after"] < run.record[-2]["credit_after"]
 
 
+def test_a_sitting_before_any_check_go_makes_the_checks_that_need_only_the_folder(design, checks_made, tmp_path):
+    run = Designing(design, tmp_path)
+    wrote = run.go(SITTING, {**EXAMPLE, **SCRIPTED})
+    made = wrote["checks"]
+    assert {"folder_loads", "binds_library_tools", "a_go_can_adjust"} <= set(made) < set(checks_made)
+    # Each is what the library's check, given nothing but the folder, sees of the folder as the sitting left it.
+    bound = design.parts["episode"].TOOLS
+    for name, found in made.items():
+        direct = bound[name](str(run.folder))
+        assert (found["passed"], found["seen"], found["reason"]) == (direct["passed"], _plain(direct["seen"]), direct["reason"])
+    # The folder written loads and binds the library's tools, and still no go of it can adjust; the credit says so.
+    assert made["folder_loads"]["passed"] is made["binds_library_tools"]["passed"] is True
+    assert made["a_go_can_adjust"]["passed"] is False
+    assert run.record[-1]["credit_after"] == sum(_passed(wrote).values()) < len(made)
+
+
 def test_a_later_sitting_is_checked_with_the_made_up_inputs_of_the_latest_check(design, good_check, tmp_path):
     unoffered = {**good_check, "asked": [*good_check["asked"], "a_piece_it_does_not_offer"]}
     run = Designing(design, tmp_path)
@@ -707,8 +785,13 @@ def test_the_example_loads_and_binds_only_library_tools(example, example_path):
     assert bound["passed"] is True, bound["reason"]
     tools = example.parts["episode"].TOOLS
     assert all(tool.__module__.startswith(LIBRARY) for tool in tools.values())
-    # A go of the example looks at what came back and adjusts: one of its tools reaches a model.
-    assert bound["seen"]["reach_a_model"] and set(bound["seen"]["reach_a_model"]) <= set(tools)
+    # A go of the example looks at what came back and adjusts: one of its tools reaches a model, and
+    # a_go_can_adjust names the same ones binds_library_tools sees.
+    adjusts = a_go_can_adjust(example_path)
+    assert adjusts["passed"] is True, adjusts["reason"]
+    assert set(adjusts["seen"]["tools"]) == set(tools)
+    assert adjusts["seen"]["reach_a_model"] == bound["seen"]["reach_a_model"]
+    assert adjusts["seen"]["reach_a_model"] and set(adjusts["seen"]["reach_a_model"]) <= set(tools)
 
 
 def test_the_example_credit_counts_only_lines_of_done_that_are_lines_of_todo(example, tmp_path):
@@ -735,15 +818,19 @@ def test_the_example_takes_its_folder_relative_to_the_working_folder(example, tm
 
 def test_the_words_show_records_and_the_example_passes_every_check_with_them(example_path, shown_records, good_check, design, checks_made, tmp_path):
     assert shown_records, "the words show no made-up records for estimator_behaviour"
-    assert _not_passed(_every_check(example_path, good_check, shown_records, [CLAIM])) == {}
+    every = _every_check(example_path, good_check, shown_records, [CLAIM])
+    assert _not_passed(every) == {}
 
     # design_child's own check go sees the same of the example, given the claims its parent counts or not; given
-    # them it makes reports_rows beside every check it makes without them, and its credit is every check it made.
+    # them it makes reports_rows beside every check it makes without them, and so every check there is, and its
+    # credit is every check it made.
     for claims in (None, CLAIMS):
         run = Designing(design, tmp_path / ("claims" if claims else "none"), claims=claims)
         run.go(SITTING, EXAMPLE)
         checked = run.go(good_check)
         assert set(checked["checks"]) == {*checks_made, *(["reports_rows"] if claims else [])}
+        if claims:
+            assert set(checked["checks"]) == set(every)
         assert _not_passed(checked["checks"]) == {}
         assert run.record[-1]["credit_after"] == len(checked["checks"])
         # Every check passing, nothing is left to gain: it stops at that go.
@@ -771,6 +858,45 @@ def test_given_claims_its_stop_rule_waits_for_the_report_to_hold_a_row(design, g
     fixed = claimed.go(SITTING, {"messages/final_to_parent.py": EXAMPLE["messages/final_to_parent.py"]})
     assert _not_passed(fixed["checks"]) == {} and set(fixed["checks"]) == set(checked["checks"])
     assert _walked(estimator, claimed.record) == len(claimed.record)
+
+
+def test_a_go_can_adjust_tells_a_script_from_an_episode_and_the_other_checks_still_pass(example_path, shown_records, good_check, tmp_path):
+    scripted_path = _variant(tmp_path / "scripted", SCRIPTED)
+    scripted = _every_check(scripted_path, good_check, shown_records, [CLAIM])
+    assert list(_not_passed(scripted)) == ["a_go_can_adjust"]
+    assert scripted["folder_loads"]["passed"] is scripted["binds_library_tools"]["passed"] is True
+    adjusts = scripted["a_go_can_adjust"]
+    assert adjusts["seen"]["reach_a_model"] == [] and set(adjusts["seen"]["tools"]) == {"run_command"}
+    assert adjusts["reason"]
+
+    # It is not a broken folder: run in a working folder, its first go copies every line and its credit says so.
+    with loaded(scripted_path) as script:
+        _, _, record, work = _copying(script, _example_message(script), tmp_path / "ran", [[]])
+    assert _copied_lines(work.root) == len(LINES) == record[-1]["credit_after"]
+
+    # A sitting reached through a function written in the folder is the folder's own, and does not count.
+    wrapped = a_go_can_adjust(_variant(tmp_path / "wrapped", OWN_SITTING))
+    assert wrapped["passed"] is False and wrapped["seen"]["reach_a_model"] == []
+    assert "sitting" in wrapped["seen"]["tools"]
+    # A folder that does not load is not passed.
+    assert a_go_can_adjust(_variant(tmp_path / "broken", {"credit.py": "this is not python (\n"}))["passed"] is False
+
+
+def test_the_designing_episode_does_not_stop_on_a_script_until_a_sitting_lets_its_goes_adjust(design, good_check, tmp_path):
+    """A folder whose task runs a program held as text loads, binds library tools and passes every check but
+    a_go_can_adjust; the stop rule sees that check still to pass, so it does not stop until a sitting fixes it."""
+
+    estimator = design.parts["yield_estimator"]
+    run = Designing(design, tmp_path)
+    run.go(SITTING, {**EXAMPLE, **SCRIPTED})
+    assert _walked(estimator, run.record) is None
+    checked = run.go(good_check)
+    assert list(_not_passed(checked["checks"])) == ["a_go_can_adjust"]
+    assert run.record[-1]["credit_after"] == len(checked["checks"]) - 1
+    assert _walked(estimator, run.record) is None
+    fixed = run.go(SITTING, {path: EXAMPLE[path] for path in SCRIPTED})
+    assert _not_passed(fixed["checks"]) == {} and set(fixed["checks"]) == set(checked["checks"])
+    assert _walked(estimator, run.record) == len(run.record)
 
 
 def test_reports_rows_tells_a_report_that_gives_its_count_as_a_plain_number_and_the_other_checks_still_pass(example_path, shown_records, good_check, tmp_path):

@@ -384,7 +384,7 @@ The checks give whoever builds or revises an Episode folder facts about it. Each
 returns `{"passed": bool, "tried": ..., "seen": ..., "reason": str}`. A check
 never runs a gate, changes a folder or stops anything. If the Episode's own code
 raises while being tried, that is reported in `seen` rather than crashing the
-check. There are eight: `folder_loads`, `binds_library_tools`,
+check. There are nine: `folder_loads`, `binds_library_tools`, `a_go_can_adjust`,
 `runs_its_own_chain`, `credit_responds`, `estimator_behaviour`,
 `asked_is_offered`, `report_is_a_report` and `reports_rows`, the last made only
 when the parent's claims are known.
@@ -397,8 +397,16 @@ when the parent's claims are known.
   used but not bound, and `reach_a_model`, the bound names that are the sitting
   or `ask_model`. `reason` says that a function written in the folder does not act
   through the run's terminal and nothing it returns is a command of the run, so
-  no number from it can become a row; and, when `reach_a_model` is empty, that no
-  go can look at what came back and adjust, because every go is fixed code.
+  no number from it can become a row.
+- `a_go_can_adjust(path)` passes when `TOOLS` binds at least one library tool that
+  reaches a model, the sitting or `ask_model` (a function written in the folder
+  that wraps one of them is the folder's own and does not count). `seen` holds
+  `reach_a_model`, the bound names that do, and `tools`, every bound name. An
+  Episode tries something, looks at what came back and adjusts. When not passed,
+  `reason` says that every go is fixed code, so nothing in it can look at what
+  came back and adjust, and that a go which is a sitting, or which asks the model
+  what to do next, can; a finished program held as text in `task.py` and run step
+  by step is a script and not an Episode.
 - `runs_its_own_chain(path, message, outcomes_in_order, asked)` drives the
   folder's own files in the order a run does: `read_from_parent(message)`, then
   `internal_summary(given, outcomes[:k])` and credit for every k, then

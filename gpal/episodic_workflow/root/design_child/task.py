@@ -7,10 +7,10 @@ changes the files of that one folder and gives its account; what it wrote,
 changed or removed is seen by code, from the folder as the last go left it and
 the folder after, and kept in its outcome. As soon as a
 sitting ends, code checks the folder as it stands with the checks of
-``gpal.episodic_workflow.episode_support.episode_folder_checks``: the two that
+``gpal.episodic_workflow.episode_support.episode_folder_checks``: the three that
 need nothing but the folder, and the others on the made-up inputs of the
-most recent check go once there has been one. There are seven checks, and an
-eighth, reports_rows, when the parent's message gave the claims it counts. A
+most recent check go once there has been one. There are eight checks, and a
+ninth, reports_rows, when the parent's message gave the claims it counts. A
 check go is the model making up new inputs and code trying the folder with all
 the checks on them; its outcome keeps those inputs, so every later sitting is
 checked on them too.
@@ -59,6 +59,7 @@ DESIGN_TOOLSETS = ("file",)
 CHECKS = (
     "folder_loads",
     "binds_library_tools",
+    "a_go_can_adjust",
     "runs_its_own_chain",
     "credit_responds",
     "estimator_behaviour",
@@ -67,7 +68,7 @@ CHECKS = (
 )
 CLAIMS_CHECK = "reports_rows"
 # The checks that need nothing but the folder, made after every sitting even before any check go.
-ALWAYS = ("folder_loads", "binds_library_tools")
+ALWAYS = ("folder_loads", "binds_library_tools", "a_go_can_adjust")
 # The made-up inputs a check go answers with, which its outcome keeps under "made_up".
 MADE_UP = ("asked", "given", "outcomes", "more_established", "unrelated_pairs", "records")
 
@@ -173,7 +174,7 @@ You are writing one Episode's folder: {folder}
 That is where Episode folders are kept, not the run's working folder the Episode will act in, so nothing you write in the folder names it: the Episode finds its files in the working folder by paths from there.
 Your work in this sitting is the files of that one folder. You have file tools only: you can read, write, change and search files, and you cannot run a command. You do not run the Episode either: the system loads the folder, sends it the one message from its parent, runs its goes one after another, after every go reads its credit, fits its estimator and asks its stop rule, and when the stop rule ends it, sends its report up.
 
-You keep nothing from earlier sittings. What they did is in the folder's files, each shown below as the last go left it, and what came of it is below too: the account the last sitting gave and what code saw when it last checked the folder. As soon as this sitting ends, code checks the folder as you leave it. Two checks need nothing but the folder: every file loads and defines what it must (folder_loads), and TOOLS binds library tools for every tool the task calls (binds_library_tools). Five more try the folder on made-up inputs, once a check go has given some: drive the folder's own files in the order a run drives them (read_from_parent on a made-up message, internal_summary on made-up outcomes, credit on each summary, final_to_parent at the end) and say where that chain breaks or what one file writes that the next cannot read; call credit on made-up summaries to see that it rises with what is established and ignores what is not; walk the estimator over made-up records to see that it stops when nothing more is coming and not before, that it ends an Episode that never earns anything, and that its fit follows the credits in the record and not only how many goes there were; compare what the parent will ask for with OFFERS; and call final_to_parent on the made-up summaries to see that what it returns is a report a run takes. When you were given the claims your parent counts, an eighth (reports_rows) sees whether any of those reports holds a row for one of them. So write each function to be tried on its own: for example, credit called on two made-up summaries, one further along than the other, gives the further one more.
+You keep nothing from earlier sittings. What they did is in the folder's files, each shown below as the last go left it, and what came of it is below too: the account the last sitting gave and what code saw when it last checked the folder. As soon as this sitting ends, code checks the folder as you leave it. Three checks need nothing but the folder: every file loads and defines what it must (folder_loads), TOOLS binds library tools for every tool the task calls (binds_library_tools), and TOOLS binds the library's sitting or ask_model, so that a go can look at what came back and adjust (a_go_can_adjust). Five more try the folder on made-up inputs, once a check go has given some: drive the folder's own files in the order a run drives them (read_from_parent on a made-up message, internal_summary on made-up outcomes, credit on each summary, final_to_parent at the end) and say where that chain breaks or what one file writes that the next cannot read; call credit on made-up summaries to see that it rises with what is established and ignores what is not; walk the estimator over made-up records to see that it stops when nothing more is coming and not before, that it ends an Episode that never earns anything, and that its fit follows the credits in the record and not only how many goes there were; compare what the parent will ask for with OFFERS; and call final_to_parent on the made-up summaries to see that what it returns is a report a run takes. When you were given the claims your parent counts, a ninth (reports_rows) sees whether any of those reports holds a row for one of them. So write each function to be tried on its own: for example, credit called on two made-up summaries, one further along than the other, gives the further one more.
 """
 
 BUILDING = """\
@@ -181,7 +182,7 @@ SETTLING EACH PART FOR THIS QUESTION
 
 Building a child Episode is settling each of its parts for its own question and writing them as its folder. Nothing is inherited: each part is thought out for this goal, though the same form as another Episode's is fine when it suits this goal too.
 
-Do not settle the child's question while designing it. You write how the Episode will work on its question; its goes do the work. For example, for "clean data.csv so that every row has a date", a task.py that holds the finished cleaning program as a text constant and writes it out, or that runs a fixed list of three steps, is not an Episode: nothing in it looks at what came back and adjusts, so a program that is wrong is wrong on every go. Its go is a sitting instead, told the question and where things stand; the sitting writes the program, runs it, reads what came out and fixes it, and the task measures what came of it.
+Do not settle the child's question while designing it. You write how the Episode will work on its question; its goes do the work. For example, for "clean data.csv so that every row has a date", a task.py that holds the finished cleaning program as a text constant and writes it out, or that runs a fixed list of three steps, is not an Episode: nothing in it looks at what came back and adjusts, so a program that is wrong is wrong on every go; when its TOOLS bind neither sitting nor ask_model, the check a_go_can_adjust says so. Its go is a sitting instead, told the question and where things stand; the sitting writes the program, runs it, reads what came out and fixes it, and the task measures what came of it.
 
 The goal names what is to be settled and what will show that it has been. "Improve the parser" names an activity: every go is toward it and nothing tells a good go from a bad one. "Does the parser handle every file in samples/, shown by a run over all of them that reports none failing" names a question and the evidence that answers it. Give the Episode the question, and let the looking, weighing and choosing be its own.
 
@@ -770,12 +771,13 @@ CHOOSING = (
     """\
 You are the Episode that designs one child Episode folder for its parent. Each go of yours is one of two choices. Make the one for this go now.
 
-- sitting: the model works on the folder for one sitting with file tools only: it reads, writes and changes the folder's files and gives its account. It runs nothing. A sitting keeps nothing from earlier sittings, so it is shown what you were given, what an Episode is, the contract of a folder (below), an example folder, each file of the folder as the last go left it, the last checks, what the last sitting was to work on and what it said, and what you say here. You say what this sitting should work on. As soon as the sitting ends, code checks the folder as it stands: folder_loads and binds_library_tools always, and the other checks on the made-up inputs of your most recent check, once you have made one. So after every sitting you see where the folder stands, and the folder you hand back has been checked as it stands.
+- sitting: the model works on the folder for one sitting with file tools only: it reads, writes and changes the folder's files and gives its account. It runs nothing. A sitting keeps nothing from earlier sittings, so it is shown what you were given, what an Episode is, the contract of a folder (below), an example folder, each file of the folder as the last go left it, the last checks, what the last sitting was to work on and what it said, and what you say here. You say what this sitting should work on. As soon as the sitting ends, code checks the folder as it stands: folder_loads, binds_library_tools and a_go_can_adjust always, and the other checks on the made-up inputs of your most recent check, once you have made one. So after every sitting you see where the folder stands, and the folder you hand back has been checked as it stands.
   {"choice": "sitting", "why": "one sentence", "work_on": "what this sitting should do to the folder"}
   For example: {"choice": "sitting", "why": "credit.py does not load", "work_on": "credit.py fails to load because it uses math without importing it. Fix that, and make sure credit gives more to a summary further along than to one behind it."}
-- check: you make up inputs, and code tries the folder as it stands with all the checks on them (seven, and an eighth, reports_rows, when you were given "claims"); you see what it saw. Code keeps these inputs and uses them again after every later sitting, so a check is worth a go when there are inputs worth trying: the first time, or when the folder's forms have changed so that the inputs no longer fit them, or when there is something the inputs do not yet try. A check with the inputs code already uses, of a folder no sitting has changed since, shows what you were already shown. The checks:
+- check: you make up inputs, and code tries the folder as it stands with all the checks on them (eight, and a ninth, reports_rows, when you were given "claims"); you see what it saw. Code keeps these inputs and uses them again after every later sitting, so a check is worth a go when there are inputs worth trying: the first time, or when the folder's forms have changed so that the inputs no longer fit them, or when there is something the inputs do not yet try. A check with the inputs code already uses, of a folder no sitting has changed since, shows what you were already shown. The checks:
   folder_loads: every file loads and defines what it must.
-  binds_library_tools: every function in TOOLS is a library function, defined outside the folder, and every tool the task calls as tools["name"] is bound in TOOLS. It also names which bound tools reach a model (sitting, ask_model): with none, every go is fixed code, and no go can look at what came back and adjust.
+  binds_library_tools: every function in TOOLS is a library function, defined outside the folder, and every tool the task calls as tools["name"] is bound in TOOLS.
+  a_go_can_adjust: TOOLS binds the library's sitting or ask_model, so that a go can look at what came back and adjust. With neither, every go is fixed code: a finished program held as text in task.py and run step by step is a script, not an Episode.
   runs_its_own_chain: the folder's own files are driven in the order a run drives them. Its read_from_parent reads a message made of what you were given to settle, what your parent needs, your "asked" and your "given"; then its internal_summary is worked out on what that gave with the first k of your "outcomes", for every k from none to all, and credit is read on each summary; then final_to_parent is called on the last summary with "asked", and the report is judged as a run judges one. It says where that chain breaks, or what one file writes that another cannot read.
   credit_responds: credit is asked of each summary in "more_established", which you list from least established to most, and should rise along that list; and of the two summaries of each pair in "unrelated_pairs", which differ only in something the goal does not care about, and should get the same credit.
   estimator_behaviour: fit and should_stop are walked go by go over each made-up record in "records", as a run would walk them, and code also tries whether the fit follows the credits in a record or only how many goes it has. "records" groups the records by what each asks of the stop rule:
@@ -788,7 +790,7 @@ You are the Episode that designs one child Episode folder for its parent. Each g
   reports_rows, only when you were given "claims": the reports final_to_parent builds from those summaries must hold, in at least one, a row {"claim": one of the claims' names, "value", "go", "command"} with go and command whole numbers from 1. A plain number such as {"undamaged_rows": 240} is not a row, and the parent counts nothing from it. So when the Episode accepts the name of a claim, put it in "given", and give some summaries a measurement to build the row from.
   "given" is what a parent's message would give the Episode: pieces of its ACCEPTS, every one of its REQUIRED among them. "outcomes" are made-up outcomes of its goes, in order, in the form the folder's go returns them. A summary is what the folder's internal_summary would return, so write each in the form that folder's internal_summary gives. A record is a list of entries, one per go in order, counted from 1: {"go": 1, "credit_before": 0.0, "credit_after": 1.0, "outcome": {...a made-up outcome of that go...}}. Make the records up the way you expect runs to go, with outcomes in the form the folder's go returns, since its estimator may read them; an outcome in a record may be cut to the parts the estimator reads.
   {"choice": "check", "why": "one sentence", "asked": ["piece", ...], "given": {piece: value, ...}, "outcomes": [outcome, ...], "more_established": [summary, summary, ...], "unrelated_pairs": [[summary, summary], ...], "records": {"credit_still_coming": [record, ...], "nothing_coming": [record, ...], "nothing_earned_yet": [record, ...]}}
-  For example, for the Episode copy_lines, which settles how to copy every line of todo.txt into done.txt in the folder it is given as {"folder": ...}, whose go returns {"account", "failure", "measurement": {"command", "exit_code", "output", "todo", "done", "copied"}, "nothing_done"}, whose summary is what it was given with "measurement" (its go added), "last_account", "last_failure" and "how", whose estimator reads the lines todo.txt holds from the latest measurement, and whose parent counts the claim "lines copied", which it accepts as {"claim": ...}; with "claims" [{"name": "lines copied", ...}] given, this check passes all eight checks:
+  For example, for the Episode copy_lines, which settles how to copy every line of todo.txt into done.txt in the folder it is given as {"folder": ...}, whose go returns {"account", "failure", "measurement": {"command", "exit_code", "output", "todo", "done", "copied"}, "nothing_done"}, whose summary is what it was given with "measurement" (its go added), "last_account", "last_failure" and "how", whose estimator reads the lines todo.txt holds from the latest measurement, and whose parent counts the claim "lines copied", which it accepts as {"claim": ...}; with "claims" [{"name": "lines copied", ...}] given, this check passes all nine checks:
   """
     + json.dumps(EXAMPLE_CHECK, ensure_ascii=False)
     + """
@@ -1087,13 +1089,13 @@ def _message(made_up: dict[str, Any], given: dict[str, Any]) -> dict[str, Any]:
 
 
 def _checks_of(given: dict[str, Any]) -> tuple[str, ...]:
-    """The checks made of this design: the seven, and reports_rows when the parent's message gave claims."""
+    """The checks made of this design: the eight, and reports_rows when the parent's message gave claims."""
 
     return (*CHECKS, CLAIMS_CHECK) if "claims" in given else CHECKS
 
 
 async def _checked(tools: dict[str, Any], folder: Path, given: dict[str, Any], made_up: dict[str, Any] | None) -> dict[str, Any]:
-    """What each check saw of the folder as it stands: the two that need only the folder, and the others of this
+    """What each check saw of the folder as it stands: the three that need only the folder, and the others of this
     design on ``made_up`` when there are made-up inputs."""
 
     path = str(folder)

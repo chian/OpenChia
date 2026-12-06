@@ -36,6 +36,7 @@ from method_loop.episode_folder_run import check_fit
 
 __all__ = [
     "RECORD_KINDS",
+    "a_go_can_adjust",
     "asked_is_offered",
     "binds_library_tools",
     "credit_responds",
@@ -189,16 +190,40 @@ def _named_tools(folder: Path) -> dict[str, list[str]]:
 _MODEL_TOOLS = {_qualified(sitting), _qualified(ask_model)}
 
 
-def binds_library_tools(path: str | Path) -> dict[str, Any]:
-    """Whether the folder's TOOLS are the library's and bind every tool its task names.
+def _where_tools_come_from(folder: EpisodeFolder) -> tuple[dict[str, str], list[str], list[str]]:
+    """Where each tool in TOOLS comes from, the ones written in the folder, and the bound names that reach a model.
 
     A tool counts as the library's when nothing that calling it passes
     through (partials, bound methods, wrappers) is defined in the folder's own
-    files. Every ``tools["name"]`` with a literal name
-    in the folder's own files must be bound in TOOLS. Seen: where each bound
-    tool comes from, the names used but not bound, and which bound names are
-    the library's sitting or ask_model, the tools through which a go can look
-    at what came back and adjust.
+    files; otherwise it is the folder's own, whatever it wraps.
+    """
+    tools: dict[str, str] = {}
+    written_here: list[str] = []
+    reach: list[str] = []
+    for name, tool in folder.parts["episode"].TOOLS.items():
+        layers = _layers(tool)
+        # A wrapper written in the folder runs the folder's code first, whatever it wraps.
+        relative = next(
+            (where for where in (_written_in(layer, folder.path) for layer in layers) if where is not None), None
+        )
+        if relative is not None:
+            tools[name] = f"defined in this folder ({relative})"
+            written_here.append(f"{name} ({relative})")
+            continue
+        tools[name] = _qualified(layers[-1])
+        if tools[name] in _MODEL_TOOLS:
+            reach.append(name)
+    return tools, written_here, reach
+
+
+def binds_library_tools(path: str | Path) -> dict[str, Any]:
+    """Whether the folder's TOOLS are the library's and bind every tool its task names.
+
+    A tool counts as the library's as ``_where_tools_come_from`` tells it.
+    Every ``tools["name"]`` with a literal name in the folder's own files must
+    be bound in TOOLS. Seen: where each bound tool comes from, the names used
+    but not bound, and which bound names are the library's sitting or
+    ask_model (whether a go can adjust is a_go_can_adjust's to say).
     """
     tried = {
         "how": "where each function in TOOLS of episode.py is defined, and every tools[\"name\"] with a literal "
@@ -206,22 +231,7 @@ def binds_library_tools(path: str | Path) -> dict[str, Any]:
     }
 
     def look(folder: EpisodeFolder) -> dict[str, Any]:
-        tools: dict[str, str] = {}
-        written_here: list[str] = []
-        reach: list[str] = []
-        for name, tool in folder.parts["episode"].TOOLS.items():
-            layers = _layers(tool)
-            # A wrapper written in the folder runs the folder's code first, whatever it wraps.
-            relative = next(
-                (where for where in (_written_in(layer, folder.path) for layer in layers) if where is not None), None
-            )
-            if relative is not None:
-                tools[name] = f"defined in this folder ({relative})"
-                written_here.append(f"{name} ({relative})")
-                continue
-            tools[name] = _qualified(layers[-1])
-            if tools[name] in _MODEL_TOOLS:
-                reach.append(name)
+        tools, written_here, reach = _where_tools_come_from(folder)
         named = _named_tools(folder.path)
         unbound = sorted(name for name in named if name not in tools)
         seen = {"tools": tools, "named_but_not_bound": unbound, "reach_a_model": reach}
@@ -243,12 +253,43 @@ def binds_library_tools(path: str | Path) -> dict[str, Any]:
             )
         if not words:
             words.append("Every tool in TOOLS comes from outside this folder, and every tool the task names is bound.")
-        if not reach:
-            words.append(
-                "No tool bound is the library's sitting or ask_model, so no go of this Episode can look at what "
-                "came back and adjust: every go is fixed code."
-            )
         return _result(not written_here and not unbound, tried, seen, " ".join(words))
+
+    return _on_folder(path, tried, look)
+
+
+def a_go_can_adjust(path: str | Path) -> dict[str, Any]:
+    """Whether TOOLS binds a library tool that reaches a model: the library's sitting or ask_model.
+
+    Where a tool comes from is told as binds_library_tools tells it, so a
+    function written in the folder that wraps one of them is the folder's own
+    and does not count. Seen: ``reach_a_model``, the bound names that do, and
+    ``tools``, every bound name.
+    """
+    tried = {"how": "where each function in TOOLS of episode.py is defined, as binds_library_tools finds it"}
+
+    def look(folder: EpisodeFolder) -> dict[str, Any]:
+        tools, written_here, reach = _where_tools_come_from(folder)
+        seen = {"reach_a_model": reach, "tools": list(tools)}
+        if reach:
+            return _result(
+                True,
+                tried,
+                seen,
+                f"TOOLS binds {', '.join(reach)}, the library's sitting or ask_model, through which a go reaches a "
+                "model, so a go can look at what came back and choose what to do next.",
+            )
+        words = [
+            f"TOOLS binds {', '.join(tools) or 'nothing'} and no library tool that reaches a model, so every go of "
+            "this Episode is fixed code: nothing in it can look at what came back and adjust. A go that is a "
+            "sitting, or that asks the model what to do next (ask_model), can. A finished program held as text in "
+            "task.py and run step by step is a script, not an Episode."
+        ]
+        if written_here:
+            words.append(
+                f"Written in this folder, and so its own even where it wraps the library's: {', '.join(written_here)}."
+            )
+        return _result(False, tried, seen, " ".join(words))
 
     return _on_folder(path, tried, look)
 

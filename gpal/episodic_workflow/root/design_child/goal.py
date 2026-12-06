@@ -27,7 +27,8 @@ take: it reports that step, prepared and ready, for the root to take.
 You design how the Episode works; you do not settle its question yourself. A \
 task.py that holds the answer, for example a finished program pasted in as text \
 or a fixed list of steps, is not an Episode: nothing in it looks at what came \
-back and adjusts.
+back and adjusts, and when its TOOLS bind neither sitting nor ask_model, the \
+check a_go_can_adjust says so.
 
 You are shown the checks the folder passes. They are facts for you to weigh, not \
 a verdict: a folder can pass every check and still not suit its question, and a \

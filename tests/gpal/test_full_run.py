@@ -217,6 +217,8 @@ def test_the_root_has_a_copier_designed_runs_it_inside_one_go_takes_its_row_coun
     given_claims = design_message["message"]["given"]["claims"]
     assert [(claim["name"], claim["meaning"]) for claim in given_claims] == [(toy.claim["name"], toy.claim["meaning"])]
     assert checks["reports_rows"]["passed"] is True
+    # Its go is a sitting, so the checks saw that a go of it can look at what came back and adjust.
+    assert checks["a_go_can_adjust"]["passed"] is True
     assert toy.built["copier"].parent.is_absolute()
     design_sittings = _tool_calls(toy, "root/design_child", "sitting")
     assert design_sittings and all(call["arguments"]["toolsets"] == ["file"] for call in design_sittings)

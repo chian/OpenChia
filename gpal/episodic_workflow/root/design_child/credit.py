@@ -13,14 +13,15 @@ from __future__ import annotations
 MEANING = (
     "How many checks the folder passed when they were last made, as it stands. Code checks the folder right after "
     "every sitting, and a check go checks it on made-up inputs. Each check is one fact worked out by code about the "
-    "folder: that it loads; that its tools are the library's, bound in TOOLS; that its own files run in the order a "
-    "run uses them; that its credit answers to what is established; that its yield estimator behaves on records; "
-    "that what its parent asks for is something it offers; that what its final_to_parent returns is a report a "
-    "run takes; and, when the parent gave claims, that a report holds a number for one of them in row form "
-    '{"claim", "value", "go", "command"}. Until there has been a check go, a sitting is checked only on the first '
-    "two, since the others need made-up inputs. Zero before any check is made; seven when every check passes, or "
-    "eight when the parent gave claims. A folder that passes more checks than before is closer to done; one that "
-    "passes fewer has lost ground."
+    "folder: that it loads; that its tools are the library's, bound in TOOLS; that one of them reaches a model, so "
+    "a go can look at what came back and adjust; that its own files run in the order a run uses them; that its "
+    "credit answers to what is established; that its yield estimator behaves on records; that what its parent asks "
+    "for is something it offers; that what its final_to_parent returns is a report a run takes; and, when the "
+    "parent gave claims, that a report holds a number for one of them in row form "
+    '{"claim", "value", "go", "command"}. Until there has been a check go, a sitting is checked only on those that '
+    "need nothing but the folder, since the others need made-up inputs. It runs from zero, before any check is "
+    "made, to the number of checks this design has, when every one passes. A folder that passes more checks than "
+    "before is closer to done; one that passes fewer has lost ground."
 )
 
 
