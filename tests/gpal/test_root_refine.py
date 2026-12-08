@@ -35,6 +35,7 @@ import pytest
 
 from gpal.episodic_workflow.episode_support.model_asking import Rejection
 from gpal.episodic_workflow.root import task as root_task
+from gpal.episodic_workflow.root import task_saved as root_saved
 from gpal.episodic_workflow.root import task_view as root_view
 from gpal.episodic_workflow.root import yield_estimator
 from gpal.episodic_workflow.root.messages.internal_summary import internal_summary
@@ -49,7 +50,7 @@ TASK = "Count the files that hold the word. The result is judged on the share of
 EXAMPLE = Path(__file__).parent / "episode_support" / "episode_folders" / "share_with_needs"
 ROOT_FOLDER = Path(root_task.__file__).parent
 NAME = "count_files"
-CLAIM = {
+MEASURE = {
     "name": "share",
     "meaning": "the share of files holding the word",
     "better": "higher",
@@ -60,8 +61,8 @@ CLAIM = {
     "quoted_from_task": "The result is judged on the share of files holding it.",
 }
 TIME = {"name": "time", "what": "the time allowed", "unit": "seconds", "amount": 7200, "quoted_from_task": "You have 2 hours."}
-NAMED = {"choice": "name_claims", "why": "named", "claims": [CLAIM], "limits": [TIME], "truths": [], "how_hard": "medium", "at": 0.0, "started": 0.0}
-NEEDS = [{"name": "share", "what": "the share", "for": "to weigh it", "claim": "share"}]
+NAMED = {"choice": "name_measures", "why": "named", "measures": [MEASURE], "limits": [TIME], "truths": [], "how_hard": "medium", "at": 0.0, "started": 0.0}
+NEEDS = [{"name": "share", "what": "the share", "for": "to weigh it", "measure": "share"}]
 DESIGNED = {
     "choice": "design",
     "why": "a counter",
@@ -70,7 +71,7 @@ DESIGNED = {
         {
             "child": "design_child",
             "request": {"name": NAME, "needs": NEEDS},
-            "taken": {"found": {"episode": NAME, "checks": {}, "scoring": {"credit": 100.0, "most": 511.0}}, "not_settled": {}, "needs": []},
+            "taken": {"found": {"episode": NAME, "levels": dict.fromkeys(("static", "scripted", "real", "criteria"), 0.5)}, "not_settled": {}, "needs": []},
         }
     ],
     "at": 10.0,
@@ -137,7 +138,8 @@ def _refine_child_takes(message):
         return message_problems(folder, message)
 
 
-def test_a_refine_of_an_episode_that_ran_commissions_refine_child_with_its_last_run_and_the_roots_own_weights(tmp_path):
+def test_a_refine_of_an_episode_that_ran_commissions_refine_child_with_where_its_last_run_is_kept_and_the_roots_own_weights(tmp_path, monkeypatch):
+    monkeypatch.setattr(root_saved, "supplied", {"state_dir": str(tmp_path / "state")}.__getitem__)
     context = _context(tmp_path, [NAMED, DESIGNED])
     message = _run_message(context)
     last = {"run": "abc", "folder": "hash", "message": message, "settings": {"worth": 0.2}, "goes": GOES}
@@ -151,10 +153,12 @@ def test_a_refine_of_an_episode_that_ran_commissions_refine_child_with_its_last_
         "episode": NAME,
         "folder": str((tmp_path / "built" / NAME).resolve()),
         "message": message,
-        "run": last,
+        "run": {"record": str(tmp_path / "record.jsonl"), "run": "abc"},
         "refine_for": WEIGHTS,
         "why": REFINE["why"],
     }
+    # The message says where the run is kept and never holds its goes.
+    assert "goes" not in request["run"] and "credit_after" not in json.dumps(request)
     # refine_child takes the message made of it, every piece it offers asked.
     sent = msg_to_child(REFINE_CHILD, context.summary, request)
     assert _refine_child_takes(sent) == [] and sent["given"] == request
@@ -206,20 +210,13 @@ def test_a_refine_of_an_episode_not_built_is_refused_naming_those_built(tmp_path
 
 REPORT = {
     "found": {
-        "settings": {"ran": {"worth": 0.2}, "now": {"worth": 1.2}, "changed": {"worth": [0.2, 1.2]}, "written": "x/yield_estimator_settings.json"},
-        "replay": {
-            "record": "the run the parent gave",
-            "began_from_stops_at": 12,
-            "now_stops_at": 3,
-            "kept": 1.0,
-            "time_saved": 0.9,
-            "last_gain": 2,
-            "score_before": 0.4,
-            "score_now": 0.8,
+        "settings": {
+            "changed": {"worth": [0.2, 1.2]},
+            "effect": "its rule now ends the run replayed at go 3 in place of at go 12 (its last gain was at go 2), which keeps 1.00 of its credit and saves 0.90 of its time",
         },
-        "tests": {"made": 0, "runs": []},
+        "about_the_episode": "nothing_there",
     },
-    "not_settled": {"about_the_episode": "no test run was made"},
+    "not_settled": {},
     "needs": [],
 }
 REFINE_GOES = [{"go": 1, "credit_before": 0.0, "credit_after": 0.7}, {"go": 2, "credit_before": 0.7, "credit_after": 0.85}]
@@ -251,28 +248,21 @@ def test_the_root_is_shown_how_each_built_episodes_last_run_ended_and_what_its_r
         standing = json.loads(text.split("WHERE YOU STAND\n", 1)[1].split("\n\nTHE EPISODES YOU HAVE BUILT", 1)[0])
         entry = standing["episodes"][NAME]
         # The run's credit came in its first two goes; its last two goes, 80 of its 100 seconds, came after.
-        assert entry["last_run_ended"] == {"by": "its own stop", "goes": 4, "seconds": 100.0, "last_gain": 2, "after_last_gain": 0.8}
+        # Of where the run stopped, only what a choice of the root turns on: the seconds it took and the share after its last gain.
+        assert entry["last_run_ended"] == {"by": "its own stop", "seconds": 100.0, "after_last_gain": 0.8}
         assert standing["time_left"] == TIME["amount"] - 50.0
-        assert entry["worth"]["designed"] == pytest.approx(100.0 / 511.0)
+        assert entry["worth"]["designed"] == pytest.approx(0.5)
         refine_line = standing["ways"][yield_estimator.REFINE]["one_more"]
         if not refined:
             assert "refined" not in entry and entry["worth"]["refined"] == 0.0
             assert refine_line["episode"] == NAME and refine_line["expected_gain"] > 0
             continue
-        assert entry["refined"] == {
-            "go": 4,
-            "refine_for": WEIGHTS,
-            "changed": {"worth": [0.2, 1.2]},
-            "stopped_at": 12,
-            "now_stops_at": 3,
-            "kept": 1.0,
-            "time_saved": 0.9,
-            "credit": 0.85,
-        }
+        # What came of the tuning is shown whole, as its report said it: what changed and what that does to the run.
+        assert entry["refined"] == {"go": 4, "refine_for": WEIGHTS, "settings": REPORT["found"]["settings"], "credit": 0.85}
         assert entry["worth"]["refined"] == 0.85
         # Refined, and not run since: one more refine is expected to add nothing.
         assert refine_line["expected_gain"] in (None, 0.0)
-        assert standing["goes"][-1] == "go 3: run count_files"
+        assert standing["goes"][-1].startswith("go 3: run count_files (needle): ") and standing["goes"][-1].endswith("; credit +0")
         assert standing["last"]["commissioned"][0] == {
             "child": REFINE_CHILD,
             "request": {"episode": NAME, "refine_for": WEIGHTS},

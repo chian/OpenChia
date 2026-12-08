@@ -453,7 +453,7 @@ def test_digits_inside_a_longer_number_or_word_are_not_the_number():
 
 
 def test_numbers_are_found_at_any_depth_of_a_report_piece():
-    piece = {"claim": "accuracy", "value": 0.7, "by_fold": [{"fold": 1, "score": 0.6}, [2, 0.5]], "note": "10 runs", "ok": True}
+    piece = {"measure": "accuracy", "value": 0.7, "by_fold": [{"fold": 1, "score": 0.6}, [2, 0.5]], "note": "10 runs", "ok": True}
     found = dict(numbers_in(piece))
     assert found[("value",)] == 0.7
     assert found[("by_fold", 0, "score")] == 0.6
@@ -462,8 +462,8 @@ def test_numbers_are_found_at_any_depth_of_a_report_piece():
     assert ("ok",) not in found and ("note",) not in found
 
 
-def _row(claim, value, go, command=None, **extra):
-    row = {"claim": claim, "value": value, "go": go, **extra}
+def _row(measure, value, go, command=None, **extra):
+    row = {"measure": measure, "value": value, "go": go, **extra}
     if command is not None:
         row["command"] = command
     return row
@@ -506,8 +506,8 @@ def test_a_whole_value_in_row_form_stands_at_the_empty_path_and_one_inside_it_is
     assert found[1]["value"] == inner["value"]
 
 
-@pytest.mark.parametrize("missing", ["claim", "value", "go"])
-def test_an_object_lacking_claim_value_or_go_is_not_in_row_form(missing):
+@pytest.mark.parametrize("missing", ["measure", "value", "go"])
+def test_an_object_lacking_measure_value_or_go_is_not_in_row_form(missing):
     whole = _row("score", 360, 1, 2)
     lacking = {key: item for key, item in whole.items() if key != missing}
 
@@ -533,7 +533,7 @@ def test_keys_beside_the_row_keys_do_not_matter_and_what_they_hold_is_not_judged
     odd = _row(None, "many", 0, "first")
 
     assert [row["value"] for row in row_forms([plain, with_more, odd])] == [360, 360, "many"]
-    assert row_forms(with_more)[0]["claim"] == row_forms(plain)[0]["claim"]
+    assert row_forms(with_more)[0]["measure"] == row_forms(plain)[0]["measure"]
 
 
 def _cyclic():
@@ -548,15 +548,15 @@ _SHAPES_OF_VALUES = [
     None,
     5,
     float("nan"),
-    "claim value go command",
+    "measure value go command",
     b"bytes",
     True,
     [],
     {},
-    {1: "x", None: [2], ("a", "b"): {"claim": "c"}},
-    {"claim", "value", "go", "command"},
-    ["claim", "value", "go", "command"],
-    {"claim": [], "value": {}, "go": None, "command": object()},
+    {1: "x", None: [2], ("a", "b"): {"measure": "c"}},
+    {"measure", "value", "go", "command"},
+    ["measure", "value", "go", "command"],
+    {"measure": [], "value": {}, "go": None, "command": object()},
     {"found": [None, 3, "x", [[[]]], {"k": ()}]},
     *_cyclic(),
 ]

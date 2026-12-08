@@ -2,33 +2,40 @@
 
 A child sends its report once, when its own stop rule has ended its run, so
 every report read here closes one whole run, and ``goes`` are that run's goes
-in order, one entry each: {"go": n, "outcome", "calls"}, n counted from 1, with
-every tool call the go made and what came back.
+in order, one entry each: {"go", "outcome", "calls"}, n counted from 1. Of them
+the root reads only the credit before and after each go and the time each
+took, for where the run stopped; what a go did, and every call it made, stays
+with the child.
 
-From ``design_child`` the root takes what was found as it stands: the name of
-the folder that was written, what each code check of it saw, each element's
-sheet from its grader and the scoring sheet that combines them, with what
-could not be settled and what is needed. Those are the facts the root weighs
-before running the folder or having it revised.
+From ``design_child`` the root takes what came of the whole design: the name of
+the folder, whether it is ready to run (under found with what showed it, or
+under not_settled with the parts that fail and how, or the word for a folder no
+real go was made of), and the share of each level of its tests. Those are what
+the root's next choice turns on: to run the folder, to have it revised, or to
+do the work itself. ``design_held`` is that report as the root keeps it. What
+each check saw and the graders' sheets stay with the designing Episode.
 
 From an Episode built during the run it takes what was found, what could not be
 settled and why, and what is needed, as the report gives them: the runner has
 already checked that every asked piece stands in found or in not_settled. The
 library's ``report_reading.read_report`` sorts every number in what was found
 into task scores (rows) and numbers only written, each with why, and counts one
-measurement once. A child never asks the task's own truth, since the root takes
+measurement once; it reads what the report itself holds, each task score with
+the command and the printed line that show it, and no go of the child. A child never asks the task's own truth, since the root takes
 every step that uses up something itself, so its row is never "observed":
 "simulated" when its row form says so, "calculated" otherwise. Beside them it
-takes where the run stopped, from its goes: how many there were and the seconds they
-took, the last go that gained (``settings_replay.last_gain``), and the share of
-the run's time after it, each go counting the same when a go of the run holds
-no time; all of it when no go gained. Nothing a child's report or goes hold
+takes where the run stopped, from its goes, as two choices of the root turn on
+it: the seconds they took, and the share of the run's time after the last go
+that gained (``settings_replay.last_gain``), each go counting the same when a
+go of the run holds no time; all of it when no go gained. Nothing a child's report or goes hold
 makes this raise.
 
-From ``refine_child`` it takes the report as it stands (the settings now and
-what changed, the replay, the test runs, and what is relevant about the
-Episode) and the credit that Episode ended with, its last go's: the share of
-what there was to gain that the settings it took gained.
+From ``refine_child`` it takes what came of the whole tuning as it stands (what
+changed and what that does to the run replayed, or the one word for a tuning
+that found nothing better, or why it could not look; and of the Episode only
+what would change what the root does with it) and the credit that Episode
+ended with, its last go's: the share of what there was to gain that the
+settings it took gained.
 """
 
 from __future__ import annotations
@@ -69,9 +76,10 @@ def _credited(goes: Any) -> list[Mapping[str, Any]]:
 
 
 def where_it_stopped(goes: Any) -> dict[str, Any]:
-    """Where a run stopped: its goes, the seconds they took (None when a go holds none), the last go that gained
-    (None when none did), and the share of the run's time after that go, each go counting the same when a go holds
-    no time, and the whole of it when no go gained."""
+    """Where a run stopped, as the root's choices turn on it: the seconds its goes took (None when a go holds none),
+    which another run of it is weighed against the time left by, and the share of the run's time after the last go
+    that gained, which is what having its stop rule tuned would save; each go counts the same when a go holds no
+    time, and the share is the whole of it when no go gained."""
 
     goes = _credited(goes)
     timed = all(_seconds(go) is not None for go in goes)
@@ -79,23 +87,31 @@ def where_it_stopped(goes: Any) -> dict[str, Any]:
     gained = last_gain(goes)
     after = sum(spent for go, spent in zip(goes, took) if gained is None or go["go"] > gained)
     whole = sum(took)
-    return {
-        "goes": len(goes),
-        "seconds": whole if timed else None,
-        "last_gain": gained,
-        "after_last_gain": after / whole if whole > 0 else 0.0,
-    }
+    return {"seconds": whole if timed else None, "after_last_gain": after / whole if whole > 0 else 0.0}
+
+
+def design_held(taken: Mapping[str, Any]) -> dict[str, Any]:
+    """A design's report as the root keeps it: the folder's name and the share of each level of its tests, with
+    "ready" (what showed that it is ready to run) or "not_ready" (the parts that fail and how, or why nothing can
+    be said of how it runs)."""
+
+    found, not_settled = taken["found"], taken["not_settled"]
+    held = {part: found[part] for part in ("episode", "levels") if part in found}
+    if "ready" in found:
+        held["ready"] = found["ready"]
+    elif "ready" in not_settled:
+        held["not_ready"] = not_settled["ready"]
+    return held
 
 
 def read_from_child(child: str, report: Mapping[str, Any], summary: Mapping[str, Any], goes: Any) -> dict[str, Any]:
     """What the root takes from the report of the child Episode named ``child``; for a built Episode, with its task
-    scores, what was only written, and where its run stopped; for refine_child, with the credit it ended with. The root's next go keeps a built
-    Episode's whole report where its commands can read it (task_saved.py)."""
+    scores, what was only written, and where its run stopped; for refine_child, with the credit it ended with."""
 
     taken = {"found": report["found"], "not_settled": report["not_settled"], "needs": report["needs"]}
     if child == DESIGN_CHILD:
         return taken
     if child == REFINE_CHILD:
         return {**taken, "credit": float(goes[-1]["credit_after"]) if goes else 0.0}
-    read = read_report(child, report, summary["claims"], goes, _run(child, summary))
+    read = read_report(child, report, summary["measures"], _run(child, summary))
     return {**taken, "rows": read["rows"], "written": read["written"], STOPPED: where_it_stopped(goes)}

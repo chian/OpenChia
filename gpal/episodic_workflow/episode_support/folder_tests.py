@@ -40,17 +40,30 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from gpal.episodic_workflow.episode_support.episode_folder_static import static_reading
+from gpal.episodic_workflow.episode_support.episode_graders import CRITERIA
 from gpal.episodic_workflow.episode_support.functions_repeat import functions_repeat
 from gpal.episodic_workflow.episode_support.information_flow import information_flow
 from gpal.episodic_workflow.episode_support.pieces_read import _credit_sentence, _steps, pieces_read_of_folder
 from gpal.episodic_workflow.episode_support.scripted_goes import MOST_GOES, scripted_goes
 from gpal.episodic_workflow.episode_support.stop_rule_reading import read_stop_rule_robustly
+from gpal.episodic_workflow.episode_support.tells_apart import (
+    FAILED_PAIR,
+    FOUND_PAIR,
+    GOES_PAIR,
+    NOT_LOOKED_PAIR,
+    PAIRS,
+    SURROUNDED_PAIR,
+    tells_apart,
+)
 from gpal.episodic_workflow.episode_support.trial_run_reading import read_trial_run
 from method_loop.episode_folder import PARTS, SETTINGS_FILE, EpisodeFolder, load, release
 
-__all__ = ["LEVELS", "SECONDS_A_TEST", "TESTS", "tests_after_change", "tests_of_real_run"]
+__all__ = ["CRITERIA", "LEVELS", "SECONDS_A_TEST", "TESTS", "tests_after_change", "tests_of_real_run"]
 
 LEVELS = ("static", "scripted", "real")
+# CRITERIA names the share that is no level: how far the folder meets what its request hands it and tells apart what
+# its parent must choose between. The designing Episode's credit keeps a fixed fraction for it (episode_graders'
+# SETTINGS["criteria_fraction"]).
 
 TASK, EPISODE, READER, SUMMARY, CREDIT, ESTIMATOR, REPORT, FROM_CHILD = (
     "task.py",
@@ -64,6 +77,8 @@ TASK, EPISODE, READER, SUMMARY, CREDIT, ESTIMATOR, REPORT, FROM_CHILD = (
 )
 # What makes the goes of scripted goes: the task, the tools it is handed, and the summary it is handed each go.
 _GOES_MADE = (TASK, EPISODE, READER, SUMMARY)
+# What makes the report of a scripted run.
+_REPORT_MADE = (*_GOES_MADE, REPORT)
 _STOP_RULE = (ESTIMATOR, SETTINGS_FILE)
 
 LOADS = "the folder loads"
@@ -97,6 +112,21 @@ WORTH = {
     # handed on, and which mix is good is the owner's to decide. Their worth is here so that deciding is one edit.
     "information_flow_in_scripted_goes": 1.0,
     "information_flow_in_the_real_run": 1.0,
+    # The pairs (tells_apart). All seven recorded folders that could be tried reported nothing of what a command
+    # returned for what was asked, which is what ended their runs with nothing brought back, so that pair weighs
+    # most; five of the seven made the same report whether they had looked or not; the two that ask for the same
+    # report guard the other side (a report that hands on everything, or grows with its goes); a step that failed
+    # told apart from nothing there is the rarest in the records.
+    FOUND_PAIR: 3.0,
+    FAILED_PAIR: 1.0,
+    NOT_LOOKED_PAIR: 2.0,
+    SURROUNDED_PAIR: 2.0,
+    GOES_PAIR: 2.0,
+    # The criteria the request hands over (criteria_tests): said in the folder's text, an easy gate; followed
+    # through scripted goes; met by a real run.
+    "criteria_said_in_the_files": 1.0,
+    "criteria_carried_in_scripted_goes": 2.0,
+    "criteria_met_in_the_real_run": 4.0,
 }
 
 TESTS: dict[str, dict[str, Any]] = {
@@ -150,7 +180,8 @@ TESTS: dict[str, dict[str, Any]] = {
         "level": "scripted",
         "reads": (*_GOES_MADE, CREDIT, *_STOP_RULE),
         "needs": (LOADS,),
-        "about": "Whether the stop rule lets a run that gains on every go go on, and how long it waits with no gain.",
+        "about": "Whether the stop rule lets a run that gains on every go go on, to the end of the look or to the one "
+        "level of its credit it stops at whatever the size of the gains (its target), and how long it waits with no gain.",
     },
     "information_flow_in_scripted_goes": {
         "level": "scripted",
@@ -158,6 +189,21 @@ TESTS: dict[str, dict[str, Any]] = {
         "needs": (LOADS,),
         "about": "How much of what the tools returned on the scripted goes gets through the outcome, the summary, the "
         "next ask and the report, and where it stops; shown, not scored.",
+    },
+    **{name: {"level": "scripted", "reads": _REPORT_MADE, "needs": (LOADS,), "about": about} for name, about in PAIRS.items()},
+    "criteria_said_in_the_files": {
+        "level": CRITERIA,
+        "reads": ("*",),
+        "needs": (),
+        "about": "The share of the criteria the request hands over (the subject, the conditions, what must come "
+        "back, what it is built around) that the folder's own text carries where it should.",
+    },
+    "criteria_carried_in_scripted_goes": {
+        "level": CRITERIA,
+        "reads": (*_REPORT_MADE, CREDIT),
+        "needs": (LOADS,),
+        "about": "The share of those criteria that scripted goes carry: told to the model, and evidence holding each "
+        "followed to the summary, the next ask, the report and the credit.",
     },
     "goes_take_steps": {
         "level": "real",
@@ -201,6 +247,13 @@ TESTS: dict[str, dict[str, Any]] = {
         "needs": (A_REAL_RUN, CHILD_RUNS),
         "about": "Of the child runs in which the child's own credit rose, the share on whose commissioning go this "
         "Episode's credit rose too.",
+    },
+    "criteria_met_in_the_real_run": {
+        "level": "real",
+        "reads": (TASK, REPORT),
+        "needs": (A_REAL_RUN,),
+        "about": "The share of those criteria the real run met: what its commands looked for, what its tools "
+        "returned and what its report holds.",
     },
     "information_flow_in_the_real_run": {
         "level": "real",
@@ -257,6 +310,10 @@ class _State:
     child_runs: Optional[list] = None
     scripted: Optional[dict] = None
     scripted_why: Optional[str] = None
+    pairs: Optional[dict] = None
+    pairs_why: Optional[str] = None
+    criteria: Optional[dict] = None
+    criteria_why: Optional[str] = None
     readings: dict[str, tuple[Any, Optional[str]]] = field(default_factory=dict)
 
 
@@ -501,9 +558,11 @@ def _least_and_most(spread: Any) -> dict:
 
 
 def _stop_rule(state: _State) -> tuple:
-    """1 when the rule lets a run gaining the gain the reading made its records of go on through the look, 0 when it
-    stops such a run (or goes wrong on it); no share when no outcome of a scripted go was counted by the estimator,
-    since then nothing could be read, which is no fault of the folder."""
+    """1 when the rule lets a run gaining the gain the reading made its records of go on, through the look or until
+    its credit reaches the one level the rule ends a run at whatever the size of its gains (a stop at what the credit
+    can reach, the right stop for a job with a finite target); 0 when it ends such a run at no level; no share when
+    no outcome of a scripted go was counted by the estimator, since then nothing could be read, which is no fault of
+    the folder."""
     goes = _scripted(state)["goes"]
     stepped = [entry for entry in goes if _steps(entry)]
     if not stepped:
@@ -525,10 +584,7 @@ def _stop_rule(state: _State) -> tuple:
     if not read["readable"]:
         return None, {ESTIMATOR: read["words"]}, numbers
     size = read["gain"]["size"]
-    at_size = next(entry["stopped_at"] for entry in read["sizes"]["stopped_at"] if entry["size"] == size)
-    # A walk the estimator went wrong on is named in the findings of the outcome it carried, by its measure.
-    wrong = any(f"gaining {size:g} on every go" in reading.get("findings", {}) for reading in read["outcomes"])
-    stops = at_size["least"] is not None or wrong
+    stops = read["at_the_gain"]["ends_a_gaining_run"]
     words = read["words"]
     # The outcomes are scripted ones, which tell the designer nothing: where the words quote one, it is named instead.
     for entry in stepped:
@@ -660,6 +716,68 @@ def _flow_in_the_real_run(state: _State) -> tuple:
     return _flow(state, state.goes, state.report)
 
 
+def _pair(name: str) -> Callable[[_State], tuple]:
+    """One pair of ``tells_apart`` as a test: met or not, with the sentence under the file that lost the difference."""
+
+    def made(state: _State) -> tuple:
+        if state.pairs is None:
+            raise _NotMade(state.pairs_why or "the pairs were not made")
+        found = state.pairs["pairs"][name]
+        if found["met"] is None:
+            raise _NotMade(found["why_not"])
+        return (1.0, {}, {}) if found["met"] else (0.0, {found["where"]: found["said"]}, {})
+
+    return made
+
+
+# How many criteria a file's sentence names for one test before it says how many more there are.
+_CRITERIA_NAMED = 3
+_NO_CRITERIA = "a request that hands criteria: a subject, conditions, needs or what the Episode is built around"
+
+
+def _criteria_rows(result: dict, level: str) -> tuple:
+    """The rows of one level of the criteria tests as a test: the share met of those made, a sentence per file for
+    those not met, and the counts."""
+    # criteria_tests reads this module's SECONDS_A_TEST, so it is imported where it is used.
+    from gpal.episodic_workflow.episode_support.criteria_tests import TESTS as criteria_rows
+
+    if not result["criteria"]:
+        raise _Waiting([_NO_CRITERIA])
+    rows = [row for row in result["tests"] if row["level"] == level]
+    counted = result["by_level"][level]
+    if counted["share"] is None:
+        raise _NotMade(next((row["why_not"] for row in rows if row.get("why_not")), "no criteria test of this level could be made"))
+    # Per file and per test not met, the criteria it is not met for: one clause a test, the criteria by name.
+    said: dict[str, dict[str, list[str]]] = {}
+    for row in rows:
+        if row["met"] is False:
+            said.setdefault(row["where"], {}).setdefault(row["test"], []).append(f"{row['kind']} '{row['criterion']}'")
+    by_file = {}
+    for file, tests in said.items():
+        clauses = []
+        for test, names in tests.items():
+            more = f" and {len(names) - _CRITERIA_NAMED} more" if len(names) > _CRITERIA_NAMED else ""
+            clauses.append(f"for {', '.join(names[:_CRITERIA_NAMED])}{more}, {criteria_rows[test]['not_met']}")
+        by_file[file] = "Of what the request hands over: " + "; ".join(clauses) + "."
+    return counted["share"], by_file, {"met": counted["met"], "made": counted["made"]}
+
+
+def _criteria(level: str) -> Callable[[_State], tuple]:
+    def made(state: _State) -> tuple:
+        if state.criteria is None:
+            raise _NotMade(state.criteria_why or "the criteria tests were not made")
+        return _criteria_rows(state.criteria, level)
+
+    return made
+
+
+def _criteria_in_the_real_run(state: _State) -> tuple:
+    # criteria_tests reads this module's SECONDS_A_TEST, so it is imported where it is called.
+    from gpal.episodic_workflow.episode_support.criteria_tests import criteria_tests_of_real_run
+
+    return _criteria_rows(criteria_tests_of_real_run(state.path, state.message, state.goes, state.report), "real")
+
+
 _MAKERS: dict[str, Callable[[_State], tuple]] = {
     "reads_clean": _reads_clean,
     "form_asks_what_check_requires": _form_asks,
@@ -670,6 +788,10 @@ _MAKERS: dict[str, Callable[[_State], tuple]] = {
     "functions_give_the_same_again": _functions_repeat,
     "stop_rule_lets_a_gaining_run_go_on": _stop_rule,
     "information_flow_in_scripted_goes": _flow_in_scripted_goes,
+    **{name: _pair(name) for name in PAIRS},
+    "criteria_said_in_the_files": _criteria("files"),
+    "criteria_carried_in_scripted_goes": _criteria("scripted"),
+    "criteria_met_in_the_real_run": _criteria_in_the_real_run,
     "goes_take_steps": _goes_take_steps,
     "goes_return_something_new": _goes_return_something_new,
     "credit_rises_on_working_goes": _credit_rises,
@@ -763,6 +885,22 @@ def _returned(results: dict[str, dict], levels: tuple[str, ...]) -> dict:
     return {"results": results, "by_file": by_file, "levels": shares, "not_made": not_made}
 
 
+# The tests that make the criteria share: the criteria tests made without a real run, and the pairs.
+_IN_THE_CRITERIA_SHARE = ("criteria_said_in_the_files", "criteria_carried_in_scripted_goes", *PAIRS)
+
+
+def _criteria_share(results: dict[str, dict]) -> Optional[float]:
+    """How far the folder meets what its request hands it and tells apart what its parent must choose between: the
+    tests of ``_IN_THE_CRITERIA_SHARE`` that have a share, each by what it is worth; None when none has one."""
+    counted = [
+        (TESTS[name]["worth"], results[name]["share"])
+        for name in _IN_THE_CRITERIA_SHARE
+        if name in results and (results[name]["made"] or results[name]["kept"]) and results[name]["share"] is not None
+    ]
+    weight = sum(worth for worth, _ in counted)
+    return _small(sum(worth * share for worth, share in counted) / weight) if counted else None
+
+
 # --- what changed, and what it triggers ------------------------------------------------------------------------------
 
 
@@ -803,9 +941,11 @@ async def tests_after_change(path: Any, message: Any, changed: Optional[list[str
     of the folder the change touched, by their names in it (``"messages/internal_summary.py"``), or None for every
     file; ``kept`` the ``"results"`` this returned last time. A test not triggered keeps its entry from ``kept``,
     marked ``"kept": True``; a test whose needs are not in place is not made and names them. One call of scripted
-    goes serves every scripted test made. Returns ``{"results": {test: {"level", "made", "kept", "needs", "share",
-    "by_file", "numbers"}}, "by_file": {file: [sentence]}, "levels": {"static", "scripted"}, "not_made": {test:
-    [what it needs, or why it failed]}}``; an entry that failed to run also holds ``"why"``.
+    goes serves every scripted test made but the pairs, which make their own. Returns ``{"results": {test: {"level",
+    "made", "kept", "needs", "share", "by_file", "numbers"}}, "by_file": {file: [sentence]}, "levels": {"static",
+    "scripted", "criteria"}, "not_made": {test: [what it needs, or why it failed]}}``; an entry that failed to run
+    also holds ``"why"``. ``"criteria"`` among the levels is no level: it is the share of the criteria tests and the
+    pairs (``_criteria_share``), which the designing Episode's credit keeps a fixed fraction for.
     """
     names = [name for name, test in TESTS.items() if test["level"] != "real"]
     touched = None if changed is None else {posixpath.normpath(str(file)) for file in changed}
@@ -822,17 +962,32 @@ async def tests_after_change(path: Any, message: Any, changed: Optional[list[str
                 results[name] = keeps
             else:
                 to_make.append(name)
-        if any(TESTS[name]["level"] == "scripted" for name in to_make):
+        if any(TESTS[name]["level"] == "scripted" and name not in PAIRS for name in to_make):
             try:
                 state.scripted = await scripted_goes(state.folder, message)
             except (Exception, SystemExit) as exc:  # the folder's code let loose in scripted goes
                 state.scripted_why = f"scripted goes could not be made: {_error(exc)}"
+        if any(name in PAIRS for name in to_make):
+            try:
+                state.pairs = await tells_apart(state.folder, message, SECONDS_A_TEST)
+            except (Exception, SystemExit) as exc:  # the folder's code let loose in scripted goes
+                state.pairs_why = f"the pairs could not be made: {_error(exc)}"
+        if any(TESTS[name]["level"] == CRITERIA for name in to_make):
+            # criteria_tests reads this module's SECONDS_A_TEST, so it is imported where it is called.
+            from gpal.episodic_workflow.episode_support.criteria_tests import criteria_tests
+
+            try:
+                state.criteria = await criteria_tests(state.path, message)
+            except (Exception, SystemExit) as exc:  # the folder's code let loose in scripted goes
+                state.criteria_why = f"the criteria tests could not be made: {_error(exc)}"
         for name in to_make:
             results[name] = await _made_now(name, state)
     finally:
         if state.folder is not None:
             release(state.folder)
-    return _returned({name: results[name] for name in names}, ("static", "scripted"))
+    returned = _returned({name: results[name] for name in names}, ("static", "scripted"))
+    returned["levels"][CRITERIA] = _criteria_share(returned["results"])
+    return returned
 
 
 def tests_of_real_run(path: Any, message: Any, goes: Any, report: Any, ended_by: Any, child_runs: Any = None) -> dict:

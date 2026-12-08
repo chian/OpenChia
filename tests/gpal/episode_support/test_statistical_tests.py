@@ -169,8 +169,8 @@ def test_measurements_a_test_cannot_take_are_refused_in_words(call):
         call()
 
 
-def test_a_certainty_says_the_size_of_the_scale_whichever_way_the_claim_runs():
-    # A claim where lower is better runs downward from its value without work to its target: the scale it hands a
+def test_a_certainty_says_the_size_of_the_scale_whichever_way_the_measure_runs():
+    # A measure where lower is better runs downward from its value without work to its target: the scale it hands a
     # test is negative, and the certainty and its words are those of the same scale running upward.
     for name, sheet in (("scores_over_splits", scores_over_splits(SCORES)), ("average_of_repeats", average_of_repeats(SCORES)),
                         ("one_more_run", one_more_run(SCORES)), ("count_out_of", count_out_of(6, 20))):

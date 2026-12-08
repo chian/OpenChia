@@ -45,7 +45,11 @@ PROCESS_HOME = "process_home"
 
 
 async def run_command(command: str) -> dict:
-    """``{"command", "exit_code", "output"}``: the command, its exit code and what it printed."""
+    """``{"command", "exit_code", "output"}``: ``command`` run once in the run's working folder, its exit code (124
+    past the terminal's time limit, None when the terminal gave none) and what it printed, output and errors
+    together, the middle of a very long output left out; a failing command raises nothing. For example
+    ``await tools["run_command"]("python3 count.py")`` gives
+    ``{"command": "python3 count.py", "exit_code": 0, "output": "rows above 2.0: 7"}``."""
     terminal = dict(supplied("terminal"))
     state_dir = Path(supplied("state_dir"))
     return await asyncio.to_thread(_run, command, terminal, state_dir)

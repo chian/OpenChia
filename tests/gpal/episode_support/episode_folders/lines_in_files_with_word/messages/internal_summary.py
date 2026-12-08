@@ -4,7 +4,7 @@ def internal_summary(given, outcomes):
     return {
         "word": given["word"],
         "files": list(given["files"]),
-        "claim": given.get("claim"),
+        "measure": given.get("measure"),
         "taken": next((entry["taken"] for entry in reversed(commissioned) if "taken" in entry), None),
         "lines": next((outcome["lines"] for outcome in reversed(outcomes) if "lines" in outcome), None),
         # The latest share counted, with the go whose command printed what it was filled from (the n-th outcome is go n).

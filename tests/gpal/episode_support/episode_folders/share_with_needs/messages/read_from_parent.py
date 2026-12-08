@@ -1,7 +1,9 @@
 ACCEPTS = {
-    "needs": "what the parent needs back, each {name, what, for, form} and claim for a number; the root's code gives it",
+    "needs": "what the parent needs back, each {name, what, for, form} and measure for a number; the root's code gives it",
     "situation": "optional: what the Episode is built around, as the parent hands it, each {name, kind, what, how, mark}",
-    "claims": "optional: the claims the parent counts, each {name, meaning, about, conditions}; the root's code gives it",
+    "measures": "optional: the measures the parent counts, each {name, meaning}; the root's code gives it",
+    "subject": "optional: the words of the task statement that name the particular thing every result is about; the root's code gives it",
+    "conditions": "optional: the conditions the task puts on what counts, each {name, quoted_from_task}; the root's code gives it",
     "word": "optional: the word to look for; needle when it is not given",
 }
 REQUIRED = ()

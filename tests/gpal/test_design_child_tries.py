@@ -23,6 +23,7 @@ import copy
 import pytest
 
 from gpal.episodic_workflow.episode_support import folder_tests
+from gpal.episodic_workflow.root.messages.read_from_child import design_held
 from gpal.episodic_workflow.episode_support import scripted_goes as scripting
 from gpal.episodic_workflow.episode_support.episode_folder_checks_messages import COLUMN
 from gpal.episodic_workflow.episode_support.episode_graders import ELEMENTS, MEASURED_COLUMNS
@@ -106,7 +107,7 @@ def test_after_a_write_that_changes_the_folder_the_outcome_holds_the_tests_and_t
     assert outcome["did"] == "write" and outcome["tested"] is not None and "clean" in outcome["tested"]
     tests = outcome["tests"]
     assert set(tests["results"]) == {name for name, test in folder_tests.TESTS.items() if test["level"] != "real"}
-    assert set(tests["levels"]) == {"static", "scripted"}
+    assert set(tests["levels"]) == {"static", "scripted", folder_tests.CRITERIA}
     # Its levels are columns of the credit, as the scoring sheet holds them.
     assert all(outcome["scoring"]["columns"][level] == (share or 0.0) for level, share in tests["levels"].items())
     assert designing.credit() == outcome["scoring"]["credit"]
@@ -201,31 +202,37 @@ def test_most_is_the_scoring_sheets_most_with_every_column_full():
     full = {element: {"share": 1.0, "failed": None} for element in ELEMENTS}
     checks = {name: {"passed": True} for name in checks_of({})}
     measured = {"seen": {"measured": {COLUMN: 1.0}}}
-    scored = scoring(full, checks, {}, measured, dict.fromkeys(folder_tests.LEVELS, 1.0))
+    scored = scoring(full, checks, {}, measured, dict.fromkeys((*folder_tests.LEVELS, folder_tests.CRITERIA), 1.0))
 
     assert scored["credit"] == scored["most"] == most()
     # The scoring sheet's measured columns are those the checks and the tests give.
-    assert {COLUMN, *folder_tests.LEVELS} == set(MEASURED_COLUMNS)
+    assert {COLUMN, *folder_tests.LEVELS, folder_tests.CRITERIA} == set(MEASURED_COLUMNS)
 
 
-def test_the_report_offers_the_tests_and_the_roots_view_shows_the_level_shares_and_the_real_runs_lines(designing, tmp_path):
+def test_a_design_whose_real_run_fails_heavy_tests_reports_the_failing_parts_and_the_roots_view_shows_them_whole(designing, tmp_path):
     designing.write_all(SOUND, ALL_MET)
     _try(designing, Children(tmp_path), _bad_run())
     final = designing.design.parts["final_to_parent"]
-    report = final.final_to_parent(designing.summary(), list(DESIGN_ASKED))
+    summary = designing.summary()
+    report = final.final_to_parent(summary, list(DESIGN_ASKED))
 
-    assert "tests" in DESIGN_ASKED and "tests" in final.OFFERS
     assert report_problems(designing.design, list(DESIGN_ASKED), report) == []
-    tests = report["found"]["tests"]
-    assert tests["levels"] == designing.summary()["levels"] and report["found"]["never_run"] is False
-    assert tests["real_run"]["goes"] == 1 and "results" not in tests["real_run"]
-
-    lines = root_view._design_shown(report["found"])["tests"]
-    levels = tests["levels"]
-    assert lines[0] == ", ".join(f"{level} {'not made' if share is None else f'{share:.2f}'}" for level, share in levels.items())
-    assert lines[1].startswith("its real run made 1 goes and ended by the time given")
-    real_sentences = [f"{file}: {sentence}" for file, said in tests["real_run"]["by_file"].items() for sentence in said]
-    assert real_sentences and all(any(line.startswith(sentence[:60]) for line in lines[2:]) for sentence in real_sentences)
+    assert report["found"]["levels"] == summary["levels"] and "ready" not in report["found"]
+    said = report["not_settled"]["ready"]
+    # What is named is the tests' own sentences, with their files, of heavy tests that failed: at most PARTS_SAID.
+    heavy = {
+        f"{file}: {sentence.rstrip('.')}"
+        for results in (summary["tests"]["results"], summary["real_run"]["results"])
+        for name, entry in results.items()
+        if folder_tests.TESTS[name]["worth"] >= final.HEAVY and (entry["made"] or entry["kept"]) and (entry["share"] or 0.0) < 1.0 and entry["share"] is not None
+        for file, sentence in entry["by_file"].items()
+    }
+    named = [part for part in heavy if part in said]
+    assert 0 < len(named) <= final.PARTS_SAID
+    # The root keeps and shows it whole, beside the level shares.
+    shown = root_view._design_shown(design_held(report))
+    assert shown["not_ready"] == said and "ready" not in shown
+    assert shown["levels"] == ", ".join(f"{level} {'not made' if share is None else f'{share:.2f}'}" for level, share in summary["levels"].items())
 
 
 # The one choice a scripted answer cannot be admitted for, whatever the form: its made-up inputs must hold at least two

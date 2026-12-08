@@ -12,7 +12,7 @@ import textwrap
 import pytest
 
 from gpal.episodic_workflow.episode_support import folder_tests
-from gpal.episodic_workflow.episode_support.folder_tests import CHILD_RUNS, LEVELS, LOADS, TESTS
+from gpal.episodic_workflow.episode_support.folder_tests import CHILD_RUNS, CRITERIA, LEVELS, LOADS, TESTS
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
 from gpal.episodic_workflow.episode_support.scripted_goes import scripted_goes
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
@@ -150,7 +150,10 @@ CREDIT_READS_WHAT_NO_SUMMARY_HOLDS = {
     )
 }
 
-STATIC_AND_SCRIPTED = [name for name, test in TESTS.items() if test["level"] != "real"]
+STATIC_AND_SCRIPTED = [name for name, test in TESTS.items() if test["level"] in ("static", "scripted")]
+# The criteria tests made after a change, which wait for a request that hands criteria, and the one of a real run.
+CRITERIA_TESTS = [name for name, test in TESTS.items() if test["level"] == CRITERIA]
+CRITERIA_REAL = "criteria_met_in_the_real_run"
 SCRIPTED = [name for name, test in TESTS.items() if test["level"] == "scripted"]
 REAL = [name for name, test in TESTS.items() if test["level"] == "real"]
 # Shown and not scored: their share is None on purpose.
@@ -217,7 +220,7 @@ def test_every_test_in_the_table_is_made_by_one_of_the_two_functions_and_reads_f
     assert made == set(TESTS)
     holdable = set(PARTS) | {SETTINGS_FILE, "*"}
     for test in TESTS.values():
-        assert test["level"] in LEVELS
+        assert test["level"] in (*LEVELS, CRITERIA)
         assert test["reads"] and set(test["reads"]) <= holdable
         assert test["worth"] > 0
         assert test["about"].strip()
@@ -243,7 +246,8 @@ def test_a_folder_with_a_part_missing_gets_the_static_test_and_no_scripted_one(t
 def test_a_sound_folder_gets_every_static_and_scripted_test_made_with_a_share(tmp_path):
     result = after_change(write_folder(tmp_path))
 
-    assert result["not_made"] == {}
+    # MESSAGE hands no criteria, so the criteria tests have nothing to try and wait.
+    assert set(result["not_made"]) == set(CRITERIA_TESTS)
     for name in STATIC_AND_SCRIPTED:
         entry = result["results"][name]
         assert entry["made"] and not entry["kept"] and entry["needs"] == []
@@ -304,19 +308,30 @@ def test_a_summary_that_reads_nothing_the_task_returns_is_said_under_internal_su
     assert "read nothing the task returned" in entry["by_file"][SUMMARY]
     assert entry["by_file"][SUMMARY] in result["by_file"][SUMMARY]
     assert entry["share"] < sound["results"]["summary_carries_what_the_task_returns"]["share"]
-    assert SUMMARY not in sound["by_file"]
+    assert SUMMARY not in sound["results"]["summary_carries_what_the_task_returns"]["by_file"]
+
+
+# The same task with every command a few thousand characters longer, which every stood-in command prints back.
+LONGER_COMMANDS = {"task.py": FILES["task.py"].replace('tools["run"](answer["command"])', 'tools["run"](answer["command"] + " # " + "x" * 4000)')}
 
 
 @pytest.mark.parametrize("changed", [{}, COMMAND_OPTIONAL, SUMMARY_READS_NOTHING, CREDIT_READS_WHAT_NO_SUMMARY_HOLDS])
-def test_what_is_returned_is_json_holds_no_goes_or_calls_is_smaller_than_scripted_goes_and_has_no_empty_list(tmp_path, changed):
+def test_what_is_returned_is_json_holds_no_goes_or_calls_does_not_grow_with_what_tools_return_and_has_no_empty_list(tmp_path, changed):
     path = write_folder(tmp_path, changed)
     result = after_change(path)
     with loaded(path) as folder:
         made = asyncio.run(scripted_goes(folder, MESSAGE))
+    longer_path = write_folder(tmp_path / "longer", {**LONGER_COMMANDS, **{file: text for file, text in changed.items() if file != "task.py"}})
+    longer = after_change(longer_path)
+    with loaded(longer_path) as folder:
+        made_longer = asyncio.run(scripted_goes(folder, MESSAGE))
 
     written = json.dumps(result, allow_nan=False)
     assert json.loads(written) == result
-    assert len(written) < len(json.dumps(made, default=repr))
+    # What the tools returned is not handed on: the goes grow by thousands of characters and what is returned by
+    # a small part of that (a few counts of characters, written in more digits).
+    grown = len(json.dumps(made_longer, default=repr)) - len(json.dumps(made, default=repr))
+    assert grown > 4000 and len(json.dumps(longer)) - len(written) < grown / 10
     held = {key for key, inner in _keys(result) if isinstance(inner, (list, dict))}
     assert not held & {"goes", "calls", "outcome", "asks", "tries", "findings"}
     assert all(said for said in result["by_file"].values())
@@ -399,8 +414,10 @@ def test_a_run_repeating_one_step_with_credit_never_rising_reads_lower_than_one_
     moving = folder_tests.tests_of_real_run(path, MESSAGE, VARIES, CAME_BACK, "time_given")
 
     assert stuck["goes"] == len(REPEATS) and moving["goes"] == len(VARIES)
-    # No runs of children were handed in, so the one test that reads them waits for them.
-    assert stuck["not_made"] == moving["not_made"] == {PASSES: [CHILD_RUNS]}
+    # No runs of children were handed in, so the one test that reads them waits for them; MESSAGE hands no
+    # criteria, so the criteria test waits too.
+    assert set(stuck["not_made"]) == set(moving["not_made"]) == {PASSES, CRITERIA_REAL}
+    assert stuck["not_made"][PASSES] == moving["not_made"][PASSES] == [CHILD_RUNS]
     for name in ("goes_return_something_new", "credit_rises_on_working_goes",
                  "not_ended_before_anything_was_earned", "what_was_asked_came_back"):
         assert stuck["results"][name]["share"] < moving["results"][name]["share"]
@@ -423,13 +440,14 @@ def test_with_a_folder_that_does_not_load_the_real_tests_that_read_only_the_goes
     assert result["results"]["summary_remembers_real_goes"]["made"] is False
     # Not made: what needs the folder, and what needs the runs of children, which were not handed in.
     missing = {LOADS, CHILD_RUNS}
-    assert result["not_made"] == {
+    assert {name: said for name, said in result["not_made"].items() if name != CRITERIA_REAL} == {
         name: [need for need in TESTS[name]["needs"] if need in missing]
         for name in REAL
         if missing & set(TESTS[name]["needs"])
     }
     for name in REAL:
-        if not missing & set(TESTS[name]["needs"]):
+        # The criteria test has nothing to try: MESSAGE hands no criteria.
+        if not missing & set(TESTS[name]["needs"]) and name != CRITERIA_REAL:
             assert result["results"][name]["made"]
 
 
@@ -591,6 +609,116 @@ def test_a_stop_rule_that_stops_a_gaining_run_reads_below_one_that_lets_it_go_on
     assert stops["numbers"]["gain"] == goes_on["numbers"]["gain"] == 1.0
     for entry in (stops, goes_on):
         assert entry["numbers"]["waits_at_start"]["least"] <= entry["numbers"]["waits_at_start"]["most"]
+
+
+# --- a job with a finite target: a stop at the target is no stop of a gaining run -------------------------------------
+
+# A quarter of the way for each go that did something, and no more than the whole: four such goes reach the target.
+REACHES_A_TARGET = {
+    CREDIT: textwrap.dedent(
+        """        MEANING = "How far the steps are done, from 0 to 1: a quarter for each go that did something."
+
+
+        def credit(summary):
+            return min(1.0, 0.25 * len(summary["done"]))
+        """
+    )
+}
+
+
+def _completion(stop):
+    """A stop rule on the library's estimator for a finite target, each go observed with its rise of credit and, as
+    its time, its number in minutes; ``stop`` is what should_stop returns."""
+    return {
+        **REACHES_A_TARGET,
+        ESTIMATOR: textwrap.dedent(
+            """            from fractions import Fraction
+
+            from numeric_control_library.completion import (
+                PROGRESS_TIME_VERSION,
+                STATUS_NORMAL,
+                CompletionYieldEstimator,
+                predicted_gain_upper_bound,
+            )
+
+            FORMULA = "The library's completion estimator, TARGET its target; stop when the upper bound of the next gain is at or below continuation_cost."
+            SETTINGS = {"continuation_cost": 0.05, "uncertainty_alpha": 0.05}
+            TARGET = 1.0
+            CLOCK = "this_record"
+            MINUTE = 60_000_000_000
+
+
+            def _receipt(go, first):
+                return {"version": PROGRESS_TIME_VERSION, "status": "available", "point_kind": "progress_receipt", "run_id": CLOCK,
+                        "episode_id": CLOCK, "boot_id": CLOCK, "origin_monotonic_ns": 0, "observed_monotonic_ns": go * MINUTE,
+                        "reference_observation_monotonic_ns": first * MINUTE, "reference_elapsed_seconds": first * 60.0,
+                        "elapsed_seconds": go * 60.0}
+
+
+            def fit(record, settings):
+                estimator = CompletionYieldEstimator(record[0]["credit_before"], TARGET, {"uncertainty_alpha": settings["uncertainty_alpha"]})
+                held = Fraction(record[0]["credit_before"])
+                for entry in record:
+                    rise = float(Fraction(entry["credit_after"]) - held)
+                    held += Fraction(rise)
+                    estimator.observe(rise, context={"progress_time": _receipt(entry["go"], record[0]["go"])})
+                band = estimator.state().expected_next_gain
+                known = band.status_code == STATUS_NORMAL
+                return {
+                    "fitted": known,
+                    "expected_next_gain": band.value if known else None,
+                    "upper": band.upper if known else None,
+                    "stop": known and predicted_gain_upper_bound(band, settings["continuation_cost"]).stop,
+                    "left": TARGET - record[-1]["credit_after"],
+                    "last": record[-1]["credit_after"] - record[-1]["credit_before"],
+                }
+
+
+            def should_stop(fit_result, settings):
+                return STOP
+            """
+        ).replace("STOP", stop),
+    }
+
+
+STOPS_AT_ITS_TARGET = _completion('fit_result["stop"]')
+# The same rule, made to stop as soon as one more gain like the last would reach the target.
+STOPS_ONE_GAIN_SHORT = _completion('fit_result["stop"] or fit_result["left"] <= fit_result["last"]')
+# Ends every run after its fourth go, which is the very go on which gains of a quarter reach the target.
+STOPS_AFTER_FOUR_GOES = {
+    **REACHES_A_TARGET,
+    ESTIMATOR: textwrap.dedent(
+        """        FORMULA = "The run is given most_goes goes."
+        SETTINGS = {"most_goes": 4}
+
+
+        def fit(record, settings):
+            return {"fitted": True, "expected_next_gain": 1.0 / len(record), "upper": 1.0 / len(record), "goes": len(record)}
+
+
+        def should_stop(fit_result, settings):
+            return fit_result["goes"] >= settings["most_goes"]
+        """
+    ),
+}
+
+
+def test_a_rule_that_stops_at_its_target_passes_and_the_same_rule_made_to_stop_one_gain_short_of_it_fails(tmp_path):
+    at_target = after_change(write_folder(tmp_path / "at_target", STOPS_AT_ITS_TARGET))["results"][STOP_RULE]
+    short = after_change(write_folder(tmp_path / "short", STOPS_ONE_GAIN_SHORT))["results"][STOP_RULE]
+
+    # Both end the run gaining a quarter on every go; only the first does so where the credit reaches what it can.
+    assert at_target["numbers"]["gain"] == short["numbers"]["gain"] == 0.25
+    assert (at_target["share"], short["share"]) == (1.0, 0.0)
+    assert "not of a run still gaining" in at_target["by_file"][ESTIMATOR]
+    assert "ends a run that is still gaining" in short["by_file"][ESTIMATOR]
+
+
+def test_a_rule_that_ends_a_gaining_run_after_a_fixed_number_of_goes_fails_though_the_target_is_reached_on_that_go(tmp_path):
+    entry = after_change(write_folder(tmp_path, STOPS_AFTER_FOUR_GOES))["results"][STOP_RULE]
+
+    assert entry["numbers"]["gain"] == 0.25 and entry["share"] == 0.0
+    assert "ends a run that is still gaining" in entry["by_file"][ESTIMATOR]
 
 
 # --- the information flow: shown under its files, not scored ---------------------------------------------------------

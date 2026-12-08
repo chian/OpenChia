@@ -8,7 +8,7 @@ settings taken stop it, and a stop right after the last go that gained. The
 first is the score there was, the last what there was to gain.
 
 The settings the Episode began from are those its first record ran under (the
-run the parent gave, or else the first test run). A test run made later runs
+run the parent pointed to, or else the first test run). A test run made later runs
 under the best taken, so measuring each record against its own settings would
 read a run under the best as nothing gained and take back what was earned; it
 is measured against the same settings as the first, so the credit is always

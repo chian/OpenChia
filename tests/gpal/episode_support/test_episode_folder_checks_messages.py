@@ -1,7 +1,7 @@
 """The measured share of how much of what its commands return a folder passes on, and whether what mattered comes back.
 
 Each test writes a small folder: one go runs one command that counts which text files hold a word, asks its model
-whether the count can be taken, and reports the share for its parent's claim with a line of words. The folders differ
+whether the count can be taken, and reports the share for its parent's measure with a line of words. The folders differ
 only in what the go hands on: what it shows its model, what it puts in its outcome, and how much of the command's
 output it reads. The contracts: a go that hands its model the whole output scores lower on pass-through than one that
 hands on only the lines it read, and the reason names that hand-off; a go that hands the output on at every hand-off
@@ -20,7 +20,7 @@ from gpal.episodic_workflow.episode_support.episode_folder_checks_messages impor
 from gpal.episodic_workflow.episode_support.episode_graders import offset_share, scoring_sheet
 
 NEEDS = [
-    {"name": "share", "what": "the share of the files that hold the word", "for": "to weigh it", "claim": "share_held"},
+    {"name": "share", "what": "the share of the files that hold the word", "for": "to weigh it", "measure": "share_held"},
     {"name": "counted", "what": "how many hold it, in words", "for": "to read it"},
 ]
 COMMANDS = [{"command": "python3 count.py", "exit_code": 0, "output": "files holding the word: 1 of 2\nshare: 0.5\n"}]
@@ -28,7 +28,7 @@ ANSWERS = [{"choice": "take", "why": "the command printed the count"}]
 
 FILES = {
     "goal.py": 'GOAL = "What share of the text files in the working folder hold the word, shown by a command that counts them?"\n'
-    'RESULT = "The share as one number for the parent\'s claim, and a line saying how many files hold the word."\n',
+    'RESULT = "The share as one number for the parent\'s measure, and a line saying how many files hold the word."\n',
     "episode.py": "from gpal.episodic_workflow.episode_support.model_asking import ask_model\n"
     "from gpal.episodic_workflow.episode_support.terminal_command import run_command\n\n"
     'TOOLS = {"run_command": run_command, "ask_model": ask_model}\n',
@@ -48,20 +48,20 @@ FILES = {
     "def read_from_parent(message):\n"
     '    return {"from_parent": {"settle": message["settle"], "for": message["for"]}, "needs": list(message["given"].get("needs") or [])}\n',
     "messages/internal_summary.py": "def internal_summary(given, outcomes):\n"
-    '    claim = next((need["claim"] for need in given["needs"] if need.get("claim")), None)\n'
+    '    measure = next((need["measure"] for need in given["needs"] if need.get("measure")), None)\n'
     "    share = counted = printed = None\n"
     "    for go, outcome in enumerate(outcomes, start=1):\n"
     '        if outcome.get("share") is not None:\n'
     '            share = {"value": outcome["share"], "go": go}\n'
     '        counted = outcome.get("counted") or counted\n'
     '        printed = outcome.get("printed") or printed\n'
-    '    return {"from_parent": given["from_parent"], "claim": claim, "share": share, "counted": counted, "printed": printed}\n',
+    '    return {"from_parent": given["from_parent"], "measure": measure, "share": share, "counted": counted, "printed": printed}\n',
     "messages/final_to_parent.py": 'OFFERS = {"share": "the share as one number", "counted": "how many files hold the word", "printed": "what the command printed"}\n\n\n'
     "def final_to_parent(summary, asked):\n"
     "    found, not_settled = {}, {}\n"
     "    for piece in asked:\n"
-    '        if piece == "share" and summary["share"] is not None and summary["claim"] is not None:\n'
-    '            found["share"] = {"claim": summary["claim"], "value": summary["share"]["value"], "go": summary["share"]["go"]}\n'
+    '        if piece == "share" and summary["share"] is not None and summary["measure"] is not None:\n'
+    '            found["share"] = {"measure": summary["measure"], "value": summary["share"]["value"], "go": summary["share"]["go"]}\n'
     '        elif piece == "counted" and summary["counted"] is not None:\n'
     '            found["counted"] = summary["counted"]\n'
     "        else:\n"

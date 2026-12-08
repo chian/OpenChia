@@ -19,7 +19,7 @@ own part: 15 of 511 is log 16 / log 512 = 0.44. "most" is what the library's
 it and not written here. Progress runs from 0 to 1, and 1 is the target.
 
 An action is a go that did something: a write, a patch, a check, a read, a
-search or a try (a short real run of the folder). Each is observed with the signed rise of progress it made and the real
+search, a lookup of examples or a try (a short real run of the folder). Each is observed with the signed rise of progress it made and the real
 time it ended, so a quick read weighs as the short time it took and a long
 stretch of goes that add nothing wears the forecast down. A go that did nothing
 (an answer from the model that could not be used, an ask refused in front of the
@@ -55,7 +55,7 @@ FORMULA = (
     "and full; p runs from 0 (nothing met, no check passed) to 1 (every column full), each column adding its own part, "
     "and 1 is the target. The fit is the library's completion estimator "
     "(numeric_control_library.completion.CompletionYieldEstimator) with the progress before the record's first go as "
-    "its initial credit and 1 as its target. Each action (a write, a patch, a check, a read, a search or a try, in order) is "
+    "its initial credit and 1 as its target. Each action (a write, a patch, a check, a read, a search, a lookup or a try, in order) is "
     "observed with the signed rise of progress it made, p after it minus p before it, a fall included, and with the "
     "seconds from the start of the record's first go to the end of the action as its real time; a go that did "
     "nothing is left out of everything. The estimator fits a declining rate of gain against real time to the whole "
@@ -80,7 +80,7 @@ SETTINGS: dict[str, Any] = {
 }
 
 # What a go did when it did something: only these goes are actions.
-ACTIONS = ("write", "patch", "check", "read", "search", "try")
+ACTIONS = ("write", "patch", "check", "read", "search", "lookup", "try")
 TARGET = 1.0
 # Every receipt is of this one record, so its run, Episode and boot are named the same in each.
 SAME_CLOCK = "design_child_record"
@@ -101,7 +101,8 @@ def progress(credit: float, top: float) -> float:
 
 
 def actions(record: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The goes of the record that did something: its writes, patches, checks, reads, searches and tries, in order."""
+    """The goes of the record that did something: its writes, patches, checks, reads, searches, lookups and tries, in
+    order."""
 
     return [entry for entry in record if entry["outcome"].get("did") in ACTIONS]
 

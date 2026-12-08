@@ -1,4 +1,5 @@
-"""Ask the model once and return the admitted answer.
+"""Ask the model once and return the admitted answer; the form of the answer and its check are made from one
+description by form_and_check.
 
 An answer that cannot be used raises ``Rejection`` carrying what the model gave
 and why it was refused; nothing here asks again. Whether to ask again is the
@@ -39,11 +40,11 @@ _CODES = {
 
 
 class Rejection(ValueError):
-    """An answer that cannot be used as it stands.
+    """An answer that cannot be used as it stands: ``code``, ``where`` and ``detail`` say what was wrong and where,
+    and ``rejected``, which ``ask_model`` fills in, is the text the model gave. A ``then=`` check given to
+    ``form_and_check`` raises it, for example ``raise Rejection("outside", "path", "a path stays inside work/")``.
 
-    ``rejected`` is the text the model gave. ``admit`` functions raise it with
-    three parts; ``ask_model`` fills in ``rejected``. A ``ValueError`` so the
-    model call library reports it as a rejected answer.
+    A ``ValueError`` so the model call library reports it as a rejected answer.
     """
 
     def __init__(self, code: str, where: str, detail: str, rejected: str = "") -> None:
@@ -126,45 +127,29 @@ def _model_type() -> str:
 
 
 async def ask_model(role: str, instructions: str, text: str, admit: Callable[[Any], Any], form: Mapping[str, Any]) -> Any:
-    """Ask once for JSON and return what ``admit`` accepts, or raise ``Rejection``.
+    """Ask the model once and return what ``admit`` returns for its answer: ``role`` names the ask in the record, the
+    model reads ``instructions`` and ``text``, and ``form``, the JSON schema of one answer, goes with them; make
+    ``form`` and ``admit`` together with ``form_and_check``. Raises ``Rejection`` (``rejected``, the text the model
+    gave) when the answer is not JSON or ``admit`` refuses it, never asking again; ``ModelUnavailable`` when the
+    model cannot be reached; ``RequestRefused`` when the service refuses the request itself, ``RefusedByFirewall``
+    when something in front of it does; ``TypeError`` when ``form`` is not a dict. For example, with ``FORM, admit = form_and_check({"requires": {"why":
+    "text"}, "choices": {"measure": {"requires": {"command": "text"}}, "end": {}}})``,
+    ``await tools["ask_model"]("chooses the next step", INSTRUCTIONS, shown, admit, FORM)`` gives
+    ``{"choice": "measure", "why": "count the rows", "command": "wc -l data.csv"}``.
 
-    ``admit(value)`` returns the admitted value or raises ``Rejection``. The
-    model is asked through the supplied ``model_transport``; ``role`` names
-    the ask in whatever the transport records.
+    The model is asked through the supplied ``model_transport``. Told only to
+    answer in JSON, a model that opens its replies with a sentence about what
+    it will do next gave that sentence as the JSON and no answer; asked the
+    same questions with the form of the answer, every answer it gave could be
+    used. A form written apart from its check drifted from it, and the check
+    refused answers the form allowed; ``form_and_check`` makes both from one
+    description, in the shape the service takes: an object at its top, and a
+    piece one choice needs required by that choice's ``anyOf`` branch.
 
-    ``form`` is a JSON schema, as a dict, that says what one answer looks
-    like. It goes to the model service with the question. Make ``form`` and
-    ``admit`` together from one description of the answer with
-    ``form_and_check``, so the two cannot disagree. Told only to answer
-    in JSON, a model that opens its replies with a sentence about what it will
-    do next gave that sentence as the JSON and no answer; asked the same
-    questions with the form of the answer, every answer it gave could be used.
-    A form holds the keys every reply has, in the order a reply opens with
-    them, and a piece that one choice needs is required by the ``anyOf``
-    branch that choice falls in, so the model service is told of it: a form
-    that leaves such a piece out lets the service answer that choice without
-    it, and ``admit`` then refuses every such answer the form allows. For a
-    choice among "look", "write" and "end", where a write needs its path and
-    its text::
-
-        {"type": "object",
-         "properties": {"choice": {"type": "string", "enum": ["look", "write", "end"]},
-                        "why": {"type": "string"}},
-         "required": ["choice", "why"],
-         "anyOf": [{"properties": {"choice": {"enum": ["write"]},
-                                   "path": {"type": "string"}, "text": {"type": "string"}},
-                    "required": ["path", "text"]},
-                   {"properties": {"choice": {"enum": ["look", "end"]}}}]}
-
-    It need not forbid further keys: ``admit`` still decides what is
-    admitted. Write it as an object at
-    its top, which every Responses service takes, where some refuse a list
-    there: an answer that is a list goes under one key, as in
-    ``{"found": [...]}``. A form the
-    service cannot take, such as one whose "enum" is not a list, makes it
-    refuse the request: that raises ``RequestRefused`` with what the service
-    said, and the run of the Episode that asked fails by its own doing. A
-    request refused in front of the service for what its text holds (an HTTP
+    A form the service cannot take, such as one whose "enum" is not a list,
+    makes it refuse the request: that raises ``RequestRefused`` with what the
+    service said, and the run of the Episode that asked fails by its own doing.
+    A request refused in front of the service for what its text holds (an HTTP
     403 answered with a page, not the service's own JSON error) raises
     ``RefusedByFirewall``, a ``RequestRefused`` whose words never hold the
     request's text; an Episode that catches it can stop sending what was refused.
@@ -231,6 +216,7 @@ class _Kind(NamedTuple):
     type: str  # the JSON schema type the form gives a piece of this kind
     words: str  # what a refusal says such a piece is
     take: Callable[[Any], Any]  # the piece as admitted, or _WRONG
+    one_of: tuple[str, ...] = ()  # the words the form lists, for a piece that is one of given words
 
 
 _WRONG = object()
@@ -246,15 +232,37 @@ KINDS = {
 }
 
 
-def _pieces(said: Any, where: str) -> dict[str, str]:
-    """``said``, a dict of piece names to kinds, or a ``ValueError`` saying what in the description is wrong."""
+def _kind(said: Any) -> _Kind | None:
+    """The kind a description says for a piece: one of KINDS, said by its name, or the kind of a piece that is one of
+    given words, said as the list of them; None when ``said`` is neither. The words are texts, none twice and none
+    empty, since empty text counts as a piece left out.
 
-    if not isinstance(said, Mapping) or not all(isinstance(name, str) and isinstance(kind, str) and kind in KINDS for name, kind in said.items()):
-        raise ValueError(f"{where} is a dict of piece names to kinds, each kind one of: {', '.join(KINDS)}; it was {said!r}")
-    return dict(said)
+    The form lists the very words the check admits, and a refusal says such a piece as it says the choice of step
+    ("one of: ...").
+    """
+
+    if isinstance(said, str):
+        return KINDS.get(said)
+    words = tuple(said) if isinstance(said, (list, tuple)) else ()
+    if not words or not all(isinstance(word, str) and word.strip() for word in words) or len(set(words)) != len(words):
+        return None
+    return _Kind("string", f"one of: {', '.join(words)}", lambda value: value if value in words else _WRONG, words)
 
 
-def _parts(said: Any, keys: tuple[str, ...], where: str) -> tuple[dict[str, str], dict[str, str]]:
+def _pieces(said: Any, where: str) -> dict[str, _Kind]:
+    """``said``, a dict of piece names to kinds, each name with its kind; or a ``ValueError`` saying what in the
+    description is wrong."""
+
+    kinds = {name: _kind(kind) for name, kind in said.items()} if isinstance(said, Mapping) else None
+    if kinds is None or not all(isinstance(name, str) and kind is not None for name, kind in kinds.items()):
+        raise ValueError(
+            f"{where} is a dict of piece names to kinds, each kind one of: {', '.join(KINDS)}, or a list of the words "
+            f"the piece is one of; it was {said!r}"
+        )
+    return kinds
+
+
+def _parts(said: Any, keys: tuple[str, ...], where: str) -> tuple[dict[str, _Kind], dict[str, _Kind]]:
     """What ``said`` requires and what it may hold; a ``ValueError`` when it holds a key other than ``keys``, so a
     misspelt key is told and not passed over."""
 
@@ -266,14 +274,24 @@ def _parts(said: Any, keys: tuple[str, ...], where: str) -> tuple[dict[str, str]
     return requires, may
 
 
-def _properties(pieces: dict[str, str]) -> dict[str, Any]:
-    return {name: {"type": KINDS[kind].type} for name, kind in pieces.items()}
+def _properties(pieces: dict[str, _Kind]) -> dict[str, Any]:
+    return {name: {"type": kind.type, **({"enum": list(kind.one_of)} if kind.one_of else {})} for name, kind in pieces.items()}
 
 
 def form_and_check(
     description: Mapping[str, Any], then: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 ) -> tuple[dict[str, Any], Callable[[Any], dict[str, Any]]]:
-    """The pair ``(form, admit)`` for ``ask_model``, both made from one description of an answer.
+    """The pair ``(form, admit)`` for ``ask_model``, both made from one description of an answer, so the check
+    admits what the form allows. In the description, "requires" and "may" name the pieces every answer gives and
+    may give; "choices", when the answer is a choice of step, names each step with its own "requires" and "may";
+    "choice" names the piece that holds the step ("choice" when left out); each piece is a name and its kind: "text",
+    "number", "whole number", "yes or no", "list", "object", or a list of the words it is one of (["found",
+    "nothing_there", "not_looked", "could_not_look"]). ``admit(value)`` returns the choice and the pieces
+    named for it (others left out), or raises ``Rejection``; ``then``, when given, is called with that and returns it
+    or raises ``Rejection``. A description that cannot be read raises ``ValueError``. For example
+    ``FORM, admit = form_and_check({"requires": {"why": "text"}, "choices": {"measure": {"requires": {"command":
+    "text"}}, "end": {}}})``: ``admit({"choice": "measure", "why": "count the rows", "command": "wc -l data.csv"})``
+    gives that answer back, and ``admit({"choice": "measure", "why": "count the rows"})`` raises ``Rejection``.
 
     Written apart, a form and its check drifted: in every Episode folder built
     and tried ahead of time, the task's check refused an answer its form
@@ -283,42 +301,33 @@ def form_and_check(
     kind, is admitted; the one exception is text that is empty or only spaces,
     which counts as missing.
 
-    The description is a plain dict. "requires" names the pieces every answer
-    gives and "may" those it may give, each a dict of piece name to kind, a
-    kind being one of "text", "number", "whole number", "yes or no", "list"
-    or "object". "choices", when the answer is a choice among steps, names each
-    step with the pieces it "requires" and those it "may" hold; "choice" is the
-    name of the piece that holds the step, "choice" when left out. For a
-    choice among "measure", "fix" and "end", where a measure needs its command
-    and a fix the file and its text::
-
-        FORM, admit = form_and_check({
-            "requires": {"why": "text"},
-            "choices": {
-                "measure": {"requires": {"command": "text"}, "may": {"seconds": "number"}},
-                "fix": {"requires": {"file": "text", "text": "text"}},
-                "end": {},
-            },
-        })
-
     The form is the shape GPAL's forms have, which the model service takes:
     at its top the choice (with its ``enum``) and the pieces every answer
     gives, in the order a reply opens with them; then an ``anyOf`` with one
     branch per step, naming it, with that step's pieces and its ``required``
     (a step that requires nothing more has no ``required``).
 
+    A piece whose kind is a list of words is text that is one of them: the
+    form gives it those words as its ``enum``, so the model is sent the
+    literal values it picks from, and the check refuses any other, naming the
+    piece and the words it may be. Without this kind an Episode added the
+    words to its form by hand and checked them apart in ``then``, which is a
+    form and a check written apart again. "choices" is for the one piece that
+    says which step the answer takes, since what else the answer holds turns
+    on it; a list of words is for any other piece.
+
     ``admit(value)`` returns the answer as admitted: the choice, the pieces
     every answer requires, those of its step, and any of the step's optional
     pieces that were given; a piece the description does not name for that
     step is left out. A whole number sent as 2.0 is admitted as 2. Otherwise it
     raises ``Rejection`` with the first thing wrong: not an object, a step not
-    named, a required piece missing or empty, a piece of the wrong kind.
+    named, a required piece missing or empty, a piece of the wrong kind or not
+    one of its words.
     ``then``, when given, is the Episode's own further check, for a rule a kind
     cannot say (a path must stay inside a folder): it is called with the
     admitted answer and returns it, changed or not, or raises ``Rejection``.
-
-    A description that cannot be read raises ``ValueError`` when the pair is
-    made, before anything is asked.
+    A description that cannot be read raises when the pair is made, before
+    anything is asked.
     """
 
     every = _parts(description, ("requires", "may", "choices", "choice"), "the description")
@@ -364,11 +373,11 @@ def form_and_check(
             given = value.get(name)
             if given is None or (isinstance(given, str) and not given.strip()):
                 if needed_by is not None:
-                    raise Rejection("missing_part", name, f'"{name}" is {KINDS[kind].words}, and {needed_by} gives it')
+                    raise Rejection("missing_part", name, f'"{name}" is {kind.words}, and {needed_by} gives it')
                 continue
-            taken = KINDS[kind].take(given)
+            taken = kind.take(given)
             if taken is _WRONG:
-                raise Rejection("malformed_part", name, f'"{name}" is {KINDS[kind].words}')
+                raise Rejection("malformed_part", name, f'"{name}" is {kind.words}')
             admitted[name] = taken
         return then(admitted) if then is not None else admitted
 

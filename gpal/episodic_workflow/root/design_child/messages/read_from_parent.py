@@ -15,8 +15,8 @@ import json
 ACCEPTS = {
     "settle": "What the Episode to design must settle: the question, in the parent's words.",
     "needs": (
-        'What the parent needs back from that Episode, as a list of needs, each {"name", "what", "for"} and "claim" '
-        'when it is a task score for one of the parent\'s claims: "what" is the thing wanted, "for" what the parent '
+        'What the parent needs back from that Episode, as a list of needs, each {"name", "what", "for"} and "measure" '
+        'when it is a task score for one of the parent\'s measures: "what" is the thing wanted, "for" what the parent '
         "will do with it. The Episode offers one piece per need under the need's name, and the parent hands it the "
         'same list under "given", as "needs", in the message of every run.'
     ),
@@ -31,21 +31,24 @@ ACCEPTS = {
         "name inside the directory."
     ),
     "went_wrong": "Optional: what was wrong with the last run of the Episode being revised.",
-    "claims": (
-        'Optional: the claims the parent counts numbers for, as a list of {"name", "meaning", "about", "conditions"}: '
-        '"about", the words of the task that name the particular thing the claim concerns, and "conditions", each '
-        '{"name", "quoted_from_task"} the task puts on what counts. A number for one of '
-        'them is counted only when the report gives it in row form, {"claim": its name, "value": the number, "go": '
-        'the go that printed it}, for example {"claim": "error on held-out", "value": 0.142, "go": 1}; the parent\'s code '
+    "measures": (
+        'Optional: the measures the parent counts numbers for, as a list of {"name", "meaning"}. A number for one of '
+        'them is counted only when the report gives it in row form, {"measure": its name, "value": the number, "go": '
+        'the go that printed it}, for example {"measure": "error on held-out", "value": 0.142, "go": 1}; the parent\'s code '
         'finds the command of that go that printed it. A result measured several ways may come instead as the sheet a '
-        'statistical test returned for what the commands of one go printed, {"claim": its name, "sheet": the sheet, '
+        'statistical test returned for what the commands of one go printed, {"measure": its name, "sheet": the sheet, '
         '"go": that go}. A plain number such as {"error_on_heldout": 0.142} is only written.'
     ),
+    "subject": (
+        "Optional: the subject, as a list of runs of words of the task statement that name the particular thing every "
+        "result is about."
+    ),
+    "conditions": 'Optional: the conditions the task puts on what counts, as a list of {"name", "quoted_from_task"}.',
     "situation": (
         'Optional: what the Episode to design is to be built around, as a list of {"name", "kind": "tool", "data" or '
         '"other", "what", "how", "mark"}: what each is, how it is used, and its mark, a word or phrase every use of it '
-        "holds in a command's text; and, when the root gave them, \"can_show\" (for each claim, whether it "
-        'can give a result, only identify the thing the claim is about, or neither), "covers" and "leaves_out". '
+        "holds in a command's text; and, when the root gave them, \"can_show\" (for each measure, whether it "
+        'can give a result, only identify the subject, or neither), "covers" and "leaves_out". '
         "An item the root saw in what a command printed holds \"seen_in\": "
         '{"command", "file", "chars"} and, when short, "text": the command that printed its own account of how it is '
         "used, the file that keeps that whole output and its size, and the words copied from it. The root hands the "
@@ -66,9 +69,10 @@ def _text(value):
 def read_from_parent(message):
     """The message's own "settle" and "for" under "from_parent", and the pieces it gave, as text (a piece given as
     JSON stays JSON); an optional piece that was not given or is empty is left out. The needs stay a list of
-    needs, each part as text, since code reads them by name. The claims stay
-    a list of {"name", "meaning"} with "about" and "conditions" when given, since code checks the report against
-    their names and hands them on in a run's message; the situation stays a list of items, each
+    needs, each part as text, since code reads them by name. The measures stay
+    a list of {"name", "meaning"}, since code checks the report against their names and hands them on in a run's
+    message, and so do the subject, a list of runs of words, and the conditions, a list of {"name",
+    "quoted_from_task"}, since code hands them on in a run's message too; the situation stays a list of items, each
     part as text, since code looks for each mark, with the "seen_in" an item holds; and the time stays {"allowed",
     "elapsed"} in seconds, None where not a number."""
     given = message["given"]
@@ -78,8 +82,12 @@ def read_from_parent(message):
     for piece in OPTIONAL:
         if piece in given and _text(given[piece]):
             read[piece] = _text(given[piece])
-    if given.get("claims"):
-        read["claims"] = [_claim(claim) for claim in given["claims"]]
+    if given.get("measures"):
+        read["measures"] = [_measure(measure) for measure in given["measures"]]
+    if isinstance(given.get("subject"), list) and given["subject"]:
+        read["subject"] = list(given["subject"])
+    if isinstance(given.get("conditions"), list) and given["conditions"]:
+        read["conditions"] = [dict(condition) for condition in given["conditions"] if isinstance(condition, dict)]
     situation = [item for item in given.get("situation") or [] if isinstance(item, dict)]
     if situation:
         read["situation"] = [_item(item) for item in situation]
@@ -110,10 +118,9 @@ def _need(need):
     return {part: str(value) for part, value in need.items()}
 
 
-def _claim(claim):
-    """A claim by name and meaning, with what it is about and its conditions as lists when the parent gave them."""
-    kept = {"name": str(claim["name"]), "meaning": str(claim["meaning"])}
-    return kept | {part: list(claim[part]) for part in ("about", "conditions") if isinstance(claim.get(part), list)}
+def _measure(measure):
+    """A measure by name and meaning."""
+    return {"name": str(measure["name"]), "meaning": str(measure["meaning"])}
 
 
 def _seconds(value):

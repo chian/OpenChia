@@ -36,18 +36,61 @@ run tells it) and answered here:
   refusal of what the form requires is a finding, because a model that
   answers what the form asks is refused the same way. When nothing the form
   allows is admitted, ``Rejection`` is raised, as ``ask_model`` raises it.
+  The stand-in for the model is a reader that repeats what it was shown, so
+  what a tool returned can be followed through a model step. Where a form
+  offers the outcome words (``outcome_words``) as the values of a piece, that
+  piece says how what the ask shows came out: ``found`` when the ask shows a
+  planted line, ``could_not_look`` when it shows ``FAILURE_LINE``,
+  ``nothing_there`` otherwise; the text pieces beside it hold the line shown
+  (one entry for each planted line shown, where the entries are a list), and
+  such a piece, and a text piece beside it when a line was read, is filled in
+  even when the form leaves it optional. A piece
+  whose values are the outcome words is never taken for the choice of step.
 - ``run_command``: exit code 0 and a few fixed lines holding the command's
   text and a number worked from the command and the go, the same each time
   for the same command and go; then each planted line, when lines are
   planted, so a test can follow text of its choosing from what a tool
-  returned through the folder's own chain.
-- the file tools: a set of files held in memory for this call only.
+  returned through the folder's own chain. With ``first_half`` the planted
+  lines come back only on the goes of the first half, so a test can see
+  whether what was found is still held when later goes find nothing; with
+  ``in_bulk`` they come back in the opposite order with ``FILLER_LINES``
+  around them. With ``empty`` a command's own lines are ``NOTHING_LINE``
+  alone, which holds no number a task could take for a measurement, and a
+  stood-in child settles nothing. With ``failing`` every command comes back with exit code 1
+  and ``FAILURE_LINE`` alone, the file tools come back with it as their
+  error, and a commissioned child's run is recorded as failed, as tools that
+  fail come back in a run.
+- the file tools: a set of files held in memory for this call only. An
+  Episode may look with them where another looks with a command, so what
+  ``read_file`` and ``search_files`` return is planted in as a command's
+  output is: a read's text holds the planted lines after the file's own
+  lines, and a search returns a match for each of them, in ``PLANTED_FILE``
+  under the path searched, whatever was searched for, as a command returns
+  them whatever it ran; ``first_half`` and ``in_bulk`` hold for both. A
+  file nobody wrote reads as not found, as a run finds it, unless lines are
+  planted (then it holds them) or the goes are made ``empty`` (then it
+  holds ``NOTHING_LINE`` alone: it was looked in, and nothing for what was
+  asked is there).
 - ``now``: a clock that moves forward ``CLOCK_STEP`` seconds at each reading.
+- what GPAL's own designing Episode binds to learn of the folder it writes:
+  nothing is loaded, judged or tested. A check of a folder (a function of
+  ``episode_folder_checks`` or one of its sister modules) comes back passed,
+  with a line saying that nothing was checked, and the one that measures
+  with a full share; failing, not passed and holding ``FAILURE_LINE``. The
+  graders (``grade_all``) give every element the sheet of a grader that was
+  not asked: failed, with no share, which a scoring sheet leaves out. The
+  prebuilt tests (``tests_after_change``) come back with none made.
+- ``replay_settings``, which the refining Episode binds: no folder is loaded
+  and no rule replayed. It comes back as a replay under which the record
+  ends at its last go, with what that keeps and saves worked out from the
+  record by the library's own ``measure`` and ``score``; failing, as changes
+  that could not be tried, holding ``FAILURE_LINE``.
 - the support library's printed-number functions and statistical tests, which
-  work on nothing but their arguments, are called for real. Any other bound
-  function (another of the library's, such as ``replay_settings``, which loads
-  a folder from disk; one the folder wrote; one from outside) is not
-  available here: it raises ``NotScripted``, as a tool that fails raises.
+  work on nothing but their arguments, are called for real, and so is its
+  example lookup, which only reads the library's own examples. Any other bound
+  function (another of the library's; one the folder wrote; one from outside)
+  is not available here: it raises ``NotScripted``, as a tool that fails
+  raises.
 
 The stand-ins here answer with content, where the checks' dry-go stand-ins
 (``episode_folder_checks``) answer with nothing, so they are written anew.
@@ -60,7 +103,10 @@ from the parent's own folder), and each child's run is stood in for. The
 stand-in report is made from what the message asks: every asked piece under
 ``"found"`` as text naming the piece on one child run, every one under
 ``"not_settled"`` with a fixed reason on the next, by turns, so both paths of
-the parent's ``read_from_child`` are tried. That is handed what the runner
+the parent's ``read_from_child`` are tried. With lines planted, what it found
+is the planted lines themselves, in order and with nothing around them even
+``in_bulk``: a report is already what the child chose to send, so lines stand
+around a finding only in what a tool returns. That is handed what the runner
 hands it: the child's name, the report, the go's summary and the child's goes,
 two goes made in the runner's shape with credit rising on the first and the
 stop rule saying stop on the second. Later goes are told of that run by
@@ -103,11 +149,14 @@ import sys
 import threading
 import time
 import zlib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
-from gpal.episodic_workflow.episode_support import printed_numbers, statistical_tests
+from gpal.episodic_workflow.episode_support import example_lookup, printed_numbers, statistical_tests
 from gpal.episodic_workflow.episode_support.clock import now
+from gpal.episodic_workflow.episode_support.episode_folder_checks_messages import COLUMN, passes_on_what_matters
+from gpal.episodic_workflow.episode_support.episode_graders import CRITERIA, ELEMENTS, grade_all
 from gpal.episodic_workflow.episode_support.file_tools import (
     LINES_AT_ONCE,
     MATCHES_AT_ONCE,
@@ -116,13 +165,19 @@ from gpal.episodic_workflow.episode_support.file_tools import (
     search_files,
     write_file,
 )
+from gpal.episodic_workflow.episode_support.information_flow import line_stands
 from gpal.episodic_workflow.episode_support.model_asking import Rejection, ask_model
+from gpal.episodic_workflow.episode_support.outcome_words import COULD_NOT_LOOK, FOUND, NOTHING_THERE, OUTCOME_WORDS
+from gpal.episodic_workflow.episode_support.settings_replay import last_gain, measure, replay_settings, score
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
 from method_loop.episode_folder import EpisodeFolder, EpisodeFolderError, content_hash, folder_paths_in, load, release
 from method_loop.episode_folder_messages import message_problems
 from method_loop.episode_folder_run import check_fit, library_name
 
-__all__ = ["CLOCK_STEP", "NOT_SETTLED_WHY", "SECONDS_GIVEN", "NotScripted", "scripted_goes"]
+__all__ = [
+    "CLOCK_STEP", "FAILURE_LINE", "FILLER_LINES", "NOTHING_LINE", "NOT_SETTLED_WHY", "PLANTED_FILE", "SECONDS_GIVEN", "NotScripted",
+    "scripted_goes",
+]
 
 # How long each part of the folder (one go, one credit, one fit) is given before it counts as never returning.
 SECONDS_GIVEN = 5.0
@@ -148,14 +203,30 @@ TASK, READER, SUMMARY, CREDIT, ESTIMATOR, EPISODE, TO_CHILD, FROM_CHILD = (
 
 # Why every asked piece stands under "not_settled" in a stand-in report, on every other child run.
 NOT_SETTLED_WHY = "scripted: this stand-in for the child's run settled nothing"
+# What a stood-in tool comes back with when the scripted goes are made failing: the whole of a command's output, and
+# the error of a file tool or of a child's run.
+FAILURE_LINE = "scripted failure: this step could not be carried out"
+# The whole of what a stood-in command prints of its own when the scripted goes are made empty: no number in it, so
+# a task that reads numbers finds none.
+NOTHING_LINE = "scripted output: nothing came back for what was asked"
+# The lines put around planted lines when they are returned in bulk: enough that a rule which keeps the first or the
+# last part of what came back, by length, drops a planted line.
+FILLER_LINES = tuple(f"scripted filler line {number}: nothing in it bears on what was asked" for number in range(1, 41))
+# The file, under the path searched, in which a stood-in search finds the planted lines.
+PLANTED_FILE = "scripted_planted.txt"
 
 
 def _qualified(function: Callable[..., Any]) -> str:
     return f"{function.__module__}.{function.__qualname__}"
 
 
-# The support library's modules whose functions work on their arguments alone, so a scripted go calls them for real.
-_CALLED_FOR_REAL = tuple(f"{module.__name__}." for module in (printed_numbers, statistical_tests))
+# The support library's modules whose functions work on their arguments alone, or only read the library's own
+# examples, so a scripted go calls them for real.
+_CALLED_FOR_REAL = tuple(f"{module.__name__}." for module in (printed_numbers, statistical_tests, example_lookup))
+# How the checks of an Episode folder are named: episode_folder_checks and its sister modules hold them.
+_A_CHECK = f"{__package__}.episode_folder_checks"
+# The prebuilt tests of a folder, named and not imported: folder_tests makes its scripted goes with this module.
+_TESTS_AFTER_CHANGE = f"{__package__}.folder_tests.tests_after_change"
 
 
 class NotScripted(RuntimeError):
@@ -290,9 +361,47 @@ def _choice_of(form: Mapping[str, Any]) -> Optional[tuple[str, list[Any]]]:
         return None
     for name in required:
         described = properties.get(name)
-        if isinstance(described, dict) and isinstance(described.get("enum"), list) and described["enum"]:
+        if isinstance(described, dict) and isinstance(described.get("enum"), list) and described["enum"] and not _says_outcome(described):
             return name, list(described["enum"])
     return None
+
+
+def _says_outcome(described: Any) -> bool:
+    """Whether a piece described so says how something tried came out: its values hold an outcome word."""
+    return isinstance(described, dict) and isinstance(described.get("enum"), list) and any(value in OUTCOME_WORDS for value in described["enum"])
+
+
+def _is_text(described: Any) -> bool:
+    """Whether a piece described so is free text: a string that is none of a fixed set of values."""
+    return isinstance(described, dict) and described.get("type") == "string" and "enum" not in described and "const" not in described
+
+
+def _holds_outcome(schema: Any, depth: int = 0) -> bool:
+    """Whether ``schema`` holds, at any depth, a piece that says how something tried came out."""
+    if not isinstance(schema, dict) or depth > _DEEPEST_MADE:
+        return False
+    if _says_outcome(schema):
+        return True
+    inner = [*(schema.get("properties") or {}).values()] if isinstance(schema.get("properties"), dict) else []
+    inner.append(schema.get("items"))
+    inner.extend(branch for key in _BRANCHES for branch in (schema.get(key) if isinstance(schema.get(key), list) else []))
+    return any(_holds_outcome(each, depth + 1) for each in inner)
+
+
+@dataclass(frozen=True)
+class _Reader:
+    """What the stand-in for the model read in its ask: the outcome word for it, and the lines it repeats."""
+
+    word: str = NOTHING_THERE
+    lines: tuple[str, ...] = ()
+
+    def said(self, values: list[Any]) -> Any:
+        """The value of a piece that says how it came out: the word read, or the nearest the piece offers."""
+        return next((value for value in (self.word, NOTHING_THERE) if value in values), values[0])
+
+    def each(self) -> list["_Reader"]:
+        """One reader for each line read, so a list of entries holds one entry a line."""
+        return [_Reader(self.word, (line,)) for line in self.lines] or [self]
 
 
 # The keys under which a form holds branches.
@@ -329,11 +438,15 @@ def _names(held: Any) -> list[str]:
     return [name for name in held if isinstance(name, str)] if isinstance(held, (dict, list)) else []
 
 
-def _made_object(schema: Mapping[str, Any], fuller: bool, depth: int, choice: Optional[tuple[str, Any]] = None) -> dict[str, Any]:
+def _made_object(
+    schema: Mapping[str, Any], fuller: bool, depth: int, choice: Optional[tuple[str, Any]] = None, reader: Optional[_Reader] = None
+) -> dict[str, Any]:
     """What the object requires made: its own required properties and those of each branch that applies (``_branches``),
     each from that branch's description of it over the object's own; with ``fuller``, their optional ones too.
 
-    An object that names no property and takes others is made with one made key, as a model fills one in.
+    An object that names no property and takes others is made with one made key, as a model fills one in. With a
+    ``reader``, an optional property that holds a piece saying how something came out is made too, and in an object
+    that holds such a piece, that piece is the word read and the text pieces beside it are the line read.
     """
     parts = [schema, *_branches(schema, choice)]
     described: dict[str, dict[str, Any]] = {}
@@ -344,16 +457,33 @@ def _made_object(schema: Mapping[str, Any], fuller: bool, depth: int, choice: Op
     names = list(dict.fromkeys(name for part in parts for name in _names(part.get("required"))))
     if fuller:
         names += [name for name in described if name not in names]
-    made = {name: _made(described.get(name), name, fuller, depth + 1) for name in names}
+    elif reader is not None:
+        names += [name for name in described if name not in names and _holds_outcome(described[name])]
+    entry = reader is not None and any(_says_outcome(described.get(name)) for name in names)
+    if entry and reader.lines and not fuller:
+        # Beside the word for how it came out, the reader says what it read, where the form has a text piece for it.
+        names += [name for name, own in described.items() if name not in names and _is_text(own)]
+    made = {}
+    for name in names:
+        own = described.get(name)
+        if entry and _says_outcome(own):
+            made[name] = reader.said(own["enum"])
+        elif entry and reader.lines and _is_text(own):
+            made[name] = reader.lines[0]
+        else:
+            made[name] = _made(own, name, fuller, depth + 1, reader=reader)
     extra = schema.get("additionalProperties", True)
     if not described and extra is not False:
         made["scripted"] = _made(extra if isinstance(extra, dict) else {"type": "number"}, "scripted", fuller, depth + 1)
     return made
 
 
-def _made_array(schema: Mapping[str, Any], fuller: bool, depth: int) -> list[Any]:
+def _made_array(schema: Mapping[str, Any], fuller: bool, depth: int, reader: Optional[_Reader] = None) -> list[Any]:
     items = schema.get("items")
-    return [_made(items, "item", fuller, depth + 1)] if isinstance(items, dict) else []
+    if not isinstance(items, dict):
+        return []
+    readers = reader.each() if reader is not None and _holds_outcome(items) else [reader]
+    return [_made(items, "item", fuller, depth + 1, reader=each) for each in readers]
 
 
 # A value of each JSON type but an object, made for the property ``name``.
@@ -363,34 +493,36 @@ _MAKERS: dict[str, Callable[[Mapping[str, Any], str, bool, int], Any]] = {
     "integer": lambda schema, name, fuller, depth: 1,
     "boolean": lambda schema, name, fuller, depth: True,
     "null": lambda schema, name, fuller, depth: None,
-    "array": lambda schema, name, fuller, depth: _made_array(schema, fuller, depth),
 }
 
 
-def _made(schema: Any, name: str, fuller: bool, depth: int = 0, choice: Optional[tuple[str, Any]] = None) -> Any:
-    """A value that fits ``schema``: its const, its first enum value, an object with its branches that apply, its
-    first option, or a value of its type. ``choice`` is the choice of step, for the form itself."""
+def _made(
+    schema: Any, name: str, fuller: bool, depth: int = 0, choice: Optional[tuple[str, Any]] = None, reader: Optional[_Reader] = None
+) -> Any:
+    """A value that fits ``schema``: its const, its first enum value (the word read, for a piece that says how
+    something came out), an object with its branches that apply, its first option, or a value of its type.
+    ``choice`` is the choice of step, for the form itself; ``reader`` what the stand-in for the model read."""
     if not isinstance(schema, dict) or depth > _DEEPEST_MADE:
         return f"scripted {name}"
     if "const" in schema:
         return copy.deepcopy(schema["const"])
     if isinstance(schema.get("enum"), list) and schema["enum"]:
-        return copy.deepcopy(schema["enum"][0])
+        return copy.deepcopy(reader.said(schema["enum"]) if reader is not None and _says_outcome(schema) else schema["enum"][0])
     kind = schema.get("type")
     if isinstance(kind, list):
         kind = next((each for each in kind if each != "null"), "null")
     if kind == "object" or (kind is None and "properties" in schema):
-        return _made_object(schema, fuller, depth, choice)
+        return _made_object(schema, fuller, depth, choice, reader)
     for options in (schema.get(key) for key in _BRANCHES):
         if isinstance(options, list) and options:
-            return _made(options[0], name, fuller, depth + 1)
-    if kind not in _MAKERS:
-        kind = "array" if "items" in schema else "string"
-    return _MAKERS[kind](schema, name, fuller, depth)
+            return _made(options[0], name, fuller, depth + 1, reader=reader)
+    if kind == "array" or (kind not in _MAKERS and "items" in schema):
+        return _made_array(schema, fuller, depth, reader)
+    return _MAKERS[kind if kind in _MAKERS else "string"](schema, name, fuller, depth)
 
 
-def _answer(form: Mapping[str, Any], choice: Optional[tuple[str, Any]], fuller: bool) -> Any:
-    made = _made(dict(form), "answer", fuller, choice=choice)
+def _answer(form: Mapping[str, Any], choice: Optional[tuple[str, Any]], fuller: bool, reader: Optional[_Reader] = None) -> Any:
+    made = _made(dict(form), "answer", fuller, choice=choice, reader=reader)
     if choice is not None and isinstance(made, dict):
         made[choice[0]] = copy.deepcopy(choice[1])
     return made
@@ -435,12 +567,28 @@ class _Script:
     """The state of one call of ``scripted_goes``: the files in memory, the clock, the turns of each choice, and what
     is recorded."""
 
-    def __init__(self, folder: EpisodeFolder, planted: Optional[list[str]] = None) -> None:
+    def __init__(
+        self,
+        folder: EpisodeFolder,
+        planted: Optional[list[str]] = None,
+        goes: Optional[int] = None,
+        first_half: bool = False,
+        in_bulk: bool = False,
+        empty: bool = False,
+        failing: bool = False,
+        started: Optional[float] = None,
+    ) -> None:
         self.folder = folder
         self.planted = list(planted or ())
+        self.goes_asked, self.first_half, self.in_bulk, self.empty, self.failing = goes, first_half, in_bulk, empty, failing
+        # The goes on which something that came back held the planted lines, those of them on which a tool returned
+        # them (the others held them only in a child's report), and those on which something came back failed.
+        self.planted_in: list[int] = []
+        self.planted_by_tools: list[int] = []
+        self.failed_in: list[int] = []
         self.files: dict[str, str] = {}
         self.readings = 0
-        self.started = time.time()
+        self.started = time.time() if started is None else float(started)
         # Per list of choice values, how many goes have taken one; per go, the value each list gave it.
         self.turns: dict[str, int] = {}
         self.chosen: dict[str, Any] = {}
@@ -465,6 +613,10 @@ class _Script:
             _qualified(patch_file): self.patch,
             _qualified(search_files): self.search,
             _qualified(now): self.now,
+            _qualified(passes_on_what_matters): self.measured,
+            _qualified(grade_all): self.graded,
+            _TESTS_AFTER_CHANGE: self.tested,
+            _qualified(replay_settings): self.replayed,
         }
 
     def find(self, file: str, words: str) -> str:
@@ -474,6 +626,51 @@ class _Script:
     def new_go(self, number: int) -> None:
         self.go, self.calls, self.asks, self.chosen = number, [], [], {}
         self.scripted.append({"go": number, "asks": self.asks})
+
+    def goes_to_make(self) -> int:
+        return self.goes_asked if self.goes_asked is not None else min(MOST_GOES, max(FEWEST_GOES, len(self.choices or ())))
+
+    def _planted_now(self, by_tool: bool) -> bool:
+        """Whether the planted lines come back now (none past the first half of the goes when only that half is
+        planted), marking the go as one on which they did."""
+        if not self.planted or (self.first_half and self.go > (self.goes_to_make() + 1) // 2):
+            return False
+        for goes in (self.planted_in, *([self.planted_by_tools] if by_tool else [])):
+            if self.go not in goes:
+                goes.append(self.go)
+        return True
+
+    def planting(self) -> list[str]:
+        """The lines planted in what a tool returns now: the planted lines (in the opposite order, with the filler
+        lines before, between and after them, when in bulk), or none."""
+        if not self._planted_now(by_tool=True):
+            return []
+        if not self.in_bulk:
+            return list(self.planted)
+        lines, each = list(reversed(self.planted)), len(FILLER_LINES) // (len(self.planted) + 1)
+        bulk = list(FILLER_LINES[:each])
+        for number, line in enumerate(lines, start=1):
+            bulk += [line, *FILLER_LINES[number * each : (number + 1) * each]]
+        return bulk + list(FILLER_LINES[(len(lines) + 1) * each :])
+
+    def reported(self) -> list[str]:
+        """The planted lines a stood-in child reports as found now, themselves: nothing stands around them even in
+        bulk, since a report is already what the child chose to send."""
+        return list(self.planted) if self._planted_now(by_tool=False) else []
+
+    def failed(self) -> str:
+        if self.go not in self.failed_in:
+            self.failed_in.append(self.go)
+        return FAILURE_LINE
+
+    def reader(self, instructions: Any, text: Any) -> _Reader:
+        """What the stand-in for the model read in what it was shown: each planted line that stands there, or the
+        failure, or nothing."""
+        shown = [instructions, text]
+        lines = tuple(line for line in self.planted if line_stands(line, shown))
+        if lines:
+            return _Reader(FOUND, lines)
+        return _Reader(COULD_NOT_LOOK, (FAILURE_LINE,)) if line_stands(FAILURE_LINE, shown) else _Reader()
 
     # -- ask_model --
 
@@ -496,8 +693,9 @@ class _Script:
         if not isinstance(form, Mapping):
             raise TypeError(f"ask_model needs form: a JSON schema, as a dict, that says what one answer looks like. It was given {type(form).__name__}.")
         choice = self._choice(form)
-        answers = [_answer(form, choice, fuller=False)]
-        fuller = _answer(form, choice, fuller=True)
+        reader = self.reader(instructions, text)
+        answers = [_answer(form, choice, fuller=False, reader=reader)]
+        fuller = _answer(form, choice, fuller=True, reader=reader)
         if fuller != answers[0]:
             answers.append(fuller)
         ask: dict[str, Any] = {"call": len(self.calls), "choice": None if choice is None else choice[1], "tries": []}
@@ -560,21 +758,30 @@ class _Script:
     # -- run_command --
 
     def command(self, command: str) -> dict[str, Any]:
+        if self.failing:
+            return {"command": command, "exit_code": 1, "output": f"{self.failed()}\n"}
         number = f"{self.go}.{zlib.crc32(str(command).encode('utf-8')) % 1000:03d}"
         output = f"scripted output of: {command}\nnothing was run: this is go {self.go} of scripted goes\n{number}\n"
-        output += "".join(f"{line}\n" for line in self.planted)
+        if self.empty:
+            output = f"{NOTHING_LINE}\n"
+        output += "".join(f"{line}\n" for line in self.planting())
         return {"command": command, "exit_code": 0, "output": output}
 
     # -- the file tools, on files held in memory --
 
     def read(self, path: str, first_line: int = 1, lines: int = LINES_AT_ONCE) -> dict[str, Any]:
-        text = self.files.get(_path(path))
+        def not_read(error: str) -> dict[str, Any]:
+            return {"path": path, "found": False, "text": "", "first_line": int(first_line), "lines_in_file": None, "cut": False, "error": error}
+
+        if self.failing:
+            return not_read(self.failed())
+        text, planted = self.files.get(_path(path)), self.planting()
+        if text is None and (planted or self.empty):
+            # A file nobody wrote, looked in: it holds the planted lines, and of its own nothing for what was asked.
+            text = f"{NOTHING_LINE}\n" if self.empty else ""
         if text is None:
-            return {
-                "path": path, "found": False, "text": "", "first_line": int(first_line),
-                "lines_in_file": None, "cut": False, "error": f"File not found: {path}",
-            }
-        held = (text[:-1] if text.endswith("\n") else text).split("\n") if text else []
+            return not_read(f"File not found: {path}")
+        held = [*((text[:-1] if text.endswith("\n") else text).split("\n") if text else []), *planted]
         start = max(int(first_line), 1) - 1
         shown = held[start : start + int(lines)]
         return {
@@ -590,6 +797,8 @@ class _Script:
     def write(self, path: str, text: str) -> dict[str, Any]:
         if not isinstance(text, str):
             return {"path": path, "written": None, "error": f"content must be text, not {type(text).__name__}", "tested": None}
+        if self.failing:
+            return {"path": path, "written": None, "error": self.failed(), "tested": None}
         self.files[_path(path)] = text
         # The real tool hands back the test of a Python edit; a scripted go keeps files in memory, so none is made.
         return {"path": path, "written": len(text.encode("utf-8")), "error": None, "tested": None}
@@ -597,7 +806,9 @@ class _Script:
     def patch(self, path: str, old: str, new: str) -> dict[str, Any]:
         text = self.files.get(_path(path))
         error = None
-        if text is None:
+        if self.failing:
+            error = self.failed()
+        elif text is None:
             error = f"Failed to read file: {path}"
         elif old == new:
             error = "old_string and new_string are identical"
@@ -618,6 +829,8 @@ class _Script:
         return {"path": path, "changed": True, "diff": diff, "error": None, "tested": None}
 
     def search(self, pattern: str, path: str = ".", name: Optional[str] = None, most: int = MATCHES_AT_ONCE) -> dict[str, Any]:
+        if self.failing:
+            return {"pattern": pattern, "matches": [], "count": 0, "error": self.failed()}
         try:
             looked_for = re.compile(pattern)
         except re.error as exc:
@@ -631,6 +844,8 @@ class _Script:
             for number, line in enumerate(text.splitlines(), start=1)
             if looked_for.search(line)
         ]
+        where = under if under in self.files else os.path.normpath(os.path.join(under, PLANTED_FILE))
+        matches += [{"path": where, "line": number, "text": line} for number, line in enumerate(self.planting(), start=1)]
         return {"pattern": pattern, "matches": matches[: int(most)], "count": len(matches), "error": None}
 
     # -- now --
@@ -638,6 +853,47 @@ class _Script:
     def now(self) -> float:
         self.readings += 1
         return self.started + CLOCK_STEP * self.readings
+
+    # -- what the designing Episode binds to learn of the folder it writes: nothing is loaded, judged or tested --
+
+    def check(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        if self.failing:
+            return {"passed": False, "tried": None, "seen": {}, "reason": self.failed()}
+        return {"passed": True, "tried": None, "seen": {}, "reason": f"scripted check: nothing was checked: this is go {self.go} of scripted goes"}
+
+    def measured(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {**self.check(), "seen": {"measured": {COLUMN: None if self.failing else 1.0}}}
+
+    def graded(self, files: Any, request: Any, facts: Any, before: Any = None) -> dict[str, dict[str, Any]]:
+        why = self.failed() if self.failing else f"scripted: no grader was asked: this is go {self.go} of scripted goes"
+        return {
+            element: {
+                "element": element, "questions": [], "principles": {"followed": 0, "of": 0}, "violations": {"found": 0, "of": 0},
+                "unproven": 0, "met": 0, "of": 0, "share": None, "failed": why, "kept": False, "read": {},
+            }
+            for element in ELEMENTS
+        }
+
+    def tested(self, path: Any, message: Any, changed: Any, kept: Any = None) -> dict[str, Any]:
+        return {"results": {}, "by_file": {}, "levels": dict.fromkeys(("static", "scripted", CRITERIA)), "not_made": {}}
+
+    # -- replay_settings: the record ends at its last go, and what that keeps and saves is the library's own measure --
+
+    def replayed(self, folder: Any, goes: list, changes: dict, weigh: Any = None, ran: Any = None) -> dict[str, Any]:
+        settings = {**(ran or {}), **changes}
+        if self.failing:
+            return {"refused": self.failed(), "settings": settings}
+        kept = measure(goes, None)
+        try:
+            scored = score(kept, weigh)
+        except ValueError as refused:  # a weight for something that is no measure, as replay_settings refuses it
+            return {"refused": str(refused), "settings": settings}
+        last = goes[-1]["go"] if goes else None
+        return {
+            "settings": settings, "stopped_at": last, "within_the_record": bool(goes), "ran_would_stop_at": last,
+            "last_gain": last_gain(goes), "stops_while_gaining": False, **kept, "score": scored, "fits": [],
+            "raised": None, "refused": None,
+        }
 
     # -- every bound tool --
 
@@ -661,6 +917,8 @@ class _Script:
         for name, tool in self.folder.parts["episode"].TOOLS.items():
             library = library_name(tool, self.folder.path)
             answer = self._stand_ins.get(library) if library else None
+            if answer is None and library and library.startswith(_A_CHECK):
+                answer = self.check
             if answer is None and library and library.startswith(_CALLED_FOR_REAL):
                 answer = tool
             if answer is None:
@@ -933,11 +1191,14 @@ class _Goes:
                 sent = _json(message)
             except (TypeError, ValueError) as exc:
                 return None, f"The run of {path} failed: the message to {path} is not JSON: {exc}."
+            if self.script.failing:
+                return None, f"The run of {path} failed: {self.script.failed()}"
             self.script.child_runs += 1
-            settled = self.script.child_runs % 2 == 1
+            planted = "\n".join(self.script.reported())
+            settled = bool(planted) or (not self.script.empty and self.script.child_runs % 2 == 1)
             asked = list(sent["asked"])
             report = {
-                "found": {piece: f"scripted {piece}" for piece in asked} if settled else {},
+                "found": {piece: planted or f"scripted {piece}" for piece in asked} if settled else {},
                 "not_settled": {} if settled else {piece: NOT_SETTLED_WHY for piece in asked},
                 "needs": [],
             }
@@ -980,16 +1241,36 @@ def _stand_in_goes() -> list[dict[str, Any]]:
 
 
 async def scripted_goes(
-    folder: EpisodeFolder, message: Any, goes: Optional[int] = None, planted: Optional[list[str]] = None
+    folder: EpisodeFolder,
+    message: Any,
+    goes: Optional[int] = None,
+    planted: Optional[list[str]] = None,
+    *,
+    first_half: bool = False,
+    in_bulk: bool = False,
+    empty: bool = False,
+    failing: bool = False,
+    started: Optional[float] = None,
 ) -> dict[str, Any]:
     """Make goes of ``folder``'s own task on ``message`` as the runner makes them, with scripted tools.
 
     ``message`` is what a parent sends (``{"settle", "for", "asked",
     "given"}``); ``goes`` how many goes to make, by default one for each value
     of the choice the task's answer form offers (at least 3, at most 8);
-    ``planted`` lines of text every stood-in command's output also holds,
-    each on a line of its own after the lines it returns anyway.
-    Returns ``{"goes", "scripted", "findings", "choices", "ended"}``:
+    ``planted`` lines of text every stood-in command's output, read of a
+    file and search of files also holds, each on a line of its own after
+    what it returns anyway, and a stood-in child's report holds as what it
+    found. ``first_half`` plants them on the goes of the first half only;
+    ``in_bulk`` has the tools return them in the opposite order with
+    ``FILLER_LINES`` around them (a child's report holds them alone, as
+    without it); ``empty`` makes a command print ``NOTHING_LINE`` alone of
+    its own, a file nobody wrote read as holding it alone, and a stood-in
+    child settle nothing; ``failing`` makes every
+    stood-in command, file tool and child run come back failed, holding
+    ``FAILURE_LINE``; ``started`` is the time the scripted clock starts from,
+    for two makings to read the same clock.
+    Returns ``{"goes", "scripted", "findings", "choices", "ended",
+    "planted_in", "planted_by_tools", "failed_in"}``:
 
     - ``goes``: one entry per go made, as a parent is handed them: ``{"go",
       "outcome", "calls", "seconds", "credit_before", "credit_after", "fit",
@@ -1003,8 +1284,12 @@ async def scripted_goes(
     - ``findings``: per file of the folder whose job it is, plain sentences.
     - ``choices``: the values of the choice of step in the form, or None.
     - ``ended``: why the goes ended, in words.
+    - ``planted_in``, ``failed_in``: the goes on which something that came
+      back held the planted lines, and on which something came back failed.
+    - ``planted_by_tools``: the goes of ``planted_in`` on which a tool
+      returned the planted lines; on the others only a child's report did.
     """
-    script = _Script(folder, planted)
+    script = _Script(folder, planted, goes, first_half, in_bulk, empty, failing, started)
     try:
         ended = await _Goes(script).run(message, goes)
     except _Ended as end:
@@ -1015,4 +1300,7 @@ async def scripted_goes(
         "findings": script.findings,
         "choices": script.choices,
         "ended": ended,
+        "planted_in": script.planted_in,
+        "planted_by_tools": script.planted_by_tools,
+        "failed_in": script.failed_in,
     }

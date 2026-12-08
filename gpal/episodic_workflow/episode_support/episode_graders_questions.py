@@ -22,7 +22,7 @@ from typing import Any, Callable, Mapping
 from gpal.episodic_workflow.episode_support.statistical_tests import TESTS
 from method_loop.episode_folder import PARTS
 
-__all__ = ["OWN_GRADER", "PRINCIPLE", "QUESTIONS", "VIOLATION", "claims_with", "own_graders"]
+__all__ = ["OWN_GRADER", "PRINCIPLE", "QUESTIONS", "VIOLATION", "own_graders"]
 
 PRINCIPLE, VIOLATION = "principle", "violation"
 # Where a question about the folder's own grader names its file: the first grader of its own the folder holds.
@@ -131,18 +131,13 @@ def _spaced(text: str) -> str:
     return " ".join(text.split()).lower()
 
 
-def claims_with(request: Mapping[str, Any], part: str) -> list[Mapping[str, Any]]:
-    """The claims of the request that hold ``part`` ("about" or "conditions") and it is not empty."""
-    return [claim for claim in request.get("claims") or [] if isinstance(claim, Mapping) and claim.get(part)]
-
-
 def _goal_names_what_it_is_about(files: Files, request: Mapping[str, Any]) -> Answer:
     text = files["goal.py"]
     goal, node = _literal(text, "GOAL")
     if not isinstance(goal, str):
         return None
-    if all(any(_spaced(str(words)) in _spaced(goal) for words in claim["about"]) for claim in claims_with(request, "about")):
-        return _yes(_line(text, node), "GOAL holds the words that name what each claim is about.")
+    if any(_spaced(str(words)) in _spaced(goal) for words in request.get("subject") or []):
+        return _yes(_line(text, node), "GOAL holds the words that name the subject.")
     return None
 
 
@@ -151,9 +146,9 @@ def _goal_carries_conditions(files: Files, request: Mapping[str, Any]) -> Answer
     goal, node = _literal(text, "GOAL")
     if not isinstance(goal, str):
         return None
-    conditions = [condition for claim in claims_with(request, "conditions") for condition in claim["conditions"] if isinstance(condition, Mapping)]
+    conditions = [condition for condition in request.get("conditions") or [] if isinstance(condition, Mapping)]
     if all(_spaced(str(condition.get("quoted_from_task", ""))) in _spaced(goal) for condition in conditions):
-        return _yes(_line(text, node), "GOAL holds the words of every condition the claims put on what counts.")
+        return _yes(_line(text, node), "GOAL holds the words of every condition the request puts on what counts.")
     return None
 
 
@@ -383,9 +378,9 @@ def _defines_its_own(files: Files, request: Mapping[str, Any]) -> Answer:
 
 def _builds_a_row(files: Files, request: Mapping[str, Any]) -> Answer:
     text = files["messages/final_to_parent.py"]
-    if re.search(r"[\"']claim[\"']", text) and re.search(r"[\"']go[\"']|\*\*", text):
-        return _yes(_holding(text, r"[\"']claim[\"']"), 'final_to_parent.py builds an object with "claim".')
-    return _no('final_to_parent.py never builds an object with "claim".')
+    if re.search(r"[\"']measure[\"']", text) and re.search(r"[\"']go[\"']|\*\*", text):
+        return _yes(_holding(text, r"[\"']measure[\"']"), 'final_to_parent.py builds an object with "measure".')
+    return _no('final_to_parent.py never builds an object with "measure".')
 
 
 def _uses_every_mark(files: Files, request: Mapping[str, Any]) -> Answer:
@@ -462,11 +457,11 @@ QUESTIONS: dict[str, list[dict[str, Any]]] = {
         ),
         _question(
             "Does GOAL say which particular thing each result is about (the study, dataset, file, model or experiment "
-            "the request's claims name), not only the kind of thing?",
-            PRINCIPLE, "goal.py", _goal_names_what_it_is_about, when="about",
+            "the request's subject names), not only the kind of thing?",
+            PRINCIPLE, "goal.py", _goal_names_what_it_is_about, when="subject",
         ),
         _question(
-            "Does GOAL carry each condition the request's claims put on what counts?",
+            "Does GOAL carry each condition the request puts on what counts?",
             PRINCIPLE, "goal.py", _goal_carries_conditions, when="conditions",
         ),
     ],
@@ -499,8 +494,8 @@ QUESTIONS: dict[str, list[dict[str, Any]]] = {
         ),
         _question(
             "Do the words task.py gives its model say what in a source would show that it is about the particular "
-            "thing the request's claims name, and not a similar one?",
-            PRINCIPLE, "task.py", when="about",
+            "thing the request's subject names, and not a similar one?",
+            PRINCIPLE, "task.py", when="subject",
         ),
     ],
     "credit": [
@@ -641,8 +636,8 @@ QUESTIONS: dict[str, list[dict[str, Any]]] = {
             PRINCIPLE, "messages/final_to_parent.py", _offers_every_need, when="needs",
         ),
         _question(
-            "Does final_to_parent() put each need's piece in found under the need's name (for a need of a claim, a row "
-            "for that claim), or say under not_settled why not?",
+            "Does final_to_parent() put each need's piece in found under the need's name (for a need of a measure, a row "
+            "for that measure), or say under not_settled why not?",
             PRINCIPLE, "messages/final_to_parent.py", when="needs",
         ),
         _question(
@@ -650,8 +645,8 @@ QUESTIONS: dict[str, list[dict[str, Any]]] = {
             PRINCIPLE, "messages/read_from_parent.py",
         ),
         _question(
-            'Does final_to_parent() build a row {"claim", "value", "go"} for one of the request\'s claims?',
-            PRINCIPLE, "messages/final_to_parent.py", _builds_a_row, when="claims",
+            'Does final_to_parent() build a row {"measure", "value", "go"} for one of the request\'s measures?',
+            PRINCIPLE, "messages/final_to_parent.py", _builds_a_row, when="measures",
         ),
         _question(
             "Does task.py use each thing the request's situation says the Episode is built around, as its lines show?",
@@ -660,12 +655,12 @@ QUESTIONS: dict[str, list[dict[str, Any]]] = {
         _question(
             "When the task measures a result more than one way (scores over hold-out splits, a count out of a number "
             "tried), does it hand those measurements to a statistical test, the library's or a grader of its own?",
-            PRINCIPLE, "task.py", _calls_a_test, when="claims",
+            PRINCIPLE, "task.py", _calls_a_test, when="measures",
         ),
         _question(
             'When the task grades its measurements, does final_to_parent() put the sheet the grader returned in a row '
-            '{"claim", "sheet", "go"}?',
-            PRINCIPLE, "messages/final_to_parent.py", _reports_the_sheet, when="claims",
+            '{"measure", "sheet", "go"}?',
+            PRINCIPLE, "messages/final_to_parent.py", _reports_the_sheet, when="measures",
         ),
         _question(
             "Does the sentence in the sheet the folder's own grader returns say how its certainty was reached?",

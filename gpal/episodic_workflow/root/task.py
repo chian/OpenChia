@@ -1,12 +1,11 @@
 """The root Episode's go: one choice, asked of the model and carried out.
 
 The choices come in no fixed order and none is forced or forbidden: name the
-claims the task is judged on, note what the task provides, read the task
+measures the task is judged on, note what the task provides, read the task
 statement, commission design_child to write a new Episode folder or a
 revision of one under a new name, run built Episodes, commission refine_child
 to tune the numbers of a built Episode's stop rule, carry out one exact
-command, enter measurements that a carried-out command printed, look inside
-the goes of a built Episode's last run, or end. Choosing end is a go that did nothing; it does not end the
+command, enter measurements that a carried-out command printed, or end. Choosing end is a go that did nothing; it does not end the
 Episode, only the yield estimator and stop rule do. When uses of something
 limited could still be made, as the estimator's own fit as of now reads them
 ("scarce_left"), the end go's outcome lists each under "still_left", since the
@@ -15,10 +14,11 @@ cannot be used as it stands is a go that did nothing too: its outcome holds
 what the model gave and why it could not be used, so the next go shows both.
 
 The root sets up its own reading of the task once, in the choice that names its
-claims: the claims the work is judged on, what the task limits (a number of
-uses of something, and the seconds it allows), and the truths the task returns
-during the run (a scorer that answers a submission, say), each telling about
-one claim or several (its "claim" is one name or a list, read only through
+measures: the measures the work is judged on, the subject and the conditions on
+what counts, what the task limits (a number of uses of something, and the
+seconds it allows), and the truths the task returns during the run (a scorer
+that answers a submission, say), each telling about one measure or several (its
+"measure" is one name or a list, read only through
 ``credit.told_about``) and each asking spending one use of a limit or nothing. Every one is
 quoted from the task statement, checked by code against it, and fixed once
 made; the run's credit and the cost of a scarce use follow from them. With
@@ -35,11 +35,16 @@ start of the first go, which the next go reads from "last".
 Each ask of the model goes with the form of its answer as a JSON schema, which
 is sent to the model service with the question. For a choice it is
 CHOICE_SCHEMA: "choice", one of the names in ADMIT, the table the admitter
-reads, and "why", and for name_claims "how_hard" with its three values. For read_task's question it is READ_TASK_SCHEMA: an object
-whose three parts are the lists of what the statement says the result is
-judged on, what it limits, and what truths it returns. Every form is an object
-at its top, which every Responses service takes. A form holds only what every
-reply has; the further parts of each choice are the admitter's to check.
+reads, and "why", and in the branch of "anyOf" each choice falls in, that
+choice's own pieces, each with the form the admitter requires of it (for
+name_measures "how_hard" with its three values among them). For read_task's
+question it is READ_TASK_SCHEMA: an object whose three parts are the lists of
+what the statement says the result is judged on, what it limits, and what
+truths it returns. Every form is an object at its top, which every Responses
+service takes. A form states what the admitter requires of an answer's shape,
+so that the model is not refused for what it was never told; what only the
+run can tell (a quote in the statement, an Episode built, a go carried out)
+and what the form's keywords cannot say stay the admitter's to check.
 
 A design or run go does not run anything itself: it returns a "commission",
 and the system, as part of that same go, runs each commissioned child to its
@@ -64,10 +69,10 @@ carry_out runs that one exact command with ``tools["run_command"]`` in the
 run's working folder and records what it printed, the truth it asked and what
 it spends of a limit of uses, spent only when the command's exit code was 0.
 
-enter names, for one carried-out step, measurements for the root's claims, each
+enter names, for one carried-out step, measurements for the root's measures, each
 through a statistical test of the library, and the way of learning they came
 by. Observed means the task's own truth returned it. What a truth returns is
-often a file or a long listing, and the number that bears on a claim is printed
+often a file or a long listing, and the number that bears on a measure is printed
 by a later command that reads it, so an enter may name "truth": a truth whose
 returned results the step's command read. Code checks what it can: the truth is
 one named at the start, and a step that asked it with exit code 0 was carried
@@ -97,15 +102,15 @@ rule could not read the time a go ended, since a commissioned child runs after
 the go returns; the next go is the first to know it.
 
 The root is shown what its next choice needs and no more, however much the
-model could take (task_view.py): the task statement, its claims, limits,
-truths, sheets, situation and ways with what is expected of them, and its last
+model could take (task_view.py): the task statement, its measures, subject,
+conditions, limits, truths, sheets, situation and ways with what is expected of them, and its last
 go whole; its latest KEPT_WHOLE carried-out commands with what they printed, a
 long output cut where the cut says which file holds it whole; and every older
 go, task score and built Episode as one line each. The whole output of every
-command it carries out is kept as a file (task_saved.py), and so is the whole
-report of every run of a built Episode, kept by this go before the view is
-made; every older go's line names its file and size, so a command of the root
-reads any part of it again. Only when even that is longer than the run's
+command it carries out is kept as a file (task_saved.py); every older go's
+line names its file and size, so a command of the root reads any part of it
+again. A built Episode's report is not kept as a file: its asked pieces stand
+whole in the view. Only when even that is longer than the run's
 setting "whole_view_chars" (a property of the model like "shown_text_chars",
 which cuts each text alone) is it shown shorter still (task_shorter.py), each
 place saying so and how to see it whole again; the record keeps everything
@@ -130,7 +135,7 @@ and what can be commissioned of a built Episode beyond
 the names of its pieces. One line
 stands in each place saying so, that what the go did still happened and is
 whole in the record, and how to have what is needed of it again. What code
-works out (the claims, limits, truths, sheets, credit, ways with what is
+works out (the measures, subject, conditions, limits, truths, sheets, credit, ways with what is
 expected of them, how many checks passed and each element's counts) stays. When the
 next ask is refused too, one go further back is left out; with no go left to
 leave out, the root's run fails. Later outcomes need not repeat the list: the
@@ -162,12 +167,12 @@ command whose text holds the mark of an item no command had used before
 names those items under FIRST_USE_OF, which the yield estimator reads as an
 attempt of the way "situation", since the credit pays for that first use.
 
-A design choice may name in "rows_for" the claims the new Episode's report is
-to hold rows for; left out, it is all of them, and [] suits an Episode that
-only plans a step or looks something up. It names in "needs" what the root
+A design choice may name in "scores_for" the measures the new Episode's report
+is to hold task scores for; left out, it is all of them, and [] suits an Episode
+that only plans a step or looks something up. It names in "needs" what the root
 needs back, each by name, which msg_to_child hands to design_child and to every
-run of the Episode built, and msg_to_child hands the claims it concerns, with
-what each is about and its conditions, to both. It may name in "built_around" items of the
+run of the Episode built; msg_to_child hands both the measures it concerns, and
+the subject and the conditions whatever "scores_for" says. It may name in "built_around" items of the
 situation that spend nothing, which msg_to_child hands to design_child, and later
 to every run of the Episode built, as "situation", each item with the command it
 was seen in and the file that holds that command's whole output when it has a
@@ -180,8 +185,9 @@ weights between the credit a run keeps and the time it saves, which code has
 checked can be weighed (``settings_replay.balance``). Code adds the Episode's
 folder, the message its test runs are sent (its last run's, from
 ``children.last_run``; for one never run, what a run choice of the choice's
-"run" would send it, made by the same msg_to_child) and that last run as the
-system hands it, and commissions refine_child. Whatever it takes is written to
+"run" would send it, made by the same msg_to_child) and where that last run is
+kept (the record file and the run's id, never the run itself: refine_child
+reads its goes from the record), and commissions refine_child. Whatever it takes is written to
 that Episode's folder, so its next run in this task runs under it.
 
 What the root tells a child is all the control there is, so the words below
@@ -199,7 +205,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from gpal.episodic_workflow.episode_support.model_asking import Rejection, RefusedByFirewall, RequestRefused
-from gpal.episodic_workflow.episode_support.printed_numbers import commands_of, printed_in
+from gpal.episodic_workflow.episode_support.printed_numbers import printed_in
 from gpal.episodic_workflow.episode_support.statistical_tests import TESTS
 from method_loop.episode_folder_run import supplied
 
@@ -217,12 +223,11 @@ from .task_view import (
     _GoContext,
     _refused_as_too_long,
     _refused_in_front,
-    _trimmed,
     _view_size,
     as_of_now,
     too_long,
 )
-from .task_saved import SAVED, save_output, save_reports, saved_folder
+from .task_saved import SAVED, record_place, save_output, saved_folder
 from .task_words import CLOCK, INSTRUCTIONS, READ_TASK_INSTRUCTIONS, READ_TASK_ROLE, READ_TASK_SCHEMA, REFINE_FOR, ROOT, RUN_COMMAND, SECONDS
 from .yield_estimator import FIRST_USE_OF
 
@@ -232,7 +237,7 @@ ROLE = "chooses the root Episode's next go"
 # -- carrying the choice out --------------------------------------------------
 
 
-async def _name_claims(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
+async def _name_measures(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     return chosen
 
 
@@ -281,7 +286,8 @@ async def _refine(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]
         "episode": name,
         "folder": str(Path(context.children.folder).resolve() / name),
         "message": last["message"] if last is not None else msg_to_child(name, context.summary, chosen["run"]),
-        **({"run": last} if last is not None else {}),
+        # Where its last run is kept, never the run: the refining Episode reads the goes from the record itself.
+        **({"run": {"record": str(record_place()), "run": last["run"]}} if last is not None else {}),
         REFINE_FOR: chosen[REFINE_FOR],
         "why": chosen["why"],
     }
@@ -342,16 +348,16 @@ def _not_counted(name: str, number: Any, step: dict[str, Any]) -> str | None:
 
 
 def entered(
-    entries: list[dict[str, Any]], step: dict[str, Any], run: int, way: str, truth: str | None, claims: list[dict[str, Any]] = ()
+    entries: list[dict[str, Any]], step: dict[str, Any], run: int, way: str, truth: str | None, measures: list[dict[str, Any]] = ()
 ) -> dict[str, Any]:
-    """Rows and written entries from entries named for claims out of one carried-out command.
+    """Rows and written entries from entries named for measures out of one carried-out command.
 
     ``step`` is that command as it stands under "carried_out" ({"go", "command", "exit_code", "output", "truth",
     ...}), ``run`` its place among the carried-out commands, counted from 1, ``way`` the way of learning of the
     whole enter and ``truth`` the truth whose returned results it shows, or None. An entry is a row when every one of
     its measurements was printed worked out by the command, not written in its own text, and its test's grader fills
-    its sheet with a value; the row holds that sheet and the certainty its test reads it as for the claim among
-    ``claims`` (the summary gives a row of a claim not among them its certainty), names the step's go, its one command
+    its sheet with a value; the row holds that sheet and the certainty its test reads it as for the measure among
+    ``measures`` (the summary gives a row of a measure not among them its certainty), names the step's go, its one command
     (1) and its exit code, and the truth. Any other entry is written, with why: one sentence for each measurement
     that does not count.
     """
@@ -375,14 +381,14 @@ def entered(
             written.append({**entry, "why": f'the sheet of "{test}" has no value: ' + "; ".join(sheet["missing"])})
             continue
         ranged = {"lower": sheet["lower"], "upper": sheet["upper"]} if sheet["lower"] is not None and sheet["upper"] is not None else {}
-        claim = next((claim for claim in claims if claim["name"] == entry["claim"]), None)
+        measure = next((measure for measure in measures if measure["name"] == entry["measure"]), None)
         row = {
-            "claim": entry["claim"],
+            "measure": entry["measure"],
             "value": sheet["value"],
             **ranged,
             "test": test,
             "sheet": sheet,
-            **(certainty_for(claim, sheet) if claim is not None else {}),
+            **(certainty_for(measure, sheet) if measure is not None else {}),
             "way": way,
             "truth": truth,
             "episode": ROOT,
@@ -406,21 +412,8 @@ async def _enter(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
         "from_go": chosen["from_go"],
         "way": chosen["way"],
         "truth": chosen["truth"],
-        **entered(chosen["entries"], carried[run - 1], run, chosen["way"], chosen["truth"], context.summary["claims"]),
+        **entered(chosen["entries"], carried[run - 1], run, chosen["way"], chosen["truth"], context.summary["measures"]),
     }
-
-
-async def _look_inside(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
-    goes = context.children.goes(chosen["episode"])
-    shown = [
-        {
-            "go": number,
-            "outcome": _trimmed(goes[number - 1]["outcome"], chosen["text"]),
-            "commands": _trimmed(commands_of(goes[number - 1]), chosen["text"]),
-        }
-        for number in chosen["goes"]
-    ]
-    return {"choice": "look_inside", "why": chosen["why"], "episode": chosen["episode"], "shown": shown}
 
 
 def _still_left(context: _GoContext) -> list[dict[str, Any]]:
@@ -443,7 +436,7 @@ async def _end(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
 
 
 CARRY: dict[str, Callable[[dict[str, Any], _GoContext], Awaitable[dict[str, Any]]]] = {
-    "name_claims": _name_claims,
+    "name_measures": _name_measures,
     "note": _note,
     "read_task": _read_task,
     "design": _design,
@@ -451,7 +444,6 @@ CARRY: dict[str, Callable[[dict[str, Any], _GoContext], Awaitable[dict[str, Any]
     "refine": _refine,
     "carry_out": _carry_out,
     "enter": _enter,
-    "look_inside": _look_inside,
     "end": _end,
 }
 
@@ -478,7 +470,6 @@ async def go(summary: dict[str, Any], tools: dict[str, Callable[..., Any]], chil
     setting = settings.get("whole_view_chars")
     size = _view_size(summary, setting)
     folder = saved_folder()
-    save_reports(folder, summary["outcomes"])
     shown = View(context, settings.get("shown_text_chars"), folder)
     text = shown.under(size)
     try:

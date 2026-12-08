@@ -22,7 +22,7 @@ has not risen, in goes and seconds, is the record's. A go whose choice is end
 stays an observed go that did no work: it lowers the share of goes that are
 attempts, leaves the share earned per attempt alone, and a run of them brings
 the stop. The smallest gain worth having is what one change that matters really
-pays: in full on a claim a truth names, and, on a claim no truth names, less
+pays: in full on a measure a truth names, and, on a measure no truth names, less
 the less it is known but never 0; the root is shown the same one its stop rule
 reads, and a record with no task score is still stopped by idle goes. The
 "design" line holds, before any design, the root's own estimate from the
@@ -48,7 +48,7 @@ from gpal.episodic_workflow.root import yield_estimator as root_estimator
 from gpal.episodic_workflow.root.credit import most
 from gpal.episodic_workflow.root.messages import internal_summary as root_summary
 
-CLAIM = {
+MEASURE = {
     "name": "accuracy",
     "meaning": "the accuracy of the result on the held-out cases",
     "better": "higher",
@@ -58,7 +58,7 @@ CLAIM = {
     "weight": 1.0,
     "quoted_from_task": "accuracy on the held-out cases",
 }
-NAME_CLAIMS = {"choice": "name_claims", "why": "the task names accuracy", "claims": [CLAIM]}
+NAME_MEASURES = {"choice": "name_measures", "why": "the task names accuracy", "measures": [MEASURE]}
 ENTER = {"choice": "enter", "why": "the scorer printed it", "from_go": 2, "rows": [], "written": []}
 RUN = {"choice": "run", "why": "settle which model", "runs": [], "commissioned": []}
 END = {"choice": "end", "why": "nothing further", "nothing_done": True}
@@ -75,8 +75,7 @@ NOTHING_HAPPENED = {
 NEITHER = {
     "read_task": {"choice": "read_task", "why": "see what is judged", "found": []},
     "read_task_answer_not_usable": {"choice": "read_task", "why": "", "nothing_done": True, "rejected": {"gave": "?", "why": "x"}},
-    "name_claims_again": {"choice": "name_claims", "why": "again", "claims": [CLAIM], "already_fixed": True},
-    "look_inside": {"choice": "look_inside", "why": "what went wrong", "episode": "fit_model", "shown": []},
+    "name_measures_again": {"choice": "name_measures", "why": "again", "measures": [MEASURE], "already_fixed": True},
 }
 LOOKING = {**NEITHER, "carry_out": CARRY_OUT}
 
@@ -102,7 +101,7 @@ def _stops(goes: list[tuple[dict, float]]) -> bool:
     return fitted["fitted"] and root_estimator.should_stop(fitted, dict(root_estimator.SETTINGS))
 
 
-BASE = [(NAME_CLAIMS, 0.0), (ENTER, 0.3), (RUN, 0.0), (ENTER, 0.5), (END, 0.0), (RUN, 0.0), (ENTER, 0.0)]
+BASE = [(NAME_MEASURES, 0.0), (ENTER, 0.3), (RUN, 0.0), (ENTER, 0.5), (END, 0.0), (RUN, 0.0), (ENTER, 0.0)]
 
 
 @pytest.mark.parametrize("kind", sorted(NOTHING_HAPPENED))
@@ -125,7 +124,7 @@ def test_every_other_go_is_registered_and_leaves_what_each_way_and_work_by_hand_
 
 def test_a_record_of_only_goes_on_which_nothing_could_happen_is_never_fitted_so_never_stopped():
     kinds = sorted(NOTHING_HAPPENED)
-    goes = [(NAME_CLAIMS, 0.0)]
+    goes = [(NAME_MEASURES, 0.0)]
     for index in range(60):
         goes.append((NOTHING_HAPPENED[kinds[index % len(kinds)]], 0.0))
         assert not _fit(goes)["fitted"]
@@ -142,10 +141,10 @@ def _attempts_to_stop(goes: list[tuple[dict, float]]) -> int | None:
 
 def test_attempts_that_add_nothing_bring_the_stop_after_as_many_attempts_with_other_goes_between_them():
     attempts = [((ENTER, RUN)[index % 2], 0.0) for index in range(60)]
-    plain = [(NAME_CLAIMS, 0.0), *attempts]
+    plain = [(NAME_MEASURES, 0.0), *attempts]
     kinds = sorted({**NEITHER, **NOTHING_HAPPENED})
     everything = {**NEITHER, **NOTHING_HAPPENED}
-    mixed = [(NAME_CLAIMS, 0.0)]
+    mixed = [(NAME_MEASURES, 0.0)]
     for index, attempt in enumerate(attempts):
         mixed.extend((everything[kinds[(index + offset) % len(kinds)]], 0.0) for offset in range(3))
         mixed.append(attempt)
@@ -160,7 +159,7 @@ def test_attempts_that_add_nothing_bring_the_stop_after_as_many_attempts_with_ot
 
 def test_commands_by_hand_that_never_add_credit_fall_far_below_what_an_untried_child_still_holds():
     def hand(count):
-        return _fit([(NAME_CLAIMS, 0.0), *[(CARRY_OUT, 0.0)] * count])
+        return _fit([(NAME_MEASURES, 0.0), *[(CARRY_OUT, 0.0)] * count])
 
     early, late = hand(3), hand(46)
     # A go by hand that added nothing says nothing against the child, which has never been tried.
@@ -172,8 +171,8 @@ def test_commands_by_hand_that_never_add_credit_fall_far_below_what_an_untried_c
 
 
 def test_work_by_hand_that_keeps_adding_credit_keeps_its_expectation_up():
-    paying = [(NAME_CLAIMS, 0.0)] + [((CARRY_OUT, ENTER)[index % 2], 0.0 if index % 2 == 0 else 0.1) for index in range(20)]
-    idle = [(NAME_CLAIMS, 0.0)] + [((CARRY_OUT, ENTER)[index % 2], 0.0) for index in range(20)]
+    paying = [(NAME_MEASURES, 0.0)] + [((CARRY_OUT, ENTER)[index % 2], 0.0 if index % 2 == 0 else 0.1) for index in range(20)]
+    idle = [(NAME_MEASURES, 0.0)] + [((CARRY_OUT, ENTER)[index % 2], 0.0) for index in range(20)]
     kept = _fit(paying)[root_estimator.BY_HAND]
     assert kept["added_credit"] == 10 and kept["credit_added"] == pytest.approx(1.0)
     assert kept["expected_gain"] > 100 * _fit(idle)[root_estimator.BY_HAND]["expected_gain"]
@@ -182,7 +181,7 @@ def test_work_by_hand_that_keeps_adding_credit_keeps_its_expectation_up():
 
 
 def test_the_goes_and_seconds_since_credit_last_rose_are_those_of_the_record_and_a_refused_go_changes_none():
-    goes = [(NAME_CLAIMS, 0.0), (CARRY_OUT, 0.0), (ENTER, 0.2), (CARRY_OUT, 0.0), (CARRY_OUT, 0.0), (END, 0.0)]
+    goes = [(NAME_MEASURES, 0.0), (CARRY_OUT, 0.0), (ENTER, 0.2), (CARRY_OUT, 0.0), (CARRY_OUT, 0.0), (END, 0.0)]
     record = _record(goes, seconds=10.0)
     # The go after the record's last, begun at 60 seconds, as the view adds it.
     begun = [*record, {"go": 7, "credit_before": 0.2, "credit_after": 0.2, "outcome": {"at": 60.0}}]
@@ -194,13 +193,13 @@ def test_the_goes_and_seconds_since_credit_last_rose_are_those_of_the_record_and
     assert root_estimator.since_credit_rose(with_refused)["goes"] == since["goes"]
     fitted = root_estimator.fit(record, dict(root_estimator.SETTINGS))
     assert root_estimator.fit(with_refused[:-1], dict(root_estimator.SETTINGS))[root_estimator.BY_HAND]["uses"] == fitted[root_estimator.BY_HAND]["uses"]
-    never = root_estimator.since_credit_rose(_record([(NAME_CLAIMS, 0.0), (CARRY_OUT, 0.0)], seconds=5.0) + [{"go": 3, "credit_before": 0.0, "credit_after": 0.0, "outcome": {"at": 10.0}}])
+    never = root_estimator.since_credit_rose(_record([(NAME_MEASURES, 0.0), (CARRY_OUT, 0.0)], seconds=5.0) + [{"go": 3, "credit_before": 0.0, "credit_after": 0.0, "outcome": {"at": 10.0}}])
     assert never == {"goes": 2, "seconds": 10.0}
 
 
 def test_a_gain_on_an_attempt_raises_what_the_next_attempt_of_its_way_is_expected_to_earn():
     def goes(gain):
-        return [(NAME_CLAIMS, 0.0), (ENTER, gain), *[(LOOKING["look_inside"], 0.0)] * 5, (RUN, 0.0), (ENTER, 0.0)]
+        return [(NAME_MEASURES, 0.0), (ENTER, gain), *[(LOOKING["read_task"], 0.0)] * 5, (RUN, 0.0), (ENTER, 0.0)]
 
     # An enter that names no way is calculated; each way is forecast from its own attempts.
     gained, flat = _fit(goes(0.6))["ways"]["calculated"], _fit(goes(0.0))["ways"]["calculated"]
@@ -208,7 +207,7 @@ def test_a_gain_on_an_attempt_raises_what_the_next_attempt_of_its_way_is_expecte
 
 
 def test_end_goes_are_observed_idle_goes_and_a_run_of_them_brings_the_stop():
-    gained = [(NAME_CLAIMS, 0.0), (ENTER, 1.09)]
+    gained = [(NAME_MEASURES, 0.0), (ENTER, 1.09)]
     # End goes count toward the goes held: one attempt and two end goes are enough for a fit.
     first = _fit(gained + [(END, 0.0)] * 2)
     assert first["fitted"]
@@ -224,13 +223,13 @@ def test_end_goes_are_observed_idle_goes_and_a_run_of_them_brings_the_stop():
 
 # The smallest gain worth having is what one change that matters really pays, worked out from real rows.
 
-TRUTH = {"name": "scorer", "what": "the accuracy a submission scores", "claim": "accuracy", "limit": None, "quoted_from_task": "judged"}
+TRUTH = {"name": "scorer", "what": "the accuracy a submission scores", "measure": "accuracy", "limit": None, "quoted_from_task": "judged"}
 
 
 def _entered(value, way, go):
     """An enter go whose one row is a single measurement the root's own command printed."""
 
-    row = {"claim": "accuracy", "value": value, "episode": "root", "run": go, "go": go, "command": 1, "way": way}
+    row = {"measure": "accuracy", "value": value, "episode": "root", "run": go, "go": go, "command": 1, "way": way}
     return {**ENTER, "way": way, "rows": [row]}
 
 
@@ -251,33 +250,33 @@ def _smallest_gain(outcomes):
     return gains[0]
 
 
-def _share_of_the_way(claim):
-    return claim["weight"] * claim["change_that_matters"] / abs(claim["target"] - claim["without_work"])
+def _share_of_the_way(measure):
+    return measure["weight"] * measure["change_that_matters"] / abs(measure["target"] - measure["without_work"])
 
 
-def test_for_a_claim_no_truth_names_the_smallest_gain_shrinks_as_it_is_less_known_and_is_never_zero():
-    named = {**NAME_CLAIMS, "truths": []}
+def test_for_a_measure_no_truth_names_the_smallest_gain_shrinks_as_it_is_less_known_and_is_never_zero():
+    named = {**NAME_MEASURES, "truths": []}
     gains = []
     for pieces in (12, 6, 3, 1):
         outcomes = [named, *(_entered(0.85 + go / 1000, "calculated", go) for go in range(2, pieces + 2)), END, END]
         gains.append(_smallest_gain(outcomes))
     assert all(less_known < known for known, less_known in zip(gains, gains[1:]))
-    assert all(0 < gain < _share_of_the_way(CLAIM) for gain in gains)
-    # A second claim with no evidence yet does not make it 0.
-    bare = {**CLAIM, "name": "seconds"}
-    two = [{**named, "claims": [CLAIM, bare]}, _entered(0.85, "calculated", 2), END, END]
+    assert all(0 < gain < _share_of_the_way(MEASURE) for gain in gains)
+    # A second measure with no evidence yet does not make it 0.
+    bare = {**MEASURE, "name": "seconds"}
+    two = [{**named, "measures": [MEASURE, bare]}, _entered(0.85, "calculated", 2), END, END]
     assert 0 < _smallest_gain(two) < _share_of_the_way(bare)
 
 
-def test_for_a_claim_a_truth_names_the_smallest_gain_is_its_full_share_of_the_way():
-    named = {**NAME_CLAIMS, "truths": [TRUTH]}
+def test_for_a_measure_a_truth_names_the_smallest_gain_is_its_full_share_of_the_way():
+    named = {**NAME_MEASURES, "truths": [TRUTH]}
     for pieces in (1, 6):
         outcomes = [named, *(_entered(0.6 + go / 1000, "observed", go) for go in range(2, pieces + 2)), END, END]
-        assert _smallest_gain(outcomes) == pytest.approx(_share_of_the_way(CLAIM))
+        assert _smallest_gain(outcomes) == pytest.approx(_share_of_the_way(MEASURE))
 
 
 def test_a_root_whose_record_holds_no_evidence_is_still_stopped_by_idle_goes():
-    outcomes = [{**NAME_CLAIMS, "truths": []}, *[END] * 40]
+    outcomes = [{**NAME_MEASURES, "truths": []}, *[END] * 40]
     for record in _both_records(outcomes):
         fitted = root_estimator.fit(record, dict(root_estimator.SETTINGS))
         assert fitted["smallest_gain"] > 0
@@ -311,7 +310,7 @@ DESIGN = {"choice": "design", "why": "a model is needed", "episode": "fit_model"
 
 
 def _named_as(how_hard):
-    return {**NAME_CLAIMS, root_estimator.HOW_HARD: how_hard}
+    return {**NAME_MEASURES, root_estimator.HOW_HARD: how_hard}
 
 
 def _line(goes, way=root_estimator.DESIGN):
@@ -322,7 +321,7 @@ def test_before_any_design_the_design_line_holds_the_roots_estimate_and_is_large
     levels = sorted(STARTS_AT, key=STARTS_AT.get)
     for goes in ([], [(CARRY_OUT, 0.0)] * 2):
         lines = [_line([(_named_as(level), 0.0), *goes]) for level in levels]
-        # There from the go after the claims are named, fitted or not: it is the root's own estimate and needs no fit.
+        # There from the go after the measures are named, fitted or not: it is the root's own estimate and needs no fit.
         assert all(line["uses"] == 0 and line["expected_gain"] > 0 for line in lines)
         assert all(easier["expected_gain"] < harder["expected_gain"] for easier, harder in zip(lines, lines[1:]))
         # In proportion to the starting value the root's naming chose.
@@ -338,7 +337,7 @@ def test_before_any_design_the_design_line_holds_the_roots_estimate_and_is_large
 
 def test_a_naming_with_no_how_hard_leaves_the_design_line_blank_and_how_hard_changes_nothing_but_that_line():
     goes = [(ENTER, 0.3), (CARRY_OUT, 0.0), (END, 0.0), (NOTE, 0.05)]
-    bare, stated = _fit([(NAME_CLAIMS, 0.0), *goes]), _fit([(_named_as("medium"), 0.0), *goes])
+    bare, stated = _fit([(NAME_MEASURES, 0.0), *goes]), _fit([(_named_as("medium"), 0.0), *goes])
     assert bare["ways"][root_estimator.DESIGN]["expected_gain"] is None
     assert stated["ways"][root_estimator.DESIGN]["expected_gain"] is not None
     others = [way for way in bare["ways"] if way != root_estimator.DESIGN]
@@ -362,7 +361,7 @@ def test_goes_by_hand_that_add_nothing_leave_the_design_line_as_it_is_and_fall_b
 @pytest.mark.parametrize("share_per_design", [0.0, 0.3])
 def test_after_designs_the_design_line_moves_from_the_estimate_toward_what_the_designs_earned(share_per_design):
     named = (_named_as("hard"), 0.0)
-    limit = most([CLAIM])
+    limit = most([MEASURE])
     start = _line([named])["share_earned_per_use"]
     assert start == pytest.approx(STARTS_AT["hard"] / limit) and start != share_per_design
     # Each design earns the same share of what was left before it.

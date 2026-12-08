@@ -1,6 +1,6 @@
 """What the root Episode reports when its own record of credit says another go is not worth it.
 
-Everything here is read off the summary by plain code: where each claim stands
+Everything here is read off the summary by plain code: where each measure stands
 is what its sheet holds, column by way of learning, and what was shown for it
 is the rows traced to what a command printed, whether the command ran inside a
 built Episode or was carried out by the root itself. What a built Episode's
@@ -11,16 +11,16 @@ it.
 """
 
 OFFERS = {
-    "claims": (
-        "Each claim the work is judged on, with its meaning, the words of the task statement it was named from, "
+    "measures": (
+        "Each measure the work is judged on, with its meaning, the words of the task statement it was named from, "
         "and its sheet under \"stands\": the truths that tell about it, and a column for each way of learning "
-        "(observed, for a claim a truth tells about: the task's own source of truth "
+        "(observed, for a measure a truth tells about: the task's own source of truth "
         "returned it; calculated: worked out from what the run had; simulated: from running a model the run built of "
         "what the task would return), each with how many different task scores it holds, their weight, how "
         "well they make it known, the latest of them, and what one more piece there would have added to the credit "
-        "where the claim stood; how well the columns together make the claim known, how far "
+        "where the measure stood; how well the columns together make the measure known, how far "
         "it has been shown to move, how far that move counts (in full when the task's own truth showed it, as far "
-        "as the claim is known when the run worked it out itself) and how much of it the credit counted, "
+        "as the measure is known when the run worked it out itself) and how much of it the credit counted, "
         "and where it stands, beside its value with no work and its target; the gap, the latest observed value less the latest value the "
         "run worked out itself; and how many results showed it. Then the rows shown for it: each row says its value "
         "and range, its statistical test, its way of learning and the truth it asked, which run of which built "
@@ -30,8 +30,8 @@ OFFERS = {
         "is the go it was and the command is 1."
     ),
     "held": (
-        "What the root's credit holds, what its claims hold (the sum over claims of weight * (2 * knowing + the move it "
-        "counted)) and the most either could hold; the credit combines what the claims hold with the situation's share "
+        "What the root's credit holds, what its measures hold (the sum over measures of weight * (2 * knowing + the move it "
+        "counted)) and the most either could hold; the credit combines what the measures hold with the situation's share "
         "and the share of the Episodes built, with that sheet: each Episode by its design's share and its best refine."
     ),
     "situation": (
@@ -44,8 +44,8 @@ OFFERS = {
         "amount allowed (none when the statement gives none), what was spent and what was left at the end."
     ),
     "truths": (
-        "What the task returns during the run that tells about one claim or more, each with the words it was named "
-        "from, the claims it tells about under \"claim\" (one name, or a list of names) and the limit each asking "
+        "What the task returns during the run that tells about one measure or more, each with the words it was named "
+        "from, the measures it tells about under \"measure\" (one name, or a list of names) and the limit each asking "
         "spends (none when asking is free)."
     ),
     "elapsed": "The seconds from the start of the root's first go to the start of its last.",
@@ -76,29 +76,29 @@ OFFERS = {
         'raised under "raised" when it raised one.'
     ),
     "unsettled": (
-        "What could not be settled: claims with nothing shown for them, what Episodes built could not settle or "
+        "What could not be settled: measures with nothing shown for them, what Episodes built could not settle or "
         "still need, and each design or last run that failed, with what went wrong."
     ),
 }
 
-# What identifies the claim itself.
-CLAIM_PARTS = ("name", "meaning", "better", "without_work", "target", "change_that_matters", "weight", "quoted_from_task")
+# What identifies the measure itself.
+MEASURE_PARTS = ("name", "meaning", "better", "without_work", "target", "change_that_matters", "weight", "quoted_from_task")
 
 
-def _claim(claim, summary):
+def _measure(measure, summary):
     return {
-        **{part: claim[part] for part in CLAIM_PARTS if part in claim},
-        "stands": summary["sheets"][claim["name"]],
-        "shown": [row for row in summary["rows"] if row["claim"] == claim["name"]],
+        **{part: measure[part] for part in MEASURE_PARTS if part in measure},
+        "stands": summary["sheets"][measure["name"]],
+        "shown": [row for row in summary["rows"] if row["measure"] == measure["name"]],
     }
 
 
-def _claims(summary):
-    return [_claim(claim, summary) for claim in summary["claims"]]
+def _measures(summary):
+    return [_measure(measure, summary) for measure in summary["measures"]]
 
 
 def _held(summary):
-    return {"held": summary["held"], "claims_held": summary["claims_held"], "most": summary["most"], "episodes": summary["episodes_sheet"]}
+    return {"held": summary["held"], "measures_held": summary["measures_held"], "most": summary["most"], "episodes": summary["episodes_sheet"]}
 
 
 def _situation(summary):
@@ -148,11 +148,11 @@ def _cut_off(summary):
 
 def _unsettled(summary):
     out = []
-    if not summary["claims"]:
-        out.append({"what": "the task", "why": "no claims were named, so no row could be entered for anything"})
-    for claim in summary["claims"]:
-        if summary["sheets"][claim["name"]]["runs"] == 0:
-            out.append({"what": claim["name"], "why": "no run of an Episode built and no step the root carried out showed a number for this claim"})
+    if not summary["measures"]:
+        out.append({"what": "the task", "why": "no measures were named, so no row could be entered for anything"})
+    for measure in summary["measures"]:
+        if summary["sheets"][measure["name"]]["runs"] == 0:
+            out.append({"what": measure["name"], "why": "no run of an Episode built and no step the root carried out showed a number for this measure"})
     for name, episode in summary["episodes"].items():
         design = episode["design"]
         if isinstance(design, dict) and "failed" in design:
@@ -172,7 +172,7 @@ def _unsettled(summary):
 
 
 PIECES = {
-    "claims": _claims,
+    "measures": _measures,
     "held": _held,
     "situation": _situation,
     "limits": _limits,

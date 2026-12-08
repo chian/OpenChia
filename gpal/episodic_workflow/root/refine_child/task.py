@@ -16,7 +16,7 @@ import json
 import shutil
 from pathlib import Path
 
-from gpal.episodic_workflow.episode_support.model_asking import Rejection
+from gpal.episodic_workflow.episode_support.model_asking import Rejection, form_and_check
 from method_loop.episode_folder import SETTINGS_FILE, EpisodeFolderError, loaded, problems
 
 from .messages.internal_summary import changed, record_lines, test_line
@@ -25,20 +25,24 @@ from .messages.internal_summary import changed, record_lines, test_line
 # rule has not ended by then is ended after the go in progress.
 TEST_SECONDS = 600.0
 
-STEPS = ("try", "test")
 
-# A try needs its settings, and the model service is told so by the branch of "anyOf" a try falls in; a test falls in
-# the other branch, which asks nothing more. A form that left "settings" optional let a service answer a try with the
-# two required parts alone, which admit then refuses every time.
-FORM = {
-    "type": "object",
-    "properties": {"choice": {"type": "string", "enum": list(STEPS)}, "why": {"type": "string"}},
-    "required": ["choice", "why"],
-    "anyOf": [
-        {"properties": {"choice": {"enum": ["try"]}, "settings": {"type": "object"}}, "required": ["settings"]},
-        {"properties": {"choice": {"enum": ["test"]}}},
-    ],
-}
+def _settled(answer: dict) -> dict:
+    """What no kind of piece says: a try names at least one setting. The answer comes back with its "why" trimmed."""
+
+    if answer["choice"] == "try" and not answer["settings"]:
+        raise Rejection("missing_part", "settings", '"settings" names at least one setting with its value, {"name": value}')
+    return {**answer, "why": answer["why"].strip()}
+
+
+# The form of an answer and its check, made from one description, so the check admits what the form allows. Every
+# answer gives its "why" and a try its "settings", which the model service is told by the branch of "anyOf" a try
+# falls in; a test falls in the other branch, which asks nothing more. A form that left "settings" optional let a
+# service answer a try with the two required parts alone, which the check then refused every time. Two things the
+# form does not say and the check does: a "why" that is empty text counts as missing, as the library's check counts
+# any empty text, and a try's "settings" names at least one setting, which the form's keywords cannot say.
+FORM, admit = form_and_check(
+    {"requires": {"why": "text"}, "choices": {"try": {"requires": {"settings": "object"}}, "test": {}}}, then=_settled
+)
 
 INSTRUCTIONS = f"""\
 You tune the numbers in one Episode's stop rule. An Episode is ended only by its own stop rule: after every go, its \
@@ -110,23 +114,6 @@ REPLAY_PARTS = (
 )
 
 
-def admit(value):
-    if not isinstance(value, dict):
-        raise Rejection("not_an_object", "answer", "an answer is one JSON object")
-    choice = value.get("choice")
-    if choice not in STEPS:
-        raise Rejection("unknown_choice", "choice", 'choice is "try" or "test"')
-    why = value.get("why")
-    if not isinstance(why, str) or not why.strip():
-        raise Rejection("missing_part", "why", '"why" is a sentence of text')
-    if choice == "test":
-        return {"choice": "test", "why": why.strip()}
-    settings = value.get("settings")
-    if not isinstance(settings, dict) or not settings:
-        raise Rejection("missing_part", "settings", '"settings" names at least one setting with its value, {"name": value}')
-    return {"choice": "try", "why": why.strip(), "settings": settings}
-
-
 def _shown(value) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
@@ -179,9 +166,14 @@ def view(summary: dict) -> str:
         ),
         (
             "THE RECORD",
-            "none: the parent gave no run, and no test run has come back with goes; a try has nothing to replay"
+            (
+                f"none: the run the parent pointed to could not be read ({summary['run_unread']})"
+                if summary["run_unread"]
+                else "none: the parent pointed to no run"
+            )
+            + ", and no test run has come back with goes; a try has nothing to replay"
             if record is None
-            else ("the run the parent gave" if record["from"] == 0 else f"the test run of go {record['from']}")
+            else ("the run the parent pointed to" if record["from"] == 0 else f"the test run of go {record['from']}")
             + ":\n"
             + "\n".join(record_lines(record["goes"])),
         ),

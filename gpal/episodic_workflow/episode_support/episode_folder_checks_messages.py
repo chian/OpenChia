@@ -28,7 +28,7 @@ Two shares come of that, and they pull against each other:
   have (it asked no model) has no share.
 - kept: of the needs the parent asks, the share the report of the go with the
   added lines still answers (``report_reading.needs_answered``: its piece is in
-  "found", and for a need of a claim holds a row for it), none when the runner's
+  "found", and for a need of a measure holds a row for it), none when the runner's
   ``report_problems`` refuses that report.
 
 A folder that hands everything on keeps everything and passes everything
@@ -193,14 +193,16 @@ async def passes_on_what_matters(
     settle: str,
     needs: Sequence[Mapping[str, Any]],
     situation: Sequence[Mapping[str, Any]] = (),
-    claims: Sequence[Any] = (),
+    measures: Sequence[Any] = (),
     commands: list[Any] = (),
     answers: list[Any] = (),
+    subject: Sequence[Any] = (),
+    conditions: Sequence[Any] = (),
 ) -> dict[str, Any]:
     """How much of what its commands return the folder passes on, and whether what its parent needs still comes back.
 
-    ``settle``, ``needs`` and ``situation`` are those of the design request and ``claims`` the claims it hands the
-    designing Episode, as for ``needs_come_back``. ``commands`` is what the commands of one go print, in the
+    ``settle``, ``needs`` and ``situation`` are those of the design request and ``measures``, ``subject`` and
+    ``conditions`` those it hands the designing Episode, as for ``needs_come_back``. ``commands`` is what the commands of one go print, in the
     order the go runs them, each {"command", "exit_code", "output"} with made-up output that holds the pieces the
     needs call for; a command the go runs beyond them prints nothing. ``answers`` are the made-up answers of the go's
     model, in the order the go asks; an ask beyond them is refused as an answer that cannot be used is.
@@ -215,7 +217,7 @@ async def passes_on_what_matters(
     """
 
     needs = [dict(need) for need in needs]
-    message = run_message(settle, needs, situation, claims)
+    message = run_message(settle, needs, situation, measures, subject, conditions)
     tried = {
         "needs": [need["name"] for need in needs],
         "commands": len(commands),

@@ -49,7 +49,7 @@ from gpal.episodic_workflow.root.messages.internal_summary import LEFT_OUT_GOES,
 from gpal.episodic_workflow.root.messages.msg_to_child import DESIGN_CHILD
 from gpal.run import ROOT_FOLDER, root_message, supplies_for
 from llm_call_library.transport import ModelCallFailed, ModelTransportResponse
-from tests.gpal.test_root_view import CLAIM, NAMING, TASK, TEXT_CHARS, Children, _long_run, _standing
+from tests.gpal.test_root_view import MEASURE, NAMING, TASK, TEXT_CHARS, Children, _long_run, _standing
 
 # The line the firewall refuses wherever it stands in a request: an ordinary line of Python.
 MARKER = "if (count or 0) > 0: total += 0.5"
@@ -254,8 +254,8 @@ def test_each_refusal_in_a_row_leaves_out_one_go_further_back(world):
 
 
 def test_with_no_go_left_to_leave_out_the_run_fails_saying_so(world):
-    # The claim's own words hold the line, and the claims are shown whatever is left out.
-    naming = {**NAMING, "claims": [{**CLAIM, "meaning": f"the error, counted as in {MARKER}"}]}
+    # The measure's own words hold the line, and the measures are shown whatever is left out.
+    naming = {**NAMING, "measures": [{**MEASURE, "meaning": f"the error, counted as in {MARKER}"}]}
     service = Service(root=[naming, END])
 
     with pytest.raises(RefusedByFirewall, match="nothing left to leave out") as failed:
@@ -306,7 +306,7 @@ def test_the_parts_code_works_out_stand_whole_whatever_is_left_out(tmp_path, lef
     shown_text = root_view.view(shorter, Children(tmp_path), 410.0, TEXT_CHARS, tmp_path / "saved").under(None)
     shown = _standing(shown_text)
 
-    for part in ("claims", "situation", "limits", "truths", "sheets", "held", "most", "ways", "by_hand", "since_credit_rose", "time_left", "elapsed", "task_scores"):
+    for part in ("measures", "subject", "conditions", "situation", "limits", "truths", "sheets", "held", "most", "ways", "by_hand", "since_credit_rose", "time_left", "elapsed", "task_scores"):
         assert shown[part] == whole_view[part]
     for kept, step in zip(shown["carried_out"], whole_view["carried_out"], strict=True):
         assert {key: kept.get(key) for key in ("go", "exit_code", "truth", "spends", "spent")} == {
@@ -314,8 +314,8 @@ def test_the_parts_code_works_out_stand_whole_whatever_is_left_out(tmp_path, lef
         }
         assert (step["go"] in chosen) == (root_words.NOT_SHOWN in kept) == ("output" not in kept)
     for name, episode in whole_view["episodes"].items():
-        for part in ("checks_passed", "elements"):
-            assert shown["episodes"][name]["design"][part] == episode["design"][part]
+        # Of a design a left-out go brought, the numbers stand: the share of each level of its tests.
+        assert shown["episodes"][name]["design"]["levels"] == episode["design"]["levels"]
         assert (root_words.NOT_SHOWN in shown["episodes"][name]["design"]) == (whole["brought_by"]["episodes"][name]["design"] in chosen)
     # What a left-out go carried out is nowhere in the view, and a quote of what a design met is never shown.
     for step in whole["carried_out"]:

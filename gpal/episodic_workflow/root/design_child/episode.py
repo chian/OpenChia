@@ -1,8 +1,10 @@
 """The tools the Episode that designs one child Episode folder uses, bound by name.
 
-The file tools read, write, change and search the files of the folder, one step a go; the model chooses each go;
+The file tools read, write, change and search the files of the folder, one step a go, and look_up_examples finds
+the registered example Episodes like the one being designed, whose files a read or search then takes; the model
+chooses each go;
 the checks report facts about the folder, reports_rows only when the parent
-gave claims, needs_come_back and credit_rises_with_needs when it gave needs,
+gave measures, needs_come_back and credit_rises_with_needs when it gave needs,
 built_around_used only when it gave what the Episode is to be built around, own_grader_behaves only when the folder holds a grader of its
 own; passes_on_what_matters measures, once a check go gave made-up commands; tests_after_change makes the prebuilt
 static and scripted tests a change triggers, called through tools so a go made again after a cut is answered from the
@@ -39,6 +41,7 @@ from gpal.episodic_workflow.episode_support.episode_folder_checks_work import (
 )
 from gpal.episodic_workflow.episode_support.episode_folder_checks_messages import passes_on_what_matters
 from gpal.episodic_workflow.episode_support.episode_graders import grade_all
+from gpal.episodic_workflow.episode_support.example_lookup import look_up_examples
 from gpal.episodic_workflow.episode_support.file_tools import patch_file, read_file, search_files, write_file
 from gpal.episodic_workflow.episode_support.folder_tests import tests_after_change
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
@@ -49,6 +52,7 @@ TOOLS = {
     "write_file": write_file,
     "patch_file": patch_file,
     "search_files": search_files,
+    "look_up_examples": look_up_examples,
     "folder_loads": folder_loads,
     "binds_library_tools": binds_library_tools,
     "a_go_can_adjust": a_go_can_adjust,

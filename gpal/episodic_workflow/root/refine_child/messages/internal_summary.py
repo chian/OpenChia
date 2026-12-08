@@ -17,6 +17,7 @@ import json
 from gpal.episodic_workflow.episode_support.settings_replay import held_credit
 
 from ..credit import scores_of, share
+from .read_from_parent import RUN_UNREAD
 
 # The record the parent gave is named 0; a test run's record is named by the go that made it.
 GIVEN_RUN = 0
@@ -101,18 +102,32 @@ def record_lines(goes: list) -> list[str]:
     return lines
 
 
-def about(tests: list) -> list[dict]:
-    """What a test run showed that is relevant about the Episode, each with its evidence: that it failed, that it
-    earned no credit, and each need its own report named. Nothing it found about its task."""
+def _earned_nothing(goes: list) -> bool:
+    return bool(goes) and held_credit(goes)[-1] <= goes[0]["credit_before"]
+
+
+def about(tests: list, given_run: dict | None = None) -> list[dict]:
+    """What is relevant about the Episode, each with its evidence: that the run the parent pointed to earned no
+    credit, so no setting of its stop rule can help; and of each test run, that it failed, that it earned no credit,
+    and each need its own report named. Only what would change what the parent does with the Episode, and nothing
+    it found about its task."""
 
     said = []
+    if given_run is not None and _earned_nothing(given_run["goes"]):
+        goes = given_run["goes"]
+        said.append(
+            {
+                "what": "it earned no credit in the run replayed, so no setting of its stop rule can help",
+                "evidence": f"that run made {len(goes)} goes and its credit never rose above {_number(goes[0]['credit_before'])}",
+            }
+        )
     for run in tests:
         where = f"the test run of go {run['go']}"
         if run["ended_by"] == FAILED:
             said.append({"what": "the Episode is broken: its run failed", "evidence": f"{where}: {run['failed']}"})
             continue
         goes = run["goes"]
-        if goes and held_credit(goes)[-1] <= goes[0]["credit_before"]:
+        if _earned_nothing(goes):
             given = run["ended_by"] == TIME_GIVEN
             seconds = sum(go.get("seconds") or 0.0 for go in goes)
             said.append(
@@ -154,8 +169,9 @@ def _standing(records: list, measured: dict, weigh: dict) -> dict | None:
 def internal_summary(given, outcomes):
     """What it was given; the records there are and the latest, the settings the first ran under ("began_from")
     and the best taken; the best's replay on the latest record (None before one is made); the scores credit reads;
-    every try and every test run; what is relevant about the Episode; the settings file last written; and, when the
-    last go's answer could not be used, why."""
+    every try and every test run; what is relevant about the Episode; why the run the parent pointed to could not
+    be read, when it could not; the settings file last written; and, when the last go's answer could not be used,
+    why."""
 
     records = []
     if "run" in given:
@@ -196,7 +212,8 @@ def internal_summary(given, outcomes):
         "taken": taken,
         "tries": tries,
         "tests": tests,
-        "about": about(tests),
+        "about": about(tests, records[0] if records and records[0]["from"] == GIVEN_RUN else None),
+        "run_unread": given.get(RUN_UNREAD),
         "written": written,
         "rejected": last.get("rejected") if last.get("did") == "nothing" else None,
     }

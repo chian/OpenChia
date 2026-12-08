@@ -23,8 +23,7 @@ from __future__ import annotations
 
 import pytest
 
-from gpal.episodic_workflow.episode_support import printed_numbers
-from gpal.episodic_workflow.episode_support.terminal_command import run_command
+from gpal.episodic_workflow.episode_support import report_reading
 from gpal.episodic_workflow.episode_support.statistical_tests import single_measurement
 from gpal.episodic_workflow.root import credit as root_credit
 from gpal.episodic_workflow.root import yield_estimator as root_estimator
@@ -36,7 +35,7 @@ TASK = (
     "The result is judged on accuracy on the held-out cases. Three submissions to the scorer are allowed, and the "
     "scorer prints the accuracy of each. The work must finish within one hour."
 )
-CLAIM = {
+MEASURE = {
     "name": "accuracy",
     "meaning": "the accuracy of the chosen model on the held-out cases",
     "better": "higher",
@@ -57,14 +56,14 @@ HOUR = {"name": "time", "what": "the time the work may take", "unit": "seconds",
 SCORER = {
     "name": "scorer",
     "what": "the accuracy of a submission",
-    "claim": "accuracy",
+    "measure": "accuracy",
     "limit": "submissions",
     "quoted_from_task": "the scorer prints the accuracy of each",
 }
 
 
 def _named(limits=(SUBMISSIONS, HOUR), truths=(SCORER,), at=0.0):
-    return {"choice": "name_claims", "why": "named", "claims": [CLAIM], "limits": list(limits), "truths": list(truths), "at": at}
+    return {"choice": "name_measures", "why": "named", "measures": [MEASURE], "limits": list(limits), "truths": list(truths), "at": at}
 
 
 def _carry_out(command, exit_code=0, output="", truth=None, spends=None, at=0.0):
@@ -81,7 +80,7 @@ def _row(value, way, go, run, truth=None):
 
     sheet = single_measurement(value)
     return {
-        "claim": "accuracy",
+        "measure": "accuracy",
         "value": sheet["value"],
         "lower": sheet["lower"],
         "upper": sheet["upper"],
@@ -104,7 +103,7 @@ def _enter(way, rows, at):
 
 def _child_row(value, way, run=1):
     return {
-        "claim": "accuracy",
+        "measure": "accuracy",
         "value": value,
         "test": "single_measurement",
         "way": way,
@@ -129,7 +128,7 @@ def _ran(rows, at):
 
 
 def _looked(at):
-    return {"choice": "look_inside", "why": "what went wrong", "episode": "built", "shown": [], "at": at}
+    return {"choice": "read_task", "why": "what the statement says", "found": [], "at": at}
 
 
 def _summary(outcomes):
@@ -285,33 +284,24 @@ def test_the_record_is_the_stop_rules_record_kept_to_what_the_estimator_reads():
 # -- a child's rows -----------------------------------------------------------
 
 
-def _goes_printing(*values):
-    return _goes_running({"command": "python evaluate.py", "exit_code": 0, "output": "".join(f"score {value}\n" for value in values)})
+def _shown(value, command="python evaluate.py"):
+    """What shows a number in a built Episode's report: the command and the printed line that holds it."""
+
+    return {"command": command, "line": f"score {value}"}
 
 
-def _goes_running(*commands):
-    """One go that ran these commands through run_command, one call each, each {"command", "exit_code", "output"}."""
-
-    calls = [
-        {
-            "call": number,
-            "tool": "run_command",
-            "library": f"{run_command.__module__}.{run_command.__qualname__}",
-            "arguments": {"command": command["command"]},
-            "returned": command,
-        }
-        for number, command in enumerate(commands, start=1)
-    ]
-    return [{"go": 1, "outcome": {}, "calls": calls}]
+# What the root is handed of a child's goes, which it reads only for where the run stopped.
+NO_GOES: list = []
 
 
 def test_a_childs_rows_are_calculated_unless_they_say_simulated_and_never_observed():
     said = {"plain": (0.81, None), "simulated": (0.82, "simulated"), "observed": (0.83, "observed"), "calculated": (0.84, "calculated")}
     found = {
-        piece: {"claim": "accuracy", "value": value, "go": 1, **({"way": way} if way else {})} for piece, (value, way) in said.items()
+        piece: {"measure": "accuracy", "value": value, "go": 1, "shown_by": _shown(value), **({"way": way} if way else {})}
+        for piece, (value, way) in said.items()
     }
     summary = _summary([_named(), _designed(at=1.0)])
-    read = root_read.read_from_child("built", {"found": found, "not_settled": {}, "needs": []}, summary, _goes_printing(0.81, 0.82, 0.83, 0.84))
+    read = root_read.read_from_child("built", {"found": found, "not_settled": {}, "needs": []}, summary, NO_GOES)
     ways = {row["value"]: row["way"] for row in read["rows"]}
     assert ways == {0.81: "calculated", 0.82: "simulated", 0.83: "calculated", 0.84: "calculated"}
     assert all((row["test"], row["truth"], "sheet" in row) == ("single_measurement", None, False) for row in read["rows"])
@@ -325,12 +315,12 @@ def test_a_childs_rows_are_calculated_unless_they_say_simulated_and_never_observ
 
 def test_what_the_root_takes_from_a_built_episodes_report_holds_what_it_found_and_could_not_settle_as_it_came():
     report = {
-        "found": {"score": {"claim": "accuracy", "value": 0.81, "go": 1}, "account": ["any", {"shape": 1}]},
+        "found": {"score": {"measure": "accuracy", "value": 0.81, "go": 1, "shown_by": _shown(0.81)}, "account": ["any", {"shape": 1}]},
         "not_settled": {"plot": "no plotting tool"},
         "needs": [{"what": "a plotting tool", "why": "to draw it"}],
     }
     summary = _summary([_named(), _designed(at=1.0)])
-    read = root_read.read_from_child("built", report, summary, _goes_printing(0.81))
+    read = root_read.read_from_child("built", report, summary, NO_GOES)
     assert {part: read[part] for part in ("found", "not_settled", "needs")} == report
     assert [row["value"] for row in read["rows"]] == [0.81]
 
@@ -343,34 +333,29 @@ PY"""
 
 
 def test_a_childs_row_counts_a_small_count_its_script_worked_out_and_not_one_its_command_only_repeated():
-    goes = _goes_running(
-        {"command": COUNTING_SCRIPT, "exit_code": 0, "output": "mean of the first two: 2.1\ncount above 2.0: 2\n"},
-        {"command": "echo 'count above 1.0: 3'", "exit_code": 0, "output": "count above 1.0: 3\n"},
-    )
     found = {
-        "worked_out": {"claim": "accuracy", "value": 2, "go": 1},
-        "repeated": {"claim": "accuracy", "value": 3, "go": 1},
+        "worked_out": {"measure": "accuracy", "value": 2, "go": 1, "shown_by": {"command": COUNTING_SCRIPT, "line": "count above 2.0: 2"}},
+        "repeated": {"measure": "accuracy", "value": 3, "go": 1, "shown_by": {"command": "echo 'count above 1.0: 3'", "line": "count above 1.0: 3"}},
     }
     summary = _summary([_named(), _designed(at=1.0)])
 
-    read = root_read.read_from_child("built", {"found": found, "not_settled": {}, "needs": []}, summary, goes)
+    read = root_read.read_from_child("built", {"found": found, "not_settled": {}, "needs": []}, summary, NO_GOES)
 
-    assert [(row["value"], row["command"]) for row in read["rows"]] == [(2, 1)]
+    assert [(row["value"], row["printed_by"]) for row in read["rows"]] == [(2, COUNTING_SCRIPT)]
     [written] = read["written"]
     assert (written["where"], written["value"]) == ("repeated.value", 3)
-    assert "command 2" in written["why"] and "stands whole in its own text" in written["why"]
-    assert written["why"].endswith(printed_numbers.WHAT_COUNTS)
+    assert "stands whole in its own text" in written["why"] and written["why"].endswith(report_reading.SHOWN_COUNTS)
 
 
 # -- a run recorded before limits, truths and "at" ----------------------------
 
 
 def _recorded_before():
-    old_row = {"claim": "accuracy", "value": 0.7, "episode": "root", "run": 1, "go": 2, "command": 1, "exit_code": 0, "printed_by": "python m.py"}
-    child_row = {"claim": "accuracy", "value": 0.72, "episode": "built", "run": 1, "go": 1, "command": 1, "exit_code": 0, "printed_by": "python e.py"}
+    old_row = {"measure": "accuracy", "value": 0.7, "episode": "root", "run": 1, "go": 2, "command": 1, "exit_code": 0, "printed_by": "python m.py"}
+    child_row = {"measure": "accuracy", "value": 0.72, "episode": "built", "run": 1, "go": 1, "command": 1, "exit_code": 0, "printed_by": "python e.py"}
     taken = {"found": {}, "not_settled": {}, "needs": [], "rows": [child_row], "written": []}
     return [
-        {"choice": "name_claims", "why": "named", "claims": [CLAIM]},
+        {"choice": "name_measures", "why": "named", "measures": [MEASURE]},
         {"choice": "carry_out", "why": "measure", "command": "python m.py", "exit_code": 0, "output": "0.7\n"},
         {"choice": "enter", "why": "entered", "from_go": 2, "rows": [old_row], "written": []},
         {"choice": "run", "why": "ran", "commissioned": [{"child": "built", "request": {}, "taken": taken}]},
@@ -393,7 +378,7 @@ def test_a_run_recorded_with_no_limits_truths_or_at_still_makes_a_summary_and_a_
 # -- the report ---------------------------------------------------------------
 
 # What the report offered before limits, truths and ways of learning were named.
-OFFERED_BEFORE = ("claims", "held", "episodes_built", "carried_out", "held_back", "cut_off", "unsettled")
+OFFERED_BEFORE = ("measures", "held", "episodes_built", "carried_out", "held_back", "cut_off", "unsettled")
 
 
 def test_the_report_holds_every_piece_it_offered_before_and_the_limits_truths_time_and_ways_as_the_summary_holds_them():
@@ -410,7 +395,7 @@ def test_the_report_holds_every_piece_it_offered_before_and_the_limits_truths_ti
         summary["ways"],
     )
     assert all("spent" in limit and "left" in limit for limit in found["limits"])
-    assert {claim["name"]: claim["stands"] for claim in found["claims"]} == summary["sheets"]
+    assert {measure["name"]: measure["stands"] for measure in found["measures"]} == summary["sheets"]
     assert [step["spent"] for step in found["carried_out"]] == [step["spent"] for step in summary["carried_out"]]
 
 
@@ -454,7 +439,7 @@ def test_a_run_of_an_episode_built_around_items_is_handed_them_again_by_code():
 
 def test_a_designs_report_puts_no_number_anywhere_and_an_episode_not_run_shows_never_run():
     numbers = {"episode": "built", "checks": {"loads": {"passed": True, "reason": "it loads"}}, "never_run": True,
-               "estimate": {"claim": "accuracy", "value": 0.95, "go": 1}, "credit": 0.8}
+               "estimate": {"measure": "accuracy", "value": 0.95, "go": 1}, "credit": 0.8}
     before = _summary([_named(), _noted(COUNTER)])
     after = _summary([_named(), _noted(COUNTER), _designed_around([], numbers)])
 

@@ -52,7 +52,6 @@ from gpal.episodic_workflow.episode_support.episode_graders_questions import (
     PRINCIPLE,
     QUESTIONS,
     VIOLATION,
-    claims_with,
     own_graders,
 )
 from gpal.episodic_workflow.episode_support.model_asking import RefusedByFirewall, Rejection, ask_model
@@ -112,8 +111,8 @@ ELEMENTS: dict[str, dict] = {
         "facts": ["folder_loads", "binds_library_tools", "a_go_can_adjust"],
     },
     "fit": {
-        "what": "How the Episode fits what its parent asked: the question, the pieces the parent will ask for, its claims, "
-        "and what it was asked to be built around.",
+        "what": "How the Episode fits what its parent asked: the question, the pieces the parent will ask for, its measures, "
+        "subject and conditions, and what it was asked to be built around.",
         "reads": [
             "goal.py",
             "task.py",
@@ -129,24 +128,47 @@ ELEMENTS: dict[str, dict] = {
 
 CODE_CHECKS = "code_checks"
 
+# The column of the criteria share: how far the folder meets the criteria its request hands over and tells apart, in
+# its report, what its parent must choose between (the criteria tests and the pairs, folder_tests' criteria share).
+CRITERIA = "criteria"
+
 # The measured columns a design's scoring sheet holds: what passes_on_what_matters measured
-# (episode_folder_checks_messages.COLUMN), and the share of each level of the prebuilt tests
-# (folder_tests.LEVELS). A test is worth what it tells about later success: what the files say is an easy gate,
-# that the folder loads and its functions fit together tells more, and what it does in a real go tells most.
-MEASURED_COLUMNS = ("passes_on_what_matters", "static", "scripted", "real")
+# (episode_folder_checks_messages.COLUMN), the share of each level of the prebuilt tests
+# (folder_tests.LEVELS), and the criteria share. A test is worth what it tells about later success: what the files
+# say is an easy gate, that the folder loads and its functions fit together tells more, and what it does in a real
+# go tells most.
+MEASURED_COLUMNS = ("passes_on_what_matters", "static", "scripted", "real", CRITERIA)
 
 # epsilon: what a column at 0 still counts as, out of 1, so that it does not erase the others; smaller makes the
 # columns weigh more on each other. weights: how strongly each column counts, as the power of its factor. The
 # weights are settings to be tuned, not settled numbers: each element the graders read text for weighs 0.5, the
 # code checks and passes_on_what_matters 1, and the tests by level 1 (static), 2 (scripted) and 4 (real).
+# criteria_fraction: the fraction of the whole that the criteria column is, on the scale the columns multiply on:
+# its weight is worked out from it (``column_weights``), so that with every column there it is that fraction of
+# log(1 + most) whatever the other weights become. It starts at one third and is to be tuned from records.
 SETTINGS: dict = {
     "epsilon": 0.5,
+    "criteria_fraction": 1.0 / 3.0,
     "weights": {
         **dict.fromkeys(ELEMENTS, 0.5),
         CODE_CHECKS: 1.0,
         **dict(zip(MEASURED_COLUMNS, (1.0, 1.0, 2.0, 4.0))),
     },
 }
+
+
+def column_weights() -> dict[str, float]:
+    """The weight of every column of a design's scoring sheet: SETTINGS["weights"], and for the criteria column
+    ``fraction / (1 - fraction)`` times the weights of all the others together, so that the criteria column is
+    SETTINGS["criteria_fraction"] of the whole when every column is there."""
+
+    weights = dict(SETTINGS["weights"])
+    fraction = SETTINGS["criteria_fraction"]
+    if isinstance(fraction, bool) or not isinstance(fraction, (int, float)) or not 0.0 <= fraction < 1.0:
+        raise ValueError(f"criteria_fraction is the fraction of the whole the criteria column is, from 0 to below 1, got {fraction!r}")
+    others = sum(weights.get(name, 1.0) for name in (*ELEMENTS, CODE_CHECKS, *MEASURED_COLUMNS) if name != CRITERIA)
+    weights[CRITERIA] = fraction / (1.0 - fraction) * others
+    return weights
 
 ANSWERS = ("yes", "no")
 
@@ -188,18 +210,18 @@ EXAMPLE = {
 
 def questions_of(element: str, files: Mapping[str, str | None], request: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The questions asked of the folder about ``element``: each of its questions whose "when" applies (the request
-    names claims, what it needs back, or what the Episode is built around, a claim names what it is about or puts
-    conditions on what counts, or the folder holds a grader of its own),
+    names measures, what it needs back, what the Episode is built around, the particular thing a result is about
+    or conditions on what counts, or the folder holds a grader of its own),
     with the file it is about resolved."""
     graders = own_graders(files)
     applies = {
         None: True,
-        "claims": bool(request.get("claims")),
+        "measures": bool(request.get("measures")),
         "needs": bool(request.get("needs")),
         "situation": bool(request.get("situation")),
         "own_grader": bool(graders),
-        "about": bool(claims_with(request, "about")),
-        "conditions": bool(claims_with(request, "conditions")),
+        "subject": bool(request.get("subject")),
+        "conditions": bool(request.get("conditions")),
     }
     return [
         {**question, "file": graders[0] if question["file"] == OWN_GRADER else question["file"]}
@@ -434,7 +456,7 @@ async def grade(element: str, files: Mapping[str, str | None], request: Mapping[
 
     ``files`` maps each file of the folder, by its path inside it, to its text,
     or None when the folder lacks it. ``request`` is what the parent asked
-    for: settle, needs, known and, when given, claims and situation.
+    for: settle, needs, known and, when given, measures, subject, conditions and situation.
     ``facts`` maps a code check's name to what it returned; the grader is
     shown, of the checks its element reads, whether each passed and why. An
     answer that cannot be used gives a sheet with ``failed`` saying why and
@@ -505,11 +527,11 @@ async def grade_all(
     return dict(zip(ELEMENTS, sheets))
 
 
-def _offset_product(columns: Mapping[str, float]) -> tuple[float, float]:
-    """What the columns earn and the most they could, by the offset product of ``scoring_sheet``. A column
-    SETTINGS["weights"] does not name weighs 1."""
+def _offset_product(columns: Mapping[str, float], weights: Mapping[str, float] | None = None) -> tuple[float, float]:
+    """What the columns earn and the most they could, by the offset product of ``scoring_sheet``, under ``weights``
+    (SETTINGS["weights"] when none are given). A column the weights do not name weighs 1."""
 
-    epsilon, weights = SETTINGS["epsilon"], SETTINGS["weights"]
+    epsilon, weights = SETTINGS["epsilon"], SETTINGS["weights"] if weights is None else weights
     if not 0.0 < epsilon < 1.0:
         raise ValueError(f"epsilon is what a column at 0 still counts as, between 0 and 1, got {epsilon!r}")
     k = (1.0 - epsilon) / epsilon
@@ -564,6 +586,12 @@ def scoring_sheet(
     several columns earns more than when it is all on one: with K = 1, shares 0.5 and 0.5 give 1.5 * 1.5 - 1 = 1.25,
     shares 1 and 0 give 2 * 1 - 1 = 1. A measured column weighs 1 unless SETTINGS["weights"] names it.
 
+    The criteria column (``CRITERIA``, a measured column) is a fixed fraction of the whole: its weight is not a
+    setting of its own but follows from SETTINGS["criteria_fraction"] (``column_weights``), so that with every
+    column there, log(1 + credit) owes that fraction to it and no other column can make up for it. With the
+    fraction one third and the other weights adding to 12.5, it weighs 6.25: a folder that meets none of it stops
+    at 2 ** 12.5 - 1 of the most 2 ** 18.75 - 1, two thirds of the way on the scale the columns multiply on.
+
     A worked example with epsilon 0.5, so K = 1, and every weight 1: goal 1.0, task 0.5,
     credit 0.0, and code checks 6 passed of 8, 0.75, with the other elements left out. The credit is
     2 * 1.5 * 1 * 1.75 - 1 = 4.25; "most", the credit when every column present is 1, is 2 ** 4 - 1 = 15. With one
@@ -573,7 +601,7 @@ def scoring_sheet(
     Returns {"columns": name -> share, "left_out": [names with no share], "credit", "most", "settings"}.
     """
 
-    weights = SETTINGS["weights"]
+    weights = column_weights()
     unknown = [name for name in sheets if name not in ELEMENTS]
     if unknown:
         raise ValueError(f"no element named {', '.join(unknown)}; the elements are {', '.join(ELEMENTS)}")
@@ -594,11 +622,11 @@ def scoring_sheet(
         if share is not None:
             columns[name] = _a_share(name, share)
     left_out = [name for name in [*ELEMENTS, CODE_CHECKS, *measured] if name not in columns]
-    earned, most = _offset_product(columns)
+    earned, most = _offset_product(columns, weights)
     return {
         "columns": columns,
         "left_out": left_out,
         "credit": earned,
         "most": most,
-        "settings": {"epsilon": SETTINGS["epsilon"], "weights": dict(weights)},
+        "settings": {**SETTINGS, "weights": dict(SETTINGS["weights"])},
     }

@@ -43,7 +43,7 @@ A number matches a written number when they are equal at the precision the
 writing gave: 0.5 is shown by "0.5" and "0.50", not by "0.51" and not by
 "0.5123" (that is a different number).
 
-A report gives a number for a claim in row form: an object holding "claim",
+A report gives a number for a measure in row form: an object holding "measure",
 "value" and "go", the go whose commands to look in. It may also name the
 command, but need not: a report is code written before any run, and working
 out which command of a go printed a number is where such code goes wrong, so
@@ -172,11 +172,10 @@ def _readable(output):
 
 
 def commands_of(go_entry):
-    """The commands a go ran through the library's terminal tools, in the order they ran.
-
-    ``go_entry`` is one entry of a run's goes: {"go", "outcome", "calls"}. A
-    recorded call that came back from run_command gives its return. Every
-    other call gives none, whatever the tool is named.
+    """The commands ``go_entry`` (one {"go", "outcome", "calls"} of the goes read_from_child is handed) ran through
+    run_command, in order, each {"command", "exit_code", "output"}; a call of another tool gives none. For example,
+    for a go whose one call was run_command("python3 count.py"), [{"command": "python3 count.py", "exit_code": 0,
+    "output": "rows above 2.0: 7"}].
     """
     calls = go_entry.get("calls") if isinstance(go_entry, dict) else None
     if not isinstance(calls, list):
@@ -213,16 +212,18 @@ def _stands_whole_in(line, text):
 
 
 def where_printed(value, commands):
-    """Every output line of every command that shows `value`, with whether it shows it written in the command.
+    """The output lines that show the number ``value`` in ``commands``, a list of what run_command returned (each
+    {"command", "exit_code", "output"}): a list, empty when none does, of {"command": its place in ``commands``, from
+    1, "line", "line_in_command_text": the line stands whole in the command's text, "long_number_in_command_text":
+    the number has three or more digits and that text holds it written the same way, "written_in_command": either,
+    so it was written there, not worked out}. A ``value`` that is not a finite number raises TypeError. For example
+    where_printed(7, [{"command": "python3 count.py", "exit_code": 0, "output": "rows: 7"}]) gives
+    [{"command": 1, "line": "rows: 7", "line_in_command_text": False, "long_number_in_command_text": False,
+    "written_in_command": False}].
 
-    `commands` is [{"command": text, "exit_code", "output"}, ...]. Each line
-    found is {"command": its place in `commands`, counted from 1, "line": the
-    output line, LINE_IN_TEXT: whether the line, the space around it removed,
-    stands whole in the command's own text, LONG_NUMBER_IN_TEXT: whether every
-    way the line writes the number has LONG or more digits and stands so in the
-    command's own text, WRITTEN: whether either holds, so the number on that line
-    was written in the command and not worked out by it}. The terminal's notice
-    where it cut long output is not read.
+    The keys are LINE_IN_TEXT, LONG_NUMBER_IN_TEXT and WRITTEN; three digits is
+    LONG. The terminal's notice where it cut long output is not read. The
+    commands of a recorded go, as ``commands_of`` gives them, are such a list.
     """
     wanted = _as_decimal(value)
     shown = []
@@ -265,11 +266,9 @@ def _how_written(found, value):
 
 
 def traced(value, goes):
-    """The first output line in `goes` where a command printed `value` and did not have it written in its own text.
-
-    `goes` is a run's goes, one {"go", "outcome", "calls"} per go in order.
-    Answers {"traced": True, "go", "command", "line"}, both counted from 1,
-    or {"traced": False, "why": plain words}.
+    """The first output line in ``goes`` (one {"go", "outcome", "calls"} per go, in order) where a command printed
+    ``value`` worked out, not written in its own text: {"traced": True, "go", "command", "line"}, go and command
+    counted from 1, or {"traced": False, "why"}. For example, for the goes printed_by shows, traced(7, goes) gives {"traced": True, "go": 2, "command": 1, "line": "rows above 2.0: 7"}.
     """
     if not _is_number(value):
         return {"traced": False, "why": f"{_said(value)} is not a number"}
@@ -408,17 +407,15 @@ def _the_last_command(value, ran, go):
 
 
 def printed_by(value, goes, go, command=None):
-    """Whether a command of that go printed `value` worked out, not written in its own text.
+    """Whether a command of go ``go`` of ``goes`` (one {"go", "outcome", "calls"} per go, in order) printed ``value``
+    worked out, not written in its own text: {"printed": True, "line", "command_number", "command": its text,
+    "exit_code"} for the last such command of that go (or command number ``command``, given), or {"printed": False,
+    "why"}; goes and commands count from 1. For example, when go 2 ran run_command("python3 count.py"), which
+    printed "rows above 2.0: 7", printed_by(7, goes, 2) gives {"printed": True, "line": "rows above 2.0: 7",
+    "command_number": 1, "command": "python3 count.py", "exit_code": 0}.
 
-    `goes` is a run's goes, one {"go", "outcome", "calls"} per go in order;
-    `go` counts from 1. With `command`, also counted from 1, the answer is
-    for that one command, the k-th of commands_of that go. With none, it is
-    for the last command of that go that printed `value` worked out. The
-    reason a number does not count names which way it was written there, and
-    ends with what would count. Answers {"printed": True, "line", "command_number":
-    which command of the go, from 1, "command": its text, "exit_code"} or
-    {"printed": False, "why": plain words}. The same number printed in
-    another go does not count.
+    The reason a number does not count names which way it was written there,
+    and ends with what would count.
     """
     if not _is_number(value):
         return {"printed": False, "why": f"{_said(value)} is not a number"}
@@ -434,10 +431,9 @@ def printed_by(value, goes, go, command=None):
 
 
 def numbers_in(value, path=()):
-    """Every number inside a JSON value, as (path, number).
-
-    A path is the tuple of keys and list positions leading to it. Numbers
-    inside strings are text, not numbers, and booleans are not numbers.
+    """Every number inside a JSON value, as a list of (path, number), the path the tuple of keys and list positions
+    leading to it; numbers inside strings are text, and booleans are not numbers. For example
+    numbers_in({"a": [1, "2", True], "b": 0.5}) gives [(("a", 0), 1), (("b",), 0.5)].
     """
     if isinstance(value, bool):
         return []
@@ -451,7 +447,7 @@ def numbers_in(value, path=()):
 
 
 # The keys an object written in row form holds; it may also hold "command".
-ROW_KEYS = ("claim", "value", "go")
+ROW_KEYS = ("measure", "value", "go")
 
 # Marks, on the walk's stack, the point where a container's own items are done.
 _LEFT = object()
@@ -460,10 +456,10 @@ _LEFT = object()
 def row_forms(value):
     """Every object inside `value` written in row form, in the order found.
 
-    An object is in row form when it holds the keys "claim", "value" and
+    An object is in row form when it holds the keys "measure", "value" and
     "go"; "command" may stand beside them and need not, other keys do not
     matter, and nothing here judges what any of them hold. Each is returned
-    as {"claim", "value", "go", "command": as given, or None, "at": the tuple
+    as {"measure", "value", "go", "command": as given, or None, "at": the tuple
     of keys and list positions leading to it}, ``()`` when `value` itself is
     one. A row form inside another is found too, after it.
 

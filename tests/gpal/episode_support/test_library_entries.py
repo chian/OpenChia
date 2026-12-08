@@ -14,12 +14,12 @@ def _names(facts):
 
 def test_with_nothing_in_hand_nothing_is_shown():
     assert relevant({}) == []
-    assert relevant({"last_enter_singles": {}, "last_report_unused": [], "share_claims": ["error"], "used": []}) == []
-    # One single measurement on a claim that is no share is the whole of what there is: nothing to add to it yet.
-    assert relevant({"last_enter_singles": {"designs_found": 1}, "share_claims": []}) == []
+    assert relevant({"last_enter_singles": {}, "last_report_unused": [], "share_measures": ["error"], "used": []}) == []
+    # One single measurement on a measure that is no share is the whole of what there is: nothing to add to it yet.
+    assert relevant({"last_enter_singles": {"designs_found": 1}, "share_measures": []}) == []
 
 
-def test_a_second_single_measurement_on_a_claim_brings_the_tests_of_repeats_and_names_the_claim():
+def test_a_second_single_measurement_on_a_measure_brings_the_tests_of_repeats_and_names_the_measure():
     shown = relevant({"last_enter_singles": {"error_on_heldout": 3, "other": 1}})
     assert {entry["name"] for entry in shown} == REPEATS
     assert all("error_on_heldout" in entry["shown_because"] and "other" not in entry["shown_because"] for entry in shown)
@@ -32,13 +32,13 @@ def test_a_childs_numbers_that_came_together_and_were_not_taken_bring_the_tests_
     assert relevant({"last_report_unused": [{"episode": "fit_model", "numbers": 1}]}) == []
 
 
-def test_the_test_of_shares_is_shown_only_for_a_claim_that_could_be_a_share():
-    # A claim that runs from 0 to 1 was just given one number: the test of a count out of a number tried is shown.
-    (shown,) = relevant({"last_enter_singles": {"files_passing_share": 1}, "share_claims": ["files_passing_share"]})
+def test_the_test_of_shares_is_shown_only_for_a_measure_that_could_be_a_share():
+    # A measure that runs from 0 to 1 was just given one number: the test of a count out of a number tried is shown.
+    (shown,) = relevant({"last_enter_singles": {"files_passing_share": 1}, "share_measures": ["files_passing_share"]})
     assert shown["name"] == "count_out_of" and "files_passing_share" in shown["shown_because"]
-    # A claim that is a count (its target is 7) is never offered a test whose value is a share.
-    assert "count_out_of" not in _names({"last_enter_singles": {"designs_above_2": 1}, "share_claims": ["ndcg_at_20"]})
-    assert "count_out_of" not in _names({"last_enter_singles": {"designs_above_2": 4}, "share_claims": []})
+    # A measure that is a count (its target is 7) is never offered a test whose value is a share.
+    assert "count_out_of" not in _names({"last_enter_singles": {"designs_above_2": 1}, "share_measures": ["ndcg_at_20"]})
+    assert "count_out_of" not in _names({"last_enter_singles": {"designs_above_2": 4}, "share_measures": []})
 
 
 def test_every_test_of_the_library_describes_itself():
@@ -51,14 +51,14 @@ def test_each_entrys_example_is_one_its_own_grader_fills_a_whole_sheet_from():
     for entry in ENTRIES:
         # The example is in the form the entry says, and names exactly the measurements its grader takes.
         assert entry.example["test"] == entry.name and entry.name in entry.how
-        assert set(entry.example) == {"claim", "test", *entry.measures}
+        assert set(entry.example) == {"measure", "test", *entry.measures}
         assert all(f'"{measure}"' in entry.how for measure in entry.measures)
         sheet = entry.grader(*(entry.example[measure] for measure in entry.measures))
         assert sheet["test"] == entry.name and sheet["value"] is not None
 
 
 def test_what_is_shown_says_what_it_is_for_when_it_fits_how_it_is_used_and_why_now():
-    facts = {"last_enter_singles": {"share": 2}, "share_claims": ["share"]}
+    facts = {"last_enter_singles": {"share": 2}, "share_measures": ["share"]}
     shown = relevant(facts)
     assert {entry["name"] for entry in shown} == REPEATS | {"count_out_of"}
     for entry in shown:
@@ -79,7 +79,7 @@ def test_a_fact_the_module_does_not_name_changes_nothing():
     facts = {"last_enter_singles": {"error": 2}}
     assert relevant({**facts, "something_else": [1, 2, 3], "unentered": {"go": 2, "numbers": 5, "alike": 5}}) == relevant(facts)
     # Every fact a condition reads is one the module names for whoever works the facts out.
-    assert all(name in library_entries.FACTS for name in ("last_enter_singles", "last_report_unused", "share_claims", "used"))
+    assert all(name in library_entries.FACTS for name in ("last_enter_singles", "last_report_unused", "share_measures", "used"))
 
 
 def test_a_test_already_used_is_not_shown_again_and_the_others_that_fit_still_are():

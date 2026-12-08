@@ -261,6 +261,58 @@ def test_a_description_that_cannot_be_read_is_refused_when_the_pair_is_made():
         form_and_check({"requires": {"why": "text"}, "optional": {"note": "text"}})
 
 
+# -- a piece that is one of given words ------------------------------------------------------------------------------
+
+WORDS = ["found", "nothing_there", "not_looked", "could_not_look"]
+
+
+def test_a_piece_that_is_one_of_given_words_is_admitted_with_each_and_refused_with_any_other_naming_it_and_them():
+    form, admit = form_and_check({"requires": {"why": "text", "outcome": WORDS}, "may": {"line": "text"}})
+    answer = {"why": "the search came back empty"}
+
+    for word in WORDS:
+        assert admit({**answer, "outcome": word}) == {**answer, "outcome": word}
+    for other in ("perhaps", "Found", ["found"], 1, True):
+        wrong = refused(admit, {**answer, "outcome": other})
+        assert wrong.where == "outcome" and '"outcome"' in wrong.detail and all(word in wrong.detail for word in WORDS)
+    missing = refused(admit, answer)
+    assert (missing.code, missing.where) == ("missing_part", "outcome") and all(word in missing.detail for word in WORDS)
+
+
+def test_the_form_lists_exactly_the_words_the_check_admits_for_a_piece_wherever_the_description_names_it():
+    description = {
+        "requires": {"why": "text", "outcome": WORDS},
+        "may": {"sure": ["yes", "no"]},
+        "choices": {"read": {"requires": {"lines_shown": tuple(WORDS[:3])}}, "end": {}},
+    }
+    form, admit = form_and_check(description)
+    read = next(branch for branch in form["anyOf"] if branch["properties"]["choice"]["enum"] == ["read"])
+    listed = {
+        "outcome": form["properties"]["outcome"]["enum"],
+        "sure": form["properties"]["sure"]["enum"],
+        "lines_shown": read["properties"]["lines_shown"]["enum"],
+    }
+    sound = {"choice": "read", "why": "the lines are read", "outcome": WORDS[0], "sure": "yes", "lines_shown": WORDS[0]}
+
+    assert admit(sound) == sound
+    assert listed == {"outcome": WORDS, "sure": ["yes", "no"], "lines_shown": WORDS[:3]}
+    for piece, words in listed.items():
+        for candidate in [*WORDS, "yes", "no", "another"]:
+            if candidate in words:
+                assert admit({**sound, piece: candidate})[piece] == candidate
+            else:
+                assert refused(admit, {**sound, piece: candidate}).where == piece
+    # One it may give is left out when not given, and one a step requires is asked only of that step.
+    assert "sure" not in admit({key: value for key, value in sound.items() if key != "sure"})
+    assert admit({"choice": "end", "why": "nothing is left", "outcome": WORDS[1]}) == {"choice": "end", "why": "nothing is left", "outcome": WORDS[1]}
+
+
+@pytest.mark.parametrize("words", [[], ["found", "found"], ["found", ""], ["found", 3], {"found": {}}])
+def test_words_that_cannot_be_one_of_are_refused_when_the_pair_is_made(words):
+    with pytest.raises(ValueError, match="list of the words"):
+        form_and_check({"requires": {"outcome": words}})
+
+
 ASKING_TASK = """\
 from gpal.episodic_workflow.episode_support.model_asking import Rejection, form_and_check
 

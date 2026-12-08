@@ -18,7 +18,7 @@ was taken; its yield estimator fits a formula to how credit has been coming and 
 stops the Episode by that record alone, also when it never earns anything; and \
 its messages take what its parent needs settled in the one message that \
 commissions it, and give back, in the one report it sends at its end, what was \
-found (a number for one of its parent's claims in row form, {"claim", "value", \
+found (a number for one of its parent's measures in row form, {"measure", "value", \
 "go"}, which is all its parent counts), what could not be settled and why, \
 and what it needs, so that its parent can choose what to commission next. It \
 never asks its parent anything, and a step that cannot be undone it does not \
@@ -45,12 +45,12 @@ earns nothing by itself; it says what the next change should be.\
 """
 
 RESULT = """\
-The folder, by its name, written at the directory your parent gave you, together \
-with each check of the folder as it stands, whether it passed and why, in words \
-that hold nothing made up for a check; each element's sheet from its grader, \
-with every question asked and its answer; the scoring sheet that combines \
-them; what the tests found, with the share of each level and what the latest real \
-run of the folder showed; and whether the folder has never been run. Where a piece your parent asked for could not be settled, \
-say which and why. What a further design would need, for example a revision \
-told which checks failed and which questions were answered against the folder, is said with why.\
+What came of the whole design, for your parent's next choice (run the folder, \
+have it revised, or do the work itself): the folder, by its name, written at the \
+directory your parent gave you; whether it is ready to run, which code decides \
+from the tests (ready, with what showed it, when a real go of the folder as it \
+stands was made and no heavy test of it fails; otherwise the parts that fail and \
+how, heaviest first, or that no real go of it was made); and the share of each \
+level of the tests. What each check saw, the graders' sheets and the scoring \
+sheet are your own working record and stay with you.\
 """

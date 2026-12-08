@@ -1,14 +1,14 @@
 """What the root is shown, shown shorter still when even the compact view is longer than the model takes.
 
-The view (task_view.py) already shows only what the root's next choice needs: older goes, rows and reports are
-one line each. Over a very long run, or after the model service refused a view as too long, even that can be longer
+The view (task_view.py) already shows only what the root's next choice needs: older goes and rows are one line
+each. Over a very long run, or after the model service refused a view as too long, even that can be longer
 than the size the view is to be brought under. Then, oldest first within each kind and kind after kind, the latest
 carried-out outputs are cut to their first and last lines, the latest reports of built Episodes come down to one
-line, those outputs come down to one line, and the oldest lines of goes and task scores are gathered into one line
-each, keeping the latest KEPT_WHOLE of each. Every place shown shorter says so and where the whole is: every output
-and report is kept as a file in the folder shown under "saved_in", which a command of the root reads, and so does
-the view as a whole. The claims, limits, truths, sheets, situation, ways with what the yield estimator expects of
-them and the last go are never shortened here. Nothing here asks the model or carries a choice out.
+line (each asked piece as the found thing or the word for how it came out), those outputs come down to one line, and the oldest lines of goes and task scores are gathered into one line
+each, keeping the latest KEPT_WHOLE of each. Every place shown shorter says so and how the whole is had again:
+every output is kept as a file in the folder shown under "saved_in", which a command of the root reads, a report is
+brought again by another run of its Episode, and the view as a whole says so too. The measures, subject, conditions, limits, truths, sheets, situation, ways with what the yield
+estimator expects of them and the last go are never shortened here. Nothing here asks the model or carries a choice out.
 """
 
 from __future__ import annotations
@@ -17,12 +17,15 @@ import json
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from gpal.episodic_workflow.episode_support.outcome_words import FOUND
+from gpal.episodic_workflow.episode_support.report_reading import outcome_of
+
 from .task_words import ENDS_CHARS, ENDS_LINES, KEPT_WHOLE, NOT_SHOWN
 
 # How the root can see again what is shown shorter. Each place that is shortened holds one of these.
 SEE_OUTPUT_AGAIN = 'the whole output is in its file under "saved_in", which a command such as grep or sed -n reads'
-SEE_REPORT_AGAIN = 'the whole report is in its file under "saved_in"'
-SEE_LINES_AGAIN = 'the outputs and reports of those goes stay in their files under "saved_in"'
+SEE_REPORT_AGAIN = "a piece too long for this line is brought whole again by another run of the Episode"
+SEE_LINES_AGAIN = 'the outputs of those goes stay in their files under "saved_in"'
 # The kinds of shortening, in the order they are made: each kind is made oldest first before the next kind begins.
 OUTPUT_ENDS, REPORT_LINE, OUTPUT_LINE, EPISODE_LINE, GO_LINES, ROW_LINES = (
     "output_ends",
@@ -33,7 +36,10 @@ OUTPUT_ENDS, REPORT_LINE, OUTPUT_LINE, EPISODE_LINE, GO_LINES, ROW_LINES = (
     "row_lines",
 )
 ORDER = (OUTPUT_ENDS, REPORT_LINE, OUTPUT_LINE, EPISODE_LINE, GO_LINES, ROW_LINES)
-SEE_EPISODE_AGAIN = 'its latest report is in its file under "saved_in"'
+SEE_EPISODE_AGAIN = "its latest report is no longer shown, and another run of it brings one again"
+# The longest found thing, or piece a built Episode was sent with, that stands itself in one line; a longer one is
+# named there by the word for found, and stands whole under its Episode while that report is the latest.
+LINE_THING = 160
 # What stands at a line gathered with the lines beside it.
 GATHERED = None
 
@@ -71,27 +77,63 @@ def _output_line(step: dict[str, Any]) -> str:
     )
 
 
+def in_a_line(value: Any) -> str | None:
+    """A value as it stands in one line: a number, or a text of one line no longer than LINE_THING; None for
+    anything else, which a line names and does not hold."""
+
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return f"{value:g}"
+    if isinstance(value, str) and value.strip() and "\n" not in value.strip() and len(value.strip()) <= LINE_THING:
+        return value.strip()
+    return None
+
+
+def piece_said(value: Any, found: bool) -> str:
+    """How one asked piece came back, for a line: the library's word for how it came out, with what stands beside
+    it; or the found thing itself when it fits one line, the word for found when it does not; or that it was not
+    settled, for a piece that says no word."""
+
+    word, beside = outcome_of(value)
+    if word is None:
+        # A piece that is a task score's row stands by its value.
+        thing = value["value"] if isinstance(value, dict) and "measure" in value and "value" in value else value
+        return (in_a_line(thing) or FOUND) if found else "not settled"
+    line = in_a_line(beside)
+    return f"{word} ({line})" if line else word
+
+
+def pieces_said(found: Any, not_settled: Any) -> str:
+    """The asked pieces of one report in one line: for each the found thing or the word for how it came out, by its
+    name when the report brought more than one."""
+
+    pieces = [(name, piece_said(value, True)) for name, value in (found or {}).items()]
+    pieces += [(name, piece_said(value, False)) for name, value in (not_settled or {}).items()]
+    if not pieces:
+        return "brought no piece"
+    return pieces[0][1] if len(pieces) == 1 else ", ".join(f"{name}: {said}" for name, said in pieces)
+
+
 def _report_line(last: dict[str, Any]) -> Any:
-    """A built Episode's latest report as one line: how many pieces it found and could not settle, and its task scores."""
+    """A built Episode's latest report as one line: each asked piece as the found thing or the word for how it came
+    out, how many task scores it brought, and the credit its run added."""
 
     if not isinstance(last, dict) or "failed" in last or NOT_SHOWN in last:
         return last
-    return (
-        f"{len(last.get('found') or {})} pieces found, {len(last.get('not_settled') or {})} not settled, "
-        f"{len(last.get('task_scores') or [])} task scores; {SEE_REPORT_AGAIN}"
-    )
+    added = f", credit {last['credit_added']:+g}" if "credit_added" in last else ""
+    return f"{pieces_said(last.get('found'), last.get('not_settled'))}; {len(last.get('task_scores') or [])} task scores{added}; {SEE_REPORT_AGAIN}"
 
 
 def _episode_line(episode: dict[str, Any]) -> str:
-    """A built Episode as one line: what it was built around, how many times it ran, its checks passed and how many
-    questions were answered against its folder."""
+    """A built Episode as one line: what it was built around, how many times it ran, and whether its design said it
+    is ready to run."""
 
     design = episode.get("design") if isinstance(episode.get("design"), dict) else {}
-    checks = f", checks passed {design['checks_passed']}" if "checks_passed" in design else ""
-    against = f", {len(design.get('against') or ())} answers against it" if "elements" in design else ""
+    ready = ", ready to run" if "ready" in design or design.get("is_ready") else ", not ready to run" if "not_ready" in design or "is_ready" in design else ""
     failed = ", its design failed" if "failed" in design else ""
     around = f"built around {episode.get('built_around')}, " if episode.get("built_around") else ""
-    return f"{around}ran {episode.get('runs')} times{checks}{against}{failed}; {SEE_EPISODE_AGAIN}"
+    return f"{around}ran {episode.get('runs')} times{ready}{failed}; {SEE_EPISODE_AGAIN}"
 
 
 @dataclass(frozen=True)
@@ -193,7 +235,7 @@ def said_shorter(made: list[Shortening], size: int) -> str:
     said = "; ".join(SAID_OF[kind](names) for kind, names in called.items())
     return (
         f"SHOWN SHORTER\nWhat you are shown is brought under {size} characters, the most the model takes, by showing "
-        f"material shorter, oldest first: {said}. Each place says so where it stands. Your claims, limits, truths, "
-        "sheets, situation and ways, and your last go, are whole. Every output and report stays whole in its file "
+        f"material shorter, oldest first: {said}. Each place says so where it stands. Your measures, subject, conditions, "
+        "limits, truths, sheets, situation and ways, and your last go, are whole. Every output stays whole in its file "
         'under "saved_in", which a command of yours reads. The record keeps everything whole.'
     )

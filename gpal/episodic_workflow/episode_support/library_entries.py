@@ -1,7 +1,7 @@
 """What the library says of itself, and when each thing it holds is worth showing.
 
-An Episode is not told of the library by a catalogue written into its
-instructions, and it does not go looking: code puts an entry in front of it on
+The root Episode is not told of the library's tests by a catalogue written into
+its instructions, and it does not go looking: code puts an entry in front of it on
 the goes where it can use it, and leaves it out on the others. So each thing
 in the library is described once, here, with a condition code can test against
 what the Episode holds. Adding a thing to the library with its entry is all it
@@ -18,7 +18,7 @@ in a report, and about its last go, so an entry stands in front of the Episode
 on the go after the thing it bears on happened and on no other. No fact reads
 what a command printed: a guess at what printed numbers are was tried and
 showed tests of repeats for the repeated keys of a search tool's output, and a
-test of shares for a claim that is a count.
+test of shares for a measure that is a count.
 
 ``relevant(facts)`` gives the entries to show, each with that reason.
 """
@@ -32,14 +32,14 @@ from gpal.episodic_workflow.episode_support import statistical_tests
 # The facts a condition may read, each worked out by the code of the Episode that shows the entries:
 FACTS = {
     "last_enter_singles": (
-        "for each claim to which the Episode's last go, an enter, added a single measurement: how many single "
-        "measurements the claim now holds; empty when the last go was no such enter"
+        "for each measure to which the Episode's last go, an enter, added a single measurement: how many single "
+        "measurements the measure now holds; empty when the last go was no such enter"
     ),
     "last_report_unused": (
         "for the Episode's last go, when it was a run whose report held numbers standing together in one list (two or "
         "more) that were not taken as evidence: a list of {'episode': the child, 'numbers': how many}; empty otherwise"
     ),
-    "share_claims": "the names of the claims that could be a share: their value without work and their target both lie from 0 to 1",
+    "share_measures": "the names of the measures that could be a share: their value without work and their target both lie from 0 to 1",
     "used": "the names of the library's things the Episode has already used: what it has used it need not be shown again",
 }
 
@@ -61,10 +61,10 @@ class Entry(NamedTuple):
 def _repeats(facts: Mapping[str, Any]) -> str | None:
     """Why a test of several measurements of one thing is worth showing now, or None."""
 
-    for claim, count in sorted((facts.get("last_enter_singles") or {}).items()):
+    for measure, count in sorted((facts.get("last_enter_singles") or {}).items()):
         if count >= 2:
             return (
-                f'the claim "{claim}" now holds {count} single measurements; measurements of one thing entered '
+                f'the measure "{measure}" now holds {count} single measurements; measurements of one thing entered '
                 "together state how certain the result is, which each alone cannot"
             )
     for found in facts.get("last_report_unused") or []:
@@ -77,14 +77,14 @@ def _repeats(facts: Mapping[str, Any]) -> str | None:
 
 
 def _share(facts: Mapping[str, Any]) -> str | None:
-    """Why the test of a count out of a number tried is worth showing now, or None: a claim that could be a share has
+    """Why the test of a count out of a number tried is worth showing now, or None: a measure that could be a share has
     just been given a single measurement."""
 
-    could_be = set(facts.get("share_claims") or ())
-    for claim in sorted(facts.get("last_enter_singles") or {}):
-        if claim in could_be:
+    could_be = set(facts.get("share_measures") or ())
+    for measure in sorted(facts.get("last_enter_singles") or {}):
+        if measure in could_be:
             return (
-                f'the claim "{claim}" runs from 0 to 1 and was just given one number; when that number is a count out '
+                f'the measure "{measure}" runs from 0 to 1 and was just given one number; when that number is a count out '
                 "of a number tried, the two entered through this test state its certainty"
             )
     return None
@@ -102,8 +102,8 @@ ENTRIES: tuple[Entry, ...] = (
         kind="test",
         what_for="one number measured once",
         fits_when="there is one measurement and no repeat of it; it has nothing to measure its uncertainty from, so it is the least certain",
-        how='{"claim": <claim>, "test": "single_measurement", "value": <the number>}',
-        example={"claim": "error_on_heldout", "test": "single_measurement", "value": 0.23},
+        how='{"measure": <measure>, "test": "single_measurement", "value": <the number>}',
+        example={"measure": "error_on_heldout", "test": "single_measurement", "value": 0.23},
         when=_never,
         grader=statistical_tests.single_measurement,
         measures=("value",),
@@ -116,8 +116,8 @@ ENTRIES: tuple[Entry, ...] = (
             "the numbers are scores of the same model on different hold-out parts of one data set; the parts share the "
             "cases the model was fitted on, so the scores are not independent, and the sheet says so"
         ),
-        how='{"claim": <claim>, "test": "scores_over_splits", "scores": [<one score for each part>]}',
-        example={"claim": "error_on_heldout", "test": "scores_over_splits", "scores": [0.21, 0.18, 0.24, 0.20, 0.23]},
+        how='{"measure": <measure>, "test": "scores_over_splits", "scores": [<one score for each part>]}',
+        example={"measure": "error_on_heldout", "test": "scores_over_splits", "scores": [0.21, 0.18, 0.24, 0.20, 0.23]},
         when=_repeats,
         grader=statistical_tests.scores_over_splits,
         measures=("scores",),
@@ -128,11 +128,11 @@ ENTRIES: tuple[Entry, ...] = (
         what_for="what a procedure with randomness gives on average, from several independent runs of it",
         fits_when=(
             "the numbers are the same quantity from fresh runs, each with randomness of its own (a model trained with "
-            "different seeds, a stochastic simulation run again), and the claim is about the procedure: the range is "
+            "different seeds, a stochastic simulation run again), and the measure is about the procedure: the range is "
             "of its average and closes in as runs are added"
         ),
-        how='{"claim": <claim>, "test": "average_of_repeats", "values": [<one value for each run>]}',
-        example={"claim": "error_on_heldout", "test": "average_of_repeats", "values": [0.21, 0.19, 0.22, 0.20, 0.23]},
+        how='{"measure": <measure>, "test": "average_of_repeats", "values": [<one value for each run>]}',
+        example={"measure": "error_on_heldout", "test": "average_of_repeats", "values": [0.21, 0.19, 0.22, 0.20, 0.23]},
         when=_repeats,
         grader=statistical_tests.average_of_repeats,
         measures=("values",),
@@ -142,12 +142,12 @@ ENTRIES: tuple[Entry, ...] = (
         kind="test",
         what_for="what one further run of a procedure with randomness is expected to give, from several independent runs of it",
         fits_when=(
-            "the numbers are the same quantity from fresh runs, and the claim is about one thing made once, such as the "
+            "the numbers are the same quantity from fresh runs, and the measure is about one thing made once, such as the "
             "single model that will be handed in: the range is of a single run and does not close in as runs are added, "
-            "so it is less certain than the average and is the honest one for that claim"
+            "so it is less certain than the average and is the honest one for that measure"
         ),
-        how='{"claim": <claim>, "test": "one_more_run", "values": [<one value for each run>]}',
-        example={"claim": "error_on_heldout", "test": "one_more_run", "values": [0.21, 0.19, 0.22, 0.20, 0.23]},
+        how='{"measure": <measure>, "test": "one_more_run", "values": [<one value for each run>]}',
+        example={"measure": "error_on_heldout", "test": "one_more_run", "values": [0.21, 0.19, 0.22, 0.20, 0.23]},
         when=_repeats,
         grader=statistical_tests.one_more_run,
         measures=("values",),
@@ -158,11 +158,11 @@ ENTRIES: tuple[Entry, ...] = (
         what_for="a count out of a number tried",
         fits_when=(
             "the result is how many of a number of tries came out one way (files that pass among files run), and the "
-            "claim is the share: the sheet's value is count / tried, from 0 to 1. For a claim that is itself a count, "
+            "measure is the share: the sheet's value is count / tried, from 0 to 1. For a measure that is itself a count, "
             "the count is the measurement and this test does not fit"
         ),
-        how='{"claim": <claim>, "test": "count_out_of", "count": <how many>, "tried": <out of how many>}',
-        example={"claim": "files_passing", "test": "count_out_of", "count": 6, "tried": 20},
+        how='{"measure": <measure>, "test": "count_out_of", "count": <how many>, "tried": <out of how many>}',
+        example={"measure": "files_passing", "test": "count_out_of", "count": 6, "tried": 20},
         when=_share,
         grader=statistical_tests.count_out_of,
         measures=("count", "tried"),

@@ -8,7 +8,11 @@ model, ``printed_numbers`` whether a command of the run printed a number,
 its own grader, its own sheet and its own reading of that sheet as certainty,
 ``library_entries`` what each of those says of itself and the condition under
 which code shows it to an Episode, ``report_reading`` what a parent takes from
-a child's report (the one reading both the root and the design checks use), ``episode_folder_checks`` the code tests
+a child's report (the one reading both the root and the design checks use),
+``outcome_words`` the four words for how what an Episode tried came out (found, ``nothing_there``, ``not_looked``,
+``could_not_look``), ``example_lookup`` one lookup of the registered example Episodes like the one being designed
+(their cards, ranked by the words asked about, and their files), ``tells_apart`` the pairs of scripted runs that
+show whether a folder's report tells apart what its parent must choose between, ``episode_folder_checks`` the code tests
 that apply to every Episode folder, as facts for whoever designs it (never a
 gate), with ``episode_folder_checks_commands`` reading a command as a shell and
 Python would and ``episode_folder_checks_work`` the tests that a folder's
@@ -19,7 +23,7 @@ and that its credit follows its needs, and ``episode_graders`` the graders that 
 questions, element by element (``episode_graders_questions``), answered by code
 where code can, each element filling its own sheet, with the scoring sheet
 that combines them. Some code tests are made only when what they need is known:
-whether a report holds a row for its parent's claims, whether the folder uses
+whether a report holds a row for its parent's measures, whether the folder uses
 what it was built around, whether its own grader behaves. Others make a go of
 the folder's task with stand-ins for its tools, so a call a tool cannot take is
 seen before any run. In that go only the support library's

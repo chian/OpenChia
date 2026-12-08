@@ -1,7 +1,7 @@
 """The checks that a folder takes the message its parent's code builds and that its credit follows its needs.
 
 The example ``share_with_needs`` counts, with one command its model gives, how
-many text files hold a word, and reports the share for its parent's claim; ``lines_in_files_with_word``
+many text files hold a word, and reports the share for its parent's measure; ``lines_in_files_with_word``
 requires "word" and "files", which no parent's code gives. The contracts:
 ``needs_come_back`` builds its trial message only from the needs and the
 situation, as the root's msg_to_child adds them, so a folder that requires a
@@ -25,7 +25,7 @@ FOLDERS = Path(__file__).parent / "episode_folders"
 SHARE = FOLDERS / "share_with_needs"
 LINES = FOLDERS / "lines_in_files_with_word"
 NEEDS = [
-    {"name": "share", "what": "the share of the files that hold the word", "for": "to weigh it", "claim": "share_held"},
+    {"name": "share", "what": "the share of the files that hold the word", "for": "to weigh it", "measure": "share_held"},
     {"name": "counted", "what": "how many hold it, in words", "for": "to read it"},
 ]
 RAN = [{"command": "python3 count.py", "exit_code": 0, "output": "files holding the word: 1 of 2\nshare: 0.5\nlines in a.txt: 3\n"}]
@@ -38,9 +38,14 @@ def _check(folder, ran=RAN, answers=ANSWERS):
 
 
 def test_the_trial_message_gives_under_given_exactly_what_the_roots_code_adds_to_a_run():
-    summary = {"claims": [], "situation": [], "episodes": {"built": {"needs": NEEDS, "built_around": []}}}
+    subject = ["the text files in the working folder"]
+    conditions = [{"name": "text_only", "quoted_from_task": "only the text files"}]
+    summary = {
+        "measures": [], "subject": subject, "conditions": conditions, "situation": [],
+        "episodes": {"built": {"needs": NEEDS, "built_around": []}},
+    }
     root = msg_to_child("built", summary, {"settle": "s", "for": "f", "given": {}})
-    trial = run_message("s", NEEDS)
+    trial = run_message("s", NEEDS, (), (), subject, conditions)
     assert trial["given"] == root["given"] and trial["asked"] == root["asked"]
 
 
@@ -64,7 +69,7 @@ def test_a_folder_that_takes_the_message_and_whose_trial_report_a_run_takes_pass
 
 def _summaries():
     sheet = {"test": "count_out_of", "value": 0.5}
-    base = {"from_parent": {}, "word": "needle", "claim": "share_held", "share": None, "counted": None, "lines_per_file": None}
+    base = {"from_parent": {}, "word": "needle", "measure": "share_held", "share": None, "counted": None, "lines_per_file": None}
     counted = {**base, "counted": "1 of the 2 files hold the word"}
     both = {**counted, "share": {"sheet": sheet, "value": 0.5, "go": 1}}
     return base, counted, both

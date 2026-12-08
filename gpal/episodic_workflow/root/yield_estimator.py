@@ -22,18 +22,18 @@ return), a run by "child", sussing out an item or the first use of one by
 "situation", a design by "design" and a refine by "refine": what the designing
 and the refining Episode earn is part of the root's credit, so those goes add
 to it. A go whose choice was end is an idle go: it says the root had nothing
-further to try. Other registered goes (reading the task, naming claims,
-looking inside a run) are attempts of no way. Each way is fitted from its own
+further to try. Other registered goes (reading the task, naming measures)
+are attempts of no way. Each way is fitted from its own
 attempts alone, with one formula: how much of what is left one of its attempts
 earns, fitted from what each gained against what was left before it, times how
 often the way's attempts and the end goes are attempts of it. The fit starts
 from imagined attempts, each of which gained ``imagined_share`` of the most the
 credit can hold, so a way's record takes over from them as their weight fades.
 A way not yet tried has no record and nothing is expected of it, but for two.
-"design": in its name_claims choice the root states how hard it judges the
+"design": in its name_measures choice the root states how hard it judges the
 task to be ("how_hard": easy, medium or hard), and each imagined design gained
 the starting value the setting ``episode_starts_at`` gives for that, in the
-units of the credit. So from the go after the claims are named the "design"
+units of the credit. So from the go after the measures are named the "design"
 line holds the root's own estimate, the starting value times what is left to
 earn over the most the credit can hold, times the share of goes working,
 whether or not the fit has goes enough to be fitted; once designs are made,
@@ -121,28 +121,28 @@ worth having, and only goes that chose to end wear it down. So does the
 is not stopped while what a refine of it is expected to add reaches the
 smallest gain worth having, and goes by hand never wear that down, while goes
 that chose to end do. The smallest gain worth
-having is what one change that matters really pays on the claim where that is
+having is what one change that matters really pays on the measure where that is
 least, but never more than a coarse share of the whole limit. And the root is
 never stopped while a scarce use that can still be made is left: a limit of
 uses with a known amount and uses left, while any time is left (a limit no
 truth spends among them, since a carried-out step can still spend it). A root
 that has attempted no way is read by the formula with its imagined goes alone.
 
-A change that matters pays its claim's share of the way in full when a truth
-names the claim, and only as far as the claim is known when the run's own
-numbers move it: times the claim's "counts" on its sheet. The estimator reads
-each claim's "counts" from the latest go of the record that holds them (the
+A change that matters pays its measure's share of the way in full when a truth
+names the measure, and only as far as the measure is known when the run's own
+numbers move it: times the measure's "counts" on its sheet. The estimator reads
+each measure's "counts" from the latest go of the record that holds them (the
 record the root is shown holds them under COUNTS), and works them out of the
 record's outcomes through the summary's ``counts_at`` when none holds them, as
-in the record the stop rule reads. A claim with no task score yet would have
+in the record the stop rule reads. A measure with no task score yet would have
 "counts" 0, and a smallest gain of 0 would never let a root that enters
 nothing stop; so "counts" is taken at no less than what one first single
-measurement of the run's own would give that claim (``credit.least_counts``,
+measurement of the run's own would give that measure (``credit.least_counts``,
 0.061 with the settings as they stand). A record whose goes hold no task score
-at all has no "counts", and reads 1 for every claim.
+at all has no "counts", and reads 1 for every measure.
 
 What there is to earn is the most the credit can hold, as the credit's own
-``most`` says it (1 while no claim is named).
+``most`` says it (1 while no measure is named).
 
 ``way_of``, ``by_hand``, ``registered`` and ``seconds_taken`` are the one
 reading of which way a go went to, whether it was work by hand, whether it is
@@ -190,11 +190,11 @@ FORMULA = (
     "outcome names under first_use_of an item no command had used before (its way is situation); a go whose choice "
     "was end is an idle go. Work by hand is "
     "every carry_out and enter go. It is fitted once more than 2 goes are registered. limit is the most the credit "
-    "can hold, credit.most of the claims named (1 while none is named), and left_to_earn is limit minus the credit "
+    "can hold, credit.most of the measures named (1 while none is named), and left_to_earn is limit minus the credit "
     "now. For each way, and for work by hand, from its own goes only: share_earned_per_use is fitted by least squares "
     "through the origin, gain(go) = share_earned_per_use * (what was left before it), each go weighing rate_memory "
     "times the one after it, starting from imagined_goes imagined goes that each gained imagined_share of the limit, "
-    "for the way design, when the name_claims outcome holds how_hard, episode_starts_at[how_hard] each, and for the "
+    "for the way design, when the name_measures outcome holds how_hard, episode_starts_at[how_hard] each, and for the "
     "way refine refine_starts_at each; "
     "share_of_goes_working is the mean of 1 for a go of it and 0 for an idle go over those goes, each weighing "
     "acting_memory times the one after it, starting from imagined_goes imagined goes; expected_gain = "
@@ -205,7 +205,7 @@ FORMULA = (
     "where_it_stopped holds (the share of that run's seconds, or of its goes where a go holds no time, after its "
     "last go that gained, settings_replay.last_gain, all of it when none gained) when that run came after its "
     "latest refine, and 0 otherwise; the line names that Episode. A way with no attempts has no expected_gain, but "
-    "for design when how_hard is named, at every go after the claims are named, and for refine while need is above "
+    "for design when how_hard is named, at every go after the measures are named, and for refine while need is above "
     "0, each from its imagined goes and its attempts, fitted or not. seconds_per_use is the mean over the way's "
     "attempts of (start of the go after the attempt) - "
     "(start of the go after the attempt or idle go before it, or 0 for the first), from the outcomes' at; for work by "
@@ -224,11 +224,11 @@ FORMULA = (
     "min(its seconds_per_use / the scarce way's seconds_per_use, uses_left) * the scarce way's expected_gain when "
     "time_left is known and time_to_spare is 0, and 0 otherwise. expected_next_gain and upper are those of the open way with the highest "
     "expected_gain - cost (with no way holding an expected_gain and no attempt yet, the formula over the idle goes with the imagined attempts "
-    "alone). smallest_gain is weight * change_that_matters / |target - without_work| * counts on the claim where it "
-    "is smallest (1 while no claim is named), counts being the claim's \"counts\" at the latest go whose outcome "
+    "alone). smallest_gain is weight * change_that_matters / |target - without_work| * counts on the measure where it "
+    "is smallest (1 while no measure is named), counts being the measure's \"counts\" at the latest go whose outcome "
     "holds them under counts, else worked out from the record's outcomes by internal_summary.counts_at; counts is "
-    "taken at no less than credit.least_counts(claim), what one first single measurement of the run's own gives it, "
-    "and is 1 for a claim the record holds none for. untried_upper is what the imagined attempts alone earn, "
+    "taken at no less than credit.least_counts(measure), what one first single measurement of the run's own gives it, "
+    "and is 1 for a measure the record holds none for. untried_upper is what the imagined attempts alone earn, "
     "imagined_share * left_to_earn, times the weighted share of goes working taken over the idle goes and the "
     "attempts not by hand that added nothing (all counted as not working); it stands for every open way with no "
     "expected_gain. Stop when every open way has upper (untried_upper for one with no expected_gain), and work by hand while "
@@ -272,13 +272,13 @@ BY_HAND = "by_hand"
 HAND_CHOICES = ("carry_out", "enter")
 USES, SECONDS = "uses", "seconds"
 IDLE = "end"
-# Where the name_claims outcome holds how hard the root judges the task to be, one of the keys of episode_starts_at.
+# Where the name_measures outcome holds how hard the root judges the task to be, one of the keys of episode_starts_at.
 HOW_HARD = "how_hard"
 # The parts of a go's outcome this estimator reads; every other part of an outcome leaves the fit as it is.
-# Where an entry's outcome holds each claim's "counts" after that go, in the record the root is shown.
+# Where an entry's outcome holds each measure's "counts" after that go, in the record the root is shown.
 COUNTS = "counts"
 READS = (
-    "choice", "way", "at", "claims", "limits", "truths", HOW_HARD, "truth", "spends", "exit_code", FIRST_USE_OF, COUNTS,
+    "choice", "way", "at", "measures", "limits", "truths", HOW_HARD, "truth", "spends", "exit_code", FIRST_USE_OF, COUNTS,
     "episode", COMMISSIONED,
 )
 
@@ -333,10 +333,10 @@ def refine_need(outcomes: Sequence[Mapping[str, Any]]) -> tuple[float, str | Non
 
 
 def _named(record: list[dict[str, Any]]) -> dict[str, Any]:
-    """The outcome that first named the claims: the claims, limits and truths are fixed with it."""
+    """The outcome that first named the measures: the measures, limits and truths are fixed with it."""
 
     return next(
-        (entry["outcome"] for entry in record if entry["outcome"].get("choice") == "name_claims" and entry["outcome"].get("claims")),
+        (entry["outcome"] for entry in record if entry["outcome"].get("choice") == "name_measures" and entry["outcome"].get("measures")),
         {},
     )
 
@@ -383,12 +383,12 @@ def _at(entry: dict[str, Any]) -> float | None:
     return None if at is None else float(at)
 
 
-def _credit_limit(claims: list[dict[str, Any]]) -> float:
-    return most(claims) if claims else 1.0
+def _credit_limit(measures: list[dict[str, Any]]) -> float:
+    return most(measures) if measures else 1.0
 
 
 def _counts(record: list[dict[str, Any]]) -> dict[str, float]:
-    """Each claim's "counts" as of the latest go that holds them, else worked out of the record's whole outcomes."""
+    """Each measure's "counts" as of the latest go that holds them, else worked out of the record's whole outcomes."""
 
     for entry in reversed(record):
         if COUNTS in entry["outcome"]:
@@ -399,18 +399,18 @@ def _counts(record: list[dict[str, Any]]) -> dict[str, float]:
     return counts_at([entry["outcome"] for entry in record])
 
 
-def _smallest_gain(claims: list[dict[str, Any]], counts: Mapping[str, float]) -> float:
-    """What one change that matters on a claim really pays of held, where it is least: the claim's share of the way
-    times its "counts", taken at no less than ``least_counts``; 1 for a claim ``counts`` does not name."""
+def _smallest_gain(measures: list[dict[str, Any]], counts: Mapping[str, float]) -> float:
+    """What one change that matters on a measure really pays of held, where it is least: the measure's share of the way
+    times its "counts", taken at no less than ``least_counts``; 1 for a measure ``counts`` does not name."""
 
-    if not claims:
+    if not measures:
         return 1.0
     return min(
-        float(claim["weight"])
-        * float(claim["change_that_matters"])
-        / abs(float(claim["target"]) - float(claim["without_work"]))
-        * (max(float(counts[claim["name"]]), least_counts(claim)) if claim["name"] in counts else 1.0)
-        for claim in claims
+        float(measure["weight"])
+        * float(measure["change_that_matters"])
+        / abs(float(measure["target"]) - float(measure["without_work"]))
+        * (max(float(counts[measure["name"]]), least_counts(measure)) if measure["name"] in counts else 1.0)
+        for measure in measures
     )
 
 
@@ -433,7 +433,7 @@ def _imagined_gain(way: str | None, named: Mapping[str, Any], limit: float, sett
 
 
 def _estimated(way: str, named: Mapping[str, Any], need: float, settings: dict[str, Any]) -> bool:
-    """Whether the way holds an expectation before any fit: "design" from the go after the claims are named with a
+    """Whether the way holds an expectation before any fit: "design" from the go after the measures are named with a
     "how_hard", and "refine" while a built Episode stands to gain from one."""
 
     if way == REFINE:
@@ -584,7 +584,7 @@ def _by_hand(record: list[dict[str, Any]], observed: list[dict[str, Any]], fitte
     }
     if fitted and goes and hand["open"]:
         named = _named(record)
-        limit = _credit_limit(list(named.get("claims", [])))
+        limit = _credit_limit(list(named.get("measures", [])))
         left_now = max(limit - float(record[-1]["credit_after"]), 0.0)
         expected = _expected(observed, BY_HAND, limit, left_now, _imagined_gain(BY_HAND, named, limit, settings), settings)
         hand.update(expected_gain=expected["expected_gain"], upper=expected["upper"])
@@ -711,8 +711,8 @@ def _ways(record: list[dict[str, Any]], observed: list[dict[str, Any]], fitted: 
     """Each way of learning with what it is expected to add and its cost, the time left, and the limits of uses that can still be spent."""
 
     named = _named(record)
-    claims, limits, truths = list(named.get("claims", [])), list(named.get("limits") or []), list(named.get("truths") or [])
-    limit = _credit_limit(claims)
+    measures, limits, truths = list(named.get("measures", [])), list(named.get("limits") or []), list(named.get("truths") or [])
+    limit = _credit_limit(measures)
     left_now = max(limit - float(record[-1]["credit_after"]), 0.0) if record else limit
     left = _uses_left(record, limits, truths)
     time_left = _time_left(record, limits)
@@ -777,8 +777,8 @@ def fit(record: list[dict[str, Any]], settings: dict[str, Any]) -> dict[str, Any
     if not fitted:
         return {"fitted": False, "expected_next_gain": None, "upper": None, **shown}
     named = _named(record)
-    claims = list(named.get("claims", []))
-    limit = _credit_limit(claims)
+    measures = list(named.get("measures", []))
+    limit = _credit_limit(measures)
     left_now = max(limit - float(record[-1]["credit_after"]), 0.0)
     standing = [(way["expected_gain"] - (way["cost"] or 0.0), name) for name, way in ways.items() if way["expected_gain"] is not None]
     best = max(standing, key=lambda pair: pair[0])[1] if standing else None
@@ -797,7 +797,7 @@ def fit(record: list[dict[str, Any]], settings: dict[str, Any]) -> dict[str, Any
         "share_of_goes_working": chosen["share_of_goes_working"],
         "left_to_earn": left_now,
         "limit": limit,
-        "smallest_gain": _smallest_gain(claims, _counts(record)),
+        "smallest_gain": _smallest_gain(measures, _counts(record)),
         "untried_upper": _untried(observed, limit, left_now, settings),
         **shown,
     }

@@ -34,6 +34,18 @@ could be read when it counts none; it moves time from go to go for an outcome
 that holds one, tries gains of every order of magnitude and the rises of a
 real run, and adds a record with a fall.
 
+A rule written for a job with a finite target ends a gaining run when its
+credit reaches the target, and that is the right stop; a made-up run that
+gains on every go passes any target sooner or later. So where the rule ends
+the run gaining the gain a reading is made at, ``read_stop_rule_robustly``
+tells a stop at what the credit can reach from a stop of a run still gaining
+(``_level``): it makes the same credit be reached in one gain fewer and in
+one gain more. A stop at a target comes with the credit crossing one level
+whatever the size of the gains; a count of goes, an expectation that falls by
+the go or a stop one gain short of the target does not. A rule that goes
+wrong on a made-up record is read the same way, since an estimator for a
+finite target refuses a credit above its target, which no run gives it.
+
 What the rule does is taken as a run takes it: a fit that is not the dict a
 run takes, or a should_stop that answers other than True or False, is a
 finding for the measure on whose record it happened, as is anything either
@@ -99,9 +111,11 @@ def _same(outcome: Any) -> Callable[[int], Any]:
     return lambda go: outcome
 
 
-def _walker(estimator: Any, settings: Mapping[str, Any], findings: dict[str, str]) -> Callable[[str, list[dict[str, Any]]], dict[str, Any]]:
+def _walker(
+    estimator: Any, settings: Mapping[str, Any], findings: dict[str, str], credit_then: dict[str, float] | None = None
+) -> Callable[[str, list[dict[str, Any]]], dict[str, Any]]:
     """``replay`` of a record under ``settings``, as a run takes the estimator, keeping what went wrong under the
-    name of the measure whose record it was."""
+    name of the measure whose record it was, and in ``credit_then`` the made-up credit after the go it went wrong on."""
 
     checked = _AsARunTakesIt(estimator)
 
@@ -109,6 +123,8 @@ def _walker(estimator: Any, settings: Mapping[str, Any], findings: dict[str, str
         walked = replay(checked, record, settings)
         if walked["raised"] is not None:
             findings[name] = walked["raised"]
+            if credit_then is not None:
+                credit_then[name] = record[len(walked["fits"])]["credit_after"]
         return walked
 
     return walk
@@ -228,6 +244,9 @@ SIZES = (0.001, 0.01, 0.1, 1.0)
 GAINS_BEFORE_FALL = 3
 # The length of one go, in seconds, for made-up goes whose outcome holds a time but shows no length.
 GO_SECONDS = 60.0
+# How many times the gain is halved to find one the rule lets a run past, where it ended a run at its first gain: down
+# to about a thousandth of the gain, the span of SIZES.
+HALVINGS = 10
 
 
 def _moving(outcome: Any) -> Callable[[int], Any] | None:
@@ -259,17 +278,99 @@ def _try(estimator: Any, settings: Mapping[str, Any], outcome_at: Callable[[int]
     """The record with no gain and a record gaining each size on every go, carrying ``outcome_at``."""
 
     findings: dict[str, str] = {}
-    walk = _walker(estimator, settings, findings)
+    credit_then: dict[str, float] = {}
+    walk = _walker(estimator, settings, findings, credit_then)
     line = _record([0.0], start, outcome_at, ahead=True)
     nothing, span = walk("waits_at_start", line), len(line)
-    gaining = [walk(f"gaining {size:g} on every go", _record([size] * span, start, outcome_at)) for size in sizes]
+    gaining = [walk(_gaining(size), _record([size] * span, start, outcome_at)) for size in sizes]
     return {
         "counted": any(_counted(walked) for walked in (nothing, *gaining)),
         "nothing": nothing,
         "gaining": gaining,
         "findings": findings,
+        "credit_then": credit_then,
         "span": span,
     }
+
+
+def _gaining(size: float) -> str:
+    """The name of the measure whose record gains ``size`` on every go."""
+
+    return f"gaining {size:g} on every go"
+
+
+def _ended_at(walked: Mapping[str, Any]) -> int | None:
+    """The go at which the rule ended the walked record: it stopped there, or went wrong there; None when neither."""
+
+    if walked["stopped_at"] is not None:
+        return walked["stopped_at"]
+    return len(walked["fits"]) + 1 if walked["raised"] is not None else None
+
+
+def _reaching(reach: float, gains: int, start: float, outcome_at: Callable[[int], Any]) -> list[dict[str, Any]]:
+    """A record that goes from credit ``start`` to ``reach`` itself in ``gains`` equal gains."""
+
+    credits = [start + (reach - start) * number / gains for number in range(1, gains)] + [reach]
+    return [
+        {"go": go, "credit_before": before, "credit_after": after, "outcome": copy.deepcopy(outcome_at(go))}
+        for go, (before, after) in enumerate(zip([start, *credits], credits), start=1)
+    ]
+
+
+def _level(
+    estimator: Any, settings: Mapping[str, Any], size: float, ended: int, start: float, outcome_at: Callable[[int], Any]
+) -> dict[str, Any]:
+    """Whether the rule's end of the run gaining ``size`` on every go, at go ``ended``, comes with the credit crossing
+    one level whatever the size of the gains: a stop at what the credit can reach, not of a run still gaining.
+
+    The credit the run had when it was ended is reached again in one gain fewer and in one gain more. A rule that
+    ends a run at a level of its credit ends the first at its last go, not before and not later, and does not let
+    the second past that credit; when it ends the second before the credit the run was let reach, the smaller gains
+    were not worth a go to it, which says nothing of the level. A run ended at its first gain was let reach nothing,
+    so the same credit is reached in two gains, halving it up to HALVINGS times, until the rule lets one past its
+    first gain. An end is a stop or the rule going wrong: on a made-up credit above its target an estimator for a
+    finite target raises.
+
+    Returns ``{"at_a_level", "above", "at_most", "shown", "why_not"}``: the level is above ``above`` and at most
+    ``at_most`` (both None when there is none), ``shown`` says in words what showed it and ``why_not`` what did not.
+    """
+
+    checked = _AsARunTakesIt(estimator)
+
+    def ends(record: list[dict[str, Any]]) -> int | None:
+        return _ended_at(replay(checked, record, settings))
+
+    def found(above: float, at_most: float, shown: str) -> dict[str, Any]:
+        return {"at_a_level": True, "above": above, "at_most": at_most, "shown": shown, "why_not": None}
+
+    def none(why_not: str) -> dict[str, Any]:
+        return {"at_a_level": False, "above": None, "at_most": None, "shown": None, "why_not": why_not}
+
+    last = _record([size] * ended, start, outcome_at)[-1]
+    let_reach, reach = last["credit_before"], last["credit_after"]
+    for _ in range(HALVINGS if ended == 1 else 0):
+        two = _reaching(reach, 2, start, outcome_at)
+        second = ends(two)
+        if second is None:
+            return none(f"reached in 2 gains of {two[0]['credit_after'] - start:g}, the credit {reach:g} it ended that run at does not end a run")
+        if second == 2:
+            return found(two[0]["credit_after"], reach, f"a run of 2 gains of {two[0]['credit_after'] - start:g} is let past its first gain and ended at its second")
+        reach = two[0]["credit_after"]
+    if ended == 1:
+        return none(f"it ends a run at its first gain whatever the size of the gain, down to {reach - start:g}")
+    in_fewer = f"reached in {_plural(ended - 1, 'gain', 'gains')} in place of {ended}"
+    fewer = ends(_reaching(reach, ended - 1, start, outcome_at))
+    if fewer != ended - 1:
+        came = "does not end the run" if fewer is None else f"is not reached: the run is ended at go {fewer}"
+        return none(f"{in_fewer}, the credit {reach:g} it ended that run at {came}")
+    more = _reaching(reach, ended + 1, start, outcome_at)
+    later = ends(more)
+    if later is None:
+        return none(f"reached in {ended + 1} gains in place of {ended}, the credit {reach:g} it ended that run at does not end the run")
+    shown = f"{in_fewer} the same credit ends the run too, and reached in {ended + 1} it is not passed"
+    if later < ended:
+        return found(let_reach, reach, f"{shown}: with those smaller gains the run is ended at go {later}, under it")
+    return found(max(let_reach, more[later - 1]["credit_before"]), min(reach, more[later - 1]["credit_after"]), shown)
 
 
 def _after(walk: Callable[..., dict[str, Any]], name: str, gains: list[float], start: float, outcome_at: Callable[[int], Any]) -> tuple[int | None, int | None, int]:
@@ -310,21 +411,33 @@ def read_stop_rule_robustly(
          "outcomes": [{"outcome", "counted", "time_tried": whether it held a time to move, "time_moved": whether
                        it counted with time moving, and, when it counted: "waits_at_start",
                        "waits_after_gains": {g}, "after_gains_stopped_at": {g}, "waits_after_fall", "fall_stopped_at",
-                       "gaining_stopped_at": [the go, or None, for each size in sizes["tried"]], "expected_at_start",
-                       "findings"}] in the order given,
+                       "gaining_stopped_at": [the go, or None, for each size in sizes["tried"]],
+                       "gaining_ended_at": [the same, with the go the rule went wrong on where it did],
+                       "level": what ``_level`` found where the run gaining the gain was ended, else None,
+                       "expected_at_start", "findings"}] in the order given,
          "time_moved": whether any outcome counted with time moving, "start",
          "gain": {"size", "from"}: the gain the records after gains and the fall are made of, and where it came from,
+         "at_the_gain": {"ended_at": {"least", "most", "each"}: the go at which the run gaining the gain on every
+                             go was stopped or the rule went wrong on it, None where it went on,
+                         "level": {"above", "at_most"} when, with every outcome that ended it, the end came with
+                             the credit crossing one level whatever the size of the gains, else None,
+                         "shown": what showed the level, in words, or None,
+                         "why_no_level": why an end was at no level, in words, or None,
+                         "ends_a_gaining_run": whether, with some outcome, the rule ended that run at no level},
          "waits_at_start", "waits_after_fall": {"least", "most", "each"} over the outcomes that counted (after
              GAINS_BEFORE_FALL gains and a fall of the same size, the goes without a gain after the go that fell),
          "waits_after_gains": {g: {"least", "most", "each"}},
          "expected_at_start": {"least", "most", "each"},
          "sizes": {"tried", "rises": {"median", "largest"} or None,
-                   "stopped_at": [{"size", "stopped_at": {"least", "most", "each"}}],
+                   "stopped_at": [{"size", "stopped_at": {"least", "most", "each"}, "ended_at": the same with
+                                   the go the rule went wrong on where it did}],
                    "smallest_let_go_on": the smallest size at which no outcome's rule stopped a gaining run, or None,
                    "largest_stopped": {"size", "at_go": {"least", "most", "each"}} or None},
          "depends_on_what_a_go_did": whether outcomes that counted gave different waits,
          "looked": {"at_start", "after_gains": {g}, "after_fall", "while_gaining"}: goes walked without a gain,
          "findings": {"outcome i, measure": "at go n: Type: message"},
+         "past_the_level": the findings, by name, on made-up records whose credit had passed the level found: no
+             run's credit does, so ``words`` say them once and not as faults,
          "words": the numbers in one plain sentence}
 
     Every measure is None when no outcome counted; ``why_not`` and ``words`` then say so. Nothing the estimator does
@@ -363,17 +476,22 @@ def read_stop_rule_robustly(
         gain = {"size": sizes[-1], "from": "the largest size tried, since the rule stopped a gaining run at every size"}
 
     span = counted[0]["span"]
+    at_gain = sizes.index(gain["size"])
     looked: dict[str, Any] = {"at_start": span, "after_gains": {}, "while_gaining": span}
     findings: dict[str, str] = {}
+    past_the_level: list[str] = []
     for number, (one, reading) in enumerate(zip(tried, readings), start=1):
         if not one["counted"]:
             continue
-        walk = _walker(estimator, settings, one["findings"])
+        walk = _walker(estimator, settings, one["findings"], one["credit_then"])
+        ended = [_ended_at(walked) for walked in one["gaining"]]
         reading.update(
             waits_at_start=one["nothing"]["stopped_at"],
             waits_after_gains={},
             after_gains_stopped_at={},
             gaining_stopped_at=[walked["stopped_at"] for walked in one["gaining"]],
+            gaining_ended_at=ended,
+            level=None if ended[at_gain] is None else _level(estimator, settings, gain["size"], ended[at_gain], start, one["at"]),
         )
         for gains in GAINS:
             stop, wait, ahead = _after(walk, f"waits_after_gains[{gains}]", [gain["size"]] * gains, start, one["at"])
@@ -385,10 +503,19 @@ def read_stop_rule_robustly(
         reading.update(fall_stopped_at=stop, waits_after_fall=wait, expected_at_start=first if _number(first) else None,
                        findings=dict(one["findings"]))
         findings.update({f"outcome {number}, {name}": said for name, said in one["findings"].items()})
+        if reading["level"] is not None and reading["level"]["at_a_level"]:
+            past_the_level += [f"outcome {number}, {name}" for name, credit in one["credit_then"].items() if credit > reading["level"]["above"]]
 
     done = [reading for reading in readings if reading["counted"]]
-    by_size = [{"size": size, "stopped_at": _spread([reading["gaining_stopped_at"][index] for reading in done])} for index, size in enumerate(sizes)]
+    by_size = [
+        {"size": size, "stopped_at": _spread([reading["gaining_stopped_at"][index] for reading in done]),
+         "ended_at": _spread([reading["gaining_ended_at"][index] for reading in done])}
+        for index, size in enumerate(sizes)
+    ]
     stopped = [entry for entry in by_size if entry["stopped_at"]["least"] is not None]
+    levels = [reading["level"] for reading in done if reading["level"] is not None]
+    no_level = next((level for level in levels if not level["at_a_level"]), None)
+    at_a_level = bool(levels) and no_level is None
     waits = {"waits_at_start": [reading["waits_at_start"] for reading in done],
              "waits_after_fall": [reading["waits_after_fall"] for reading in done],
              **{f"after {gains}": [reading["waits_after_gains"][gains] for reading in done] for gains in GAINS}}
@@ -399,6 +526,13 @@ def read_stop_rule_robustly(
         "time_moved": any(reading["time_moved"] for reading in readings),
         "start": start,
         "gain": gain,
+        "at_the_gain": {
+            "ended_at": by_size[at_gain]["ended_at"],
+            "level": {"above": min(level["above"] for level in levels), "at_most": max(level["at_most"] for level in levels)} if at_a_level else None,
+            "shown": levels[0]["shown"] if at_a_level else None,
+            "why_no_level": None if no_level is None else no_level["why_not"],
+            "ends_a_gaining_run": no_level is not None,
+        },
         "waits_at_start": _spread(waits["waits_at_start"]),
         "waits_after_gains": {gains: _spread(waits[f"after {gains}"]) for gains in GAINS},
         "waits_after_fall": _spread(waits["waits_after_fall"]),
@@ -413,6 +547,7 @@ def read_stop_rule_robustly(
         "depends_on_what_a_go_did": any(len(set(values)) > 1 for values in waits.values()),
         "looked": looked,
         "findings": findings,
+        "past_the_level": past_the_level if at_a_level else [],
     }
     read["words"] = _robust_words(read)
     return read
@@ -427,7 +562,7 @@ def _not_readable(readings: list[dict[str, Any]], start: float, sizes: list[floa
     )
     return {
         "readable": False, "why_not": why, "outcomes": readings, "time_moved": False, "start": start, "gain": None,
-        "waits_at_start": None, "waits_after_gains": None, "waits_after_fall": None, "expected_at_start": None,
+        "at_the_gain": None, "past_the_level": [], "waits_at_start": None, "waits_after_gains": None, "waits_after_fall": None, "expected_at_start": None,
         "sizes": {"tried": sizes, "rises": from_rises, "stopped_at": None, "smallest_let_go_on": None, "largest_stopped": None},
         "depends_on_what_a_go_did": None, "looked": None, "findings": {}, "words": why + ".",
     }
@@ -466,12 +601,33 @@ def _robust_words(read: Mapping[str, Any]) -> str:
     done = [reading for reading in read["outcomes"] if reading["counted"]]
     moved = sum(reading["time_moved"] for reading in done)
     looked, size = read["looked"], read["gain"]["size"]
+    sizes, at_the_gain = read["sizes"], read["at_the_gain"]
+    level = at_the_gain["level"]
     parts = [
         f"{len(done)} of the {_plural(len(read['outcomes']), 'outcome', 'outcomes')} tried counted as goes"
-        + (f", {moved} of them only once time moved from go to go" if moved else ""),
-        _wait_words(done, read["waits_at_start"], [reading["waits_at_start"] for reading in done], "waits_at_start",
-                    looked["at_start"], "at the start", "this stop rule ends a run after {} goes without a gain", ""),
+        + (f", {moved} of them only once time moved from go to go" if moved else "")
     ]
+    # Where the rule ends the run gaining the gain, what that end is comes first: it is what the reading is for.
+    if level is not None:
+        parts.append(
+            f"a run gaining {size:g} on every go is ended at go {_between(at_the_gain['ended_at'])}, where its credit "
+            f"passes a level above {level['above']:g} and at most {level['at_most']:g} ({at_the_gain['shown']}): a "
+            "stop at what the credit can reach, whatever the size of the gains, and not of a run still gaining"
+        )
+        # A smaller gain ended with the credit still under the level was not worth a go to the rule.
+        under = [entry for entry in sizes["stopped_at"]
+                 if entry["ended_at"]["most"] is not None and read["start"] + entry["ended_at"]["most"] * entry["size"] <= level["above"]]
+        if under:
+            parts.append(f"one gaining {under[-1]['size']:g} on every go is ended under that level, at go {_between(under[-1]['ended_at'])}")
+    elif at_the_gain["ends_a_gaining_run"]:
+        parts.append(
+            f"it ends at go {_between(at_the_gain['ended_at'])} a run gaining {size:g} on every go, and at no level of "
+            f"its credit: {at_the_gain['why_no_level']}, so it ends a run that is still gaining"
+        )
+    parts.append(
+        _wait_words(done, read["waits_at_start"], [reading["waits_at_start"] for reading in done], "waits_at_start",
+                    looked["at_start"], "at the start", "this stop rule ends a run after {} goes without a gain", "")
+    )
     for gains in GAINS:
         parts.append(_wait_words(done, read["waits_after_gains"][gains], [reading["after_gains_stopped_at"][gains] for reading in done],
                                  f"waits_after_gains[{gains}]", looked["after_gains"][gains],
@@ -479,12 +635,11 @@ def _robust_words(read: Mapping[str, Any]) -> str:
     parts.append(_wait_words(done, read["waits_after_fall"], [reading["fall_stopped_at"] for reading in done], "waits_after_fall",
                              looked["after_fall"], f"after {GAINS_BEFORE_FALL} gains and a fall of {size:g}", "it waits {} more goes",
                              "before the fall"))
-    sizes = read["sizes"]
     if sizes["smallest_let_go_on"] is not None:
         parts.append(f"a run gaining {sizes['smallest_let_go_on']:g} on every go goes on through all {looked['while_gaining']} goes")
-    else:
+    elif level is None:
         parts.append(f"it stops within {looked['while_gaining']} goes a run gaining any of {', '.join(f'{size:g}' for size in sizes['tried'])} on every go")
-    if sizes["largest_stopped"] is not None:
+    if sizes["largest_stopped"] is not None and level is None:
         parts.append(f"one gaining {sizes['largest_stopped']['size']:g} on every go is stopped at go {_between(sizes['largest_stopped']['at_go'])}")
     if sizes["rises"]:
         parts.append(f"the median rise given is {sizes['rises']['median']:g} and the largest {sizes['rises']['largest']:g}")
@@ -493,5 +648,11 @@ def _robust_words(read: Mapping[str, Any]) -> str:
         parts.append(f"at go 1 with nothing gained it expects {_between(expected)} of the next go")
     if read["depends_on_what_a_go_did"]:
         parts.append("how long it waits depends on what a go did")
-    parts.extend(f"with {name} it went wrong {said}" for name, said in read["findings"].items())
+    past = read["past_the_level"]
+    if past:
+        parts.append(
+            f"on {_plural(len(past), 'made-up record', 'made-up records')} whose credit went past that level, which no "
+            f"run's credit does, it went wrong there ({read['findings'][past[0]].partition(': ')[2]})"
+        )
+    parts.extend(f"with {name} it went wrong {said}" for name, said in read["findings"].items() if name not in past)
     return "; ".join(part for part in parts if part) + f" (from credit {read['start']:g}; the gains after which it waits are {size:g}, {read['gain']['from']})."

@@ -4,7 +4,7 @@
 carries out, itself, the one exact command a built Episode prepared. ``now``
 reads the clock once at the start of every go, so how long the run has taken
 is a recorded reading that a go made again after a cut sees as it was.
-Everything else the root does (reading the task statement, admitting claims,
+Everything else the root does (reading the task statement, admitting measures,
 tracing printed numbers, filling a statistical test's sheet) is in the root's
 own files, which import what they use directly. Nothing is imported from
 another Episode.

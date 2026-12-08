@@ -49,8 +49,11 @@ PROBLEMS_AT_ONCE = 5
 
 
 async def read_file(path: str, first_line: int = 1, lines: int = LINES_AT_ONCE) -> dict:
-    """``{"path", "found", "text", "first_line", "lines_in_file", "cut", "error"}``: the lines asked for, each as
-    ``<number>|<line>``, how many lines the file has, and whether the text was cut short."""
+    """``{"path", "found", "text", "first_line", "lines_in_file", "cut", "error"}``: ``lines`` lines of the file at
+    ``path`` from ``first_line`` (counted from 1), in "text" each as ``<number>|<line>``; "lines_in_file", how many
+    it has; "cut", True when it has more after those; when it cannot be read, "found" False, "text" "" and "error"
+    why. For example ``await tools["read_file"]("notes.txt")`` gives ``{"path": "notes.txt", "found": True,
+    "text": "1|rows: 7", "first_line": 1, "lines_in_file": 1, "cut": False, "error": None}``."""
     answered = await _call("read_file_tool", path=path, offset=int(first_line), limit=int(lines))
     return {
         "path": path,
@@ -64,11 +67,22 @@ async def read_file(path: str, first_line: int = 1, lines: int = LINES_AT_ONCE) 
 
 
 async def write_file(path: str, text: str) -> dict:
-    """``{"path", "written", "error", "tested"}``: the whole file written as ``text`` (folders above it are made),
-    with how many bytes went in, or why it was not written; and, for a Python file written, what reading it says
-    (see ``_tested``)."""
+    """``{"path", "written", "error", "tested"}``: ``text`` written as the whole file at ``path`` (folders above it
+    are made); "written", how many bytes went in, or None with "error" saying why. "tested", for a ``.py`` file, is
+    what reading it without running it says: ``{"clean", "problems", "more", "cannot_read", "more_not_read"}``,
+    each problem ``{"line", "what", "text"}`` (it does not compile, uses a name nothing defines, or imports a file
+    that is not there), at most five of each, "more" and "more_not_read" counting the rest; or
+    ``{"could_not_test": why}``; None for any other file. For example
+    ``await tools["write_file"]("calc.py", "x = y")`` gives ``{"path": "calc.py", "written": 5, "error": None,
+    "tested": {"clean": False, "problems": [{"line": 1, "what": "y is used here, and nothing defines it: ...",
+    "text": "x = y"}], ...}}``."""
     answered = await _call("write_file_tool", path=path, content=text)
     written, error = answered.get("bytes_written"), _error(answered)
+    # The wrapped tool answers a write to a path that is a folder as written, and writes nothing: said here as what
+    # it is, so an Episode is never told a file is there when none is.
+    resolved = answered.get("resolved_path")
+    if error is None and isinstance(resolved, str) and os.path.isdir(resolved):
+        error = f"{path} is a folder, not a file: nothing was written"
     made = isinstance(written, int) and error is None
     # A write that failed says how many bytes went in as 0; here it is None, so "written" alone tells whether it was.
     return {
@@ -80,9 +94,12 @@ async def write_file(path: str, text: str) -> dict:
 
 
 async def patch_file(path: str, old: str, new: str) -> dict:
-    """``{"path", "changed", "diff", "error", "tested"}``: ``old`` replaced by ``new`` where it stands in the file,
-    with the change as a diff, or why nothing was changed (``old`` is not there, say); and, for a Python file
-    changed, what reading it says (see ``_tested``)."""
+    """``{"path", "changed", "diff", "error", "tested"}``: ``old``, text that stands exactly once in the file at
+    ``path``, replaced by ``new``; "changed" True with the change as a unified "diff", or False with "diff" "" and
+    "error" saying why (``old`` is not there or is there more than once, or there is no such file); "tested" as
+    write_file gives it. For example ``await tools["patch_file"]("calc.py", "x = y", "x = 2")`` gives
+    ``{"path": "calc.py", "changed": True, "diff": "--- a/... -x = y +x = 2", "error": None,
+    "tested": {"clean": True, ...}}``."""
     answered = await _call("patch_tool", mode="replace", path=path, old_string=old, new_string=new)
     changed = bool(answered.get("success"))
     return {
@@ -95,9 +112,13 @@ async def patch_file(path: str, old: str, new: str) -> dict:
 
 
 async def search_files(pattern: str, path: str = ".", name: str | None = None, most: int = MATCHES_AT_ONCE) -> dict:
-    """``{"pattern", "matches", "count", "error"}``: the lines under ``path`` that hold ``pattern`` (a regular
-    expression), each ``{"path", "line", "text"}``, in files whose names fit ``name`` when one is given; ``count`` is
-    how many there are in all, which can be more than the matches answered with."""
+    """``{"pattern", "matches", "count", "error"}``: the lines that hold ``pattern``, a regular expression, in the
+    files under ``path`` whose names fit the glob ``name`` when one is given, at most ``most``, each
+    ``{"path": the file's absolute path, "line": its number, "text"}``; "count", how many came back, so a count of
+    ``most`` may leave more unseen; "error", why the search failed (a pattern that is no regular expression). For
+    example ``await tools["search_files"]("rows above", name="*.py")`` gives ``{"pattern": "rows above",
+    "matches": [{"path": "/.../count.py", "line": 12, "text": "print('rows above 2.0:', n)"}], "count": 1,
+    "error": None}``."""
     answered = await _call("search_tool", pattern=pattern, path=path, file_glob=name, limit=int(most))
     matches = [
         {"path": match.get("path"), "line": match.get("line"), "text": match.get("content")}

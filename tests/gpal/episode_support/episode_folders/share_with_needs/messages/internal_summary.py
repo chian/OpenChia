@@ -1,5 +1,5 @@
 def internal_summary(given, outcomes):
-    claim = next((need["claim"] for need in given["needs"] if need.get("claim")), None)
+    measure = next((need["measure"] for need in given["needs"] if need.get("measure")), None)
     share, counted, per_file = None, None, None
     for go, outcome in enumerate(outcomes, start=1):  # the n-th outcome is go n
         if outcome.get("sheet") is not None:
@@ -10,7 +10,7 @@ def internal_summary(given, outcomes):
         "go": len(outcomes) + 1,
         "from_parent": given["from_parent"],
         "word": given["word"],
-        "claim": claim,
+        "measure": measure,
         "share": share,
         "counted": counted,
         "lines_per_file": per_file,

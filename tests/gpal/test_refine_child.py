@@ -10,6 +10,7 @@ Episode's runs are read from the events of that run.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import textwrap
 from pathlib import Path
@@ -17,6 +18,7 @@ from pathlib import Path
 import pytest
 
 import gpal.episodic_workflow.root as root_package
+from gpal.episodic_workflow.episode_support.outcome_words import COULD_NOT_LOOK, NOT_LOOKED, NOTHING_THERE
 from gpal.episodic_workflow.episode_support.episode_folder_checks import estimator_behaviour
 from llm_call_library.transport import ModelTransportResponse
 from method_loop.episode_folder import SETTINGS_FILE, load, loaded, problems
@@ -153,7 +155,10 @@ class Refining:
             monkeypatch.setattr(self.folder.parts["task"], "TEST_SECONDS", test_seconds)
         given = {"episode": "tuned", "folder": str(child), "message": CHILD_MESSAGE, **given}
         if run is not None:
-            given["run"] = run
+            # The message says where the run is kept, never the run; here the record's reader hands back this run.
+            given["run"] = {"record": str(tmp_path / "record.jsonl"), "run": run["run"]}
+            kept = {"settings": run["settings"], "goes": run["goes"]}
+            monkeypatch.setattr(self.folder.parts["read_from_parent"], "recorded_run", lambda record, wanted: copy.deepcopy(kept))
         offers = self.folder.parts["final_to_parent"].OFFERS
         self.message = {"settle": "tune its stop rule", "for": "its next run", "asked": list(offers), "given": given}
         self.events: list[dict] = []
@@ -276,28 +281,58 @@ def test_a_test_run_of_an_episode_that_fails_is_reported_under_about_the_episode
     failed = [entry for entry in refining.of("failed", f"{refining.folder.name}/tuned")]
     about = result["report"]["found"]["about_the_episode"]
     assert failed and any(each["what"].startswith("the Episode is broken") and failed[0]["failed"] in each["evidence"] for each in about)
-    assert result["report"]["found"]["tests"]["made"] == len(failed)
+    # With no run to replay and its test run failed, the tuning itself was not looked at, and the report says so.
+    assert result["report"]["not_settled"]["settings"].startswith(NOT_LOOKED)
 
 
-def test_the_report_holds_what_offers_says_and_nothing_the_episode_found_about_its_task(tmp_path, monkeypatch, child):
+def test_the_report_says_what_changed_and_what_that_does_to_the_run_and_nothing_the_episode_found_about_its_task(tmp_path, monkeypatch, child):
     refining = Refining(tmp_path, monkeypatch, child, run=last_run())
     report = refining.run([_try(stop_below=2.5), _try(stop_below=2.4)])["report"]
 
     offers = refining.folder.parts["final_to_parent"].OFFERS
-    assert set(report["found"]) | set(report["not_settled"]) == set(offers)
+    assert set(report["found"]) | set(report["not_settled"]) == set(offers) == {"settings", "about_the_episode"}
     settings = report["found"]["settings"]
-    assert settings["written"] == str(child / SETTINGS_FILE) and settings["changed"] == {"stop_below": [OWN["stop_below"], 2.5]}
-    replay = report["found"]["replay"]
-    assert replay["now_stops_at"] < replay["began_from_stops_at"] and replay["score_now"] > replay["score_before"]
+    assert settings["changed"] == {"stop_below": [OWN["stop_below"], 2.5]} and set(settings) == {"changed", "effect"}
+    # The effect is said by code from the replay: where its rule now ends the run, and where it did.
+    standing = refining.summary()["standing"]
+    assert f"at go {standing['best_stops_at']} in place of at go {standing['began_from_stops_at']}" in settings["effect"]
+    assert standing["best_stops_at"] < standing["began_from_stops_at"]
+    # The replay table and the test runs stay with the refining Episode, and so does what the tuned Episode found.
     assert "FINDING-MARK" not in json.dumps(report) and not any("FINDING-MARK" in shown for shown in refining.model.shown)
 
 
-def test_when_nothing_is_taken_the_report_says_why_and_names_a_revision_of_the_formula(tmp_path, monkeypatch, child):
-    refining = Refining(tmp_path, monkeypatch, child, run=last_run())
-    report = refining.run([_try(stop_below=5.0)])["report"]
+def test_a_tuning_that_found_nothing_better_reports_one_word_however_many_settings_it_tried(tmp_path, monkeypatch, child):
+    for place in ("few", "many"):
+        (tmp_path / place).mkdir()
+    few = Refining(tmp_path / "few", monkeypatch, child, run=last_run()).run([_try(stop_below=5.0)] * 3)["report"]
+    many_tries = [_try(stop_below=5.0 + step / 10) for step in range(12)]
+    many = Refining(tmp_path / "many", monkeypatch, child, run=last_run()).run(many_tries)["report"]
 
-    assert "closest" in report["not_settled"]["settings"]
-    assert any("revision of the formula" in need["what"] for need in report["needs"])
+    assert few["found"]["settings"] == many["found"]["settings"] == NOTHING_THERE
+    assert few == many
+    # What would change the root's choice is said: no setting mends it, so the formula would have to be revised.
+    assert any("formula" in each["what"] for each in few["found"]["about_the_episode"])
+
+
+def test_a_run_that_earned_nothing_is_said_so_since_no_setting_of_its_stop_rule_can_help(tmp_path, monkeypatch, child):
+    refining = Refining(tmp_path, monkeypatch, child, run=last_run(credits=[0.0, 0.0, 0.0, 0.0]))
+    report = refining.run([_try(stop_below=2.5)])["report"]
+
+    assert any("earned no credit in the run replayed" in each["what"] for each in report["found"]["about_the_episode"])
+
+
+def test_a_record_that_cannot_be_read_comes_back_as_could_not_look_with_what_the_failure_said(tmp_path, monkeypatch, child):
+    refining = Refining(tmp_path, monkeypatch, child)
+    missing = tmp_path / "nowhere" / "record.jsonl"
+    refining.message["given"]["run"] = {"record": str(missing), "run": "earlier"}
+    # The Episode's stop rule ends a tuning with nothing to replay; its report is made from where it stands.
+    parts = refining.folder.parts
+    summary = parts["internal_summary"].internal_summary(parts["read_from_parent"].read_from_parent(refining.message), [])
+    report = parts["final_to_parent"].final_to_parent(summary, list(parts["final_to_parent"].OFFERS))
+
+    said = report["not_settled"]["settings"]
+    assert said.startswith(COULD_NOT_LOOK) and "record.jsonl" in said
+    assert report["found"]["about_the_episode"] == NOTHING_THERE
 
 
 # -- the yield estimator -----------------------------------------------------------------------------------------

@@ -85,7 +85,7 @@ class HowFarACheckLooks:
     may call its tools for ever, since a stand-in answers the same every
     time. These numbers end the check there. They limit how far it looks,
     never an Episode, and what a check says names the number it looked to,
-    claiming nothing past it.
+    saying nothing past it.
     """
 
     # A record in which no go gains anything is walked for this many times the longest record given, and never
@@ -1130,14 +1130,14 @@ def _whole_from_1(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
 
 
-def _not_a_row(form: dict[str, Any], claims: list[Any]) -> str | None:
-    """Why a parent counting rows for ``claims`` counts nothing from this row form; None when it may count it.
+def _not_a_row(form: dict[str, Any], measures: list[Any]) -> str | None:
+    """Why a parent counting rows for ``measures`` counts nothing from this row form; None when it may count it.
 
     A command need not be given (``row_forms`` gives None then); one that is
     given names the command to look in, so it is a whole number from 1 too.
     """
-    if form["claim"] not in claims:
-        return f"{form['claim']!r} is not one of the parent's claims"
+    if form["measure"] not in measures:
+        return f"{form['measure']!r} is not one of the parent's measures"
     bad = [] if _whole_from_1(form["go"]) else ["go"]
     if form["command"] is not None and not _whole_from_1(form["command"]):
         bad.append("command")
@@ -1151,11 +1151,11 @@ def _not_a_row(form: dict[str, Any], claims: list[Any]) -> str | None:
 
 
 # The keys of a row that gives the sheet a grader filled from the measurements, in place of one value.
-SHEET_ROW_KEYS = ("claim", "sheet", "go")
+SHEET_ROW_KEYS = ("measure", "sheet", "go")
 
 
 def sheet_rows(value: Any) -> list[dict[str, Any]]:
-    """Every object inside ``value`` holding the keys of a sheet row, as {"claim", "sheet", "go", "at"}."""
+    """Every object inside ``value`` holding the keys of a sheet row, as {"measure", "sheet", "go", "at"}."""
     found, waiting = [], [(value, ())]
     while waiting:
         item, at = waiting.pop()
@@ -1168,10 +1168,10 @@ def sheet_rows(value: Any) -> list[dict[str, Any]]:
     return found
 
 
-def _not_a_sheet_row(form: dict[str, Any], claims: list[Any]) -> str | None:
-    """Why a parent counting rows for ``claims`` takes nothing from this sheet row; None when it may take it."""
-    if form["claim"] not in claims:
-        return f"{form['claim']!r} is not one of the parent's claims"
+def _not_a_sheet_row(form: dict[str, Any], measures: list[Any]) -> str | None:
+    """Why a parent counting rows for ``measures`` takes nothing from this sheet row; None when it may take it."""
+    if form["measure"] not in measures:
+        return f"{form['measure']!r} is not one of the parent's measures"
     if not _whole_from_1(form["go"]):
         return f"go {form['go']!r} is not a whole number from 1"
     sheet = form["sheet"]
@@ -1180,11 +1180,11 @@ def _not_a_sheet_row(form: dict[str, Any], claims: list[Any]) -> str | None:
     return None
 
 
-def reports_rows(path: str | Path, summaries: list[Any], asked: list[str], claims: list[str]) -> dict[str, Any]:
-    """Whether the folder's report gives a number for one of its parent's claims in row form.
+def reports_rows(path: str | Path, summaries: list[Any], asked: list[str], measures: list[str]) -> dict[str, Any]:
+    """Whether the folder's report gives a number for one of its parent's measures in row form.
 
     A parent that counts rows counts a number only where the report writes it
-    as ``{"claim", "value", "go"}``, the claim one it named, the value a
+    as ``{"measure", "value", "go"}``, the measure one it named, the value a
     number and the go a whole number from 1; a plain number such as
     ``{"error_on_heldout": 0.142}`` is only written. A row form need not name a
     command: code finds the command of that go that printed the value
@@ -1193,20 +1193,20 @@ def reports_rows(path: str | Path, summaries: list[Any], asked: list[str], claim
     made-up summary ``final_to_parent(summary, asked)`` is called, as
     report_is_a_report calls it, and every row form in what comes back is
     found with ``printed_numbers.row_forms``. A row may instead give the sheet
-    a grader returned for measurements a command printed, ``{"claim",
+    a grader returned for measurements a command printed, ``{"measure",
     "sheet", "go"}`` (``SHEET_ROW_KEYS``), so that the parent takes it with
-    the certainty the grader stated. ``claims`` are the names of the parent's
-    claims. Passed when at least one report holds such a row form or sheet row
+    the certainty the grader stated. ``measures`` are the names of the parent's
+    measures. Passed when at least one report holds such a row form or sheet row
     for one of them. Seen, for each summary: the row forms found, or what
     final_to_parent raised. Whether a command printed the value is the
     parent's to judge from the run's record; nothing here can see that.
     """
     summaries = list(summaries)
-    claims = list(claims)
+    measures = list(measures)
     tried = {
         "summaries": len(summaries),
         "asked": list(asked),
-        "claims": claims,
+        "measures": measures,
         "how": f"final_to_parent(summary, asked) on each summary given, and every object written as {_ROW_FORM} "
         "in what it returned",
     }
@@ -1223,19 +1223,19 @@ def reports_rows(path: str | Path, summaries: list[Any], asked: list[str], claim
         seen = _plain(seen)
         if not summaries:
             return _result(False, tried, seen, "No summaries were given, so no report was seen.")
-        if not claims:
-            return _result(False, tried, seen, "No claims of the parent were given, so no row of its was looked for.")
+        if not measures:
+            return _result(False, tried, seen, "No measures of the parent were given, so no row of its was looked for.")
         counted = [
             (each["summary"], form)
             for each in seen
             for form in each.get("row_forms", [])
-            if _not_a_row(form, claims) is None
+            if _not_a_row(form, measures) is None
         ]
         counted += [
             (each["summary"], {**form, "command": None})
             for each in seen
             for form in each.get("sheet_rows", [])
-            if _not_a_sheet_row(form, claims) is None
+            if _not_a_sheet_row(form, measures) is None
         ]
         if counted:
             index, form = counted[0]
@@ -1243,29 +1243,29 @@ def reports_rows(path: str | Path, summaries: list[Any], asked: list[str], claim
                 True,
                 tried,
                 seen,
-                f"On summary {index} final_to_parent wrote {form['claim']!r} in row form"
+                f"On summary {index} final_to_parent wrote {form['measure']!r} in row form"
                 + (", with the sheet its grader returned" if "sheet" in form else "")
                 + f", with go {form['go']}"
                 + ("" if form["command"] is None else f" and command {form['command']}")
                 + f": a parent that counts rows looks in the commands of that go for {_PRINTED}.",
             )
-        named = ", ".join(repr(claim) for claim in claims)
-        claim = json.dumps(claims[0], default=str)
+        named = ", ".join(repr(measure) for measure in measures)
+        measure = json.dumps(measures[0], default=str)
         words = [
             f"A parent that counts rows counts none of the numbers in these reports, because none is written as "
-            f"{_ROW_FORM} for one of its claims ({named}) with a number for its value and go a whole number from 1, "
-            f'for example {{"claim": {claim}, "value": 0.142, "go": 1}}; code finds in the commands of that go '
-            f"{_PRINTED}. A plain number such as {{{claim}: 0.142}} is only written."
+            f"{_ROW_FORM} for one of its measures ({named}) with a number for its value and go a whole number from 1, "
+            f'for example {{"measure": {measure}, "value": 0.142, "go": 1}}; code finds in the commands of that go '
+            f"{_PRINTED}. A plain number such as {{{measure}: 0.142}} is only written."
         ]
         words.extend(
             f"On summary {each['summary']} the row form at {'/'.join(map(str, form['at'])) or 'the top'} does not "
-            f"count: {_not_a_row(form, claims)}."
+            f"count: {_not_a_row(form, measures)}."
             for each in seen
             for form in each.get("row_forms", [])
         )
         words.extend(
             f"On summary {each['summary']} the sheet row at {'/'.join(map(str, form['at'])) or 'the top'} does not "
-            f"count: {_not_a_sheet_row(form, claims)}."
+            f"count: {_not_a_sheet_row(form, measures)}."
             for each in seen
             for form in each.get("sheet_rows", [])
         )

@@ -5,6 +5,7 @@ never erased by one at 0."""
 
 import asyncio
 import json
+import math
 import re
 from pathlib import Path
 
@@ -12,9 +13,11 @@ import pytest
 
 from gpal.episodic_workflow.episode_support import model_asking
 from gpal.episodic_workflow.episode_support.episode_graders import (
+    CRITERIA,
     ELEMENTS,
     MEASURED_COLUMNS,
     SETTINGS,
+    column_weights,
     grade,
     grade_all,
     offset_share,
@@ -370,8 +373,44 @@ def test_the_same_total_share_spread_over_two_columns_earns_more_than_on_one():
     assert credit({"goal": 0.5, "task": 0.5}, 0, 0)["credit"] > credit({"goal": 1.0, "task": 0.0}, 0, 0)["credit"]
 
 
+def _full_but(criteria):
+    """A scoring sheet with every column full but the criteria column, which holds ``criteria``."""
+    sheets = {element: {"share": 1.0, "failed": None} for element in ELEMENTS}
+    return scoring_sheet(sheets, 1, 1, measured={**dict.fromkeys(MEASURED_COLUMNS, 1.0), CRITERIA: criteria})
+
+
+@pytest.mark.parametrize("fraction", [1.0 / 3.0, 0.2, 0.5])
+def test_the_criteria_column_is_its_fixed_fraction_of_the_whole_whatever_the_other_weights_are(monkeypatch, fraction):
+    monkeypatch.setitem(SETTINGS, "criteria_fraction", fraction)
+    monkeypatch.setitem(SETTINGS, "weights", {**SETTINGS["weights"], "real": SETTINGS["weights"]["real"] * 3})
+
+    none, half, all_of_it = _full_but(0.0), _full_but(0.5), _full_but(1.0)
+
+    whole = math.log1p(all_of_it["most"])
+    assert all_of_it["credit"] == pytest.approx(all_of_it["most"])
+    # With nothing of the criteria met, every other column full stops short of the whole by exactly the fraction.
+    assert math.log1p(none["credit"]) / whole == pytest.approx(1.0 - fraction)
+    assert none["credit"] < half["credit"] < all_of_it["credit"]
+    weights = column_weights()
+    assert weights[CRITERIA] / sum(weights[name] for name in (*ELEMENTS, "code_checks", *MEASURED_COLUMNS)) == pytest.approx(fraction)
+
+
+def test_no_other_column_makes_up_for_the_criteria_column():
+    sheets = {element: {"share": 1.0, "failed": None} for element in ELEMENTS}
+    others_full = scoring_sheet(sheets, 1, 1, measured={**dict.fromkeys(MEASURED_COLUMNS, 1.0), CRITERIA: 0.0})
+    others_half = scoring_sheet(
+        {element: {"share": 0.5, "failed": None} for element in ELEMENTS}, 1, 2,
+        measured={**dict.fromkeys(MEASURED_COLUMNS, 0.5), CRITERIA: 1.0},
+    )
+
+    # What the criteria column alone is worth is more than a third of the way, on the scale the columns multiply on.
+    assert math.log1p(others_full["credit"]) / math.log1p(others_full["most"]) == pytest.approx(2.0 / 3.0)
+    assert math.log1p(others_half["credit"]) / math.log1p(others_half["most"]) > 1.0 / 3.0
+
+
 def test_every_tunable_is_in_settings_and_the_scoring_sheet_uses_them(monkeypatch):
-    names = [*ELEMENTS, "code_checks", *MEASURED_COLUMNS]
+    # Every column has a weight of its own but the criteria column, whose weight follows from criteria_fraction.
+    names = [*ELEMENTS, "code_checks", *(name for name in MEASURED_COLUMNS if name != CRITERIA)]
     assert sorted(SETTINGS["weights"]) == sorted(names)
     shares = {"goal": 0.5, "task": 1.0}
     before = credit(shares, 1, 2)
@@ -454,7 +493,7 @@ def test_code_finds_a_folder_that_names_a_part_of_every_message_as_a_piece_under
 
 def test_code_says_whether_every_need_of_the_request_is_offered_under_its_name_and_the_question_is_asked_only_with_needs():
     sound = files_of("share_with_needs")
-    needs = [{"name": "share", "what": "w", "for": "f", "claim": "c"}, {"name": "counted", "what": "w", "for": "f"}]
+    needs = [{"name": "share", "what": "w", "for": "f", "measure": "c"}, {"name": "counted", "what": "w", "for": "f"}]
     assert _code_answer("fit", sound, {**REQUEST, "needs": needs}, "under the name of every need")["answer"] == "yes"
     missing = _code_answer("fit", sound, {**REQUEST, "needs": [*needs, {"name": "plot", "what": "w", "for": "f"}]}, "under the name of every need")
     assert missing["answer"] == "no" and "plot" in missing["why"]
@@ -464,31 +503,30 @@ def test_code_says_whether_every_need_of_the_request_is_offered_under_its_name_a
 
 # -- what a result is about and the conditions on what counts ------------------------------------------------------
 
-ABOUT_CLAIM = {
-    "name": "share_held",
-    "meaning": "the share of the files that hold the word",
-    "about": ["the text files in the working folder"],
+WITH_SUBJECT = {
+    "measures": [{"name": "share_held", "meaning": "the share of the files that hold the word"}],
+    "subject": ["the text files in the working folder"],
     "conditions": [{"name": "text_only", "quoted_from_task": "only files ending in .txt"}],
 }
 
 
-def test_the_questions_of_what_a_result_is_about_and_its_conditions_are_asked_only_when_the_claims_carry_them():
+def test_the_questions_of_what_a_result_is_about_and_its_conditions_are_asked_only_when_the_request_carries_them():
     sound = files_of("share_with_needs")
 
     def asked(request):
         return {question["ask"] for element in ELEMENTS for question in questions_of(element, sound, request)}
 
-    plain = asked({**REQUEST, "claims": [{"name": "share_held", "meaning": "m"}]})
-    about_only = asked({**REQUEST, "claims": [{**ABOUT_CLAIM, "conditions": []}]})
-    both = asked({**REQUEST, "claims": [ABOUT_CLAIM]})
-    assert plain < about_only < both
-    assert any("particular thing" in ask for ask in about_only - plain)
-    assert any("conditions" in ask for ask in both - about_only)
+    plain = asked({**REQUEST, "measures": [{"name": "share_held", "meaning": "m"}]})
+    subject_only = asked({**REQUEST, **WITH_SUBJECT, "conditions": []})
+    both = asked({**REQUEST, **WITH_SUBJECT})
+    assert plain < subject_only < both
+    assert any("particular thing" in ask for ask in subject_only - plain)
+    assert any("conditions" in ask for ask in both - subject_only)
 
 
 def test_code_finds_a_goal_that_names_what_it_is_about_and_carries_each_condition_and_leaves_the_rest_to_the_grader():
     sound = files_of("share_with_needs")
-    request = {**REQUEST, "claims": [ABOUT_CLAIM]}
+    request = {**REQUEST, **WITH_SUBJECT}
     goal = 'GOAL = "What share of the text files in the working folder hold the word, counting only files ending in .txt?"\nRESULT = "a share"\n'
     carried = {**sound, "goal.py": goal}
     assert _code_answer("goal", carried, request, "particular thing")["answer"] == "yes"

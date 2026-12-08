@@ -41,11 +41,13 @@ from gpal.episodic_workflow.episode_support import file_tools, folder_tests, mod
 from gpal.episodic_workflow.episode_support.episode_graders import ELEMENTS
 from gpal.episodic_workflow.episode_support.episode_graders_questions import QUESTIONS
 from gpal.episodic_workflow.episode_support.model_asking import Rejection, ask_model
+from gpal.episodic_workflow.episode_support import example_lookup
 from gpal.episodic_workflow.root.design_child import task as design_task
 from gpal.episodic_workflow.root.design_child.credit import checks_of, scoring
 from gpal.episodic_workflow.root.design_child.yield_estimator import most
 from gpal.episodic_workflow.root.messages.msg_to_child import DESIGN_ASKED, DESIGN_CHILD, msg_to_child
-from gpal.episodic_workflow.root.messages.read_from_child import read_from_child
+from gpal.episodic_workflow.episode_support.outcome_words import NOT_LOOKED
+from gpal.episodic_workflow.root.messages.read_from_child import design_held, read_from_child
 from llm_call_library import ModelTransportResponse
 from method_loop.episode_folder import PARTS, loaded
 from method_loop.episode_folder_messages import message_problems, report_problems
@@ -231,7 +233,7 @@ def _plain(value):
 # -- design_child's goes, as a run makes them ----------------------------------------
 
 
-def _message(directory: Path, claims=None, **more):
+def _message(directory: Path, measures=None, **more):
     """The message the root sends design_child, made by the root's own msg_to_child; ``more`` are further pieces of
     what it gives, as the root's half of the contract hands them."""
 
@@ -242,7 +244,7 @@ def _message(directory: Path, claims=None, **more):
         "known": "the tokenizers are in tok/; nothing has been measured",
         "directory": str(directory),
     }
-    message = msg_to_child(DESIGN_CHILD, {"claims": claims or []}, request)
+    message = msg_to_child(DESIGN_CHILD, {"measures": measures or []}, request)
     message["given"] |= more
     return message
 
@@ -479,23 +481,20 @@ def test_a_go_whose_answer_could_not_be_used_is_no_observation(designing):
     assert designing.fit() == designing.fit(without)
 
 
-def test_the_report_holds_what_the_root_reads_and_the_sheets(designing):
+def test_the_report_says_what_came_of_the_whole_design_and_keeps_the_checks_and_sheets_to_itself(designing):
     designing.write_all(TINY, {**ALL_MET, "goal": "not_met"})
     designing.go(CHECK, verdicts={**ALL_MET, "goal": "not_met"})
     report = designing.design.parts["final_to_parent"].final_to_parent(designing.summary(), list(DESIGN_ASKED))
 
     assert report_problems(designing.design, list(DESIGN_ASKED), report) == []
-    taken = read_from_child(DESIGN_CHILD, report, {"claims": [], "episodes": {}}, [])
-    assert taken["found"]["episode"] == NAME
-    checked = designing.outcomes[-1]["checks"]
-    assert {name: found["passed"] for name, found in taken["found"]["checks"].items()} == {
-        name: found["passed"] for name, found in checked.items()
-    }
-    assert all(set(found) == {"passed", "reason"} for found in taken["found"]["checks"].values())
-    assert taken["found"]["never_run"] is True
-    assert taken["found"]["sheets"] == designing.outcomes[-1]["sheets"]
-    assert taken["found"]["scoring"]["credit"] == designing.credit()
-    assert any("goal" in need["why"] for need in taken["needs"])
+    taken = read_from_child(DESIGN_CHILD, report, {"measures": [], "episodes": {}}, [])
+    levels = designing.summary()["levels"]
+    assert taken["found"]["episode"] == NAME and taken["found"]["levels"] == levels
+    # No real go was made of it, so it is not ready, and the report says so with the word for that.
+    assert "ready" not in taken["found"] and taken["not_settled"]["ready"].startswith(NOT_LOOKED)
+    # What each check saw and the graders' sheets stay with the designing Episode: only the asked pieces go up.
+    assert set(taken["found"]) | set(taken["not_settled"]) == set(DESIGN_ASKED)
+    assert design_held(taken) == {"episode": NAME, "levels": levels, "not_ready": taken["not_settled"]["ready"]}
 
 
 def test_the_model_is_shown_every_question_answered_against_the_folder_with_its_lines_and_why(designing):
@@ -587,8 +586,7 @@ def test_nothing_made_up_for_a_check_leaves_the_designing_episode(designing):
     assert str(invented) in json.dumps(designing.outcomes[-1]["checks"])
     # ... and none of it is in what goes up.
     assert str(invented) not in json.dumps(report)
-    assert report["found"]["never_run"] is True
-    assert all(set(found) == {"passed", "reason"} for found in report["found"]["checks"].values())
+    assert set(report["found"]) | set(report["not_settled"]) == set(DESIGN_ASKED)
     assert report_problems(designing.design, list(DESIGN_ASKED), report) == []
 
 
@@ -640,10 +638,7 @@ def test_the_designing_folder_loads_and_its_words_build(design):
 # -- the examples the words show -------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "name",
-    ["STOP_EXAMPLE", "CREDIT_EXAMPLE", "GAINS_STOP_EXAMPLE", "GO_NUMBER_EXAMPLE", "GRADED_EXAMPLE", "OWN_GRADER_EXAMPLE", "PARENT_EXAMPLE"],
-)
+@pytest.mark.parametrize("name", ["ROW_EXAMPLE", "GRADED_EXAMPLE", "OWN_GRADER_EXAMPLE"])
 def test_each_python_example_runs_as_written(name):
     source = getattr(design_task, name)
     exec(compile(source, name, "exec"), {})
@@ -655,22 +650,33 @@ def test_the_whole_check_answer_shown_is_one_the_task_admits():
     assert admitted["choice"] == "check"
 
 
-def test_the_ask_shown_sends_the_form_it_makes_and_its_check_refuses_what_that_form_requires_and_is_missing(monkeypatch):
-    sent = []
-    answers = [{"choice": "measure", "why": "nothing is measured yet", "command": "ls tok"}, {"choice": "measure", "why": "again"}]
+def test_every_excerpt_the_words_show_stands_in_the_worked_examples_own_file_and_in_the_words():
+    words = design_task._choosing()
 
-    async def service(request):
-        sent.append(request.answer_schema)
-        return ModelTransportResponse(json.dumps(answers.pop(0)), {})
+    assert design_task.SHOWN.keys() == design_task.EXCERPTS.keys()
+    for name, (file, names) in design_task.EXCERPTS.items():
+        text = (example_lookup.EXAMPLES / file).read_text(encoding="utf-8")
+        shown = design_task.SHOWN[name]
+        # An excerpt holds lines of its file, in the file's order (a whole file: every line after its opening words).
+        left = iter(text.splitlines())
+        lines = [line for line in shown.splitlines() if line.strip()]
+        assert lines and all(any(line == held for held in left) for line in lines), name
+        assert names or text.endswith(shown), name
+        assert all(line in words for line in lines), name
 
-    monkeypatch.setattr(model_asking, "supplied", {"model_transport": service, "settings": {}}.__getitem__)
-    names = {"Rejection": Rejection, "form_and_check": model_asking.form_and_check, "INSTRUCTIONS": "Choose.", "shown": json.dumps}
-    exec(compile(design_task.ASKING_EXAMPLE, "ASKING_EXAMPLE", "exec"), names)
 
-    assert asyncio.run(names["go"]({}, {"ask_model": ask_model}, None)) is None
-    refused = asyncio.run(names["go"]({}, {"ask_model": ask_model}, None))
-    assert refused["nothing_done"] and '"command"' in refused["rejected"]["why"]
-    assert sent == [names["FORM"], names["FORM"]]
+def test_the_last_file_worked_on_is_shown_whole_however_long_and_another_by_what_it_defines(designing):
+    designing.write_all(TINY, ALL_MET)
+    last_line = "# the last line of a long file"
+    long_task = TINY["task.py"] + "".join(f"# line {number} of a long file\n" for number in range(900)) + last_line + "\n"
+    designing.go(_write("task.py", long_task), ALL_MET)
+    designing.go(READ, ALL_MET)
+
+    shown = designing.shown()
+
+    assert len(long_task) > 20_000 and long_task in shown
+    block = design_task._file_block("made", "credit.py", {"text": "MEANING = 'm'\n\n\ndef credit(summary):\n    return {'a': 1}\n", "loads": True}, False)
+    assert "def credit(summary)" in block and "MEANING" in block and "return {'a': 1}" not in block
 
 
 def test_the_measuring_command_shown_runs_and_prints_a_count(tmp_path):

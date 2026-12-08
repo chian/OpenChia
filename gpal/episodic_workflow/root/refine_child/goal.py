@@ -16,11 +16,11 @@ with the replay as the reason, and do not attempt it.\
 """
 
 RESULT = """\
-The settings the record's run ran under and the settings now, what changed, and \
-the path of the settings file written; the replay under each (where each stops, \
-what it keeps and saves, the last go that gained, the score before and now); how \
-many test runs were made and how each ended; and, only when there is something \
-relevant, that the Episode is broken, that it earned nothing in the time given, \
-or what it needs, each with its evidence. When nothing was taken, why, with the \
-closest try.\
+What came of the whole tuning, for your parent's next choice (run that Episode \
+again, leave it as it was, or have it designed again): what changed in its \
+settings and what that does to the run replayed, or one word, nothing_there, \
+when no setting tried did better, however many were tried, or why the run could \
+not be read or replayed; and of the Episode only what would change that choice \
+(it earned nothing, it is broken, no setting can mend its stop rule, what it \
+needs), each with what shows it. Every try and every test run stay with you.\
 """

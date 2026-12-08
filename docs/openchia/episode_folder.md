@@ -84,7 +84,13 @@ A report is exactly
     {"found": {piece: value}, "not_settled": {piece: why}, "needs": [{"what": str, "why": str}]}
 
 Every asked piece is in `found` or in `not_settled`, and every piece reported is
-one the Episode offers.
+one the Episode offers. For each asked piece the report says how it came out in
+one of four words (`episode_support/outcome_words.py`): under `found`, the found
+thing itself, or `nothing_there` when the piece was looked at and holds nothing
+for what was asked; under `not_settled`, `not_looked` when it is known of and
+was not looked at, or `could_not_look` when the step that would have looked
+failed, the word first and then what the failure said. The four are kept apart
+because each calls for a different next choice by whoever reads them.
 
 ## The folder
 
@@ -422,7 +428,8 @@ the task's own check needed the command or the path its form never asked for.
 together from one description, so the two cannot disagree. The description is a
 plain dict: `"requires"` and `"may"` name the pieces every answer gives or may
 give, each with its kind (`"text"`, `"number"`, `"whole number"`, `"yes or no"`,
-`"list"`, `"object"`), and `"choices"` names each step with the pieces it
+`"list"`, `"object"`, or a list of the words the piece is one of, which makes
+the piece text that is one of them, and the form lists those very words), and `"choices"` names each step with the pieces it
 `"requires"` and `"may"` give (`"choice"` names the piece that holds the step,
 `"choice"` when left out). The form above is
 `form_and_check({"requires": {"why": "text"}, "choices": {"look": {}, "write":
@@ -455,7 +462,7 @@ An object in a form that does not say whether it may hold further keys is sent
 saying that it may (`"additionalProperties": true`), which is what JSON Schema
 means by saying nothing. A live service read the silence as "no further keys":
 sent the form above, two models ended every reply after `"why"`, without the
-command or the claims the choice needed, eighteen times in eighteen; sent with
+command or the measures the choice needed, eighteen times in eighteen; sent with
 `"additionalProperties": true`, all eighteen replies were whole.
 
 The form is sent because asking only for "a JSON object" does not say which
@@ -510,9 +517,8 @@ what would count.
   `{"printed": False, "why": ...}`, `command_number` counted from 1 in both; the
   `why` says how many commands the go ran and that none printed the number, or
   which printed it only where it was written there and in which of the two
-  ways. It never raises. A report names only the go where it says a number was
-  printed; the parent's `read_from_child` checks it this way and code finds the
-  command.
+  ways. It never raises. It reads a go of the record, which a parent no longer
+  does for a child's report: that carries its own `shown_by`.
 - `printed_in(value, command, called, then)` answers for one command:
   `{"printed": True, "line"}`, or `{"printed": False, "why"}`, one sentence
   naming the command as `called` and ending with `then`, what would count.
@@ -525,12 +531,13 @@ what would count.
   `value` worked out.
 - `numbers_in(value)` lists every number inside a JSON value, with its path.
 - `row_forms(value)` finds, anywhere inside a report or any JSON value, every
-  object written in row form: a dict holding the keys `"claim"`, `"value"` and
+  object written in row form: a dict holding the keys `"measure"`, `"value"` and
   `"go"`; `"command"` may be given and need not be. Each comes back as
-  `{"claim", "value", "go", "command", "at"}`, `command` as given or `None`, `at`
+  `{"measure", "value", "go", "command", "at"}`, `command` as given or `None`, `at`
   being its path of keys and indexes, in the order found. It never raises. A parent's `read_from_child` finds the row forms of a
-  report with it and judges each itself: `printed_by`, a claim it has named,
-  a whole number from 1 for the go.
+  report with it and judges each itself: a measure it has named, a whole number
+  from 1 for the go, and a `"shown_by"` whose line `printed_in` finds holds the
+  number worked out.
 
 A number matches at the precision it was written: 0.5 is shown by "0.5" and
 "0.50", not by "0.51". The terminal cuts long output and puts a notice in it; a
@@ -543,8 +550,8 @@ only for a value a command of the run printed.
 
 **What a parent takes from a report: `report_reading.py`.** A parent that
 builds a child says what it needs back as a list of needs, each `{"name",
-"what", "for"}`, and `"claim"` when the need is a task score for one of the
-parent's claims. `"what"` is the thing wanted and `"for"` what the parent will
+"what", "for"}`, and `"measure"` when the need is a task score for one of the
+parent's measures. `"what"` is the thing wanted and `"for"` what the parent will
 do with it. Any other part a model gives a need (a `"form"`, say) is no reason
 to refuse it, and is not kept. Names are unique and usable as keys, and none is
 a part of every message. The built folder offers one piece per need under the
@@ -553,22 +560,24 @@ need's name; its report holds each asked piece in `"found"` or says under
 code serves the parent that reads a real report and the check that tries a
 folder before it runs, so the two cannot drift:
 
-- `need_problems(needs, claims)` says why a list of needs cannot be used, one
+- `need_problems(needs, measures)` says why a list of needs cannot be used, one
   sentence each: not a non-empty list of objects with text for name, what and
-  for, a name that is not usable or is taken, or a `"claim"` that names no
-  claim of the parent's; the root's admit of a design calls it, and
+  for, a name that is not usable or is taken, or a `"measure"` that names no
+  measure of the parent's; the root's admit of a design calls it, and
   `admitted_needs` keeps each need's own parts.
-- `code_given(needs, situation, claims)` and `asked_of(needs, asked)` are what
-  code adds to the message of every run of a built Episode: under `"given"` the
-  needs as `"needs"`, when it was built around items of the situation those as
-  `"situation"`, and when it was built for claims those as `"claims"`, each
-  `{"name", "meaning", "about", "conditions"}`; and `"asked"`, every need by
+- `code_given(needs, situation, measures, subject, conditions)` and
+  `asked_of(needs, asked)` are what code adds to the message of every run of a
+  built Episode: under `"given"` the needs as `"needs"`, when it was built
+  around items of the situation those as `"situation"`, when it was built for
+  measures those as `"measures"`, each `{"name", "meaning"}`, and the subject as
+  `"subject"` and the conditions as `"conditions"` whenever the parent holds
+  any, each key only when its list is not empty; and `"asked"`, every need by
   name unless the request names the pieces itself.
-- `read_report(child, report, claims, goes, run)` sorts every number of what was
+- `read_report(child, report, measures, run)` sorts every number of what was
   found into task scores (`"rows"`) and numbers only written (`"written"`), as
   the root's `read_from_child` described below does. One measurement is counted
   once: a single measurement beside a sheet of a test of several measurements,
-  for the same claim, run, go and command, whose value is the sheet's to the
+  for the same measure, run, go and command, whose value is the sheet's to the
   digits the single one was written with (within one unit of its last written
   digit), is the same task score; the more certain is taken and the other is
   listed as written with `"counted_once"` and the reason. On a real report a
@@ -576,8 +585,8 @@ folder before it runs, so the two cannot drift:
   `scores_over_splits` sheet of the same folds, whose value is
   0.42815440000000005: the sheet is taken and the single is not.
 - `needs_answered(needs, found)` names the needs a report answers: each whose
-  piece is in `"found"`, and for a need of a claim, whose piece holds a row form
-  or a sheet row for that claim. No command is looked at.
+  piece is in `"found"`, and for a need of a measure, whose piece holds a row form
+  or a sheet row for that measure. No command is looked at.
 
 **The statistical tests: `statistical_tests.py`.** A statistical test is a
 thinking tool an Episode chooses. Each test has its own grader, the function of
@@ -599,15 +608,15 @@ grader fills its own sheet, and a scoring sheet combines sheets afterwards.
   gives on average, from several independent runs of it (a model trained with
   different seeds, a stochastic simulation run again). The value is the mean;
   the range is of that average, the standard error of the mean times Student's
-  t quantile, and closes in as runs are added. It fits a claim about the
-  procedure.
+  t quantile, and closes in as runs are added. It fits when what is said is
+  about the procedure.
 - `one_more_run(values, level=0.95)`: what one further run of the same
   procedure is expected to give. The value is the mean; the range is of a
   single run, the spread of the runs times the square root of one plus one over
   their number, times Student's t quantile. It does not close in as runs are
-  added: it settles at the spread of the runs. It fits a claim about one thing
-  made once, such as the single model that will be handed in; read through the
-  average, that claim would look surer than it is.
+  added: it settles at the spread of the runs. It fits when what is said is
+  about one thing made once, such as the single model that will be handed in;
+  read through the average, what is said of it would look surer than it is.
 
 The two tests of repeats take the same runs and answer different questions, and
 each sheet's `measured` holds both ranges. They differ from
@@ -626,7 +635,7 @@ None when the test has nothing to measure its uncertainty from, and `missing`
 then says why. A measurement a grader cannot take (a count above the number
 tried, a score that is not a finite number) raises `ValueError`. `TESTS` maps
 each test's name to its grader, the names of the measurements it takes, in
-order, and its own reading of its sheet as certainty for a claim's scale.
+order, and its own reading of its sheet as certainty for a measure's scale.
 
 For example, five hold-out splits that scored 0.21, 0.18, 0.24, 0.20 and 0.23
 give `scores_over_splits` a sheet with value 0.212 and a range from 0.182 to
@@ -643,11 +652,11 @@ is for, when it fits as against the ones that look like it, the form it is
 entered through, one example, and the condition under which it is shown. The
 condition reads plain facts about what the Episode holds, worked out by that
 Episode's own code (`FACTS` names them), and never anything read from what a
-command printed: `"last_enter_singles"`, for each claim to which the last go, an
-enter, added a single measurement, how many single measurements the claim now
-holds; `"last_report_unused"`, for a last go that was a run whose report held
+command printed: `"last_enter_singles"`, for each measure to which the last go,
+an enter, added a single measurement, how many single measurements the measure
+now holds; `"last_report_unused"`, for a last go that was a run whose report held
 numbers standing together in one list (two or more) that were not taken, the
-child and how many; `"share_claims"`, the claims whose without_work and target
+child and how many; `"share_measures"`, the measures whose without_work and target
 both lie from 0 to 1; and `"used"`, the tests already entered through.
 `relevant(facts)` gives the entries to show, each with why it is shown now, and
 leaves out a test the Episode has already used. Adding a test to
@@ -691,7 +700,22 @@ triggers each:
   `report_is_one_a_run_takes` (those and final_to_parent);
   `functions_give_the_same_again` (all of these, `functions_repeat`);
   `stop_rule_lets_a_gaining_run_go_on` (the goes, credit and the stop rule,
-  `stop_rule_reading`).
+  `stop_rule_reading`); `information_flow_in_scripted_goes` (the goes and
+  final_to_parent; shown, not scored); and the pairs of `tells_apart.py`, each
+  triggered by the goes' files and final_to_parent and made two scripted runs
+  of the folder's own task that differ in one thing, whose reports, as the
+  runner makes them, are compared: `report_holds_what_was_found` (a run in
+  which two lines came back for what was asked and one that found nothing: the
+  report holds the lines themselves, not a count),
+  `report_tells_nothing_there_from_could_not_look`,
+  `report_tells_looked_from_not_looked`,
+  `report_is_the_same_whatever_surrounds_a_finding` (made only once the first
+  pair is met) and `report_does_not_grow_with_goes` (made only once the third
+  is met). A pair not met says which file lost the difference.
+- criteria, a share beside the levels rather than one of them:
+  `criteria_said_in_the_files` (any file: the criteria the request hands over,
+  carried where they should be in the folder's text) and
+  `criteria_carried_in_scripted_goes` (the goes, final_to_parent and credit).
 - real, made when a real run comes back (`trial_run_reading`, `pieces_read`):
   `goes_take_steps` and `goes_return_something_new` (task.py, episode.py),
   `credit_rises_on_working_goes` (credit.py, internal_summary),
@@ -722,7 +746,7 @@ change. If the Episode's own code raises while being tried, that is reported in
 `runs_its_own_chain`, `credit_responds`, `credit_rises_with_better`,
 `work_of_a_command_counts`, `estimator_behaviour`, `stop_holds_while_improving`,
 `asked_is_offered` and `report_is_a_report`; `reports_rows`, made only when the
-parent's claims are known; `needs_come_back` and `credit_rises_with_needs`, made
+parent's measures are known; `needs_come_back` and `credit_rises_with_needs`, made
 when the parent named its needs; `built_around_used`, made only when the parent
 named what the Episode is to be built around; and `own_grader_behaves`, made
 only when the folder holds a grader of its own. One more, `passes_on_what_matters`
@@ -873,19 +897,19 @@ stand-ins do.
 - `report_is_a_report(path, summaries, asked)` calls `final_to_parent(summary,
   asked)` on each made-up summary and judges what comes back with
   `report_problems`, as a run judges a report.
-- `reports_rows(path, summaries, asked, claims)` builds the folder's report from
+- `reports_rows(path, summaries, asked, measures)` builds the folder's report from
   each made-up summary, as `report_is_a_report` does, and finds the row forms in
-  each with `row_forms`. `claims` is the list of claim names the parent counts.
-  It passes when at least one report holds a row form whose `"claim"` is one of
+  each with `row_forms`. `measures` is the list of measure names the parent counts.
+  It passes when at least one report holds a row form whose `"measure"` is one of
   them, whose `"value"` is a number and whose `"go"` is a whole number from 1;
   when `"command"` is given it must be a whole number from 1 too. `seen` holds
   the row forms found for each summary. When it does not pass, `reason` says that
   a parent that counts rows counts none of the numbers in this report, because
-  none is written as `{"claim", "value", "go"}` for one of its claims
+  none is written as `{"measure", "value", "go"}` for one of its measures
   (it names them), and that a plain number such as `{"error_on_heldout": 0.142}` is
   only written. A row may instead hold the sheet a grader returned for
-  measurements a command printed, `{"claim", "sheet", "go"}` (`sheet_rows` finds
-  them); it counts when the claim is one of the parent's, the go a whole number
+  measurements a command printed, `{"measure", "sheet", "go"}` (`sheet_rows` finds
+  them); it counts when the measure is one of the parent's, the go a whole number
   from 1, and the sheet holds at least `"test"` and `"value"`.
 - `built_around_used(path, situation, message=None, outcomes=())` takes the list
   the parent gave of what the Episode is to be built around, each `{"name",
@@ -916,20 +940,20 @@ stand-ins do.
   fails. `seen` says how many commands the go ran, how many times it asked its
   model, and how many rows with a sheet the report then holds; when the go
   asked more often than answers were given, the reason says to give them.
-- `needs_come_back(path, settle, needs, situation, claims, commands, answers)`
-  builds the message of a run exactly as the root's own code builds it for this
-  folder from the design request (`run_message`: the needs, the situation and
-  the claims as the design request hands them, each `{"name", "meaning",
-  "about", "conditions"}`, under `"given"` through `report_reading.code_given`,
-  every need asked; nothing a model made up; a claim given as a bare name hands
-  nothing), and the loop's own `message_problems` must find nothing wrong with
+- `needs_come_back(path, settle, needs, situation, measures, commands, answers,
+  subject, conditions)` builds the message of a run exactly as the root's own
+  code builds it for this folder from the design request (`run_message`: the
+  needs, the situation, the measures as the design request hands them, each
+  `{"name", "meaning"}`, the subject and the conditions, under `"given"` through
+  `report_reading.code_given`, every need asked; nothing a model made up; a
+  measure given as a bare name hands nothing), and the loop's own `message_problems` must find nothing wrong with
   it. Then it makes the trial go, its commands answered with `commands` and its
   asks with `answers` (the latest check go's); the folder builds its report on
   the summary after it, and the loop's own `report_problems` must find nothing
   wrong with it for what was asked: every asked need in `"found"` or, with why,
   in `"not_settled"`. It makes no reading of its own: a trial go made with
   stand-ins need not find anything, so no need is required to be found, and rows
-  for a claim are the business of `reports_rows`. `seen` holds the loop's
+  for a measure are the business of `reports_rows`. `seen` holds the loop's
   sentences when the message or the report is refused, or the pieces found and
   what was not settled, as the report gave them. Passed when the message is
   taken and the report is one a run takes. Run on the folder of a real run that passed 14 of 14 checks
@@ -943,7 +967,8 @@ stand-ins do.
   tried only when the second answers those of the first and one more. On each pair tried
   the credit must give the second more: an Episode whose credit does not follow
   its needs is pulled away from what its parent asked for.
-- `passes_on_what_matters(path, settle, needs, situation, claims, commands, answers)`
+- `passes_on_what_matters(path, settle, needs, situation, measures, commands,
+  answers, subject, conditions)`
   makes the trial go twice on the message the root's code builds for a run, the
   second time with lines that bear on nothing added to every made-up output, and
   measures how much of those lines each hand-off carries on (what the go hands
@@ -983,7 +1008,7 @@ value out of the summary it is given?" (a principle) and "Does credit() pay the
 same once a measurement exists, whatever its value: does it count measurements,
 take len() of them, or test only that one is there?" (a violation, which real
 designs committed). Some questions are asked only when they apply: the rows of
-a claim when the request names claims, the needs when it names them (whether
+a measure when the request names measures, the needs when it names them (whether
 `OFFERS` offers a piece under each need's name, answered by code, and whether
 each piece is put in found under its need's name, or said not settled), the use of each item when it names what the
 Episode is built around, and two questions about a grader of the folder's own
@@ -1001,8 +1026,8 @@ search results): its summary keeps which are done by where each is, and its
 model is shown what is left, not what was read.
 
 Four questions put to a folder what its result is about, asked when the
-request's claims name it (`"about"`) or put conditions on what counts
-(`"conditions"`): of `goal`, whether GOAL says which particular thing each
+request's subject names it (`"subject"`) or the request puts conditions on what
+counts (`"conditions"`): of `goal`, whether GOAL says which particular thing each
 result is about, and whether it carries each condition (code answers yes when
 GOAL holds the words, and otherwise the grader judges); of `task`, whether the
 words its model is given say what in a source would show that it is that thing
@@ -1083,7 +1108,8 @@ choice (`ADMIT`, `CHOICE_SCHEMA`).
 asks for one choice with `CHOICE_SCHEMA`, whose names are those of `ADMIT`. The
 choices come in no fixed order, and each can be made at any go:
 
-- `name_claims`: name the claims, limits and truths, and say how hard the task is (below).
+- `name_measures`: name the measures, the subject and the conditions, the limits
+  and truths, and say how hard the task is (below).
 - `note`: suss out what the task provides, as items of the root's situation (below).
 - `read_task`: one fixed question is put to the task statement, with
   `READ_TASK_SCHEMA`; each entry found is marked with whether the sentence it
@@ -1091,23 +1117,28 @@ choices come in no fixed order, and each can be made at any go:
 - `design`: commission the designing Episode (next section) to write a new
   folder under a new name, or a revision of a built one (`"revise"`,
   `"went_wrong"`), for a list of `"needs"`, each `{"name", "what", "for"}` and
-  `"claim"` for a task score for one of the root's claims (under
-  `report_reading.py` above); a list code cannot use (no need, a `"claim"` the
+  `"measure"` for a task score for one of the root's measures (under
+  `report_reading.py` above); a list code cannot use (no need, a `"measure"` the
   root did not name or the design does not hand on, a name twice or the name of
   a message part) is a go that did nothing, with why, and any other part of a
-  need is left behind. The designing Episode is given the claims the design
-  concerns (those of `"rows_for"`, all when left out) with their `"about"` and
-  `"conditions"`, and so is every run of the Episode built, under `"given"` as
-  `"claims"`, and only for those claims does the run's `"for"` say how a task
-  score is reported. `"rows_for"`
-  names the claims the new Episode's report is to hold task scores for; left out
+  need is left behind. The designing Episode is given the measures the design
+  concerns (those of `"scores_for"`, all when left out), each `{"name",
+  "meaning"}`, and so is every run of the Episode built, under `"given"` as
+  `"measures"`, and only for those measures does the run's `"for"` say how a
+  task score is reported. The subject and the conditions say what the task's
+  result is about and what counts, not a number: whenever the root holds any,
+  the designing Episode and every run of the Episode built are given them under
+  `"given"` as `"subject"` and `"conditions"`, whatever `"scores_for"` says, so
+  a built folder's `read_from_parent` accepts all three. `"scores_for"`
+  names the measures the new Episode's report is to hold task scores for; left out
   it is all of them, and `[]` suits an Episode that only plans a step. Code adds
   the directory where folders are written and takes it out of everything the
   root's model is shown.
 - `run`: commission one or several built Episodes, each named once, each with the
-  message the model wrote; code adds the Episode's needs and situation under
+  message the model wrote; code adds the Episode's needs and situation, the
+  measures it was built for, and the subject and the conditions under
   `"given"`, and asks for every need unless the request names `"asked"` itself;
-  to its `"for"` code adds how a task score is reported only for the claims it
+  to its `"for"` code adds how a task score is reported only for the measures it
   was built for, and nothing of that for an Episode built for none.
 - `refine`: commission the refining Episode (below) to tune the numbers of one
   built Episode's stop rule, `{"episode", "refine_for": {"kept": <weight>,
@@ -1120,12 +1151,11 @@ choices come in no fixed order, and each can be made at any go:
   (`children.folder / name`), the message the Episode's test runs are sent (its
   last run's, `children.last_run(name)["message"]`, or, for one never run, the
   message a `run` choice of `"run"` would send, made by the same
-  `msg_to_child`), and that last run as the system hands it.
+  `msg_to_child`), and where that last run is kept, `{"record", "run"}`: the
+  record file and the run's id, never the run's goes.
 - `carry_out`: run one exact command itself with `run_command`, naming the truth
   it asks and what it spends of a limit of uses, when it does.
 - `enter`: name measurements that one carried-out command printed (below).
-- `look_inside`: see chosen goes of a built Episode's last run, with the commands
-  the terminal tools ran in them.
 - `end`: a go that does nothing. It does not end the root; only its stop rule
   does. When the estimator's fit as of now names limits under `"scarce_left"`
   (uses left, and time not up), the outcome lists each under `"still_left"` with
@@ -1139,61 +1169,63 @@ A command a cut-off go began and never saw come back stands under `"cut_off"`
 until a `carry_out` names it; naming it the first time holds it back, since it
 may already have run.
 
-**What it sets up from the task statement.** `name_claims` names three lists,
-every entry quoted from the statement in `"quoted_from_task"`:
+**What it sets up from the task statement.** `name_measures` names five lists,
+every entry quoted from the statement: an entry of the subject is the
+statement's own words, and every other entry holds them in
+`"quoted_from_task"`:
 
-- claims: the quantities the work is judged on, each with `"better"`,
-  `"without_work"`, `"target"`, `"change_that_matters"` and `"weight"`, and
-  `"about"`, runs of the statement's words that name the particular thing the
-  claim concerns (a study, a dataset, a file, a model, an experiment), and
-  `"conditions"`, each condition the statement puts on what counts, `{"name",
+- measures: the quantities the work is judged on, each with `"better"`,
+  `"without_work"`, `"target"`, `"change_that_matters"` and `"weight"`;
+- subject: runs of the statement's words that name the particular thing the
+  result concerns (a study, a dataset, a file, a model, an experiment);
+- conditions: each condition the statement puts on what counts, `{"name",
   "quoted_from_task"}`, each once, `[]` when it puts none;
 - limits: what the task allows only so much of, in `"uses"` or in `"seconds"`,
   at most one in seconds;
-- truths: what the task returns during the work that tells about one claim or
-  more, its `"claim"` one claim's name or a list of names, each naming the limit
-  of uses one asking spends, or null when asking is free.
+- truths: what the task returns during the work that tells about one measure or
+  more, its `"measure"` one measure's name or a list of names, each naming the
+  limit of uses one asking spends, or null when asking is free.
 
-Code checks each: within a list the names differ, a claim's conditions differ
-in name, a claim's target is on the better side of `"without_work"`, a truth
-names claims named with it, none of them twice, and a limit in uses named with
-it, and the `"quoted_from_task"` of every claim, limit and truth is in the
-statement (a run of spaces and line breaks counts as one space). A claim's
-`"about"` and `"conditions"` are kept as the model gave them, with or without
-an `"about"`; code looks for each entry's words in the statement, the claim's
-`"parts_found"` names those it found (`"about[0]"`, `"conditions[1]"`), which
-alone sussing credit pays for, and the outcome's `"parts_not_found"` says of
-each other where code looked. Once made, the
-three are fixed: naming them again keeps the first. For example, the claim
-`error_on_heldout`, lower better, 1.0 without work and a target of 0.15, about
-"the held-out files" with no conditions; a statement that asks "How many
-otters did the 2015 survey of Mill Brook count, counting only adults?" gives
-the claim `otter_count` about "the 2015 survey of Mill Brook" with the
-condition `adults_only`, "counting only adults"; the
+Code checks each: within a list the names differ, the conditions too, a
+measure's target is on the better side of `"without_work"`, a truth names
+measures named with it, none of them twice, and a limit in uses named with it,
+and the `"quoted_from_task"` of every measure, limit and truth is in the
+statement (a run of spaces and line breaks counts as one space). The
+`"subject"` and `"conditions"` are kept as the model gave them, `[]` when left
+out; code looks for each entry's words in the statement, the outcome's
+`"parts_found"` names those it found (`"subject[0]"`, `"conditions[1]"`), which
+alone sussing credit pays for, and its `"parts_not_found"` says of each other
+where code looked. Once made, the measures, subject, conditions, limits and
+truths are fixed: naming them again keeps the first. For example, the measure
+`error_on_heldout`, lower better, 1.0 without work and a target of 0.15, with
+the subject "the held-out files" and no conditions; a statement that asks "How
+many otters did the 2015 survey of Mill Brook count, counting only adults?"
+gives the measure `otter_count` with the subject "the 2015 survey of Mill
+Brook" and the condition `adults_only`, "counting only adults"; the
 limit `submissions`, 3 uses, quoted from "You may submit to the scorer at most
 3 times."; and the truth `scorer`, which tells about `error_on_heldout` and
 spends one of `submissions`.
 
-With them `name_claims` states `"how_hard"`, one of `"easy"`, `"medium"` or
+With them `name_measures` states `"how_hard"`, one of `"easy"`, `"medium"` or
 `"hard"`: how hard the root judges the task to be. It is required (the form
-sent with the ask, `CHOICE_SCHEMA`, requires it of `name_claims` alone and
+sent with the ask, `CHOICE_SCHEMA`, requires it of `name_measures` alone and
 names its three values), recorded in the go's outcome and fixed with the
-claims; a `name_claims` without one, or with another value, is a go that did
-nothing, as one whose claims cannot be used is. It sets where what the yield
+measures; a `name_measures` without one, or with another value, is a go that did
+nothing, as one whose measures cannot be used is. It sets where what the yield
 estimator expects of an Episode starts (below).
 
 **What it susses out of its situation.** What the root establishes about what
-the task provides becomes items of its situation, beside its claims for the
+the task provides becomes items of its situation, beside its measures for the
 whole run; sussing credit pays for it. The choice `note` names items, each
 `{"name", "kind": "tool" | "data" | "other", "what", "how", "mark",
 "quoted_from_task", "seen_in", "spends"}`: `"mark"` is words every use of it
 holds in a command's text and stands in `"how"`; it comes from the statement's
-own words (`quoted_from_task`, checked as a claim's quote is) or from words a
+own words (`quoted_from_task`, checked as a measure's quote is) or from words a
 carried-out command printed (`"seen_in": {"go", "text"}`, which that go's output
 holds and its command's own text does not); `"spends"` is null or a limit in
-uses. An item may also say what it can show: `"can_show"`, for each claim, one
-of `"result"` (a result for the claim), `"identifies"` (it only helps find or
-identify the thing the claim is about) or `"neither"`, each `{"claim", "shows",
+uses. An item may also say what it can show: `"can_show"`, for each measure, one
+of `"result"` (a result for the measure), `"identifies"` (it only helps find or
+identify the subject) or `"neither"`, each `{"measure", "shows",
 "quoted"}` with the words it rests on; and `"covers"` and `"leaves_out"`, the
 words in which it says what it covers and what it leaves out (a tool whose own
 help says "does not search the text of a report"). Each of these words is
@@ -1201,7 +1233,7 @@ looked for in the statement and in what the command of the item's `"seen_in"`
 go printed, not in that command's own text. Each part stays on the item as the
 model gave it (a part that is not a list is not kept); the item's
 `"parts_found"` names the entries whose words code found, and of a `"can_show"`
-whose claim and `"shows"` are of its form, and only those are paid; the
+whose measure and `"shows"` are of its form, and only those are paid; the
 outcome's `"parts_not_found"` says of each other entry why, and for words where
 code looked: the task statement, and the output of the command the item's
 `"seen_in"` names when it names one. Nothing of this refuses the item. An item
@@ -1239,24 +1271,24 @@ read rather than guessed. For example, a statement that offers a search tool and
 sussing out the tool with the statement's words, using it once, and asking for
 an Episode built around it.
 
-A truth can tell about a claim directly (the scorer returns the error the claim
-is about) or indirectly, by testing something of the run's on cases it had not
+A truth can tell about a measure directly (the scorer returns the error
+that is the measure) or indirectly, by testing something of the run's on cases it had not
 seen: the error the scorer returns for a submission, beside the error the run's
 own hold-out test forecast for it, tells how far that hold-out test can be
-trusted, and so about every claim the run can test only that way, such as the
+trusted, and so about every measure the run can test only that way, such as the
 error of what is handed in at the end on files the judge keeps. The root's words
-ask it to name every claim a truth tells about, either way. Every reader of
-which claims a truth tells about (the sheets, so the credit, the summary, the
+ask it to name every measure a truth tells about, either way. Every reader of
+which measures a truth tells about (the sheets, so the credit, the summary, the
 view and the report) goes through `credit.told_about`, which reads a single name
 as a list of one, so a record made before a truth could name several reads as
 it did.
 
-**Task scores.** A measurement reaches a claim only as a task score, a row, and
+**Task scores.** A measurement reaches a measure only as a task score, a row, and
 every row carries one of three ways of learning:
 
 - `"observed"`: the task's own truth returned it, as the scorer returns the error
   of a submitted tokenizer. What a truth returns is often a file or a long
-  listing, and the number that bears on a claim is printed by a later command
+  listing, and the number that bears on a measure is printed by a later command
   that reads it: a submission's scores come back in a file, a later command
   reads the file and prints their mean, and that mean, entered with the truth's
   name, is observed. So is a score a later command works out by comparing what
@@ -1274,15 +1306,21 @@ every row carries one of three ways of learning:
   would return, as a program that imitates the scorer.
 
 A task score comes from a built Episode's report, read by `read_from_child`
-through `report_reading.read_report` (above): in row form `{"claim", "value",
-"go"}` through `printed_by`, as one measurement (`single_measurement`); or as
-the filled sheet of the test that measured it, `{"claim", "sheet", "go"}`. The
+through `report_reading.read_report` (above): in row form `{"measure", "value",
+"go", "shown_by": {"command", "line"}}`, as one measurement
+(`single_measurement`); or as the filled sheet of the test that measured it,
+`{"measure", "sheet", "go", "shown_by"}`, where `line` may be a list of the
+lines that hold every measurement the sheet was filled from. The root takes the
+row from the report and checks what the report itself holds: that the line
+holds the number worked out and not written in the command's own text. It reads
+no go of the child for it. The
 child measured, so the child graded: the root never fills a sheet from a
-child's numbers. A library test's sheet is taken when every measurement it was
-filled from was printed by a command of that go and it is what the library's
-grader gives for them (the grader is called only to compare); a sheet of a
+child's numbers. A library test's sheet is taken when the lines under its `shown_by` hold
+every measurement it was filled from, worked out and printed, and it is what
+the library's grader gives for them (the grader is called only to compare); a sheet of a
 grader the built Episode's folder holds, for a kind of result no library test
-covers, is taken when every number it was filled from was printed and it holds
+covers, is taken when the lines under its `shown_by` hold every number it was filled
+from and it holds
 every part of its form (`test`, `measured`, `value`, `certainty` from 0 to 1,
 `certainty_how`, `assumptions`), and its row is marked `"graded_by"` that
 Episode's own grader. One measurement given twice, alone and as the sheet it is
@@ -1290,7 +1328,7 @@ part of, is counted once. Any other is listed as written with what would count.
 It is simulated when the row says `"way": "simulated"`, calculated otherwise; a
 child never asks a truth. Beside the rows, what the root takes holds what the
 report found, could not settle and needs, as it came: the runner has already
-checked that every asked piece stands in found or in not_settled. Or a task score comes from an `enter`. Each entry names a claim, a
+checked that every asked piece stands in found or in not_settled. Or a task score comes from an `enter`. Each entry names a measure, a
 statistical test (`single_measurement` when left out) and that test's
 measurements. A measurement counts when `printed_in` finds the carried-out
 command printed it worked out, not written in its own text. When every
@@ -1318,14 +1356,15 @@ total, there so the root can weigh one choice against another. Sussing credit
 pays for what the root has sussed out of its situation: an item weighs 0.5
 once sussed out and 0.5 more once a command has used it, and each part whose
 words code found weighs 0.25 more (`"part"`, read from `"parts_found"`): of an
-item, its `"can_show"` for each claim, its `"covers"` and its `"leaves_out"`; of
-a claim, its `"about"` and each of its conditions. The situation's share is `1 - 1/sqrt(1 + held)`, and its
-sheet says what one more part adds (`"a_part_adds"`). With one claim of weight 1
-named (scale 3) and nothing else, its `"about"` and two conditions bring the
-credit from 0 to 0.092; an item sussed out beside them brings it to 0.122, and
-that item's `"can_show"` for the claim to 0.134. Nothing else of the credit
+item, its `"can_show"` for each measure, its `"covers"` and its `"leaves_out"`;
+the subject, once, and each condition. The situation's share is `1 - 1/sqrt(1 + held)`, and its
+sheet says what one more part adds (`"a_part_adds"`), and under
+`"subject_and_conditions"` the weight and number of those parts. With one
+measure of weight 1 named (scale 3) and nothing else, a subject and two
+conditions bring the credit from 0 to 0.092; an item sussed out beside them
+brings it to 0.122, and that item's `"can_show"` for the measure to 0.134. Nothing else of the credit
 reads these parts: what is a result and what is required is the built
-Episode's own business. Task credit pays for the task scores its claims
+Episode's own business. Task credit pays for the task scores its measures
 hold. Forecast credit pays for a task score worked out ahead of the truth, by
 how accurate it is expected to be and, once a trial has returned the truth, by
 how accurate it was. What the Episodes built are worth is made as the
@@ -1337,47 +1376,47 @@ best of each, so a design or refine of the same Episode again adds only what it
 improved, and nothing in this part falls when another Episode is built; its
 share is `1 - 1/sqrt(1 + held)`, and its sheet (`episodes_sheet`) says what a
 design at full share and a refine earning all it can would add. With `c` what
-the claims hold over their `most` (0 while none is named), `s` the situation's
+the measures hold over their `most` (0 while none is named), `s` the situation's
 share and `e` that of the Episodes built, the credit is `scale * ((1 + c) * (1
 + s) ** 0.25 * (1 + e) ** 0.25 - 1) / (2 ** 1.5 - 1)`, `scale` being `most`, or 1
-while no claim is named: no part erases another, together they earn more than
-each alone, and the credit is `most` only with all full. With one claim of
+while no measure is named: no part erases another, together they earn more than
+each alone, and the credit is `most` only with all full. With one measure of
 weight 1 named and one item sussed out and used, no part of either counted,
 the credit is 0.109; a first
 design at full share adds 0.075, and a refine of that Episode whose refining
 Episode ended with credit 0.9 then adds 0.038; the same refine again adds
 nothing. The summary's `"held"` is the
-credit and `"claims_held"` the claims' part. Each claim has a sheet with a
-column for each way of learning. The observed column counts only for a claim a
-truth names (the sheet's `told_by` lists those truths); for any other claim an
+credit and `"measures_held"` the measures' part. Each measure has a sheet with a
+column for each way of learning. The observed column counts only for a measure a
+truth names (the sheet's `told_by` lists those truths); for any other measure an
 observed row counts as calculated. The sheet shows `stands_at`, the latest value
-of the task scores that move the claim, beside the claim's `without_work` and
-`target`, so a value entered in another unit than the claim's own (a share for a
-claim that is a count) shows where it is read. A task score is a row's way,
+of the task scores that move the measure, beside the measure's `without_work` and
+`target`, so a value entered in another unit than the measure's own (a share for a
+measure that is a count) shows where it is read. A task score is a row's way,
 test, value and certainty, and the same again adds nothing. Each statistical
 test states how certain its sheet is in its own way (`TESTS` names each test's
-interpretation beside its grader, read for the claim's way from
+interpretation beside its grader, read for the measure's way from
 `"without_work"` to `"target"`): scores over splits and a count out of a number
 tried from their own range, never below one measurement; one measurement states
 0.5. A task score weighs its certainty; the scoring sheet combines certainties
 and never reads a test's range.
 
-On a claim a truth names, a calculated or simulated task score is a forecast of
-what the truth will return. Until the truth has returned a value for that claim
+On a measure a truth names, a calculated or simulated task score is a forecast of
+what the truth will return. Until the truth has returned a value for that measure
 from a go later than the forecast's, it weighs its certainty, its expected
-accuracy. Once an observed task score of that claim exists from a later go, it
+accuracy. Once an observed task score of that measure exists from a later go, it
 weighs its accuracy in place of its certainty, `credit.accuracy`: `1 -
 |forecast - returned| / |target - without_work|`, never below 0 nor above 1,
 compared with the first observed task score brought after it, the trial it was
 a forecast for. A forecast brought after the latest truth has none yet and
-keeps its certainty; on a claim no truth names nothing changes. The sheet lists
+keeps its certainty; on a measure no truth names nothing changes. The sheet lists
 each forecast compared under `"forecasts"`, with its value, way, the truth, what
 it returned, the gap (returned less forecast) and the accuracy, so the root sees
-how its forecasts have done. A forecast of 0.372 on a claim running from 1.1
+how its forecasts have done. A forecast of 0.372 on a measure running from 1.1
 down to 0.3, with a later truth of 0.344, weighs 1 - 0.028 / 0.8 = 0.965; one of
-0.877 on a claim from 0 to 0.52 with a later truth of 0.278 weighs 0. So the
+0.877 on a measure from 0 to 0.52 with a later truth of 0.278 weighs 0. So the
 credit can fall at the go a truth shows a confident forecast wrong: a
-`scores_over_splits` forecast of 0.877, certainty 0.99, on that claim, answered
+`scores_over_splits` forecast of 0.877, certainty 0.99, on that measure, answered
 by a truth of 0.0, brings the credit from 0.060 to 0.038. The yield estimator
 registers that go with its gain below 0 (below).
 
@@ -1385,23 +1424,23 @@ A column's `knowing` is `1 - 1/sqrt(1 + held)`, `held` being the sum of its
 task scores' weights. The columns combine as an offset product, `(product of (1
 + K * knowing) - 1) / ((1 + K) ** columns - 1)` with K = 1, so an empty column
 erases nothing and task scores in several columns earn more than the same in
-one. `moving` is how far observed task scores have shown the claim toward its
+one. `moving` is how far observed task scores have shown the measure toward its
 target when a truth names it, otherwise calculated ones; simulated ones never
-move a claim. The `gap` is the latest observed value less the latest calculated
+move a measure. The `gap` is the latest observed value less the latest calculated
 one (else simulated). How far `moving` counts is the sheet's `counts`: what the
-task itself returned counts in full (`counts` is 1 for a claim a truth names,
+task itself returned counts in full (`counts` is 1 for a measure a truth names,
 moved only by observed task scores); what the run worked out itself counts as
-far as the claim is known (`counts` is `knowing` for any other claim), so that
-one number of the run's own cannot mark a claim reached. `moving_counted` is
-`moving * counts`. What the claims hold is the sum over claims of `weight * (2 *
+far as the measure is known (`counts` is `knowing` for any other measure), so that
+one number of the run's own cannot mark a measure reached. `moving_counted` is
+`moving * counts`. What the measures hold is the sum over measures of `weight * (2 *
 knowing + moving_counted)`, at most three times the sum of the weights, for
-claims fully known and fully moved. Each column also holds `pieces`, `held`,
+measures fully known and fully moved. Each column also holds `pieces`, `held`,
 `knowing`, `latest` and `a_new_piece_adds`: what the credit would gain from one
-more different single measurement in that column, where the claim and the
+more different single measurement in that column, where the measure and the
 situation stand unchanged (`weight * (2 + moving) * (knowing with that column's
-held raised by 0.5 - knowing now)` for a claim no truth names, and `weight * 2 *
+held raised by 0.5 - knowing now)` for a measure no truth names, and `weight * 2 *
 (...)` for one a truth names, times `per_held(s)`, the slope of the credit in
-what the claims hold, worked out by the sheet code itself, so it is what the
+what the measures hold, worked out by the sheet code itself, so it is what the
 credit pays), and null for a column left out. The situation's sheet says what
 one more item and the first use of an item would add. It leaves out any further
 moving the task score shows, which depends on its value, so before its first
@@ -1410,17 +1449,17 @@ for filling that empty column.
 
 For example, with `error_on_heldout` and the scorer above: five hold-out splits
 that scored 0.21, 0.18, 0.24, 0.20 and 0.23, entered through
-`scores_over_splits`, give a calculated task score, what the claims hold 0.08
+`scores_over_splits`, give a calculated task score, what the measures hold 0.08
 and, with nothing sussed out, credit 0.044; a simulated 0.19 brings the credit
-to 0.08; a submission the scorer returned 0.23 for brings what the claims hold
+to 0.08; a submission the scorer returned 0.23 for brings what the measures hold
 to 1.18 and the credit to 0.645, with moving (1.0 - 0.23) / 0.85 = 0.91,
 counted in full since the scorer returned it, and a gap of 0.23 - 0.212 =
 0.018 (the two earlier task scores, now forecasts its trial answered, weigh how
 accurate they were, 0.98 and 0.95, in place of their certainties 0.93 and 0.5);
 with one tool sussed out and used once beside
 those, the credit is 0.797. Entering that 0.23 again adds nothing. Two hold-out
-scores of a run's own model far above the target, on a claim no truth names,
-make it known 0.11 and so count as moving it 0.11 of the way: the claims hold
+scores of a run's own model far above the target, on a measure no truth names,
+make it known 0.11 and so count as moving it 0.11 of the way: the measures hold
 0.35 of 3, where counting the whole move had given 1.22.
 
 **Yield estimator and stop: `root/yield_estimator.py`.** The estimator reads
@@ -1446,14 +1485,14 @@ among them, but for two. `"design"`: each of its imagined designs gained the
 starting value the setting `episode_starts_at` gives for the `"how_hard"` the
 root named (0.1 for easy, 0.2 for medium, 0.3 for hard, in the units of the
 credit) in place of `imagined_share` of the most the credit can hold. So from
-the go after the claims are named, fitted or not, the `"design"` line holds the
+the go after the measures are named, fitted or not, the `"design"` line holds the
 root's own estimate: that value times what is left to earn over the most, times
 the share of goes working. Once designs are made they are fitted in with those
 imagined designs as any way's attempts are, and the record takes over as the
 imagined weight fades. A naming with no `"how_hard"` (only made-up records have
 one) leaves `"design"` like any way. While no Episode has been designed, the
 root is shown the line marked `"estimate_only"`, saying it is its own estimate
-from when it named its claims. `"refine"`: each imagined refine gained
+from when it named its measures. `"refine"`: each imagined refine gained
 `refine_starts_at` (0.1), and the fit is taken times how much of that a built
 Episode stands to gain, worked out by code from the record
 (`yield_estimator.refine_need`): all of it for an Episode whose run reported
@@ -1461,7 +1500,7 @@ and that was never refined; for one refined, nothing, unless its latest run
 came after the refine and spent a share of its time after its last gain
 (`settings_replay.last_gain` over its goes' `seconds`, each go counting the same
 where a go holds none), then that share. The line shows the largest and names
-its Episode under `"episode"`. On one claim of weight 1 (the credit holds at
+its Episode under `"episode"`. On one measure of weight 1 (the credit holds at
 most 3) named hard, before any design the `"design"` line expects 0.3 and
 neither `"child"` nor `"refine"` expects anything; after a design whose share
 was 0.3, `"design"` expects 0.185; after a first run that spent 0.6 of its time
@@ -1525,27 +1564,26 @@ does the `"refine"` line: while a built Episode that has run stands unrefined,
 the root is not stopped while what a refine is expected to add reaches the gain
 worth having, and goes by hand never wear that down. Cost never enters the stop. The smallest gain worth
 having is what one change that matters really pays where that is least: a
-claim's share of the way, `weight * change_that_matters / |target -
-without_work|`, times its `counts`, so in full on a claim a truth names and as
+measure's share of the way, `weight * change_that_matters / |target -
+without_work|`, times its `counts`, so in full on a measure a truth names and as
 far as it is known on any other. `counts` is read from the latest go of the
 record that holds it (the summary's record holds it under `counts`), or worked
 out of the whole outcomes the stop rule's own record holds through
 `internal_summary.counts_at`. It is taken at no less than what one first single
-measurement of the run's own would give the claim (`credit.least_counts`, 0.061
-with the settings as they stand), so a claim with no task score yet does not
+measurement of the run's own would give the measure (`credit.least_counts`, 0.061
+with the settings as they stand), so a measure with no task score yet does not
 make the smallest gain 0; a record whose goes hold no task score at all reads
-`counts` 1 for every claim.
+`counts` 1 for every measure.
 
 **What the root is shown.** What its next choice needs and no more, however
 much the model could take; the record keeps everything whole, and history is
 positions: where each thing is kept and how long it is. Always whole: the task
-statement; its claims, limits with what is left, and truths; each claim's sheet
-in compact form (each column's task scores, knowing, latest and what one more
-would add; the claim's knowing, moving, counts, moving_counted, gap, where it
-stands beside its target, and each forecast its trial has answered); each
-claim with what it is about and its conditions; the situation, each item with
-what it is, how it is used and how many times it was, what it can show for
-each claim, covers and leaves out, and for one seen in what a command printed, `"seen_in"` with that go, its
+statement; its measures, the subject and the conditions, limits with what is
+left, and truths; each measure's sheet in compact form (each column's task
+scores, knowing, latest and what one more would add; the measure's knowing,
+moving, counts, moving_counted, gap, where it stands beside its target, and each
+forecast its trial has answered); the situation, each item with what it is, how
+it is used and how many times it was, what it can show for each measure, covers and leaves out, and for one seen in what a command printed, `"seen_in"` with that go, its
 command and the file keeping its whole output with its size; its `"credit"`, `"since_credit_rose"` and `"by_hand"` (above), and
 `"untried_holds"`, what a way never tried still holds; each way with its uses,
 what they added and, under `"one_more"`, what the yield estimator expects of it,
@@ -1560,18 +1598,19 @@ carried-out commands with what they printed, an output longer than
 file holds the whole output and that a command over that file, such as `grep -n`
 or `sed -n '120,180p'`, prints any part of it. Everything older is one line: a
 go (number, choice, the start of its command, exit code, what it spent, the
-claims entered from it, and the file its output is kept in with its size), a
-task score (claim, value, range, test, certainty, way, go), and a built Episode
+measures entered from it, the file its output is kept in with its size, and,
+last, the credit that go added to the root's, `credit +0` for a go that gained
+nothing), a
+task score (measure, value, range, test, certainty, way, go), and a built Episode
 (what it was built around, its needs by name, how many times it ran or
-that it never ran, how many of its design's checks passed of how many with each
-failing one's reason, for each element how many principles are followed and how
-many violations were found, and each question answered against the folder with
-what is wrong, never a question that is fine and never a quoted line; and its
-latest run: what it found and what it could not settle, as they came, each long
-text cut, what it says it needs, the task scores it brought, and the file its
-whole report is kept in, with its size; how that run ended,
-`"last_run_ended"`: by its own stop or the time given, its goes, its seconds,
-its last go that gained and the share of its time after it; once refined,
+that it never ran, its design as the designing Episode reported it (the share
+of each level of its tests, and `"ready"` with what showed it or `"not_ready"`
+with the parts that fail and how); and its latest run, every asked piece whole and as it came (the found thing or the
+word for how it came out), what it says it needs, the task scores it brought and
+`"credit_added"`, the credit that run added to the root's; how that run ended,
+`"last_run_ended"`, with `"by"` (its own stop or the time given), `"seconds"` and
+`"after_last_gain"`, the share of those seconds after its credit last rose, and
+nothing more; once refined,
 `"refined"`: the weights the root gave, the settings changed, where its rule
 stopped the run replayed and where it now stops, the credit kept and the time
 saved, the refining Episode's credit, and what it reported relevant about the
@@ -1579,21 +1618,16 @@ Episode; and `"worth"`, its design's share and its best refine). What the yield
 estimator expects is its own `fit` on the record the stop rule read, with this
 go added as begun (`as_of_now`).
 
-Every output and every report is kept whole as a file (`task_saved.py`), in the
-run's state folder, `<state_dir>/saved`, which the view names once under
-`"saved_in"`: the output of the command of go n as `go_<n>_output.txt`, its
-place and size in that go's outcome under `"saved"`, and the report of a run of
-a built Episode that go n commissioned as `go_<n>_<episode>_report.json`, kept
-at the start of the root's next go. The state folder lies under the directory
+Every output of the root's own commands is kept whole as a file
+(`task_saved.py`), in the run's state folder, `<state_dir>/saved`, which the
+view names once under `"saved_in"`: the output of the command of go n as
+`go_<n>_output.txt`, its place and size in that go's outcome under `"saved"`.
+A built Episode's report is not kept there: its asked pieces are shown whole in
+the view. The state folder lies under the directory
 the run's record is kept in, which every benchmark wall binds at its own path,
 writable, beside the working folder the commands run in, so a command there
-reads these files by the path the view gives. There is no choice to look back:
-a root that wants an older output reads its file with a command. On a real
-record whose root made 26 of its 82 goes looking back at earlier outputs, the
-view at its 64th go was 37,314 characters; rebuilt with this code (the look-back
-goes left in as goes that did nothing) it is 33,669: the latest three outputs,
-each cut to 6,000 characters, take 20,852 of it, the 62 older goes 8,051 at one
-line each, the ways 936, and everything else under 4,000.
+reads these files by the path the view gives. A root that wants an older output
+reads its file with a command.
 
 **Keeping the view within what the model can take.** Behind that, when even
 the compact view is longer than `"whole_view_chars"`, it is shown shorter,
@@ -1601,7 +1635,7 @@ oldest first within each kind (`task_shorter.py`): the latest outputs cut to
 their first and last lines, the latest reports of built Episodes to one line,
 those outputs to one line, older built Episodes to one line, and the oldest
 lines of goes and task scores gathered into one line each. Every shortened
-place says so and where the whole is kept, and a `SHOWN SHORTER` part lists
+place says so and how the whole is had again, and a `SHOWN SHORTER` part lists
 what was cut. When the service still refuses an ask as too long, that go does
 nothing (it is no observation for the estimator), and the next view is brought
 under half of what was sent; the size is kept in the outcomes, so a continued
@@ -1623,12 +1657,12 @@ getting `"failed"` with the reason and never the refused text. From then on
 what those goes added (command text and output, file text, what a read or
 search returned, what checks saw and graders quoted, a report) is replaced
 in the view by one line saying it is not shown, that what the go did is whole
-in the record, and how to have it again; what code works out (claims, limits,
+in the record, and how to have it again; what code works out (measures, limits,
 truths, sheets, credit, what the yield estimator expects, checks passed, graders' counts) stays. The
 summary gathers every outcome's `"left_out_goes"`, so a continued run shows the
 same view. Nothing is reworded or re-encoded to get past the refusal.
 
-Its report offers `claims`, `held`, `situation`, `limits`, `truths`,
+Its report offers `measures`, `held`, `situation`, `limits`, `truths`,
 `elapsed`, `ways`, `episodes_built`, `carried_out`, `held_back`, `cut_off` and
 `unsettled`.
 
@@ -1636,18 +1670,21 @@ Its report offers `claims`, `held`, `situation`, `limits`, `truths`,
 
 The root's own child, which writes and checks one Episode folder. Its message
 gives `settle`, `needs` (the root's list of needs, each `{"name", "what", "for"}`
-and `"claim"` for a task score for one of its claims), `known`, `directory` and
-`name`, and may
+and `"measure"` for a task score for one of its measures), `known`, `directory`
+and `name`, and may
 give
-`revise`, `went_wrong`, `claims` (the claims the root counts, by name and
-meaning, with what each is about and its conditions), `situation` (what the Episode is to be built around, each `{"name",
+`revise`, `went_wrong`, `measures` (the measures the root counts, by name and
+meaning), `subject` (the words of the task statement naming the particular
+thing every result is about), `conditions` (each condition on what counts,
+`{"name", "quoted_from_task"}`), `situation` (what the Episode is to be built around, each `{"name",
 "kind": "tool" | "data" | "other", "what", "how", "mark"}`, and `"seen_in":
 {"command", "file", "chars", "text"}` for an item the root saw in what a command
 printed, and `"can_show"`, `"covers"` and `"leaves_out"` when the item holds
 them, which its `read_from_parent` keeps) and `time`
 (`{"allowed": seconds or null, "elapsed": seconds}`). Its `TOOLS` bind
-`ask_model`, the four file tools, every check, `passes_on_what_matters`,
-`tests_after_change`, `grade_all` and the clock as `"now"`. It is a parent too:
+`ask_model`, the four file tools, `look_up_examples`, every check,
+`passes_on_what_matters`, `tests_after_change`, `grade_all` and the clock as
+`"now"`. It is a parent too:
 its `msg_to_child` and `read_from_child` serve its tries. Every go's outcome, whatever it did, holds
 `"started"` and `"ended"`, the clock's readings when the go began and when its
 step had finished; the model is not shown them.
@@ -1656,7 +1693,7 @@ step had finished; the model is not shown them.
 `choice` and `why` of every answer and, in the `anyOf` branch each choice falls
 in, the pieces that choice's check requires (`REQUIRED_PIECES`: a write's
 `file` and `text`, a patch's `file`, `old` and `new`, a read's `file`, a
-search's `pattern`, a check's six made-up inputs, nothing more for a try); and code carries it
+search's `pattern`, a lookup's `about`, a check's six made-up inputs, nothing more for a try); and code carries it
 out with the file tools, or, for a try, commissions a short real run; it runs no
 command itself:
 
@@ -1666,10 +1703,22 @@ command itself:
   `"new"`; when `"old"` is not there nothing changes and the error is shown on
   the next go.
 - `read`: a file or part of one (`"first_line"`, `"lines"`): of the folder, of
-  the working folder (`"where": "working_folder"`), or by an absolute path, as
-  the file an item of the situation was seen in.
-- `search`: the lines that hold `"pattern"`, in the folder or the working
-  folder, in files whose names fit `"name"`.
+  the working folder (`"where": "working_folder"`), of the example Episodes
+  (`"where": "examples"`, read-only), or by an absolute path, as the file an
+  item of the situation was seen in.
+- `search`: the lines that hold `"pattern"`, in the folder, the working folder
+  or the examples (`"where": "examples"`, read-only), in files whose names fit
+  `"name"`.
+- `lookup`: one call of `look_up_examples(about)`
+  (`episode_support/example_lookup.py`), which ranks the registered example
+  Episodes by the words of `"about"` found in each one's card, words in its
+  name, title or subject before words in what it is for, and returns at most 5
+  cards, each with why it came back and its files, to be read or searched with
+  `"where": "examples"`. It asks no model. Examples live in
+  `episode_support/example_episodes/<name>/`, each with a card in
+  `example_episodes/index.json`; an example that is another's child lies inside
+  its parent's folder. One worked parent and child is registered:
+  `why_jobs_fail` and its child `failure_in_logs`.
 - `check`: the model makes up inputs (`asked`, `given`, `outcomes`,
   `more_established`, `unrelated_pairs` and `records`, and, each of which may be
   left out, `better_pairs`, `improving`, `commands`, `answers`,
@@ -1698,8 +1747,8 @@ kept and every test is made), and the go's outcome holds what came back under
 (with the made-up `commands` and `answers` of the latest check go, none before
 it) and, when the message named what it is built around, `built_around_used`
 always, and the others on the latest made-up inputs once a check go has given
-some, `passes_on_what_matters` among them once it gave `commands`. A read or a
-search changes nothing and is not checked again; what it returned is in its
+some, `passes_on_what_matters` among them once it gave `commands`. A read, a
+search or a lookup changes nothing and is not checked again; what it returned is in its
 outcome and shown on the next go only. So the designing Episode's next go is shown,
 need by need, which need did not come back and why, from the very message and
 reader the root will use. Then the folder is graded as it stands, with the
@@ -1725,17 +1774,23 @@ summary, so a try moves it too): the latest element sheets, with the code
 checks as one more column, the share of this design's checks passed
 (`checks_of`, and `own_grader_behaves` when it was made), the share
 `passes_on_what_matters` measured as a measured column once a check go gave
-`commands` (left out before, never counted as nothing), and three measured
-columns `"static"`, `"scripted"` and `"real"`, each the share the tests give
-that level: static and scripted from the tests after the latest change, real
-from the latest real run, kept after later changes until another try. A level
+`commands` (left out before, never counted as nothing), and four measured
+columns `"static"`, `"scripted"`, `"real"` and `"criteria"`, each the share the
+tests give that level: static and scripted from the tests after the latest
+change, real from the latest real run, kept after later changes until another
+try; criteria is how far the folder carries what its request hands over (the
+subject, the conditions, what must come back, what it is built around) and
+whether its report tells apart what its parent must choose between. A level
 with no share (its tests not yet made, or no real run) counts as 0.0, not left
 out, so a folder never tried does not read as finished. A check not yet made
 counts as not passed. A test is worth what it tells about later success, so the
 weights (`episode_graders.SETTINGS["weights"]`, settings to be tuned) are 0.5
 for each element the graders read text for, 1 for the code checks,
-`passes_on_what_matters` and static, 2 for scripted and 4 for real. With every
-column full the most is 2 ** 12.5 - 1, about 5792; a folder whose elements and
+`passes_on_what_matters` and static, 2 for scripted and 4 for real. The criteria column's
+weight is worked out so that it is a fixed fraction of the whole when every
+column is there (`criteria_fraction` in `episode_graders.SETTINGS`, one third,
+to be tuned), and no other column makes up for it. With every column full the
+most is 2 ** 18.75 - 1, about 440,871; a folder whose elements and
 checks are all full but which was never tested or tried has 2 ** 4.5 - 1,
 about 21.6.
 
@@ -1743,7 +1798,7 @@ about 21.6.
 estimator is the library's completion estimator
 (`numeric_control_library.completion.CompletionYieldEstimator`). Progress is
 `p = log(1 + credit) / log(1 + most)`, `most` the scoring sheet's with every
-column full, the three levels included, so each column adds its own part; it
+column full, the levels and criteria included, so each column adds its own part; it
 runs from 0 to 1, and 1 is the target. Every action (a write, a patch, a check,
 a read, a search or a try) is observed with the signed rise of progress it made, a fall
 included, at its real time: the seconds from the start of the record's first go
@@ -1771,14 +1826,18 @@ signatures and the first paragraph of their docstrings, each element with its
 questions, and the folder's files as the last go left them (a file longer than
 12,000 characters cut at a line, with its size and the line a read of the rest
 starts from). Under WHAT ITS
-PARENT NEEDS BACK, NEED BY NEED it is shown each need with its claim when it
+PARENT NEEDS BACK, NEED BY NEED it is shown each need with its measure when it
 has one, that the root hands the same list under `"given"` → `"needs"` in every
 run's message and asks for every need by name, that the folder offers one piece
 per need and its report holds each in found or says under not_settled why not
-(a need for a claim being a row in its piece), and that the Episode's credit
-follows its needs, with one short example.
-Each claim is shown with what it is about and its conditions, and each item
-with what it can show, covers and leaves out. Its words put to it, for the
+(a need for a measure being a row in its piece), and that the Episode's credit
+follows its needs.
+It is shown the measures its parent counts, the subject and the conditions on
+what counts, each with that the root hands the same under `"given"` (as
+`"measures"`, `"subject"` and `"conditions"`) in every run's message; where the
+root holds no subject or no conditions yet, it is told that the root hands them
+in every run once it holds any, so the folder accepts them as optional; and each
+item with what it can show, covers and leaves out. Its words put to it, for the
 Episode it builds, the questions of what a result is: what exactly comes back
 as a result; which particular thing each result is about; what in a source
 would show that it is that thing and not a similar one; what conditions the
@@ -1786,13 +1845,14 @@ request puts on what counts; and which of the things that come back are
 results and which are there only to identify the thing or give context. A
 statement read from a source is a candidate until its quote and its conditions
 are shown; only then does the Episode's credit count it.
-Its words show, by
-examples that run as written, a credit that rises with the work against one that
-counts, a stop rule that reads the size of recent gains (a go is flat when the
-hopeful end of the next gain is at or below the larger of one result's size and
-a tenth of the median of recent gains, and it stops after a run of flat goes)
-against one that counts goes, a child that grades its own measurements with a
-library test and reports the sheet as `{"claim", "sheet", "go"}`, and a grader
+Its words
+show, by excerpts read from the files of the worked example in the library's
+examples place (`why_jobs_fail` and its child `failure_in_logs`), so that what
+they show is what the tests of a folder pass: a credit, a parent's
+`read_from_child`, a stop rule, what a go keeps between goes, a report, and the
+asking of a model. They show, by smaller examples held as text that are tried
+as they stand, a child that grades its own measurements with a
+library test and reports the sheet as `{"measure", "sheet", "go"}`, and a grader
 of a folder's own for a kind of result no library test covers. Of each check it
 is shown whether it passed and why, and what one that did not pass saw when that
 is short. It is shown how its folder was last graded: for each element the
@@ -1808,28 +1868,25 @@ read's lines, a search's matches, a patch's error), on the go after it only. Its
 words tell how a designed Episode's go is one step: it may ask its model for the
 next step with `ask_model` and carry one step out with `run_command` or a file
 tool, keeping a whole output in a file and, in its summary, where that file is
-and the lines the next choice needs, with one worked example, and that its
+and the lines the next choice needs, and that its
 yield estimator weighs a go that only looks less than one that tried and
 gained nothing.
 
-**Its report** offers `episode`, `checks`, `sheets`, `scoring`, `tests` and
-`never_run`. `tests` holds `"levels"`, the three level shares (null for one not
-made), `"by_file"`, the sentences by file of the latest static and scripted
-tests, and `"real_run"`, the latest real run's go, goes, how it ended, the
-changes made since and its sentences by file (or its failure), or null when no
-real run was made; the root asks for it and its view of each built Episode
-shows the three shares and the real run's lines, so it can see whether a built
-Episode worked when it was tried before it runs it. `never_run` is true when no
-try made a real run of the folder.
-Nothing made up for a check leaves it: each check is reported as `{"passed",
-"reason"}`, the reason built by its own words from what was tried and what was
-or was not seen, never a value the trial produced; only the reasons of the
-checks made on the folder alone are kept, cut to two sentences. The sheets and the scoring sheet are reported whenever the folder
-was graded. Its needs say what a revision would have to be told: the checks not
-passed, the questions answered against the folder, and, when no check go was
-made, that its parts were never tried on made-up inputs. The trial itself, with
-what was made up and what it produced, stays in its own record. The root keeps
-the report under that Episode's `"design"` as facts to weigh, not a verdict.
+**Its report** holds `episode`, `ready` and `levels`, and nothing else. `episode`
+is the name of the folder; `levels` the share of each level of the prebuilt
+tests, from 0 to 1 (null for one never made): static, scripted, real and
+criteria. Code decides `ready`, never the model
+(`messages/final_to_parent.py`). It is found, with what showed it, when a real
+go of the folder as it stands was made and no heavy test (worth 2 or more) of
+any level made or kept has a share under 1. Otherwise it is not settled, with
+at most three parts that fail and how, heaviest first, each the test's own
+sentence with its file; with `not_looked` first when no real go of the folder as
+it stands was made or it was changed after its last real go, `could_not_look`
+when its real run failed, and `nothing_there` when no file of it was written.
+Every check's result, every grader's sheet and the scoring sheet stay with this
+Episode, as does the trial itself with what was made up and what it produced.
+The root keeps the report under that Episode's `"design"` as facts to weigh,
+not a verdict.
 
 ## The refining Episode: `root/refine_child/`
 
@@ -1837,10 +1894,11 @@ The root's other own child, a sister of the designing Episode that the root may
 commission at any go: it settles the numbers of one built Episode's stop rule,
 the `SETTINGS` of its `yield_estimator.py`, so that its next run in this task
 stops soon after its credit stops coming and not before. It accepts `episode`,
-`folder` and `message`, and may be given `run` (the Episode's last ended run as
-`children.last_run` gives it), `refine_for` and `why`; it offers `settings`,
-`replay`, `tests` and `about_the_episode`. It replays the recorded run under
-other settings with `settings_replay.replay_settings`, may give the Episode short
+`folder` and `message`, and may be given `run` (where the Episode's last ended
+run is kept, `{"record", "run"}`), `refine_for` and `why`; it offers `settings`
+and `about_the_episode`. It reads that run's goes itself from the record
+(`settings_replay.recorded_run`), replays them under other settings with
+`settings_replay.replay_settings`, may give the Episode short
 test runs, sent the message it was given, and writes the settings it takes into
 the Episode's settings file, so every later run of that Episode in this task,
 under the same name, runs under them; nothing carries between tasks. Its credit

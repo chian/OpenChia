@@ -7,19 +7,19 @@ out real commands in a temporary working folder. The script's replies are the
 root's choices; when they run out the transport raises ``Cut``, which ends the
 process as a cut-off process ends, and the record is read back.
 
-The contracts: the claims, limits and truths the root names are refused unless
+The contracts: the measures, limits and truths the root names are refused unless
 every quote is in the statement, every name is its own within its list, a
-truth names a claim or a list of claims named with it, none twice, and a limit
+truth names a measure or a list of measures named with it, none twice, and a limit
 of uses named with it, and at most one limit is in seconds, and once named they
 stay as first named, "how_hard" with them, one of its three values or refused, and the form sent with the ask
-requires it of name_claims alone; an observed row entered with a truth that names two claims
+requires it of name_measures alone; an observed row entered with a truth that names two measures
 lands in the observed column of either and moves it; every outcome's "at" is
 the clock tool's reading less the first go's, and a go made again after a cut
 reads the clock as the cut attempt did; a step spends what it names, or 1 of its
 truth's limit, only when its command's exit code is 0; an enter from a step that
 asked a truth is observed whatever it said; an enter from a later command that
 read what a truth returned is observed when it names that truth, holds its name,
-moves a claim and spends nothing, is calculated when it names none, and is
+moves a measure and spends nothing, is calculated when it names none, and is
 refused when it names a truth not named at the start or not asked with exit
 code 0 by then, or says observed and names none; an enter counts a small count a
 long script worked out and printed, and every reason a measurement does not
@@ -69,7 +69,7 @@ HOURS = "You have 2 hours."
 COUNTS = "You can count the words of a file with wc -w."
 TASK = f"Build a tokenizer for the files in data/. {JUDGED} {SUBMITS} {SCORED} {HOURS} {COUNTS}"
 
-CLAIM = {
+MEASURE = {
     "name": "error_on_heldout",
     "meaning": "the error of the tokenizer on the held-out files",
     "better": "lower",
@@ -78,22 +78,29 @@ CLAIM = {
     "change_that_matters": 0.01,
     "weight": 1,
     "quoted_from_task": JUDGED,
-    "about": ["the held-out files"],
-    "conditions": [],
 }
 SUBMISSIONS = {"name": "submissions", "what": "submissions to the scorer", "unit": "uses", "amount": 3, "quoted_from_task": SUBMITS}
 TIME = {"name": "time", "what": "the time allowed", "unit": "seconds", "amount": 7200, "quoted_from_task": HOURS}
 SCORER = {
     "name": "scorer",
     "what": "the error of a submission",
-    "claim": "error_on_heldout",
+    "measure": "error_on_heldout",
     "limit": "submissions",
     "quoted_from_task": SCORED,
 }
 
 
-def _naming(claims=(CLAIM,), limits=(SUBMISSIONS, TIME), truths=(SCORER,), how_hard="hard"):
-    return {"choice": "name_claims", "why": "from the statement", "claims": list(claims), "limits": list(limits), "truths": list(truths), "how_hard": how_hard}
+def _naming(measures=(MEASURE,), limits=(SUBMISSIONS, TIME), truths=(SCORER,), how_hard="hard"):
+    return {
+        "choice": "name_measures",
+        "why": "from the statement",
+        "measures": list(measures),
+        "subject": ["the held-out files"],
+        "conditions": [],
+        "limits": list(limits),
+        "truths": list(truths),
+        "how_hard": how_hard,
+    }
 
 
 NAMED = _naming()
@@ -179,9 +186,9 @@ REFUSED_NAMINGS = {
     "two limits of one name": (_naming(limits=[SUBMISSIONS, {**TIME, "name": "submissions"}]), "limits"),
     "two truths of one name": (_naming(truths=[SCORER, SCORER]), "truths"),
     "two limits in seconds": (_naming(limits=[TIME, {**TIME, "name": "more_time"}]), "limits"),
-    "a truth about a claim not named": (_naming(truths=[{**SCORER, "claim": "speed"}]), "truths[0].claim"),
-    "a truth about a list holding a claim not named": (_naming(truths=[{**SCORER, "claim": ["error_on_heldout", "speed"]}]), "truths[0].claim"),
-    "a truth naming one claim twice": (_naming(truths=[{**SCORER, "claim": ["error_on_heldout", "error_on_heldout"]}]), "truths[0].claim"),
+    "a truth about a measure not named": (_naming(truths=[{**SCORER, "measure": "speed"}]), "truths[0].measure"),
+    "a truth about a list holding a measure not named": (_naming(truths=[{**SCORER, "measure": ["error_on_heldout", "speed"]}]), "truths[0].measure"),
+    "a truth naming one measure twice": (_naming(truths=[{**SCORER, "measure": ["error_on_heldout", "error_on_heldout"]}]), "truths[0].measure"),
     "a truth spending a limit not named": (_naming(limits=[TIME], truths=[SCORER]), "truths[0].limit"),
     "a truth spending a limit in seconds": (_naming(truths=[{**SCORER, "limit": "time"}]), "truths[0].limit"),
 }
@@ -197,19 +204,19 @@ def test_the_planner_is_refused_where_its_lists_break_the_statement_and_fixed_on
         assert outcome["nothing_done"] and outcome["rejected"]["why"].startswith(f"at {where}:")
     # A truth's list is refused with the name that breaks it.
     why = {name: outcome["rejected"]["why"] for name, outcome in zip(REFUSED_NAMINGS, outcomes)}
-    assert "speed" in why["a truth about a list holding a claim not named"]
-    assert "error_on_heldout" in why["a truth naming one claim twice"]
+    assert "speed" in why["a truth about a list holding a measure not named"]
+    assert "error_on_heldout" in why["a truth naming one measure twice"]
     made, again = outcomes[len(refused)], outcomes[len(refused) + 1]
     assert [made[part] for part in ("limits", "truths")] == [[SUBMISSIONS, TIME], [SCORER]]
-    assert again["already_fixed"] and [again[part] for part in ("claims", "limits", "truths")] == [
-        made[part] for part in ("claims", "limits", "truths")
+    assert again["already_fixed"] and [again[part] for part in ("measures", "limits", "truths")] == [
+        made[part] for part in ("measures", "limits", "truths")
     ]
     summary = _summary(outcomes)
     assert [truth["name"] for truth in summary["truths"]] == ["scorer"]
     assert [limit["amount"] for limit in summary["limits"]] == [3, 7200]
 
 
-def test_how_hard_is_carried_into_the_outcome_and_fixed_with_the_claims_and_a_missing_or_unknown_one_is_refused(root):
+def test_how_hard_is_carried_into_the_outcome_and_fixed_with_the_measures_and_a_missing_or_unknown_one_is_refused(root):
     missing = {key: value for key, value in NAMED.items() if key != "how_hard"}
     root.run([missing, _naming(how_hard="very hard"), _naming(how_hard="medium"), _naming(how_hard="easy")])
     outcomes = root.outcomes()
@@ -222,7 +229,7 @@ def test_how_hard_is_carried_into_the_outcome_and_fixed_with_the_claims_and_a_mi
     assert _summary(outcomes)["how_hard"] == "medium"
 
 
-def test_the_form_sent_with_the_ask_requires_how_hard_of_name_claims_alone():
+def test_the_form_sent_with_the_ask_requires_how_hard_of_name_measures_alone():
     form = root_admit.CHOICE_SCHEMA
     jsonschema.validate(NAMED, form)
     for level in root_words.HOW_HARD_LEVELS:
@@ -230,13 +237,17 @@ def test_the_form_sent_with_the_ask_requires_how_hard_of_name_claims_alone():
     for wrong in ({key: value for key, value in NAMED.items() if key != "how_hard"}, _naming(how_hard="very hard")):
         with pytest.raises(jsonschema.ValidationError):
             jsonschema.validate(wrong, form)
-    for choice in root_admit.ADMIT:
-        if choice != "name_claims":
-            jsonschema.validate({"choice": choice, "why": "one sentence"}, form)
+    # Every other choice has a branch of its own, which requires that choice's own pieces and never "how_hard"; a
+    # choice whose branch requires nothing is taken with the two parts every choice opens with.
+    asking = [branch["properties"]["choice"]["enum"] for branch in form["anyOf"] if "how_hard" in branch.get("required", ())]
+    assert asking == [["name_measures"]]
+    for branch in form["anyOf"]:
+        if not branch.get("required"):
+            jsonschema.validate({"choice": branch["properties"]["choice"]["enum"][0], "why": "one sentence"}, form)
 
 
 def test_lists_the_planner_leaves_out_are_empty(root):
-    root.run([{"choice": "name_claims", "why": "nothing is limited", "claims": [CLAIM], "how_hard": "easy"}])
+    root.run([{"choice": "name_measures", "why": "nothing is limited", "measures": [MEASURE], "how_hard": "easy"}])
 
     named = root.outcomes()[0]
     assert (named["limits"], named["truths"]) == ([], [])
@@ -329,7 +340,7 @@ def test_an_end_with_no_use_left_to_make_says_nothing_is_left(root, before_end, 
 
 
 def test_an_enter_from_a_truth_step_is_observed_whatever_it_says_and_observed_is_refused_for_any_other(root):
-    entry = {"claim": "error_on_heldout", "value": 0.23}
+    entry = {"measure": "error_on_heldout", "value": 0.23}
     root.run(
         [
             NAMED,
@@ -356,7 +367,7 @@ READS_MEAN = "python3 -c 'v = [float(line.split()[1]) for line in open(\"scored.
 
 
 def test_a_number_a_later_command_printed_from_what_a_truth_returned_is_observed_when_the_enter_names_that_truth(root):
-    mean = {"claim": "error_on_heldout", "value": 0.23}
+    mean = {"measure": "error_on_heldout", "value": 0.23}
     root.run(
         [
             NAMED,
@@ -396,22 +407,22 @@ def test_a_number_a_later_command_printed_from_what_a_truth_returned_is_observed
 
 
 FINAL = {
-    **CLAIM,
+    **MEASURE,
     "name": "error_of_final",
     "meaning": "the error of the tokenizer handed in, on files the judge keeps",
     "quoted_from_task": "Build a tokenizer for the files in data/.",
 }
 
 
-def test_an_observed_row_entered_with_a_truth_that_names_two_claims_lands_in_the_observed_column_of_either_and_moves_it(root):
-    both = {**SCORER, "claim": ["error_on_heldout", "error_of_final"]}
+def test_an_observed_row_entered_with_a_truth_that_names_two_measures_lands_in_the_observed_column_of_either_and_moves_it(root):
+    both = {**SCORER, "measure": ["error_on_heldout", "error_of_final"]}
     root.run(
         [
-            _naming(claims=(CLAIM, FINAL), truths=(both,)),
+            _naming(measures=(MEASURE, FINAL), truths=(both,)),
             _carry_out(SUBMITS_TO_FILE, truth="scorer"),
             _carry_out(READS_MEAN),
-            _enter(3, [{"claim": "error_on_heldout", "value": 0.23}], truth="scorer"),
-            _enter(3, [{"claim": "error_of_final", "value": 0.23}], truth="scorer"),
+            _enter(3, [{"measure": "error_on_heldout", "value": 0.23}], truth="scorer"),
+            _enter(3, [{"measure": "error_of_final", "value": 0.23}], truth="scorer"),
         ]
     )
     outcomes = root.outcomes()
@@ -433,12 +444,12 @@ ECHOES_COUNT = "echo 'count above 2.0: 2 of 4'"
 
 
 def test_an_enter_counts_a_small_count_a_script_worked_out_and_says_what_would_count_for_one_it_only_repeated(root):
-    count = {"claim": "error_on_heldout", "test": "count_out_of", "count": 2, "tried": 4}
+    count = {"measure": "error_on_heldout", "test": "count_out_of", "count": 2, "tried": 4}
     root.run(
         [
             NAMED,
             _carry_out(COUNTS_ABOVE),
-            _enter(2, [count, {"claim": "error_on_heldout", "value": 0.5}]),
+            _enter(2, [count, {"measure": "error_on_heldout", "value": 0.5}]),
             _carry_out(ECHOES_COUNT),
             _enter(4, [count]),
         ]
@@ -463,12 +474,12 @@ def test_an_enter_counts_a_small_count_a_script_worked_out_and_says_what_would_c
 PRINTED = [0.21, 0.18, 0.24, 0.2, 0.23, 6, 20]
 PRINTS_SCORES = "python3 -c 'print(21/100, 18/100, 24/100, 2/10, 23/100); print(3*2, \"of\", 4*5)'"
 ENTRIES = [
-    {"claim": "error_on_heldout", "test": "scores_over_splits", "scores": [0.21, 0.18, 0.24, 0.2, 0.23]},
-    {"claim": "error_on_heldout", "test": "scores_over_splits", "scores": [0.21, 0.18, 0.99]},
-    {"claim": "error_on_heldout", "test": "count_out_of", "count": 6, "tried": 20},
-    {"claim": "error_on_heldout", "test": "count_out_of", "count": 6, "tried": 21},
-    {"claim": "error_on_heldout", "value": 0.2},
-    {"claim": "error_on_heldout", "value": 0.5},
+    {"measure": "error_on_heldout", "test": "scores_over_splits", "scores": [0.21, 0.18, 0.24, 0.2, 0.23]},
+    {"measure": "error_on_heldout", "test": "scores_over_splits", "scores": [0.21, 0.18, 0.99]},
+    {"measure": "error_on_heldout", "test": "count_out_of", "count": 6, "tried": 20},
+    {"measure": "error_on_heldout", "test": "count_out_of", "count": 6, "tried": 21},
+    {"measure": "error_on_heldout", "value": 0.2},
+    {"measure": "error_on_heldout", "value": 0.5},
 ]
 
 
@@ -506,19 +517,19 @@ PRINTS_FOLDS = "python3 -c 'for fold, score in enumerate([21, 18, 24, 20, 23], 1
 
 
 def test_the_library_is_shown_from_what_the_root_holds_and_never_from_what_a_command_printed(root):
-    single = {"claim": "error_on_heldout", "value": 0.21}
-    again = {"claim": "error_on_heldout", "value": 0.18}
+    single = {"measure": "error_on_heldout", "value": 0.21}
+    again = {"measure": "error_on_heldout", "value": 0.18}
     model = root.run([NAMED, _carry_out(PRINTS_FOLDS), _enter(2, [single]), _enter(2, [again]), _carry_out("ls -la /"), END, END])
     outcomes = root.outcomes()
     facts = [root_view.library_facts(_summary(outcomes[:count])) for count in range(1, 7)]
 
     # Five fold lines printed and not entered bring nothing: no fact reads what a command printed.
     assert facts[1]["last_enter_singles"] == {}
-    # An enter that adds a single measurement says how many the claim now holds; any later go that is no enter, none.
+    # An enter that adds a single measurement says how many the measure now holds; any later go that is no enter, none.
     assert facts[2]["last_enter_singles"] == {"error_on_heldout": 1} and facts[3]["last_enter_singles"] == {"error_on_heldout": 2}
     assert facts[4]["last_enter_singles"] == {} and facts[3]["used"] == ["single_measurement"]
-    # A claim from 1.0 to 0.15 lies from 0 to 1, so it could be a share.
-    assert all(fact["share_claims"] == ["error_on_heldout"] for fact in facts) and all(fact["last_report_unused"] == [] for fact in facts)
+    # A measure from 1.0 to 0.15 lies from 0 to 1, so it could be a share.
+    assert all(fact["share_measures"] == ["error_on_heldout"] for fact in facts) and all(fact["last_report_unused"] == [] for fact in facts)
     # The view shows under "library" exactly the entries the library gives for the facts of what the root holds then.
     for count, asked in enumerate(model.asked[1:7], start=1):
         assert _standing(asked).get("library", []) == library_entries.relevant(facts[count - 1])
@@ -598,19 +609,19 @@ END = {"choice": "end", "why": "nothing further"}
 WHOLE_RUN = [
     (NAMED, 0.0),
     (_carry_out("python3 -c 'print(21/100, 18/100, 24/100, 2/10, 23/100)'"), 10.0),
-    (_enter(2, [{"claim": "error_on_heldout", "test": "scores_over_splits", "scores": SCORES}]), 600.0),
+    (_enter(2, [{"measure": "error_on_heldout", "test": "scores_over_splits", "scores": SCORES}]), 600.0),
     (_carry_out(PRINTS, truth="scorer"), 700.0),
-    (_enter(4, [{"claim": "error_on_heldout", "value": 0.23}]), 1300.0),
+    (_enter(4, [{"measure": "error_on_heldout", "value": 0.23}]), 1300.0),
     (_carry_out("python3 -c 'print(19/100)'"), 1400.0),
-    (_enter(6, [{"claim": "error_on_heldout", "value": 0.19}], way="simulated"), 2000.0),
+    (_enter(6, [{"measure": "error_on_heldout", "value": 0.19}], way="simulated"), 2000.0),
     (_carry_out("python3 -c 'print(19/100, 17/100, 2/10, 18/100, 21/100)'"), 2100.0),
-    (_enter(8, [{"claim": "error_on_heldout", "test": "scores_over_splits", "scores": MORE_SCORES}]), 2700.0),
+    (_enter(8, [{"measure": "error_on_heldout", "test": "scores_over_splits", "scores": MORE_SCORES}]), 2700.0),
     (_carry_out("true"), 3000.0),
     (_carry_out("true"), 4500.0),
     (_carry_out("true"), 5500.0),
     (_carry_out("true"), 6000.0),
     (_carry_out("python3 -c 'print(2/10)'", truth="scorer"), 6100.0),
-    (_enter(14, [{"claim": "error_on_heldout", "value": 0.2}]), 6200.0),
+    (_enter(14, [{"measure": "error_on_heldout", "value": 0.2}]), 6200.0),
     (END, 6300.0),
     (END, 6400.0),
     (END, 6500.0),
@@ -671,12 +682,12 @@ def test_a_whole_run_puts_evidence_in_its_column_and_prices_a_scarce_use_by_the_
 
 def test_the_words_name_every_part_of_every_form():
     parts = {
-        *root_admit.CLAIM_TEXTS,
-        *root_admit.CLAIM_NUMBERS,
+        *root_admit.MEASURE_TEXTS,
+        *root_admit.MEASURE_NUMBERS,
         "better",
         *root_admit.LIMIT_PARTS,
         *root_admit.TRUTH_PARTS,
-        "claims",
+        "measures",
         "limits",
         "truths",
         "from_go",
@@ -706,7 +717,7 @@ def test_the_words_name_every_part_of_every_form():
         "go",
         "certainty",
         "graded_by",
-        "claims_held",
+        "measures_held",
         "held",
         "most",
         "goes",
@@ -740,8 +751,8 @@ def test_the_words_name_every_part_of_every_form():
     }
     for part in parts:
         assert f'"{part}"' in root_words.INSTRUCTIONS, part
-    # A truth's claim is one name or a list of names, and the words show both.
-    assert root_words.TRUTH_FORM in root_words.INSTRUCTIONS and '"claim": [' in root_words.INSTRUCTIONS
+    # A truth's measure is one name or a list of names, and the words show both.
+    assert root_words.TRUTH_FORM in root_words.INSTRUCTIONS and '"measure": [' in root_words.INSTRUCTIONS
     for part, names in root_words.READ_PARTS.items():
         for name in (part, *names):
             assert f'"{name}"' in root_words.READ_TASK_INSTRUCTIONS, name
@@ -827,7 +838,7 @@ def test_a_design_whose_needs_cannot_be_used_does_nothing_and_says_why(root):
     base = {"choice": "design", "why": "w", "name": "Counting", "settle": "s", "known": "k"}
     wrong = [
         ([], "at least one need"),
-        ([{"name": "x", "what": "w", "for": "f", "claim": "speed"}], "one of the claims"),
+        ([{"name": "x", "what": "w", "for": "f", "measure": "speed"}], "one of the measures"),
         ([{"name": "x", "what": "w", "for": "f"}] * 2, "is taken"),
         ([{"name": "given", "what": "w", "for": "f"}], "is taken"),
     ]
@@ -942,7 +953,7 @@ def test_an_older_output_is_one_line_naming_its_file_and_a_later_command_reads_t
 
     # Go 2 is older than the latest three carried-out commands: one line naming where its whole output is and its size.
     assert all(step["go"] != 2 for step in later["carried_out"]) and "line 273" not in json.dumps(later)
-    assert later["goes"][1].endswith(f"output {saved['chars']} characters in {Path(saved['path']).name}")
+    assert f"output {saved['chars']} characters in {Path(saved['path']).name}; credit " in later["goes"][1]
     assert Path(later["saved_in"]) / Path(saved["path"]).name == Path(saved["path"])
     assert Path(saved["path"]).read_text() == outcomes[1]["output"] and saved["chars"] == len(outcomes[1]["output"])
     assert "look_back" not in root_admit.ADMIT and "look_back" not in root_words.INSTRUCTIONS

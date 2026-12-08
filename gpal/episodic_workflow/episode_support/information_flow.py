@@ -52,7 +52,7 @@ from gpal.episodic_workflow.episode_support.printed_numbers import commands_of
 from gpal.episodic_workflow.episode_support.trial_run_reading import _ASK, _LINE_NUMBER, TASK, _library_name, _plain
 from method_loop.episode_folder import EpisodeFolder
 
-__all__ = ["HOPS", "LINE_CHARS", "STOPS", "information_flow"]
+__all__ = ["HOPS", "LINE_CHARS", "STOPS", "information_flow", "line_stands"]
 
 READER_FILE = "messages/read_from_parent.py"
 
@@ -144,6 +144,12 @@ def _station(value: Any) -> tuple[str, ...]:
 
 def _stands(needle: str, station: tuple[str, ...] | None) -> bool:
     return station is not None and any(_stands_in(needle, text) for text in station)
+
+
+def line_stands(line: str, value: Any) -> bool:
+    """Whether ``line`` stands in ``value`` as a station holds a line: in its JSON text, runs of white space as one,
+    as it stands or with one level of escaping undone, and not inside a longer word."""
+    return _stands(_as_in_json(_plain(line)), _station(value))
 
 
 # -- the stations the folder's functions make -----------------------------------------------------------------------

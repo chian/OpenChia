@@ -264,19 +264,22 @@ def _printed_in_one_go(output):
 
 def test_a_sheet_the_own_grader_check_passes_is_one_the_root_takes_when_a_command_printed_what_it_was_filled_from(tmp_path):
     """The check and the root's reader ask the same of a sheet of an Episode's own grader: what passes the one is
-    taken by the other, given its measurements were printed, and a sheet the check names a part missing from is not."""
+    taken by the other, given the report shows its measurements (the command and the printed lines that hold them),
+    and a sheet the check names a part missing from is not."""
 
     folder = with_grader(tmp_path, OWN_GRADER)
     assert own_grader_behaves(folder, MEASUREMENTS)["passed"] is True
     namespace = {}
     exec(compile(OWN_GRADER, "largest_of_runs.py", "exec"), namespace)
     sheet = namespace["grade"](MEASUREMENTS["less_sure"])
-    summary = {"claims": [{"name": "error", "meaning": "the largest error", "better": "lower", "without_work": 1.0, "target": 0.05,
-                           "change_that_matters": 0.01, "weight": 1}], "episodes": {}}
-    goes = _printed_in_one_go("".join(f"run error {error}\n" for error in MEASUREMENTS["less_sure"]))
+    summary = {"measures": [{"name": "error", "meaning": "the largest error", "better": "lower", "without_work": 1.0, "target": 0.05,
+                             "change_that_matters": 0.01, "weight": 1}], "episodes": {}}
+    lines = [f"run error {error}" for error in MEASUREMENTS["less_sure"]]
+    goes = _printed_in_one_go("".join(f"{line}\n" for line in lines))
+    shown_by = {"command": goes[0]["calls"][0]["returned"]["command"], "line": lines}
 
     def taken(sheet):
-        report = {"found": {"largest": {"claim": "error", "sheet": sheet, "go": 1}}, "not_settled": {}, "needs": []}
+        report = {"found": {"largest": {"measure": "error", "sheet": sheet, "go": 1, "shown_by": shown_by}}, "not_settled": {}, "needs": []}
         return read_from_child("built", report, summary, goes)["rows"]
 
     [row] = taken(sheet)
@@ -291,13 +294,13 @@ def test_a_sheet_the_own_grader_check_passes_is_one_the_root_takes_when_a_comman
 
 
 @pytest.mark.parametrize("sheet, counts", [(scores_over_splits([0.81, 0.78, 0.84]), True), ({"value": 0.81}, False)])
-def test_a_report_row_holding_the_sheet_a_grader_returned_counts_for_the_claim(tmp_path, sheet, counts):
+def test_a_report_row_holding_the_sheet_a_grader_returned_counts_for_the_measure(tmp_path, sheet, counts):
     folder = variant(
         tmp_path,
         "messages/final_to_parent.py",
         'OFFERS = {"lowest_error": "the sheet of the scores"}\n\n\n'
         "def final_to_parent(summary, asked):\n"
-        f'    return {{"found": {{"lowest_error": {{"claim": "error", "sheet": {json.dumps(sheet)}, "go": 2}}}}, "not_settled": {{}}, "needs": []}}\n',
+        f'    return {{"found": {{"lowest_error": {{"measure": "error", "sheet": {json.dumps(sheet)}, "go": 2}}}}, "not_settled": {{}}, "needs": []}}\n',
     )
     seen = reports_rows(folder, [{"from_parent": {}, "folder": "model", "best": None}], ["lowest_error"], ["error"])
     assert seen["passed"] is counts

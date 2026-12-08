@@ -725,7 +725,7 @@ def test_what_the_report_check_passes_a_run_takes_and_what_it_tells_apart_a_run_
     assert not report_is_a_report(accounted, nothing_settled, ASKED)["passed"] and not runs(accounted)
 
 
-CLAIM = "lines_with_word"
+MEASURE = "lines_with_word"
 
 
 def _reports_lines(lines):
@@ -760,7 +760,7 @@ def final_to_parent(summary, asked):
 '''.replace("LINES", lines)
 
 
-AS_A_ROW = '{"claim": "' + CLAIM + '", "value": count, "go": go}'
+AS_A_ROW = '{"measure": "' + MEASURE + '", "value": count, "go": go}'
 ROW_SUMMARIES = [
     _summary({}),
     _summary({"a.txt": True, "b.txt": False}, remarks=["grep counted 2", "grep counted 0"]),
@@ -771,20 +771,20 @@ def _row_forms(result):
     return [form for each in result["seen"] for form in each["row_forms"]]
 
 
-def test_a_report_that_gives_its_count_as_a_plain_number_holds_no_row_for_the_claim(tmp_path):
+def test_a_report_that_gives_its_count_as_a_plain_number_holds_no_row_for_the_measure(tmp_path):
     folder = _variant(tmp_path, "messages/final_to_parent.py", _reports_lines("count"))
-    result = reports_rows(folder, ROW_SUMMARIES, ASKED, [CLAIM])
+    result = reports_rows(folder, ROW_SUMMARIES, ASKED, [MEASURE])
     _results_are_plain(result)
     assert not result["passed"]
     assert [each["summary"] for each in result["seen"]] == [1, 2] and _row_forms(result) == []
-    assert CLAIM in result["reason"]
+    assert MEASURE in result["reason"]
     # It is a report a run takes: only the form its number is written in is wrong.
     assert report_is_a_report(folder, ROW_SUMMARIES, ASKED)["passed"]
 
 
-def test_a_report_that_gives_its_count_in_row_form_for_the_claim_holds_a_row(tmp_path):
+def test_a_report_that_gives_its_count_in_row_form_for_the_measure_holds_a_row(tmp_path):
     folder = _variant(tmp_path, "messages/final_to_parent.py", _reports_lines(AS_A_ROW))
-    result = reports_rows(folder, ROW_SUMMARIES, ASKED, [CLAIM])
+    result = reports_rows(folder, ROW_SUMMARIES, ASKED, [MEASURE])
     _results_are_plain(result)
     assert result["passed"], result["reason"]
     nothing_settled, settled = result["seen"]
@@ -792,25 +792,25 @@ def test_a_report_that_gives_its_count_in_row_form_for_the_claim_holds_a_row(tmp
     # The one file that holds the word was settled by the first go, whose one command counted 2 lines.
     [form] = settled["row_forms"]
     # No command is named: the row names its go, and code finds the command of it that printed the value.
-    assert (form["claim"], form["value"], form["go"], form["command"]) == (CLAIM, 2, 1, None)
+    assert (form["measure"], form["value"], form["go"], form["command"]) == (MEASURE, 2, 1, None)
     assert form["at"] == ["found", "containing", 0, "lines"]
     assert report_is_a_report(folder, ROW_SUMMARIES, ASKED)["passed"]
 
 
-def test_a_row_form_for_a_claim_the_parent_did_not_name_is_not_enough(tmp_path):
+def test_a_row_form_for_a_measure_the_parent_did_not_name_is_not_enough(tmp_path):
     folder = _variant(tmp_path, "messages/final_to_parent.py", _reports_lines(AS_A_ROW))
     result = reports_rows(folder, ROW_SUMMARIES, ASKED, ["files_with_word"])
     assert not result["passed"]
-    assert [form["claim"] for form in _row_forms(result)] == [CLAIM]
+    assert [form["measure"] for form in _row_forms(result)] == [MEASURE]
 
 
 @pytest.mark.parametrize("go", ['f"go {go}"', "go - 1", "float(go)", "True"])
 def test_a_row_form_whose_go_is_not_a_whole_number_from_1_is_not_enough(tmp_path, go):
     folder = _variant(tmp_path, "messages/final_to_parent.py", _reports_lines(AS_A_ROW.replace('"go": go', f'"go": {go}')))
-    result = reports_rows(folder, ROW_SUMMARIES, ASKED, [CLAIM])
+    result = reports_rows(folder, ROW_SUMMARIES, ASKED, [MEASURE])
     assert not result["passed"]
     [form] = _row_forms(result)
-    assert form["claim"] == CLAIM and form["value"] == 2
+    assert form["measure"] == MEASURE and form["value"] == 2
 
 
 def _with_command(command):
@@ -820,28 +820,28 @@ def _with_command(command):
 @pytest.mark.parametrize("command", ["0", '"1"', "1.0", "True", "go - 2"])
 def test_a_row_form_that_gives_a_command_that_is_not_a_whole_number_from_1_is_not_enough(tmp_path, command):
     folder = _variant(tmp_path, "messages/final_to_parent.py", _reports_lines(_with_command(command)))
-    result = reports_rows(folder, ROW_SUMMARIES, ASKED, [CLAIM])
+    result = reports_rows(folder, ROW_SUMMARIES, ASKED, [MEASURE])
     assert not result["passed"]
     [form] = _row_forms(result)
-    assert (form["claim"], form["value"], form["go"]) == (CLAIM, 2, 1)
+    assert (form["measure"], form["value"], form["go"]) == (MEASURE, 2, 1)
     # The same row form naming its command as a whole number from 1 is a row.
     named = _variant(tmp_path / "named", "messages/final_to_parent.py", _reports_lines(_with_command("1")))
-    assert reports_rows(named, ROW_SUMMARIES, ASKED, [CLAIM])["passed"]
+    assert reports_rows(named, ROW_SUMMARIES, ASKED, [MEASURE])["passed"]
 
 
 @pytest.mark.parametrize("value", ['f"{count} lines"', "None", "count > 0"])
 def test_a_row_form_whose_value_is_not_a_number_is_not_enough(tmp_path, value):
     # The parent counts a row only for a number, so a designer is not told a report holds a row when it would count none.
     folder = _variant(tmp_path, "messages/final_to_parent.py", _reports_lines(AS_A_ROW.replace('"value": count', f'"value": {value}')))
-    result = reports_rows(folder, ROW_SUMMARIES, ASKED, [CLAIM])
+    result = reports_rows(folder, ROW_SUMMARIES, ASKED, [MEASURE])
     assert not result["passed"]
     [form] = _row_forms(result)
-    assert (form["claim"], form["go"]) == (CLAIM, 1)
+    assert (form["measure"], form["go"]) == (MEASURE, 1)
 
 
 def test_a_final_to_parent_that_raises_is_seen_by_the_row_check(tmp_path):
     folder = _variant(tmp_path, "messages/final_to_parent.py", RAISES_ON_A_SUMMARY_WITH_NOTHING_SETTLED)
-    result = reports_rows(folder, MORE_ESTABLISHED_EACH[:2], ASKED, [CLAIM])
+    result = reports_rows(folder, MORE_ESTABLISHED_EACH[:2], ASKED, [MEASURE])
     _results_are_plain(result)
     assert not result["passed"]
     first, second = result["seen"]

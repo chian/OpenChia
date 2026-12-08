@@ -1,12 +1,12 @@
 """What the root's model is shown at a go, built from the summary: what its next choice needs, and no more.
 
 Every message passes along all that is useful to steering and nothing that is not, and this is the root's message
-to itself. However much the model could take, the root is shown, always whole: the task statement; its claims, its
-limits with what is left, and its truths; each claim's sheet in compact form (each column's pieces, knowing, latest
-piece and what one more piece would add; the claim's knowing, moving, counts, moving_counted, gap, and where it
-stands beside its without_work and target, and each forecast its trial has answered), each claim with what it is
-about and its conditions; its situation, each item with what it is, how it is used and how many times it was, what
-it can show for each claim, covers and leaves out, and for one seen in what a command printed, that go, its
+to itself. However much the model could take, the root is shown, always whole: the task statement; its measures, its
+limits with what is left, and its truths; each measure's sheet in compact form (each column's pieces, knowing, latest
+piece and what one more piece would add; the measure's knowing, moving, counts, moving_counted, gap, and where it
+stands beside its without_work and target, and each forecast its trial has answered), and beside the measures the
+subject and the conditions; its situation, each item with what it is, how it is used and how many times it was, what
+it can show for each measure, covers and leaves out, and for one seen in what a command printed, that go, its
 command and the file keeping its whole output; its credit, and how many goes and seconds since it last rose;
 its work by hand with how many goes, how many added credit, what they added and what one more is expected to add,
 and what a way never tried still holds; each way of learning with its uses, what they added, what one more use is
@@ -17,15 +17,17 @@ go's outcome
 (each long text cut to the longest the model takes in one piece, as everywhere). Recent: the latest KEPT_WHOLE
 carried-out commands with what they printed, a long output cut where the cut says which file holds it whole and
 that a command over it prints any part. Everything older is one line each: a go (its number, its choice, the start
-of its command, its exit code, what it spent, which claims were entered from it, and the file its output is kept in
-with its size), a task score (its claim, value, range, test, way and go), and a built Episode (what it was built
+of its command, its exit code, what it spent, which measures were entered from it, the file its output is kept in
+with its size, and for a run of a built Episode the Episode as it was sent with, for each asked piece, the found thing
+or the one word for how it came out; then the credit that go added to the root's, "credit +0" for a go that gained
+nothing), a task score (its measure, value, range, test, way and go), and a built Episode (what it was built
 around, its needs, how many times it ran, how many of its design's checks passed of how many with why each other
 did not, for each element how many principles are followed and violations found, each question answered against the
 folder with what is wrong and never a quoted line, the share of each level of its design's tests (static, scripted,
 real) and what the latest short real run its design made of it showed, and its latest run: what it found and what it could not settle,
-as they came, each long text cut, what it says it needs, the task scores it brought and the file its whole report is
-kept in; how that run ended, by its own stop or the time given, with its goes, its seconds, the
-last go that gained and the share of its time after it; once refined, the weights the root gave, the settings
+whole and as they came, never cut by length, what it says it needs, the task scores it brought and the credit that run
+added to the root's; how that run ended, by its own stop or the time given, with the seconds it took and the share
+of them after its credit last rose, the two figures a choice of the root turns on; once refined, the weights the root gave, the settings
 changed, where its rule stopped and now stops, the credit kept and the time saved, the refining Episode's credit
 and what it found relevant about the Episode; and what its design and its refines are worth to the credit). The
 folder of those files stands once, under "saved_in". So an older go costs one
@@ -50,17 +52,17 @@ from pathlib import Path
 from typing import Any, Callable
 
 from gpal.episodic_workflow.episode_support import library_entries
-from gpal.episodic_workflow.episode_support.episode_graders_questions import PRINCIPLE
 from gpal.episodic_workflow.episode_support.model_asking import RefusedByFirewall, RequestRefused
+from gpal.episodic_workflow.episode_support.report_reading import CONDITIONS, MEASURES, SITUATION, SUBJECT
 from method_loop.episode_folder import EpisodeFolderError, loaded
 
 from . import credit as root_credit
 from . import yield_estimator
 from .messages.internal_summary import LEFT_OUT_GOES, OWN_STOP, PARTS_ADDED, REFUSED, REFUSED_GOES, TIME_GIVEN, limits_left
 from .messages.msg_to_child import BUILT_AROUND, DESIGN_CHILD, NEEDS, OWN_CHILDREN, REFINE_CHILD, SEEN_IN
-from .task_shorter import applied, said_shorter, shortenings
-from .task_saved import SAVED, report_place, report_text
-from .task_words import KEPT_WHOLE, NOT_SHOWN, ROOT, RUN_COMMAND, WHOLE
+from .task_shorter import applied, in_a_line, pieces_said, said_shorter, shortenings
+from .task_saved import SAVED
+from .task_words import KEPT_WHOLE, NOT_SHOWN, ROOT, RUN_COMMAND
 
 # Where an outcome holds the size the next go's view is brought under, once a refusal of the model service has made
 # it smaller than the setting.
@@ -71,15 +73,15 @@ SMALLER = 0.5
 BOOKKEEPING = ("started", VIEW_CHARS)
 # How long a text of an older thing is kept, where it is kept short; and the start of a command in a go's line.
 SHORT, COMMAND_START = 300, 120
-# How long a question answered against a designed folder is kept, with what is wrong: the longest question of the
-# graders and a sentence of why.
-AGAINST_SHOWN = 500
-# What the root is shown of each column of a claim's sheet, of the sheet itself, of an item of its situation, and of
+# The pieces code adds to every run's message, the same at each run of an Episode: they are no part of how the root
+# sent it this time.
+CODE_GIVES = (NEEDS, SITUATION, MEASURES, SUBJECT, CONDITIONS)
+# What the root is shown of each column of a measure's sheet, of the sheet itself, of an item of its situation, and of
 # what one more use of a way is expected to add.
 COLUMN_SHOWN = ("pieces", "knowing", "latest", "a_new_piece_adds")
 SHEET_SHOWN = ("told_by", "left_out", "knowing", "moving", "counts", "moving_counted", "gap", "stands_at", "without_work", "target")
 ITEM_SHOWN = ("name", "kind", "what", "how", "mark", "spends", "uses")
-# What the root is shown, beside an item, of what it can show for each claim, what it covers and what it leaves out.
+# What the root is shown, beside an item, of what it can show for each measure, what it covers and what it leaves out.
 ITEM_PARTS_SHOWN = (root_credit.CAN_SHOW, root_credit.COVERS, root_credit.LEAVES_OUT)
 # What the root is shown of an item's "seen_in", when code kept the command with it: the go, the command and the file
 # that keeps its whole output with its size, so the root goes back to the same place; the words it copied, it wrote.
@@ -87,11 +89,12 @@ SEEN_SHOWN = ("go", "command", "file", "chars")
 ONE_MORE = ("expected_gain", "upper", "cost", "uses_left", "open", "seconds_per_use")
 # Where the "design" line says, while no Episode has been designed, that what it expects is the root's own estimate.
 ESTIMATE_ONLY = "estimate_only"
-ESTIMATE_SAID = "your own estimate from when you named your claims ({how_hard}); no Episode has been designed yet"
+ESTIMATE_SAID = "your own estimate from when you named your measures ({how_hard}); no Episode has been designed yet"
+# What the root is shown of where a built Episode's last run stopped: what a choice of its own turns on.
+ENDED_SHOWN = ("seconds", "after_last_gain")
 # How a built Episode's last run ended, in the root's words, by the system's.
 ENDED_BY = {OWN_STOP: "its own stop", TIME_GIVEN: "the time given"}
 # What the root is shown of a refine's replay: where the rule stopped before and stops now, what that keeps and saves.
-REPLAY_SHOWN = {"began_from_stops_at": "stopped_at", "now_stops_at": "now_stops_at", "kept": "kept", "time_saved": "time_saved"}
 
 
 # -- what one go has in hand --------------------------------------------------
@@ -152,26 +155,11 @@ def _has_run(summary: dict[str, Any], name: Any) -> bool:
     return bool(episode) and episode.get("last_run") is not None
 
 
-def _last_goes(children: Any, name: str) -> list[dict[str, Any]] | None:
-    """The goes of the Episode's last run, or None when the system holds no run of it for this run of the root."""
-
-    try:
-        return children.goes(name)
-    except LookupError:
-        return None
-
-
 def _facts(name: str, commissionable: dict[str, Any], context: _GoContext) -> dict[str, Any]:
-    """What can be commissioned of one built Episode, with what it was built around, whether it has never run, and
-    how many goes its last run made when it has run."""
+    """What can be commissioned of one built Episode, with what it was built around and whether it has never run."""
 
     episode = context.summary["episodes"].get(name, {})
-    ran = _has_run(context.summary, name)
-    facts = {**commissionable, BUILT_AROUND: list(episode.get(BUILT_AROUND, [])), "never_run": not ran}
-    goes = _last_goes(context.children, name) if ran else None
-    if goes is None or not commissionable["loads"]:
-        return facts
-    return {**facts, "goes_in_last_run": len(goes)}
+    return {**commissionable, BUILT_AROUND: list(episode.get(BUILT_AROUND, [])), "never_run": not _has_run(context.summary, name)}
 
 
 def _cut_off_here(summary: dict[str, Any]) -> list[dict[str, Any]]:
@@ -220,10 +208,8 @@ def _unseen(value: Any, hidden: tuple[str, ...]) -> Any:
 
 
 def _trimmed(value: Any, text: Any) -> Any:
-    """Every text in the value as asked to be seen: whole, or its first and last characters."""
+    """Every text in the value kept to its first and last characters, as ``text`` ({"first", "last"}) says how many."""
 
-    if text == WHOLE:
-        return value
     if isinstance(value, str):
         first, last = text["first"], text["last"]
         if len(value) <= first + last:
@@ -252,7 +238,7 @@ def as_of_now(record: list[dict[str, Any]], at: float) -> list[dict[str, Any]]:
     """The stop rule's record with this go added as begun at ``at``: a go that has done nothing, no observation, whose
     one part the estimator reads is its time. The credit is where the root stands, the last go's credit after."""
 
-    standing = record[-1]["credit_after"] if record else root_credit.credit({"claims": [], "rows": [], "truths": []})
+    standing = record[-1]["credit_after"] if record else root_credit.credit({"measures": [], "rows": [], "truths": []})
     return [*record, {"go": len(record) + 1, "credit_before": standing, "credit_after": standing, "outcome": {"at": at}}]
 
 
@@ -326,7 +312,7 @@ def _step_left_out(step: dict[str, Any]) -> dict[str, Any]:
 def _facts_left_out(facts: dict[str, Any], go: int) -> dict[str, Any]:
     """What can be commissioned of a built Episode whose design is left out: only the names of its pieces."""
 
-    kept = {part: facts[part] for part in ("episode", "loads", "required", BUILT_AROUND, "never_run", "goes_in_last_run") if part in facts}
+    kept = {part: facts[part] for part in ("episode", "loads", "required", BUILT_AROUND, "never_run") if part in facts}
     for part in ("accepts", "offers"):
         if part in facts:
             kept[part] = sorted(facts[part])
@@ -389,15 +375,15 @@ def _short(text: Any, longest: int = SHORT) -> str:
 
 
 def _sheet_shown(sheet: dict[str, Any]) -> dict[str, Any]:
-    """A claim's sheet with what steering needs of it: each column's pieces, knowing, latest piece and what one more
-    piece would add, and the claim's knowing, moving, counts, moving_counted, gap and where it stands."""
+    """A measure's sheet with what steering needs of it: each column's pieces, knowing, latest piece and what one more
+    piece would add, and the measure's knowing, moving, counts, moving_counted, gap and where it stands."""
 
     columns = {way: {part: column[part] for part in COLUMN_SHOWN} for way, column in sheet["columns"].items()}
     return {"columns": columns, **{part: sheet[part] for part in SHEET_SHOWN}}
 
 
 def _item_shown(item: dict[str, Any]) -> dict[str, Any]:
-    """An item of the situation as the root is shown it: ITEM_SHOWN, what it can show for each claim, covers and leaves
+    """An item of the situation as the root is shown it: ITEM_SHOWN, what it can show for each measure, covers and leaves
     out when it holds them, and, when code kept the command it was seen in, SEEN_SHOWN of its "seen_in"."""
 
     shown = {part: item[part] for part in ITEM_SHOWN} | {part: item[part] for part in ITEM_PARTS_SHOWN if item.get(part)}
@@ -408,7 +394,7 @@ def _item_shown(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _row_line(row: dict[str, Any]) -> str:
-    """A task score as one line: its claim, value, range, test, way and go, and the Episode and run it came by."""
+    """A task score as one line: its measure, value, range, test, way and go, and the Episode and run it came by."""
 
     ranged = f" [{row['lower']:.4g}, {row['upper']:.4g}]" if row.get("lower") is not None and row.get("upper") is not None else ""
     value = row["value"] if not isinstance(row["value"], float) else float(f"{row['value']:.6g}")
@@ -416,7 +402,7 @@ def _row_line(row: dict[str, Any]) -> str:
     truth = f", from {row['truth']}" if row.get("truth") else ""
     certain = f", certainty {row['certainty']:.3g}" if isinstance(row.get("certainty"), (int, float)) else ""
     graded = f", graded by {row['graded_by']}" if row.get("graded_by") else ""
-    return f"{row['claim']} {value}{ranged}, {row.get('test')}{certain}{graded}, {row.get('way')}{truth}, go {row.get('go')}{came}"
+    return f"{row['measure']} {value}{ranged}, {row.get('test')}{certain}{graded}, {row.get('way')}{truth}, go {row.get('go')}{came}"
 
 
 def _command_start(command: str) -> str:
@@ -431,8 +417,8 @@ def _carried_line(outcome: dict[str, Any], entered: list[str], left: bool) -> st
     asked = f", asked {outcome['truth']}" if outcome.get("truth") else ""
     spent = f", spent {outcome['spent']} of {outcome['spends']['limit']}" if outcome.get("spent") else ""
     first = f", first use of {', '.join(outcome['first_use_of'])}" if outcome.get("first_use_of") else ""
-    claims = f"; entered for {', '.join(dict.fromkeys(entered))}" if entered else ""
-    return f"carry_out{command} exited {outcome.get('exit_code')}{asked}{spent}{first}{claims}{_output_at(outcome)}"
+    measures = f"; entered for {', '.join(dict.fromkeys(entered))}" if entered else ""
+    return f"carry_out{command} exited {outcome.get('exit_code')}{asked}{spent}{first}{measures}{_output_at(outcome)}"
 
 
 def _output_at(outcome: dict[str, Any]) -> str:
@@ -443,9 +429,9 @@ def _output_at(outcome: dict[str, Any]) -> str:
 
 
 def _enter_line(outcome: dict[str, Any]) -> str:
-    claims = ", ".join(dict.fromkeys(row["claim"] for row in outcome.get("rows", ())))
+    measures = ", ".join(dict.fromkeys(row["measure"] for row in outcome.get("rows", ())))
     written = f", {len(outcome['written'])} written" if outcome.get("written") else ""
-    return f"enter from go {outcome.get('from_go')}, {outcome.get('way')}: {len(outcome.get('rows', ()))} rows{' for ' + claims if claims else ''}{written}"
+    return f"enter from go {outcome.get('from_go')}, {outcome.get('way')}: {len(outcome.get('rows', ()))} rows{' for ' + measures if measures else ''}{written}"
 
 
 def _design_line(outcome: dict[str, Any]) -> str:
@@ -457,9 +443,34 @@ def _design_line(outcome: dict[str, Any]) -> str:
     return f"design {outcome.get('episode')}{revise}{around}{failed}"
 
 
+def _sent_said(request: Any) -> str:
+    """With what a built Episode was sent, in a few words: each piece the root gave it, as it stands when it fits one
+    line (a text with spaces in quotes), by its name when it does not."""
+
+    given = request.get("given") if isinstance(request, dict) else None
+    if not isinstance(given, dict) or not given:
+        return ""
+    said = []
+    for name, value in given.items():
+        if name in CODE_GIVES:
+            continue
+        line = in_a_line(value)
+        said.append(name if line is None else json.dumps(line) if isinstance(value, str) and " " in line else line)
+    return f" ({', '.join(said)})" if said else ""
+
+
+def _ran_said(entry: dict[str, Any]) -> str:
+    """One run of a built Episode: the Episode as it was sent and, for each asked piece, the found thing or the word
+    for how it came out, each piece by its name when it brought more than one; or that it failed."""
+
+    sent = f"{entry['child']}{_sent_said(entry.get('request'))}"
+    if "failed" in entry:
+        return f"{sent} failed"
+    return f"{sent}: {pieces_said(entry['taken'].get('found'), entry['taken'].get('not_settled'))}"
+
+
 def _run_line(outcome: dict[str, Any]) -> str:
-    said = [f"{entry['child']}{' (failed)' if 'failed' in entry else ''}" for entry in outcome.get("commissioned", ())]
-    return f"run {', '.join(said)}"
+    return f"run {' | '.join(_ran_said(entry) for entry in outcome.get('commissioned', ()))}"
 
 
 def _refine_line(outcome: dict[str, Any]) -> str:
@@ -475,9 +486,9 @@ def _note_line(outcome: dict[str, Any]) -> str:
     return f"note: sussed out {noted}" + (f"; parts added to {added}" if added else "") + (f"; not taken {refused}" if refused else "")
 
 
-# How a go of each choice is shown as one line, from its outcome and the claims entered from it.
+# How a go of each choice is shown as one line, from its outcome and the measures entered from it.
 LINE_OF: dict[str, Callable[[dict[str, Any], list[str], bool], str]] = {
-    "name_claims": lambda outcome, entered, left: "name_claims" + (" (already fixed)" if outcome.get("already_fixed") else ""),
+    "name_measures": lambda outcome, entered, left: "name_measures" + (" (already fixed)" if outcome.get("already_fixed") else ""),
     "note": lambda outcome, entered, left: _note_line(outcome),
     "read_task": lambda outcome, entered, left: "read_task",
     "design": lambda outcome, entered, left: _design_line(outcome),
@@ -485,14 +496,13 @@ LINE_OF: dict[str, Callable[[dict[str, Any], list[str], bool], str]] = {
     "refine": lambda outcome, entered, left: _refine_line(outcome),
     "carry_out": _carried_line,
     "enter": lambda outcome, entered, left: _enter_line(outcome),
-    "look_inside": lambda outcome, entered, left: f"look_inside {outcome.get('episode')}",
     "end": lambda outcome, entered, left: "end",
 }
 
 
 def _go_line(number: int, outcome: dict[str, Any], entered: list[str], left: bool) -> str:
     """One go as one line: its number and choice, and for a step its command's start, exit code, what it asked and
-    spent and the claims entered from it; a go whose content is left out says so in place of its text."""
+    spent and the measures entered from it; a go whose content is left out says so in place of its text."""
 
     choice = outcome.get("choice")
     if choice in LINE_OF:
@@ -503,144 +513,120 @@ def _go_line(number: int, outcome: dict[str, Any], entered: list[str], left: boo
     return f"{line}; {not_shown(number)}" if left else line
 
 
+def _credit_added(summary: dict[str, Any], number: int) -> float:
+    """What go ``number`` (the first is 1) added to the root's credit, by the record its stop rule reads; a go that
+    gained nothing added 0."""
+
+    entry = summary["record"][number - 1]
+    return round(entry["credit_after"] - entry["credit_before"], 6) + 0.0
+
+
 def _go_lines(summary: dict[str, Any], left: set[int]) -> list[str]:
-    """Every go before the last as one line, oldest first."""
+    """Every go before the last as one line, oldest first: what was tried, what it yielded, and the credit it added
+    to the root's, "credit +0" for a go that gained nothing."""
 
     outcomes = summary["outcomes"]
     entered: dict[int, list[str]] = {}
     for outcome in outcomes:
         if outcome.get("choice") == "enter":
-            entered.setdefault(outcome.get("from_go"), []).extend(row["claim"] for row in outcome.get("rows", ()))
-    return [_go_line(number, outcome, entered.get(number, []), number in left) for number, outcome in enumerate(outcomes[:-1], start=1)]
+            entered.setdefault(outcome.get("from_go"), []).extend(row["measure"] for row in outcome.get("rows", ()))
+    return [
+        f"{_go_line(number, outcome, entered.get(number, []), number in left)}; credit {_credit_added(summary, number):+g}"
+        for number, outcome in enumerate(outcomes[:-1], start=1)
+    ]
 
 
-def _counted(sheet: dict[str, Any]) -> str:
-    """An element's sheet in one line: how many principles the folder follows and how many violations were found."""
-
-    if sheet.get("failed") is not None:
-        return "not judged: its grader's answer could not be used, so its column is left out of the design's credit"
-    principles, violations = sheet.get("principles") or {}, sheet.get("violations") or {}
-    return (
-        f"{principles.get('followed')} of {principles.get('of')} principles followed, "
-        f"{violations.get('found')} of {violations.get('of')} violations found"
-    )
+LEVEL_NOT_MADE = "not made"
 
 
-def _against(element: str, each: dict[str, Any]) -> str:
-    """A question answered against the folder, with what is wrong: never the lines it quoted."""
-
-    if each.get("kind") == PRINCIPLE:
-        wrong = "not followed" if each.get("answer") == "no" else "answered yes, but the lines it quoted are not in the folder"
-    else:
-        wrong = "found"
-    return _short(f"{element}: {each.get('question')} {wrong}: {each.get('why')}", AGAINST_SHOWN)
+def _levels_said(levels: dict[str, Any]) -> str:
+    return ", ".join(f"{level} {LEVEL_NOT_MADE if share is None else f'{share:.2f}'}" for level, share in levels.items())
 
 
 def _design_shown(design: Any) -> Any:
-    """A design as steering needs it: how many checks passed of how many and each check not passed with why; for each
-    element how many principles are followed and how many violations were found; and each question answered against
-    the folder with what is wrong. Not the questions answered its way, no quoted line, and no number of the design's
-    own; whether the Episode has run, and what it was built around, stand beside it."""
+    """A design as steering needs it: the share of each level of its tests, and whether the folder is ready to run,
+    whole as the design's report said it: "ready" with what showed it, or "not_ready" with the parts that fail and
+    how (what a revision would be told) or why nothing can be said of how it runs. Whether the Episode has run, and
+    what it was built around, stand beside it."""
 
     if not isinstance(design, dict):
         return design
     if "failed" in design:
         return {"failed": _short(design["failed"])}
     shown: dict[str, Any] = {}
-    checks = design.get("checks")
-    if isinstance(checks, dict):
-        passed = [name for name, seen in checks.items() if isinstance(seen, dict) and seen.get("passed")]
-        shown["checks_passed"] = f"{len(passed)} of {len(checks)}"
-        not_passed = {
-            name: _short(seen.get("reason") if isinstance(seen, dict) else seen) for name, seen in checks.items() if name not in passed
-        }
-        if not_passed:
-            shown["not_passed"] = not_passed
-    sheets = {element: sheet for element, sheet in (design.get("sheets") or {}).items() if isinstance(sheet, dict)}
-    if sheets:
-        shown["elements"] = {element: _counted(sheet) for element, sheet in sheets.items()}
-        against = [
-            _against(element, each)
-            for element, sheet in sheets.items()
-            for each in sheet.get("questions") or ()
-            if isinstance(each, dict) and not each.get("counts")
-        ]
-        if against:
-            shown["against"] = against
-    tests = design.get("tests")
-    if isinstance(tests, dict):
-        shown["tests"] = _tests_shown(tests)
-    return shown
+    if isinstance(design.get("levels"), dict):
+        shown["levels"] = _levels_said(design["levels"])
+    return shown | {part: design[part] for part in ("ready", "not_ready") if part in design}
 
 
-# How a level of a design's tests is shown when none of its tests was made.
-LEVEL_NOT_MADE = "not made"
+# The parts of a built Episode's shown report that stand whole whatever their length: the pieces the root asked for,
+# and what the Episode says it needs.
+REPORT_WHOLE = ("found", "not_settled", "it_needs")
 
 
-def _tests_shown(tests: dict[str, Any]) -> list[str]:
-    """A design's tests in a few lines: the share of each level, then what the latest real run the design made of the
-    folder showed, by file, or that none was made."""
+def _report_shown(last: dict[str, Any], rows: list[str], added: float | None = None) -> dict[str, Any]:
+    """A built Episode's latest run as steering needs it: what it found and what it could not settle, whole and as
+    they came, what it says it needs, the task scores it brought, and the credit that run added to the root's
+    (``added``); or how it failed.
 
-    levels = tests.get("levels") or {}
-    lines = [", ".join(f"{level} {LEVEL_NOT_MADE if share is None else f'{share:.2f}'}" for level, share in levels.items())]
-    real = tests.get("real_run")
-    if not isinstance(real, dict):
-        return [*lines, "no real run of it was made while it was designed"]
-    if "failed" in real:
-        return [*lines, _short(f"its real run failed: {real['failed']}")]
-    ended = ENDED_BY.get(real.get("ended_by"), real.get("ended_by"))
-    lines.append(f"its real run made {real.get('goes')} goes and ended by {ended}, {real.get('changes_since')} changes before the design ended")
-    return [*lines, *(_short(f"{file}: {sentence}") for file, sentences in (real.get("by_file") or {}).items() for sentence in sentences)]
-
-
-def _report_shown(last: dict[str, Any], rows: list[str], place: Path | None) -> dict[str, Any]:
-    """A built Episode's latest run as steering needs it: what it found and what it could not settle, as they came,
-    each long text cut, what it says it needs, the task scores it brought, and where the whole report is kept with its
-    size; or how it failed."""
+    No asked piece is cut by its length: code that cuts cannot see which part the root's next choice turns on."""
 
     if "failed" in last:
-        return {"failed": _short(last["failed"])}
-    shown: dict[str, Any] = {"found": {piece: _short(value) for piece, value in last["found"].items()}}
+        return {"failed": _short(last["failed"]), **({} if added is None else {"credit_added": added})}
+    shown: dict[str, Any] = {"found": dict(last["found"])}
     if last["not_settled"]:
-        shown["not_settled"] = {piece: _short(why) for piece, why in last["not_settled"].items()}
+        shown["not_settled"] = dict(last["not_settled"])
     if last["needs"]:
-        shown["it_needs"] = [_short(f"{need.get('what')}: {need.get('why')}") if isinstance(need, dict) else _short(need) for need in last["needs"]]
+        shown["it_needs"] = [f"{need.get('what')}: {need.get('why')}" if isinstance(need, dict) else need for need in last["needs"]]
     shown["task_scores"] = rows
-    if place is not None:
-        shown["whole_report"] = f"{place.name}, {len(report_text(last))} characters"
+    if added is not None:
+        shown["credit_added"] = added
     return shown
+
+
+def _reports_whole(shown: dict[str, Any], standing: dict[str, Any]) -> dict[str, Any]:
+    """``shown``, the standing with its long texts cut, with each built Episode's latest report as it stands in
+    ``standing``: its REPORT_WHOLE parts are never cut by length."""
+
+    episodes = dict(shown["episodes"])
+    for name, episode in standing["episodes"].items():
+        last = episode.get("last_run") if isinstance(episode, dict) else None
+        if isinstance(last, dict) and isinstance(episodes.get(name), dict) and isinstance(episodes[name].get("last_run"), dict):
+            whole = {part: last[part] for part in REPORT_WHOLE if part in last}
+            episodes[name] = {**episodes[name], "last_run": {**episodes[name]["last_run"], **whole}}
+    return {**shown, "episodes": episodes}
 
 
 def _ended_shown(last: dict[str, Any]) -> dict[str, Any] | None:
-    """How a built Episode's last run ended, in a few numbers: by its own stop or the time given, its goes and
-    seconds, the last go that gained, and the share of its time after that go; None for a run that failed."""
+    """How a built Episode's last run ended, as two choices of the root turn on it: by its own stop or the time
+    given; the seconds it took, which another run of it is weighed against the time left by; and the share of those
+    seconds after its credit last rose, which is what having its stop rule tuned would save. None for a run that
+    failed."""
 
     stopped = last.get(yield_estimator.STOPPED)
     if stopped is None:
         return None
-    return {"by": ENDED_BY.get(last.get("ended_by"), last.get("ended_by")), **stopped}
+    return {"by": ENDED_BY.get(last.get("ended_by"), last.get("ended_by")), **{part: stopped[part] for part in ENDED_SHOWN if part in stopped}}
 
 
 def _refined_shown(refine: dict[str, Any]) -> dict[str, Any]:
-    """A built Episode's latest refine, in a few numbers: the weights the root gave, the settings changed, where its
-    rule stopped the run replayed and where it now stops, the credit kept and the time saved, the refining Episode's
-    own credit, and anything relevant it reported about the Episode; or how it failed, or why nothing was taken."""
+    """A built Episode's latest refine as steering needs it: the weights the root gave, what came of the tuning,
+    whole as its report said it (what changed and what that does to the run replayed, or the word for a tuning
+    that found nothing better, or why it could not look), anything about the Episode that would change what the
+    root does with it, and the credit the refining Episode ended with; or how it failed."""
 
     shown: dict[str, Any] = {"go": refine["go"], "refine_for": refine["refine_for"]}
     if "failed" in refine:
         return {**shown, "failed": _short(refine["failed"])}
     found, not_settled = refine["found"], refine["not_settled"]
-    settings = found.get("settings")
-    if isinstance(settings, dict):
-        shown["changed"] = settings.get("changed")
+    if "settings" in found:
+        shown["settings"] = found["settings"]
     elif "settings" in not_settled:
-        shown["nothing_taken"] = _short(not_settled["settings"])
-    replay = found.get("replay")
-    if isinstance(replay, dict):
-        shown.update({said: replay.get(part) for part, said in REPLAY_SHOWN.items()})
+        shown["settings_not_settled"] = not_settled["settings"]
+    about = found.get("about_the_episode")
+    if isinstance(about, list):
+        shown["about_the_episode"] = [f"{each.get('what')}: {each.get('evidence')}" for each in about]
     shown["credit"] = refine["credit"]
-    if found.get("about_the_episode"):
-        shown["about_the_episode"] = [_short(f"{each.get('what')}: {each.get('evidence')}") for each in found["about_the_episode"]]
     return shown
 
 
@@ -656,10 +642,10 @@ def _episodes_shown(summary: dict[str, Any], left: set[int], saved_in: Path) -> 
         by = brought.get(name, {})
         entry: dict[str, Any] = {BUILT_AROUND: episode.get(BUILT_AROUND, []), "runs": episode["runs"], "never_run": episode["runs"] == 0}
         if episode.get(NEEDS):
-            entry[NEEDS] = [f"{need['name']}{' (for ' + need['claim'] + ')' if need.get('claim') else ''}" for need in episode[NEEDS]]
+            entry[NEEDS] = [f"{need['name']}{' (for ' + need['measure'] + ')' if need.get('measure') else ''}" for need in episode[NEEDS]]
         design = _design_shown(episode["design"])
         if by.get("design") in left and isinstance(design, dict):
-            kept = {"failed": True} if "failed" in design else {part: design[part] for part in ("checks_passed", "elements") if part in design}
+            kept = {"failed": True} if "failed" in design else {part: design[part] for part in ("levels",) if part in design} | {"is_ready": "ready" in design}
             design = {**kept, NOT_SHOWN: not_shown(by["design"], SEE_DESIGN_AGAIN)}
         entry["design"] = design
         last = episode["last_run"]
@@ -668,7 +654,7 @@ def _episodes_shown(summary: dict[str, Any], left: set[int], saved_in: Path) -> 
                 entry["last_run"] = {NOT_SHOWN: not_shown(by["last_run"])}
             else:
                 rows = [_row_line(row) for row in summary["rows"] if row.get("episode") == name and row.get("run") == episode["runs"]]
-                entry["last_run"] = _report_shown(last, rows, report_place(saved_in, by["last_run"], name) if "failed" not in last else None)
+                entry["last_run"] = _report_shown(last, rows, _credit_added(summary, by["last_run"]))
             ended = _ended_shown(last)
             if ended is not None:
                 entry["last_run_ended"] = ended
@@ -736,9 +722,9 @@ def library_facts(summary: dict[str, Any]) -> dict[str, Any]:
     rows, last = summary["rows"], summary["last"] or {}
     singles: dict[str, int] = {}
     if last.get("choice") == "enter":
-        added = {row["claim"] for row in last.get("rows", ()) if row.get("test") == "single_measurement"}
-        for claim in sorted(added):
-            singles[claim] = sum(1 for row in rows if row["claim"] == claim and row.get("test") == "single_measurement")
+        added = {row["measure"] for row in last.get("rows", ()) if row.get("test") == "single_measurement"}
+        for measure in sorted(added):
+            singles[measure] = sum(1 for row in rows if row["measure"] == measure and row.get("test") == "single_measurement")
     unused = []
     for entry in last.get("commissioned", ()):
         taken = entry.get("taken")
@@ -755,10 +741,10 @@ def library_facts(summary: dict[str, Any]) -> dict[str, Any]:
         if most >= 2:
             unused.append({"episode": entry["child"], "numbers": most})
     shares = [
-        claim["name"] for claim in summary["claims"] if all(0.0 <= float(claim[end]) <= 1.0 for end in ("without_work", "target"))
+        measure["name"] for measure in summary["measures"] if all(0.0 <= float(measure[end]) <= 1.0 for end in ("without_work", "target"))
     ]
     used = sorted({row["test"] for row in rows if row.get("episode") == ROOT and row.get("test")})
-    return {"last_enter_singles": singles, "last_report_unused": unused, "share_claims": shares, "used": used}
+    return {"last_enter_singles": singles, "last_report_unused": unused, "share_measures": shares, "used": used}
 
 
 # What a long output of a command the root carried out says where it is cut.
@@ -786,14 +772,17 @@ def _standing(context: _GoContext, longest: int | None, saved_in: Path) -> dict[
     summary = context.summary
     left = set(summary[LEFT_OUT_GOES])
     standing: dict[str, Any] = {
-        "claims": summary["claims"],
+        "measures": summary["measures"],
+        "subject": summary["subject"],
+        "conditions": summary["conditions"],
+        **({root_credit.PARTS_FOUND: summary[root_credit.PARTS_FOUND]} if summary[root_credit.PARTS_FOUND] else {}),
         "situation": [_item_shown(item) for item in summary["situation"]],
         "situation_sheet": summary["situation_sheet"],
         "episodes_sheet": summary["episodes_sheet"],
         "limits": limits_left(summary["limits"], summary["carried_out"], context.at),
         "truths": summary["truths"],
         "sheets": {name: _sheet_shown(sheet) for name, sheet in summary["sheets"].items()},
-        "claims_held": summary["claims_held"],
+        "measures_held": summary["measures_held"],
         "held": summary["held"],
         "most": summary["most"],
         "elapsed": context.at,
@@ -844,7 +833,7 @@ class View:
         return "\n\n".join(
             (
                 f"THE TASK STATEMENT\n{self._task}",
-                f"WHERE YOU STAND\n{json.dumps(_within_reach(standing, self._longest), indent=1)}",
+                f"WHERE YOU STAND\n{json.dumps(_reports_whole(_within_reach(standing, self._longest), standing), indent=1)}",
                 "THE EPISODES YOU HAVE BUILT, AS THEIR FOLDERS SAY THEY CAN BE COMMISSIONED\n" + self._episodes,
                 *said,
                 "Make your next choice.",

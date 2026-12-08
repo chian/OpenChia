@@ -1,4 +1,7 @@
-"""Statistical tests an Episode can choose, each with its own grader and its own sheet.
+"""Statistical tests an Episode can choose, each with its own grader and its own sheet. Each takes numbers a command
+of the run printed, as printed, and returns its sheet {"test", "measured", "value", "lower", "upper", "level",
+"measured_by", "missing", "parameters", "assumptions"}, which a report gives unchanged as {"measure", "sheet", "go"};
+a measurement that is not a finite number, or a level not between 0 and 1, raises ValueError.
 
 A test's grader knows that one test. It takes the test's own measurements,
 numbers a command of the run printed, and fills that test's sheet: what was
@@ -16,7 +19,7 @@ Each test also owns how its sheet becomes certainty: a number from 0 to 1 that
 says how sure the sheet's value is, the same in meaning whatever test gave it,
 so that a scoring sheet can combine pieces of different tests alike. A test's
 interpretation takes that test's own sheet and the scale of the quantity it is
-read for (for a claim, the way from its value with no work to its target) and
+read for (for a measure, the way from its value with no work to its target) and
 gives {"certainty", "certainty_how": one sentence saying how it was reached}.
 Scores over splits and a count out of a number tried each reach it from their
 own range in their own way; a single measurement has nothing to measure its
@@ -28,11 +31,11 @@ A result that comes out differently each time it is measured (a model trained
 with another random seed, a stochastic simulation run again) has two tests,
 because two questions can be asked of the same runs and they have different
 answers. ``average_of_repeats`` is what the procedure gives on average: its
-range is of that average and closes in as runs are added, which fits a claim
+range is of that average and closes in as runs are added, which fits a measure
 about the procedure. ``one_more_run`` is what one further run is expected to
 give: its range is of a single run and does not close in, it settles at the
-spread of the runs, which fits a claim about one thing made once, such as the
-single model that will be handed in; read through the average, that claim
+spread of the runs, which fits a measure about one thing made once, such as the
+single model that will be handed in; read through the average, that measure
 would look surer than it is. Both differ from ``scores_over_splits`` in what
 they take for granted, not in the arithmetic of the average: hold-out parts of
 one data set share the cases a model was fitted on, so scores over them are
@@ -230,8 +233,11 @@ def _sheet(test: str, measured: dict, value, ends, level, measured_by: str, miss
 
 
 def scores_over_splits(scores: Sequence[float], level: float = 0.95) -> dict:
-    """The sheet of one model scored on several different hold-out splits: its mean score, and the range the mean
-    is expected to lie in, from the spread of the scores.
+    """The sheet of one model scored on several different hold-out splits, ``scores`` one for each split: "value",
+    the mean score; "lower" and "upper", the range the mean is expected to lie in at ``level``, from the spread of
+    the scores (None, with "missing" saying why, for fewer than two). For example
+    ``scores_over_splits([0.41, 0.38, 0.44, 0.40, 0.43])`` gives a sheet with
+    ``{"value": 0.412, "lower": 0.3824, "upper": 0.4416, "level": 0.95}``.
 
     ``scores`` are the scores the splits gave, one for each split, all by the same scoring rule. The uncertainty is
     the standard error of their mean times Student's t quantile at (1 + ``level``) / 2 with one less than the number
@@ -289,8 +295,10 @@ def scores_over_splits(scores: Sequence[float], level: float = 0.95) -> dict:
 
 
 def count_out_of(count: int, tried: int, level: float = 0.95) -> dict:
-    """The sheet of a count out of a number tried (hits among picks, files that pass among files run): the share,
-    and the range the true share is expected to lie in.
+    """The sheet of ``count`` out of ``tried`` (files that pass among files run): "value", the share; "lower" and
+    "upper", the range the true share is expected to lie in at ``level`` (None when nothing was tried). A count over
+    the number tried raises ValueError. For example ``count_out_of(6, 20)`` gives a sheet with
+    ``{"value": 0.3, "lower": 0.1455, "upper": 0.519, "level": 0.95}``.
 
     ``count`` and ``tried`` are whole numbers, 0 or more, with ``count`` no more than ``tried``; a float that is a
     whole number (6.0) is taken as that number, and any other float, a negative or a boolean is refused. The
@@ -320,8 +328,9 @@ def count_out_of(count: int, tried: int, level: float = 0.95) -> dict:
 
 
 def single_measurement(value: float) -> dict:
-    """The sheet of one measurement taken once: its value, with no uncertainty, since one number has nothing to
-    measure it from.
+    """The sheet of one measurement taken once: "value", ``value``; "lower", "upper" and "level" None, since one
+    number has nothing to measure its uncertainty from ("missing" says so). For example ``single_measurement(0.4)``
+    gives a sheet with ``{"value": 0.4, "lower": None, "upper": None, "level": None}``.
 
     The sheet's keys: test, measured, value, lower, upper, level, measured_by, missing, parameters, assumptions.
     ``measured`` holds value. ``lower``, ``upper`` and ``level`` are always None, and ``missing`` always says why.
@@ -408,15 +417,18 @@ def _filled(test: str, found: dict, which: str, measured_by: str, assumptions: l
 
 
 def average_of_repeats(values: Sequence[float], level: float = 0.95) -> dict:
-    """The sheet of a procedure's average result, from several independent runs of it: the mean of the values, and
-    the range the procedure's true average is expected to lie in.
+    """The sheet of a procedure's average result, from ``values``, one for each independent run: "value", their
+    mean; "lower" and "upper", the range the procedure's true average is expected to lie in at ``level``, which closes
+    in as runs are added (None for fewer than two). For example
+    ``average_of_repeats([0.21, 0.19, 0.22, 0.20, 0.23])`` gives a sheet with
+    ``{"value": 0.21, "lower": 0.1904, "upper": 0.2296, "level": 0.95}``.
 
     ``values`` are what the runs gave, one for each run, each run with randomness of its own. The uncertainty is the
     standard error of their mean times Student's t quantile at (1 + ``level``) / 2 with one less than the number of
     values as degrees of freedom, so the range holds the true average in ``level`` of cases however few the runs are
     (when they are normal and independent). It closes in as runs are added.
 
-    The range is of the average over many runs. What one further run gives can fall well outside it: for a claim
+    The range is of the average over many runs. What one further run gives can fall well outside it: for a measure
     about a single run, ``one_more_run`` is the test.
 
     The sheet's keys: test, measured, value, lower, upper, level, measured_by, missing, parameters, assumptions.
@@ -444,8 +456,11 @@ def average_of_repeats(values: Sequence[float], level: float = 0.95) -> dict:
 
 
 def one_more_run(values: Sequence[float], level: float = 0.95) -> dict:
-    """The sheet of what one further run of a procedure is expected to give, from several independent runs of it:
-    the mean of the values, and the range one more run is expected to fall in.
+    """The sheet of what one further run of a procedure is expected to give, from ``values``, one for each
+    independent run: "value", their mean; "lower" and "upper", the range one more run is expected to fall in at
+    ``level``, which does not close in as runs are added (None for fewer than two). For example
+    ``one_more_run([0.21, 0.19, 0.22, 0.20, 0.23])`` gives a sheet with
+    ``{"value": 0.21, "lower": 0.1619, "upper": 0.2581, "level": 0.95}``.
 
     ``values`` are what the runs gave, one for each run, each run with randomness of its own. The uncertainty is the
     spread of the values (their sample standard deviation) times the square root of (1 + 1 over the number of
@@ -454,7 +469,7 @@ def one_more_run(values: Sequence[float], level: float = 0.95) -> dict:
     average, and the two add. So the range holds one more run in ``level`` of cases (when the runs are normal and
     independent). It does not close in as runs are added; it settles at the spread of the runs.
 
-    This is the test for a claim about one thing made once, such as the single model that will be handed in. The
+    This is the test for a measure about one thing made once, such as the single model that will be handed in. The
     range of the procedure's average is narrower and is ``average_of_repeats``.
 
     The sheet's keys and ``measured`` are those of ``average_of_repeats``; ``lower`` and ``upper`` are here the
@@ -491,8 +506,8 @@ def _range_share(sheet: dict, scale: float) -> float | None:
 
 
 def _size(scale: float) -> str:
-    """The size of a claim's scale as it is said in words: the way from its value without work to its target is
-    signed (it runs downward for a claim where lower is better), and its size is what a range is a share of."""
+    """The size of a measure's scale as it is said in words: the way from its value without work to its target is
+    signed (it runs downward for a measure where lower is better), and its size is what a range is a share of."""
 
     return f"{abs(float(scale)):.6g}"
 

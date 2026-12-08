@@ -324,6 +324,80 @@ def test_outcomes_that_give_different_waits_come_back_as_a_range():
     assert "depends on what a go did" in read["words"]
 
 
+# -- a stop at what the credit can reach, told from a stop of a run still gaining -------------------------------------
+
+
+class ToALevel:
+    """Stops when the credit has reached ``level``. With ``refuses_more`` it raises on a credit above the level, as
+    an estimator for a finite target does; with ``short_by_gains`` it stops that many gains like the last one short
+    of the level; with ``worth`` it also stops after a go that gained less than that."""
+
+    def fit(self, record, settings):
+        credit = record[-1]["credit_after"]
+        if settings.get("refuses_more") and credit > settings["level"]:
+            raise ValueError("the credit is above the target")
+        left = settings["level"] - credit
+        return {"fitted": True, "expected_next_gain": max(left, 0.0), "upper": max(left, 0.0), "left": left,
+                "last": credit - record[-1]["credit_before"]}
+
+    def should_stop(self, fit_result, settings):
+        short = settings.get("short_by_gains", 0) * fit_result["last"]
+        return fit_result["left"] <= short or fit_result["last"] < settings.get("worth", 0.0)
+
+
+LEVEL = 1.0
+
+
+@pytest.mark.parametrize("rise", [0.06, 0.25, 0.3, 1.0])
+def test_a_rule_that_stops_when_its_credit_reaches_a_level_is_read_as_stopping_there_whatever_the_gain(rise):
+    read = read_stop_rule_robustly(ToALevel(), {"level": LEVEL}, [DID], rises=[rise])
+    at = read["at_the_gain"]
+    # The run is ended, and that is no stop of a run still gaining: the level found holds the rule's own.
+    assert at["ended_at"]["least"] is not None and at["ends_a_gaining_run"] is False
+    assert at["level"]["above"] < LEVEL <= at["level"]["at_most"]
+    assert "not of a run still gaining" in read["words"]
+
+
+@pytest.mark.parametrize("last_go", [1, 2, 4, 7])
+def test_a_rule_that_ends_a_run_at_a_fixed_go_is_read_as_ending_a_run_still_gaining_at_no_level(last_go):
+    # With a rise of 0.25 a stop at go 4 comes just as the credit reaches 1: it is told from a stop at 1 all the same.
+    read = read_stop_rule_robustly(AtAFixedGo(), {"last_go": last_go}, [DID], rises=[0.25])
+    at = read["at_the_gain"]
+    assert at["ended_at"]["least"] == last_go
+    assert at["level"] is None and at["ends_a_gaining_run"] is True
+    assert at["why_no_level"] in read["words"] and "ends a run that is still gaining" in read["words"]
+
+
+def test_the_same_rule_made_to_stop_one_gain_short_of_its_level_is_read_as_ending_a_run_still_gaining():
+    at_it = read_stop_rule_robustly(ToALevel(), {"level": LEVEL}, [DID], rises=[0.25])["at_the_gain"]
+    short = read_stop_rule_robustly(ToALevel(), {"level": LEVEL, "short_by_gains": 1}, [DID], rises=[0.25])["at_the_gain"]
+    assert short["ended_at"]["least"] == at_it["ended_at"]["least"] - 1
+    assert (at_it["ends_a_gaining_run"], short["ends_a_gaining_run"]) == (False, True)
+
+
+def test_a_rule_that_refuses_a_credit_above_its_target_is_read_at_that_level_and_the_refusal_is_no_fault():
+    # Gains of 0.3 take a made-up credit from 0.9 to 1.2, past the target, and an estimator for a finite target raises.
+    read = read_stop_rule_robustly(ToALevel(), {"level": LEVEL, "refuses_more": True}, [DID], rises=[0.3])
+    at = read["at_the_gain"]
+    assert at["ends_a_gaining_run"] is False and at["level"]["above"] < LEVEL <= at["level"]["at_most"]
+    # Every record it went wrong on had taken the credit past the level: said once, and not as faults of the rule.
+    assert read["past_the_level"] and set(read["past_the_level"]) == set(read["findings"])
+    assert "which no run's credit does" in read["words"] and "it went wrong at go" not in read["words"]
+
+
+def test_smaller_gains_the_rule_finds_not_worth_a_go_say_nothing_against_the_level():
+    # Gains of 0.25 are worth a go to this rule and gains of 0.2 are not: it ends a run of those at once.
+    read = read_stop_rule_robustly(ToALevel(), {"level": LEVEL, "worth": 0.22}, [DID], rises=[0.25])
+    at = read["at_the_gain"]
+    assert at["ends_a_gaining_run"] is False and at["level"]["above"] < LEVEL <= at["level"]["at_most"]
+    assert "under it" in at["shown"]
+
+
+def test_a_rule_that_lets_the_gaining_run_go_on_has_no_end_to_read_a_level_of():
+    at = read_stop_rule_robustly(Quiet(), {"wait": 3}, [DID], rises=[0.25])["at_the_gain"]
+    assert at["ended_at"]["least"] is None and at["level"] is None and at["ends_a_gaining_run"] is False
+
+
 @pytest.mark.parametrize(
     ("module", "outcomes"),
     [

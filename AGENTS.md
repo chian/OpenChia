@@ -20,39 +20,54 @@ the checks and graders, and both Episodes are described in
 **Organization of `gpal/`:**
 
 - `gpal/episodic_workflow/root/` is the root Episode's folder. Its first
-  `name_claims` choice sets up, from the task statement, its claims, what is
-  limited (uses, seconds) and the truths the task returns, each quoted and
-  checked, fixed once made. It enters task scores through a statistical test, by
-  one of three ways of learning (observed, calculated, simulated); it is shown
-  what its yield estimator expects of each way and what a scarce use costs, and
-  chooses for itself. Its credit is of three kinds, each scored on its own
+  `name_measures` choice sets up, from the task statement, its measures, the
+  subject and the conditions on what counts, what is limited (uses, seconds)
+  and the truths the task returns, each quoted and checked, fixed once made. It
+  enters task scores through a statistical test, by one of three ways of
+  learning (observed, calculated, simulated); it is shown what its yield
+  estimator expects of each way and what a scarce use costs, and chooses for
+  itself. Its credit is of three kinds, each scored on its own
   principle: sussing credit, for sussing out what the task provides; task
-  credit, for the task scores its work establishes on a claim; and forecast
+  credit, for the task scores its work establishes on a measure; and forecast
   credit, for a task score worked out ahead of the truth, by how accurate it is
-  expected to be and, once a trial has returned the truth, by how accurate it was.
+  expected to be and, once a trial has returned the truth, by how accurate it was. It
+  asks an Episode it had built for what would move its next choice: each piece
+  comes back as the found thing itself or as one word (`outcome_words`), a task
+  score comes with the command and the printed line that show it, and the root
+  reads no go of a child for it.
 - `root/design_child/` is the designing Episode's folder, which writes or revises
   one Episode folder, one step a go: it reads, searches, writes or patches one
-  file, checks the folder, or makes a short real run of it (one real go the
+  file, looks up example Episodes like the one it is writing, checks the folder, or makes a short real run of it (one real go the
   first time). After every go that changed the folder, the tests that change
   triggers run by themselves (they are built ahead of time and need nothing
   made up), then the code checks, and the graders judge it. Its credit is the
   scoring sheet's, on which what the folder does counts for more than what its
   files say: a static reading least, goes made with scripted parts more, a real
   run most. Writing a folder is a job with a finite target, so it is stopped by
-  the library's estimator for completions, not the one for an open search.
+  the library's estimator for completions, not the one for an open search. A fixed
+  fraction of its credit is kept for the criteria share: the tests of whether
+  the folder's report serves what its parent asked. Its own report says the
+  folder, whether code finds it ready to run, and the share of each level; the
+  checks and the sheets stay with it.
 - `root/refine_child/` is the refining Episode's folder, which the root may
   choose at any time for an Episode that has run: it tunes the numbers of that
   Episode's stop rule for its next run in the same task, by replaying the run's
   record under changed settings and by short timed test runs, weighing credit
   kept against time saved as the root's own weights say. Its credit is the
-  share of what there was to gain.
+  share of what there was to gain. It is told where that run's record is kept and
+  reads it itself; its report says what changed and what that does to a run, or
+  one word.
 - `gpal/episodic_workflow/episode_support/` is GPAL's support: the reusable tools
   Episodes bind by name (the single command, the file tools that read, write,
   patch and search and hand back each Python edit tested, asking the model, the
-  printed-number check, the statistical tests, the clock, the checks of an
+  printed-number check, the statistical tests, the clock, the four words for how what was tried came out
+  (`outcome_words`), the lookup of example Episodes like the one being designed
+  (`example_lookup`, with a worked parent and child in `example_episodes/`), the checks of an
   Episode folder, the graders that judge one, and the tests of a folder built
   ahead of time: a static reading, goes made with scripted parts, what each
-  function reads against what it is handed, the reading of a real run, and the
+  function reads against what it is handed, the reading of a real run, the pairs of scripted runs
+  that test whether a report tells apart what its parent must choose between
+  (`tells_apart`), and the
   table of which test a change to which file triggers and what each needs in
   place). Nothing only one Episode uses goes in it.
 - `gpal/run.py`, `config.py`, `__main__.py`, `__init__.py` are the entry; it
@@ -106,6 +121,11 @@ back from the record and never makes it twice.
   parent responds only by what it commissions next, and a new commission is a new
   run that has no memory of an earlier run: it starts from its message and finds
   the working folder as the work so far has left it.
+- A report says what came of the whole run, not of each step. Each piece asked
+  comes back as the found thing itself, with where it stands, or as one word:
+  `nothing_there`, `not_looked` or `could_not_look`. That nothing was found is a
+  result the parent steers by, however many goes it took; it is never told as a
+  count of steps. What an Episode tried on the way stays in its own summary.
 - The root does the spending itself. A step that uses up something finite or
   cannot be undone is never given to a child and a child is never told how to take
   it; a child works out what the best move is and reports the exact step, prepared,

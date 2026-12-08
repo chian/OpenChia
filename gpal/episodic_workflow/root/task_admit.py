@@ -14,21 +14,19 @@ import sys
 from typing import Any, Callable
 
 from gpal.episodic_workflow.episode_support.model_asking import Rejection
-from gpal.episodic_workflow.episode_support.report_reading import admitted_needs, need_problems
-from gpal.episodic_workflow.episode_support.settings_replay import balance
+from gpal.episodic_workflow.episode_support.report_reading import NEED_PARTS, admitted_needs, need_problems
+from gpal.episodic_workflow.episode_support.settings_replay import EVEN, balance
 from gpal.episodic_workflow.episode_support.statistical_tests import TESTS
 
 from . import credit as root_credit
-from .credit import ABOUT, CAN_SHOW, CONDITIONS, COVERS, LEAVES_OUT, PARTS_FOUND
+from .credit import CAN_SHOW, CONDITIONS, COVERS, LEAVES_OUT, PARTS_FOUND, SUBJECT
 from .messages.internal_summary import PARTS_ADDED
-from .messages.msg_to_child import BUILT_AROUND, NEEDS, ROWS_FOR
+from .messages.msg_to_child import BUILT_AROUND, NEEDS, SCORES_FOR
 from .task_saved import SAVED
-from .task_view import _GoContext, _has_run, _last_goes
+from .task_view import _GoContext, _has_run
 from .task_words import (
-    ALL,
     CALCULATED,
     CAN_SHOW_FORM,
-    CLAIM_FORM,
     CONDITION_FORM,
     HIGHER,
     HOW_HARD,
@@ -37,6 +35,7 @@ from .task_words import (
     ITEM_KINDS,
     LIMIT_FORM,
     LOWER,
+    MEASURE_FORM,
     NAMED_WAYS,
     OBSERVED,
     ONE_MEASUREMENT,
@@ -47,24 +46,24 @@ from .task_words import (
     SECONDS,
     SHOWS,
     SIMULATED,
+    SUBJECT_FORM,
     TRUTH_FORM,
     USES,
-    WHOLE,
 )
 
 FOLDER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*\Z")
-CLAIM_TEXTS = ("name", "meaning", "quoted_from_task")
-CLAIM_NUMBERS = ("without_work", "target", "change_that_matters", "weight")
+MEASURE_TEXTS = ("name", "meaning", "quoted_from_task")
+MEASURE_NUMBERS = ("without_work", "target", "change_that_matters", "weight")
 LIMIT_PARTS = ("name", "what", "unit", "amount", "quoted_from_task")
-TRUTH_PARTS = ("name", "what", "claim", "limit", "quoted_from_task")
+TRUTH_PARTS = ("name", "what", "measure", "limit", "quoted_from_task")
 ITEM_TEXTS = ("name", "what", "how", "mark")
 ITEM_PARTS = ("name", "kind", "what", "how", "mark", "quoted_from_task", "seen_in", "spends")
 # The parts of an item that say what it can show, cover and leave out, each kept as the model gave it.
 SHOWN_PARTS = (CAN_SHOW, COVERS, LEAVES_OUT)
 # Where a sussing go's outcome says which items were taken on their words from the statement with their "seen_in" left out.
 SEEN_LEFT_OUT = "seen_in_left_out"
-# Where a sussing go's or a naming go's outcome says which entries of the parts of an item or a claim are kept but not
-# paid for, with why: the words code did not find and where it looked, or what else is wrong with the entry. It holds
+# Where a sussing go's or a naming go's outcome says which entries of the parts of an item, or of the subject and the
+# conditions, are kept but not paid for, with why: the words code did not find and where it looked, or what else is wrong with the entry. It holds
 # the parts a sussing go added to items sussed out before under PARTS_ADDED.
 PARTS_NOT_FOUND = "parts_not_found"
 
@@ -98,7 +97,7 @@ def _number(value: dict[str, Any], name: str, where: str) -> int | float:
     return number
 
 
-def _claim_number(value: dict[str, Any], name: str, where: str) -> float:
+def _measure_number(value: dict[str, Any], name: str, where: str) -> float:
     """The named part as a float, the form the root's credit and its limits work in."""
 
     try:
@@ -108,7 +107,7 @@ def _claim_number(value: dict[str, Any], name: str, where: str) -> float:
 
 
 def _above_zero(value: dict[str, Any], name: str, where: str) -> float:
-    number = _claim_number(value, name, where)
+    number = _measure_number(value, name, where)
     if number <= 0:
         raise Rejection("malformed_part", where, f'"{name}" is above 0')
     return number
@@ -132,72 +131,72 @@ def _quoted(value: dict[str, Any], where: str, statement: str, says: str) -> str
     return _found(_text(value, "quoted_from_task", f"{where}.quoted_from_task"), f"{where}.quoted_from_task", statement, says)
 
 
-def _about(value: dict[str, Any], where: str) -> list[Any]:
-    """What a claim is about, as given: runs of words of the statement that name the particular thing it concerns; []
+def _subject(value: dict[str, Any]) -> list[Any]:
+    """The subject, as given: runs of words of the statement that name the particular thing the result concerns; []
     when it gives none."""
 
-    about = _quotes(value.get(ABOUT))
-    if about is None:
-        raise Rejection("malformed_part", f"{where}.{ABOUT}", f'"{ABOUT}" is a list of runs of words copied from the task statement')
-    return about
+    subject = _quotes(value.get(SUBJECT))
+    if subject is None:
+        raise Rejection("malformed_part", SUBJECT, f'"{SUBJECT}" is a list of runs of words copied from the task statement: {SUBJECT_FORM}')
+    return subject
 
 
-def _conditions(value: dict[str, Any], where: str) -> list[dict[str, Any]]:
-    """Each condition the statement puts on what counts for a claim, named once, with its words as given."""
+def _conditions(value: dict[str, Any]) -> list[dict[str, Any]]:
+    """Each condition the statement puts on what counts, named once, with its words as given."""
 
     named = value.get(CONDITIONS)
     if named is None:
         return []
     if not isinstance(named, list):
-        raise Rejection("malformed_part", f"{where}.{CONDITIONS}", f'"{CONDITIONS}" is a list, [] when the statement puts none: {CONDITION_FORM}')
+        raise Rejection("malformed_part", CONDITIONS, f'"{CONDITIONS}" is a list, [] when the statement puts none: {CONDITION_FORM}')
     conditions = []
     for index, condition in enumerate(named):
-        at = f"{where}.{CONDITIONS}[{index}]"
+        at = f"{CONDITIONS}[{index}]"
         if not isinstance(condition, dict):
             raise Rejection("malformed_part", at, f"a condition is {CONDITION_FORM}")
         conditions.append({"name": _text(condition, "name", f"{at}.name"), "quoted_from_task": condition.get("quoted_from_task")})
-    _names_differ(conditions, f"{where}.{CONDITIONS}")
+    _names_differ(conditions, CONDITIONS)
     return conditions
 
 
-def _claim_parts_found(claim: dict[str, Any], statement: str) -> tuple[list[str], list[dict[str, str]]]:
-    """The entries of a claim's "about" and "conditions" whose words stand in the task statement, each as
+def _subject_and_conditions_found(
+    subject: list[Any], conditions: list[dict[str, Any]], statement: str
+) -> tuple[list[str], list[dict[str, str]]]:
+    """The entries of the subject and the conditions whose words stand in the task statement, each as
     "<part>[<index>]"; and each other entry, with why."""
 
     sources = [("the task statement", statement, "")]
     found, not_found = [], []
-    words = [(f"{ABOUT}[{index}]", entry) for index, entry in enumerate(claim[ABOUT])]
-    words += [(f"{CONDITIONS}[{index}]", condition["quoted_from_task"]) for index, condition in enumerate(claim[CONDITIONS])]
+    words = [(f"{SUBJECT}[{index}]", entry) for index, entry in enumerate(subject)]
+    words += [(f"{CONDITIONS}[{index}]", condition["quoted_from_task"]) for index, condition in enumerate(conditions)]
     for part, quote in words:
         why = _found_in(quote, sources)
         if why is None:
             found.append(part)
         else:
-            not_found.append({"name": claim["name"], "part": part, "why": why})
+            not_found.append({"part": part, "why": why})
     return found, not_found
 
 
-def _claim(value: Any, where: str, statement: str) -> dict[str, Any]:
-    """One claim in its form, with its quote found in the task statement, and what it is about and each condition as given."""
+def _measure(value: Any, where: str, statement: str) -> dict[str, Any]:
+    """One measure in its form, with its quote found in the task statement."""
 
     if not isinstance(value, dict):
-        raise Rejection("malformed_part", where, f"a claim is an object: {CLAIM_FORM}")
-    claim: dict[str, Any] = {name: _text(value, name, f"{where}.{name}") for name in ("name", "meaning")}
-    claim.update({name: _claim_number(value, name, f"{where}.{name}") for name in CLAIM_NUMBERS})
-    claim["better"] = value.get("better")
-    if claim["better"] not in (HIGHER, LOWER):
+        raise Rejection("malformed_part", where, f"a measure is an object: {MEASURE_FORM}")
+    measure: dict[str, Any] = {name: _text(value, name, f"{where}.{name}") for name in ("name", "meaning")}
+    measure.update({name: _measure_number(value, name, f"{where}.{name}") for name in MEASURE_NUMBERS})
+    measure["better"] = value.get("better")
+    if measure["better"] not in (HIGHER, LOWER):
         raise Rejection("malformed_part", f"{where}.better", f'"better" is "{HIGHER}" or "{LOWER}"')
-    if not (claim["target"] > claim["without_work"] if claim["better"] == HIGHER else claim["target"] < claim["without_work"]):
+    if not (measure["target"] > measure["without_work"] if measure["better"] == HIGHER else measure["target"] < measure["without_work"]):
         raise Rejection(
-            "malformed_part", f"{where}.target", f'with "better": "{claim["better"]}" the target is {claim["better"]} than without_work'
+            "malformed_part", f"{where}.target", f'with "better": "{measure["better"]}" the target is {measure["better"]} than without_work'
         )
     for name in ("change_that_matters", "weight"):
-        if claim[name] <= 0:
+        if measure[name] <= 0:
             raise Rejection("malformed_part", f"{where}.{name}", f'"{name}" is above 0')
-    claim["quoted_from_task"] = _quoted(value, where, statement, "the work is judged on this quantity")
-    claim[ABOUT] = _about(value, where)
-    claim[CONDITIONS] = _conditions(value, where)
-    return {name: claim[name] for name in ("name", "meaning", "better", *CLAIM_NUMBERS, "quoted_from_task", ABOUT, CONDITIONS)}
+    measure["quoted_from_task"] = _quoted(value, where, statement, "the work is judged on this quantity")
+    return {name: measure[name] for name in ("name", "meaning", "better", *MEASURE_NUMBERS, "quoted_from_task")}
 
 
 def _limit(value: Any, where: str, statement: str) -> dict[str, Any]:
@@ -214,31 +213,33 @@ def _limit(value: Any, where: str, statement: str) -> dict[str, Any]:
     return {name: limit[name] for name in LIMIT_PARTS}
 
 
-def _told_about(value: dict[str, Any], where: str, claims: list[str]) -> str | list[str]:
-    """A truth's "claim" as given, one name or a non-empty list of names, once each code has checked that every name
-    is one of the claims named with it and that none is given twice."""
+def _told_about(value: dict[str, Any], where: str, measures: list[str]) -> str | list[str]:
+    """A truth's "measure" as given, one name or a non-empty list of names, once each code has checked that every name
+    is one of the measures named with it and that none is given twice."""
 
-    named = value.get("claim")
+    named = value.get("measure")
     if not isinstance(named, str) and not (isinstance(named, list) and named and all(isinstance(name, str) for name in named)):
-        raise Rejection("malformed_part", f"{where}.claim", f'"claim" is the name of one of the claims named with it, or a list of their names: {claims}')
-    names = root_credit.told_about({"claim": named})
-    unknown = [name for name in names if name not in claims]
+        raise Rejection(
+            "malformed_part", f"{where}.measure", f'"measure" is the name of one of the measures named with it, or a list of their names: {measures}'
+        )
+    names = root_credit.told_about({"measure": named})
+    unknown = [name for name in names if name not in measures]
     if unknown:
-        raise Rejection("unknown_claim", f"{where}.claim", f"{unknown} are not claims named with it; the claims: {claims}")
+        raise Rejection("unknown_measure", f"{where}.measure", f"{unknown} are not measures named with it; the measures: {measures}")
     twice = sorted({name for name in names if names.count(name) > 1})
     if twice:
-        raise Rejection("named_twice", f"{where}.claim", f"{twice} are given more than once; name each claim it tells about once")
+        raise Rejection("named_twice", f"{where}.measure", f"{twice} are given more than once; name each measure it tells about once")
     return named
 
 
-def _truth(value: Any, where: str, statement: str, claims: list[str], limits: list[dict[str, Any]]) -> dict[str, Any]:
-    """One truth in its form, naming the claims it tells about and a limit of uses named with it, with its quote found
+def _truth(value: Any, where: str, statement: str, measures: list[str], limits: list[dict[str, Any]]) -> dict[str, Any]:
+    """One truth in its form, naming the measures it tells about and a limit of uses named with it, with its quote found
     in the task statement."""
 
     if not isinstance(value, dict):
         raise Rejection("malformed_part", where, f"a truth is an object: {TRUTH_FORM}")
     truth: dict[str, Any] = {name: _text(value, name, f"{where}.{name}") for name in ("name", "what")}
-    truth["claim"] = _told_about(value, where, claims)
+    truth["measure"] = _told_about(value, where, measures)
     uses = [limit["name"] for limit in limits if limit["unit"] == USES]
     truth["limit"] = value.get("limit")
     if truth["limit"] is not None and truth["limit"] not in uses:
@@ -276,37 +277,47 @@ def _how_hard(value: dict[str, Any]) -> str:
     return how_hard
 
 
-def _admit_name_claims(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
+def _admit_name_measures(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     summary = context.summary
-    if summary["claims"]:
+    if summary["measures"]:
         return {
-            "claims": list(summary["claims"]),
+            "measures": list(summary["measures"]),
+            SUBJECT: list(summary[SUBJECT]),
+            CONDITIONS: list(summary[CONDITIONS]),
+            **({PARTS_FOUND: list(summary[PARTS_FOUND])} if summary[PARTS_FOUND] else {}),
             "limits": [{part: limit[part] for part in LIMIT_PARTS} for limit in summary.get("limits", [])],
             "truths": [{part: truth[part] for part in TRUTH_PARTS} for truth in summary.get("truths", [])],
             HOW_HARD: summary.get(HOW_HARD),
             "already_fixed": True,
         }
     statement = summary["task"]
-    named = value.get("claims")
+    named = value.get("measures")
     if not isinstance(named, list) or not named:
-        raise Rejection("missing_part", "claims", "claims is a list of at least one claim")
-    claims = [_claim(entry, f"claims[{index}]", statement) for index, entry in enumerate(named)]
-    _names_differ(claims, "claims")
-    not_found = []
-    for claim in claims:
-        found, missed = _claim_parts_found(claim, statement)
-        claim |= {PARTS_FOUND: found} if found else {}
-        not_found += missed
+        raise Rejection("missing_part", "measures", "measures is a list of at least one measure")
+    measures = [_measure(entry, f"measures[{index}]", statement) for index, entry in enumerate(named)]
+    _names_differ(measures, "measures")
+    subject = _subject(value)
+    conditions = _conditions(value)
+    found, not_found = _subject_and_conditions_found(subject, conditions, statement)
     how_hard = _how_hard(value)
     limits = [_limit(entry, f"limits[{index}]", statement) for index, entry in enumerate(_listed(value, "limits"))]
     _names_differ(limits, "limits")
     timed = [limit["name"] for limit in limits if limit["unit"] == SECONDS]
     if len(timed) > 1:
         raise Rejection("malformed_part", "limits", f'at most one limit is in "{SECONDS}", the time the task allows; these are: {timed}')
-    names = [claim["name"] for claim in claims]
+    names = [measure["name"] for measure in measures]
     truths = [_truth(entry, f"truths[{index}]", statement, names, limits) for index, entry in enumerate(_listed(value, "truths"))]
     _names_differ(truths, "truths")
-    return {"claims": claims, "limits": limits, "truths": truths, HOW_HARD: how_hard, **({PARTS_NOT_FOUND: not_found} if not_found else {})}
+    return {
+        "measures": measures,
+        SUBJECT: subject,
+        CONDITIONS: conditions,
+        "limits": limits,
+        "truths": truths,
+        HOW_HARD: how_hard,
+        **({PARTS_FOUND: found} if found else {}),
+        **({PARTS_NOT_FOUND: not_found} if not_found else {}),
+    }
 
 
 def _admit_nothing(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
@@ -329,20 +340,20 @@ def _admit_design(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     went_wrong = _optional_text(value, "went_wrong")
     if went_wrong is not None:
         chosen["went_wrong"] = went_wrong
-    if value.get(ROWS_FOR) is not None:
-        chosen[ROWS_FOR] = _rows_for(value[ROWS_FOR], context)
+    if value.get(SCORES_FOR) is not None:
+        chosen[SCORES_FOR] = _scores_for(value[SCORES_FOR], context)
     if value.get(BUILT_AROUND) is not None:
         chosen[BUILT_AROUND] = _built_around(value[BUILT_AROUND], context)
-    chosen[NEEDS] = _needs(value.get(NEEDS), chosen.get(ROWS_FOR), context)
+    chosen[NEEDS] = _needs(value.get(NEEDS), chosen.get(SCORES_FOR), context)
     return chosen
 
 
-def _needs(needs: Any, rows_for: list[str] | None, context: _GoContext) -> list[dict[str, Any]]:
-    """The needs of a design choice as the library admits them: a need's "claim" names one of the claims the new
-    Episode's report is to hold rows for."""
+def _needs(needs: Any, scores_for: list[str] | None, context: _GoContext) -> list[dict[str, Any]]:
+    """The needs of a design choice as the library admits them: a need's "measure" names one of the measures the new
+    Episode's report is to hold task scores for."""
 
-    claims = [claim["name"] for claim in context.summary["claims"]] if rows_for is None else rows_for
-    problems = need_problems(needs, claims)
+    measures = [measure["name"] for measure in context.summary["measures"]] if scores_for is None else scores_for
+    problems = need_problems(needs, measures)
     if problems:
         raise Rejection("malformed_part", NEEDS, "; ".join(problems))
     return admitted_needs(needs)
@@ -369,13 +380,14 @@ def _built_around(named: Any, context: _GoContext) -> list[str]:
     return list(dict.fromkeys(named))
 
 
-def _rows_for(named: Any, context: _GoContext) -> list[str]:
-    """The claims a design choice names for the new Episode's report to hold rows for, in the order the claims were named."""
+def _scores_for(named: Any, context: _GoContext) -> list[str]:
+    """The measures a design choice names for the new Episode's report to hold task scores for, in the order the
+    measures were named."""
 
-    claims = [claim["name"] for claim in context.summary["claims"]]
-    if not isinstance(named, list) or any(name not in claims for name in named):
-        raise Rejection("unknown_claim", ROWS_FOR, f'"{ROWS_FOR}" is a list of names of the claims you named: {claims}')
-    return [name for name in claims if name in named]
+    measures = [measure["name"] for measure in context.summary["measures"]]
+    if not isinstance(named, list) or any(name not in measures for name in named):
+        raise Rejection("unknown_measure", SCORES_FOR, f'"{SCORES_FOR}" is a list of names of the measures you named: {measures}')
+    return [name for name in measures if name in named]
 
 
 def _message(entry: Any, where: str, context: _GoContext) -> tuple[str, dict[str, Any]]:
@@ -487,13 +499,13 @@ def _found_in(words: Any, sources: list[tuple[str, str, str]]) -> str | None:
     return f"code looked for these words in {named}, and did not find them there"
 
 
-def _can_show_problem(entry: Any, claims: list[str], sources: list[tuple[str, str, str]]) -> str | None:
+def _can_show_problem(entry: Any, measures: list[str], sources: list[tuple[str, str, str]]) -> str | None:
     """Why one entry of an item's "can_show" is not paid for; None when it is."""
 
     if not isinstance(entry, dict):
         return f"an entry is {CAN_SHOW_FORM}"
-    if entry.get("claim") not in claims:
-        return f'"claim" is the name of one of your claims: {claims}' if claims else "no claim is named yet; name your claims first"
+    if entry.get("measure") not in measures:
+        return f'"measure" is the name of one of your measures: {measures}' if measures else "no measure is named yet; name your measures first"
     if entry.get("shows") not in SHOWS:
         return f'"shows" is one of {", ".join(SHOWS)}'
     return _found_in(entry.get("quoted"), sources)
@@ -519,7 +531,7 @@ def _shown_parts(
 
     name = item["name"].strip()
     sources = _sources(context, goes)
-    claims = [claim["name"] for claim in context.summary["claims"]]
+    measures = [measure["name"] for measure in context.summary["measures"]]
     kept: dict[str, list[Any]] = {}
     found: list[str] = []
     not_found: list[dict[str, str]] = []
@@ -535,7 +547,7 @@ def _shown_parts(
             continue
         kept[part] = new
         for index, entry in enumerate(new, start=len(holds)):
-            why = _can_show_problem(entry, claims, sources) if part == CAN_SHOW else _found_in(entry, sources)
+            why = _can_show_problem(entry, measures, sources) if part == CAN_SHOW else _found_in(entry, sources)
             if why is None:
                 found.append(f"{part}[{index}]")
             else:
@@ -698,18 +710,18 @@ def _measurement(value: Any) -> bool:
     return not isinstance(value, bool) and isinstance(value, (int, float)) and not (isinstance(value, float) and not math.isfinite(value))
 
 
-def _entry(entry: Any, where: str, claims: list[str]) -> dict[str, Any]:
-    """One entry of an enter choice: its claim, its test, and each of that test's measurements, a finite number or a
+def _entry(entry: Any, where: str, measures: list[str]) -> dict[str, Any]:
+    """One entry of an enter choice: its measure, its test, and each of that test's measurements, a finite number or a
     non-empty list of them. Whether the test's grader can take them is the grader's to say."""
 
     if not isinstance(entry, dict):
-        raise Rejection("malformed_part", where, 'each entry is {"claim": <claim name>, "test": <a test>, <its measurements>}')
-    if entry.get("claim") not in claims:
-        raise Rejection("unknown_claim", f"{where}.claim", f"the claims you named: {claims}")
+        raise Rejection("malformed_part", where, 'each entry is {"measure": <measure name>, "test": <a test>, <its measurements>}')
+    if entry.get("measure") not in measures:
+        raise Rejection("unknown_measure", f"{where}.measure", f"the measures you named: {measures}")
     test = entry.get("test") or ONE_MEASUREMENT
     if test not in TESTS:
         raise Rejection("unknown_test", f"{where}.test", f'"test" is left out or one of: {", ".join(TESTS)}')
-    admitted = {"claim": entry["claim"], "test": test}
+    admitted = {"measure": entry["measure"], "test": test}
     for name in TESTS[test].measures:
         measured = entry.get(name)
         if not (_measurement(measured) or (isinstance(measured, list) and measured and all(map(_measurement, measured)))):
@@ -772,49 +784,18 @@ def _admit_enter(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     way, truth = _way_and_truth(value, carried[from_go], context.summary)
     entries = value.get("entries")
     if not isinstance(entries, list) or not entries:
-        raise Rejection("missing_part", "entries", '"entries" is a list of at least one {"claim", "test", <its measurements>}')
-    claims = [claim["name"] for claim in context.summary["claims"]]
+        raise Rejection("missing_part", "entries", '"entries" is a list of at least one {"measure", "test", <its measurements>}')
+    measures = [measure["name"] for measure in context.summary["measures"]]
     return {
         "from_go": from_go,
         "way": way,
         "truth": truth,
-        "entries": [_entry(entry, f"entries[{index}]", claims) for index, entry in enumerate(entries)],
+        "entries": [_entry(entry, f"entries[{index}]", measures) for index, entry in enumerate(entries)],
     }
 
 
-def _admit_look_inside(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
-    name = value.get("episode")
-    if not _has_run(context.summary, name):
-        ran = sorted(episode for episode in context.summary["episodes"] if _has_run(context.summary, episode))
-        raise Rejection("not_run", "episode", f"the Episodes you have run: {ran}")
-    held = _last_goes(context.children, name)
-    if held is None:
-        raise Rejection(
-            "run_not_kept",
-            "episode",
-            f"no goes of the last run of {name} are held for this run of yours, so it cannot be looked inside; "
-            "running it again makes a run that can",
-        )
-    count = len(held)
-    goes = value.get("goes")
-    if goes == ALL:
-        goes = list(range(1, count + 1))
-    elif not isinstance(goes, list) or any(
-        isinstance(go, bool) or not isinstance(go, int) or not 1 <= go <= count for go in goes
-    ):
-        raise Rejection("malformed_part", "goes", f'"goes" is "{ALL}" or a list of go numbers from 1; its last run made {count} goes')
-    text = value.get("text")
-    if text != WHOLE and not (
-        isinstance(text, dict)
-        and set(text) == {"first", "last"}
-        and all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in text.values())
-    ):
-        raise Rejection("malformed_part", "text", f'"text" is "{WHOLE}" or {{"first": n, "last": m}} with whole numbers from 0')
-    return {"episode": name, "goes": list(goes), "text": text}
-
-
 ADMIT: dict[str, Callable[[dict[str, Any], _GoContext], dict[str, Any]]] = {
-    "name_claims": _admit_name_claims,
+    "name_measures": _admit_name_measures,
     "note": _admit_note,
     "read_task": _admit_nothing,
     "design": _admit_design,
@@ -822,28 +803,185 @@ ADMIT: dict[str, Callable[[dict[str, Any], _GoContext], dict[str, Any]]] = {
     "refine": _admit_refine,
     "carry_out": _admit_carry_out,
     "enter": _admit_enter,
-    "look_inside": _admit_look_inside,
     "end": _admit_nothing,
 }
+
+# -- the form of a choice -----------------------------------------------------
+
+# The form of each kind of piece, as the JSON schema gives it, stating what the admitter requires of its shape.
+_TEXT = {"type": "string", "minLength": 1}  # as _text reads it: text that is not empty
+_ANY_TEXT = {"type": "string"}
+_TEXT_OR_NULL = {"type": ["string", "null"]}
+# The name of something the run holds (an Episode built, a measure, a truth, a limit, an item): none is empty.
+_NAME = _TEXT
+_NAME_OR_NULL = {"type": ["string", "null"], "minLength": 1}
+_NAMES = {"type": "array", "items": _NAME}
+_TEXTS = {"type": "array", "items": _ANY_TEXT}
+_NUMBER = {"type": "number"}
+
+
+def _object_schema(pieces: dict[str, Any], optional: tuple[str, ...] = ()) -> dict[str, Any]:
+    """The form of an object that holds ``pieces``, each with its form, every one required but those in ``optional``."""
+
+    required = [name for name in pieces if name not in optional]
+    return {"type": "object", "properties": dict(pieces), **({"required": required} if required else {})}
+
+
+def _list_schema(entry: dict[str, Any], fewest: int = 0) -> dict[str, Any]:
+    """The form of a list of entries in the form ``entry``, at least ``fewest`` of them."""
+
+    return {"type": "array", **({"minItems": fewest} if fewest else {}), "items": entry}
+
+
+_MEASURE_SCHEMA = _object_schema(
+    {
+        "name": _TEXT,
+        "meaning": _TEXT,
+        "better": {"type": "string", "enum": [HIGHER, LOWER]},
+        **{name: _NUMBER for name in MEASURE_NUMBERS},
+        "quoted_from_task": _TEXT,
+    }
+)
+_CONDITION_SCHEMA = _object_schema({"name": _TEXT, "quoted_from_task": _ANY_TEXT}, optional=("quoted_from_task",))
+_LIMIT_SCHEMA = _object_schema(
+    {
+        "name": _TEXT,
+        "what": _TEXT,
+        "unit": {"type": "string", "enum": [USES, SECONDS]},
+        "amount": {"type": ["number", "null"]},
+        "quoted_from_task": _TEXT,
+    },
+    optional=("amount",),
+)
+_TRUTH_SCHEMA = _object_schema(
+    {
+        "name": _TEXT,
+        "what": _TEXT,
+        # One measure's name, or a list of at least one.
+        "measure": {"type": ["string", "array"], "minLength": 1, "minItems": 1, "items": _NAME},
+        "limit": _NAME_OR_NULL,
+        "quoted_from_task": _TEXT,
+    },
+    optional=("limit",),
+)
+_ITEM_SCHEMA = _object_schema(
+    {
+        "name": _TEXT,
+        "kind": {"type": "string", "enum": list(ITEM_KINDS)},
+        "what": _TEXT,
+        "how": _TEXT,
+        "mark": _TEXT,
+        "quoted_from_task": _TEXT_OR_NULL,
+        "seen_in": {"type": ["object", "null"], "properties": {"go": {"type": "integer"}, "text": _TEXT}, "required": ["go", "text"]},
+        "spends": _NAME_OR_NULL,
+        CAN_SHOW: _list_schema(
+            _object_schema(
+                {"measure": _ANY_TEXT, "shows": {"type": "string", "enum": list(SHOWS)}, "quoted": _ANY_TEXT},
+                optional=("measure", "shows", "quoted"),
+            )
+        ),
+        COVERS: _TEXTS,
+        LEAVES_OUT: _TEXTS,
+    },
+    optional=("quoted_from_task", "seen_in", "spends", *SHOWN_PARTS),
+)
+_NEED_SCHEMA = _object_schema({**{part: _TEXT for part in NEED_PARTS}, "measure": _NAME_OR_NULL}, optional=("measure",))
+# What one entry of a run choice holds beside the Episode it names, which a refine's "run" holds too.
+_RUN_PIECES = {"settle": _TEXT, "for": _TEXT, "asked": _TEXTS, "given": {"type": "object"}}
+_RUN_OPTIONAL = ("asked", "given")
+# A measurement of a test: a number, or a list of at least one. Which of them an entry needs turns on its test,
+# which the keywords the form is written in cannot say inside a list, so each is named and none required.
+_MEASUREMENTS = {
+    name: {"type": ["number", "array"], "minItems": 1, "items": _NUMBER}
+    for name in dict.fromkeys(name for test in TESTS.values() for name in test.measures)
+}
+_ENTRY_SCHEMA = _object_schema(
+    {"measure": _NAME, "test": {"type": "string", "enum": list(TESTS)}, **_MEASUREMENTS}, optional=("test", *_MEASUREMENTS)
+)
+
+# What each choice holds beyond "choice" and "why", in the order the words show it: each piece with its form, and
+# the pieces its admitter does without.
+CHOICE_PIECES: dict[str, tuple[dict[str, Any], tuple[str, ...]]] = {
+    "name_measures": (
+        {
+            "measures": _list_schema(_MEASURE_SCHEMA, fewest=1),
+            SUBJECT: _TEXTS,
+            CONDITIONS: _list_schema(_CONDITION_SCHEMA),
+            "limits": _list_schema(_LIMIT_SCHEMA),
+            "truths": _list_schema(_TRUTH_SCHEMA),
+            HOW_HARD: {"type": "string", "enum": list(HOW_HARD_LEVELS)},
+        },
+        (SUBJECT, CONDITIONS, "limits", "truths"),
+    ),
+    "note": ({"items": _list_schema(_ITEM_SCHEMA, fewest=1)}, ()),
+    "read_task": ({}, ()),
+    "design": (
+        {
+            "name": _TEXT,
+            "settle": _TEXT,
+            NEEDS: _list_schema(_NEED_SCHEMA, fewest=1),
+            "known": _TEXT,
+            "revise": _ANY_TEXT,
+            "went_wrong": _ANY_TEXT,
+            SCORES_FOR: _NAMES,
+            BUILT_AROUND: _NAMES,
+        },
+        ("revise", "went_wrong", SCORES_FOR, BUILT_AROUND),
+    ),
+    "run": ({"runs": _list_schema(_object_schema({"episode": _NAME, **_RUN_PIECES}, optional=_RUN_OPTIONAL), fewest=1)}, ()),
+    "refine": (
+        {
+            "episode": _NAME,
+            REFINE_FOR: _object_schema({name: _NUMBER for name in EVEN}, optional=tuple(EVEN)),
+            "run": _object_schema(_RUN_PIECES, optional=_RUN_OPTIONAL),
+        },
+        ("run",),
+    ),
+    "carry_out": (
+        {"command": _TEXT, "truth": _NAME, "spends": _object_schema({"limit": _NAME, "amount": _NUMBER})},
+        ("truth", "spends"),
+    ),
+    "enter": (
+        {
+            "from_go": {"type": "integer"},
+            "way": {"type": "string", "enum": list(NAMED_WAYS)},
+            "truth": _NAME,
+            "entries": _list_schema(_ENTRY_SCHEMA, fewest=1),
+        },
+        ("way", "truth"),
+    ),
+    "end": ({}, ()),
+}
+
+
+def _branch(choice: str) -> dict[str, Any]:
+    """The branch of the form one choice falls in: its pieces, and those its admitter cannot do without required."""
+
+    pieces, optional = CHOICE_PIECES[choice]
+    required = [name for name in pieces if name not in optional]
+    return {"properties": {"choice": {"enum": [choice]}, **pieces}, **({"required": required} if required else {})}
+
 
 # The form of a choice as a JSON schema, which goes to the model service with each ask. Asked only for a JSON
 # object, a model that opens every reply with a sentence about what it will do next gave that sentence as the
 # object, and no choice; asked the same questions with a form like this one, it gave a choice every time. The
-# names are ADMIT's own, so the form names exactly the choices the admitter takes. It holds the two parts every
-# choice opens with and forbids no other: the further parts of each are the admitter's. The one exception is
-# name_claims's "how_hard": it is required, and the service is told so, with its three values, by the branch of
-# "anyOf" that name_claims falls in; every other choice falls in the other branch, which asks nothing more.
+# names are ADMIT's own, so the form names exactly the choices the admitter takes. Every choice opens with "choice"
+# and "why"; what else a choice holds is said by the branch of "anyOf" it falls in, one branch a choice, which
+# states what that choice's admitter requires of an answer's shape: the pieces it cannot do without, text that is
+# not empty, the fewest entries of a list, what an entry holds, the words a piece is one of. A form that left that
+# to the admitter let the service answer a run with no "runs", which the admitter refused for what the form never
+# said. Further keys are not forbidden.
+# What only the run can tell stays the admitter's: whether a quote is in the statement, an Episode built, a go
+# carried out. So does what the keywords the form is written in cannot say: text that is more than spaces, a
+# number above 0, a name in its pattern or its own within a list, an object with no key but those named, and what
+# one piece requires of another (a measure's target of its without_work, a truth's measure and limit of those named
+# with it, a need's measure of "scores_for", an entry's measurements of its test, an item's "mark" of its "how",
+# and its "quoted_from_task" or "seen_in", one of which it gives).
 CHOICE_SCHEMA = {
     "type": "object",
     "properties": {"choice": {"type": "string", "enum": list(ADMIT)}, "why": {"type": "string"}},
     "required": ["choice", "why"],
-    "anyOf": [
-        {
-            "properties": {"choice": {"enum": ["name_claims"]}, HOW_HARD: {"type": "string", "enum": list(HOW_HARD_LEVELS)}},
-            "required": [HOW_HARD],
-        },
-        {"properties": {"choice": {"enum": [choice for choice in ADMIT if choice != "name_claims"]}}},
-    ],
+    "anyOf": [_branch(choice) for choice in ADMIT],
 }
 
 

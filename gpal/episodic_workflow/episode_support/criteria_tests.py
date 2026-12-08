@@ -1,8 +1,8 @@
 """Yes-or-no tests of whether an Episode folder, and a run of it, carry the criteria its request hands over.
 
 The root Episode susses out what a result must satisfy and hands it with each
-request, under ``"given"``: claims with what each is about and the conditions
-the task statement puts on it, the needs that must come back, and the items of
+request, under ``"given"``: the subject of the result and the conditions
+the task statement puts on what counts, the needs that must come back, and the items of
 the situation the Episode is built around, each with the mark by which a use of
 it is recognised in a command. Records show these handed over and then ignored:
 built Episodes answered from evidence about the wrong thing, and nothing in the
@@ -17,18 +17,22 @@ with why); a share is met over made. The rows say, for each criterion not met,
 which file is responsible.
 
 A criterion is seen in a text when its telling words stand there (``seen_in``):
-the mark of a tool as it is; the name of a need as a word of its own; for what a
-claim is about and for a condition, at least ``SEEN_SHARE`` of the words that
+the mark of a tool as it is; the name of a need as a word of its own; for the
+subject and for a condition, at least ``SEEN_SHARE`` of the words that
 are not ``COMMON_WORDS``, as whole words, case ignored, since a sound Episode
 rarely repeats a quoted run of words exactly.
 
 To follow evidence that holds a criterion through the folder's chain, scripted
-goes are made twice: as they are, and with one planted line for each claim's
-"about" entry and condition that every stood-in command also prints. Each
+goes are made twice: as they are, and with one planted line for each
+"subject" entry and condition that every stood-in command also prints and
+every stood-in read or search of files also returns. Each
 planted line is followed alone by ``information_flow`` (the run's returns cut to
 that line) to the summary, the next ask and the report; the credit after the
 last go of the two makings is compared. A line that stops early is said under
-the file where it stopped.
+the file where it stopped. Where the planted lines came back in no tool's
+return, only in a child's report or not at all, the credit is not compared:
+a report is already what the child chose to send, and a parent's credit that
+reads it as it came is right.
 
 The folder's own code is given ``folder_tests.SECONDS_A_TEST`` per call, in a
 daemon thread of its own, as ``folder_tests`` gives it; that module offers the
@@ -50,7 +54,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
-from gpal.episodic_workflow.episode_support.file_tools import search_files
+from gpal.episodic_workflow.episode_support.file_tools import read_file, search_files
 from gpal.episodic_workflow.episode_support.folder_tests import SECONDS_A_TEST
 from gpal.episodic_workflow.episode_support.information_flow import information_flow
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
@@ -72,8 +76,8 @@ __all__ = [
     "telling_words",
 ]
 
-ABOUT, CONDITION, COMES_BACK, TOOL = "about", "condition", "comes_back", "tool"
-KINDS = (ABOUT, CONDITION, COMES_BACK, TOOL)
+SUBJECT, CONDITION, COMES_BACK, TOOL = "subject", "condition", "comes_back", "tool"
+KINDS = (SUBJECT, CONDITION, COMES_BACK, TOOL)
 FILES, SCRIPTED, REAL = "files", "scripted", "real"
 LEVELS = (FILES, SCRIPTED, REAL)
 
@@ -119,22 +123,20 @@ def _text_of(value: Any) -> str:
 def criteria_of(given: Any) -> list[dict[str, str]]:
     """The criteria a message hands under ``"given"``, each ``{"name", "kind", "words"}``.
 
-    One ``"about"`` for each entry of each claim's "about" (named and worded by the entry), one ``"condition"`` for
-    each condition (its name; its "quoted_from_task"), one ``"comes_back"`` for each need (its name; its "what") and
-    one ``"tool"`` for each item of the situation (its name; its "mark"). Names are made unique by a number after
-    them; a need keeps its own name, since that name is what a report holds it under.
+    One ``"subject"`` for each entry of "subject" (named and worded by the entry), one ``"condition"`` for each
+    entry of "conditions" (its name; its "quoted_from_task"), one ``"comes_back"`` for each need (its name; its
+    "what") and one ``"tool"`` for each item of the situation (its name; its "mark"); "measures" gives none. Names
+    are made unique by a number after them; a need keeps its own name, since that name is what a report holds it
+    under.
     """
     if not isinstance(given, Mapping):
         return []
     found: list[tuple[str, str, str]] = []
-    for claim in _listed(given.get("claims")):
-        if not isinstance(claim, Mapping):
-            continue
-        found += [(ABOUT, entry.strip(), entry.strip()) for entry in _listed(claim.get("about")) if _text_of(entry)]
-        for condition in _listed(claim.get("conditions")):
-            if isinstance(condition, Mapping):
-                name = _text_of(condition.get("name")) or _text_of(condition.get("quoted_from_task"))
-                found.append((CONDITION, name, _text_of(condition.get("quoted_from_task"))))
+    found += [(SUBJECT, entry.strip(), entry.strip()) for entry in _listed(given.get("subject")) if _text_of(entry)]
+    for condition in _listed(given.get("conditions")):
+        if isinstance(condition, Mapping):
+            name = _text_of(condition.get("name")) or _text_of(condition.get("quoted_from_task"))
+            found.append((CONDITION, name, _text_of(condition.get("quoted_from_task"))))
     needs = [need for need in _listed(given.get("needs")) if isinstance(need, Mapping) and _text_of(need.get("name"))]
     found += [(COMES_BACK, need["name"].strip(), _text_of(need.get("what"))) for need in needs]
     for item in _listed(given.get("situation")):
@@ -180,7 +182,7 @@ def seen_in(criterion: Mapping[str, str], text: str) -> dict[str, Any]:
     """Whether ``criterion`` is seen in ``text``: ``{"met", "found"}``, or ``{"met": None, "why_not"}`` when it has
     nothing to be seen by (no telling word, no mark).
 
-    A tool by its mark as it is; a need by its name as a word of its own; what a claim is about and a condition by
+    A tool by its mark as it is; a need by its name as a word of its own; the subject and a condition by
     their telling words, seen when at least SEEN_SHARE of them stand in the text as whole words, case ignored.
     """
     kind, words = criterion["kind"], criterion["words"]
@@ -203,7 +205,7 @@ def seen_in(criterion: Mapping[str, str], text: str) -> dict[str, Any]:
 def _seen_in_any(criterion: Mapping[str, str], texts: list[str], what: str) -> dict[str, Any]:
     """Seen in at least one of ``texts`` (there is at least one), each a ``what``; what was found is said of the text
     it was seen in, or of the one that held most of its telling words."""
-    telling = set(telling_words(criterion["words"])) if criterion["kind"] in (ABOUT, CONDITION) else set()
+    telling = set(telling_words(criterion["words"])) if criterion["kind"] in (SUBJECT, CONDITION) else set()
     readings = [(seen_in(criterion, text), len(telling.intersection(_words(text)))) for text in texts]
     if readings[0][0]["met"] is None:
         return readings[0][0]
@@ -348,6 +350,7 @@ def _made_goes(place: _Place, which: str) -> dict:
 
 
 _ASK = f"{ask_model.__module__}.{ask_model.__qualname__}"
+_READ = f"{read_file.__module__}.{read_file.__qualname__}"
 _SEARCH = f"{search_files.__module__}.{search_files.__qualname__}"
 
 
@@ -404,7 +407,7 @@ _STOPPED = {
 def _flow(criterion: Mapping[str, str], place: _Place) -> dict:
     flow = _reading(place.flows[criterion["name"]])
     if not flow["lines"]["new"]:
-        raise _NotMade("no scripted go with the planted line ran a command, so no planted line was returned")
+        raise _NotMade("no tool of a scripted go with the planted line returned it: none ran a command, read a file or searched files")
     return flow
 
 
@@ -455,8 +458,23 @@ def _planted_reaches_report(criterion: Mapping[str, str], place: _Place) -> tupl
 
 
 def _credit_tells_apart(criterion: Mapping[str, str], place: _Place) -> tuple:
-    without = _made_goes(place, "plain")["goes"][-1]["credit_after"]
-    with_line = _made_goes(place, "planted")["goes"][-1]["credit_after"]
+    with_lines = _made_goes(place, "planted")
+    plain, planted = _made_goes(place, "plain")["goes"], with_lines["goes"]
+    if not plain or not planted:
+        raise _NotMade("no scripted go was made, so there was no credit to compare")
+    if not with_lines["planted_by_tools"]:
+        raise _NotMade(
+            "the planted lines reached this Episode only in its children's reports, and a report is already what the "
+            "child chose to send: whether what a child found holds it is the child's to settle, so a credit that reads "
+            "a child's report as it came is not compared"
+            if with_lines["planted_in"]
+            else "no tool of a scripted go returned a planted line, so the credit had no evidence to tell apart"
+        )
+    without, with_line = plain[-1]["credit_after"], planted[-1]["credit_after"]
+    # A credit that raised left no number: that is said against credit.py by the tests of the folder, and is not a
+    # credit that cannot tell the lines apart.
+    if not all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in (without, with_line)):
+        raise _NotMade("the folder's credit gave no number after the last scripted go, so the two could not be compared")
     found = f"the credit after the last scripted go was {with_line:g} with the planted lines and {without:g} without"
     return with_line != without, found, None
 
@@ -549,7 +567,7 @@ def _it_came_back(criterion: Mapping[str, str], place: _Place) -> tuple:
 
 TESTS: dict[str, dict[str, Any]] = {
     "goal_carries_it": {
-        "kinds": (ABOUT, CONDITION), "level": FILES, "where": GOAL_FILE, "make": _file_text("goal"),
+        "kinds": (SUBJECT, CONDITION), "level": FILES, "where": GOAL_FILE, "make": _file_text("goal"),
         "not_met": "the goal (GOAL and RESULT) does not carry it",
     },
     "task_words_carry_it": {
@@ -561,7 +579,7 @@ TESTS: dict[str, dict[str, Any]] = {
         "not_met": "OFFERS does not name it, so no report can hold it",
     },
     "credit_meaning_carries_it": {
-        "kinds": (ABOUT, CONDITION), "level": FILES, "where": CREDIT_FILE, "make": _file_text("meaning"),
+        "kinds": (SUBJECT, CONDITION), "level": FILES, "where": CREDIT_FILE, "make": _file_text("meaning"),
         "not_met": "the credit's account of itself (MEANING) does not carry it",
     },
     "told_on_first_ask": {
@@ -569,19 +587,19 @@ TESTS: dict[str, dict[str, Any]] = {
         "not_met": "the model is not told it on the first ask",
     },
     "planted_line_reaches_summary": {
-        "kinds": (ABOUT, CONDITION), "level": SCRIPTED, "where": SUMMARY_FILE, "make": _planted_reaches_summary,
-        "not_met": "a line holding it, planted in what a command returned, did not reach the summary after that go",
+        "kinds": (SUBJECT, CONDITION), "level": SCRIPTED, "where": SUMMARY_FILE, "make": _planted_reaches_summary,
+        "not_met": "a line holding it, planted in what a tool returned, did not reach the summary after that go",
     },
     "planted_line_shown_on_next_ask": {
-        "kinds": (ABOUT, CONDITION), "level": SCRIPTED, "where": TASK_FILE, "make": _planted_shown_next,
-        "not_met": "a line holding it, planted in what a command returned, was not shown to the model on the next ask",
+        "kinds": (SUBJECT, CONDITION), "level": SCRIPTED, "where": TASK_FILE, "make": _planted_shown_next,
+        "not_met": "a line holding it, planted in what a tool returned, was not shown to the model on the next ask",
     },
     "planted_line_reaches_report": {
-        "kinds": (ABOUT, CONDITION), "level": SCRIPTED, "where": REPORT_FILE, "make": _planted_reaches_report,
-        "not_met": "a line holding it, planted in what a command returned, did not reach the report",
+        "kinds": (SUBJECT, CONDITION), "level": SCRIPTED, "where": REPORT_FILE, "make": _planted_reaches_report,
+        "not_met": "a line holding it, planted in what a tool returned, did not reach the report",
     },
     "credit_tells_planted_line_apart": {
-        "kinds": (ABOUT, CONDITION), "level": SCRIPTED, "where": CREDIT_FILE, "make": _credit_tells_apart,
+        "kinds": (SUBJECT, CONDITION), "level": SCRIPTED, "where": CREDIT_FILE, "make": _credit_tells_apart,
         "not_met": "the credit is the same with lines holding it planted as without, so it cannot tell evidence that "
         "holds it from evidence that does not",
     },
@@ -594,15 +612,15 @@ TESTS: dict[str, dict[str, Any]] = {
         "not_met": "no command of the scripted goes holds its mark",
     },
     "run_looked_for_it": {
-        "kinds": (ABOUT, CONDITION), "level": REAL, "where": TASK_FILE, "make": _run_looked_for_it,
+        "kinds": (SUBJECT, CONDITION), "level": REAL, "where": TASK_FILE, "make": _run_looked_for_it,
         "not_met": "no command or search of the run carries it: the run did not look for it",
     },
     "a_return_carries_it": {
-        "kinds": (ABOUT, CONDITION), "level": REAL, "where": TASK_FILE, "make": _a_return_carries_it,
+        "kinds": (SUBJECT, CONDITION), "level": REAL, "where": TASK_FILE, "make": _a_return_carries_it,
         "not_met": "nothing a tool returned in the run carries it",
     },
     "report_carries_it": {
-        "kinds": (ABOUT, CONDITION), "level": REAL, "where": REPORT_FILE, "make": _report_carries_it,
+        "kinds": (SUBJECT, CONDITION), "level": REAL, "where": REPORT_FILE, "make": _report_carries_it,
         "not_met": "the run's report does not carry it in found, not_settled or needs",
     },
     "tool_was_used": {
@@ -687,16 +705,23 @@ def _file_readings(path: Path) -> dict[str, Any]:
     return readings
 
 
+# Where each tool that a line is planted in holds its text: under this key of what it returned.
+_RETURNS_TEXT = {**dict.fromkeys(TERMINAL_TOOLS, "output"), _READ: "text"}
+
+
 def _only_the_line(goes: list, line: str) -> list:
-    """The goes with every tool return cut to ``line`` alone (where a command printed it) and the asks kept, so
-    ``information_flow`` follows that one line."""
+    """The goes with every tool return cut to ``line`` alone (where a command printed it, a read held it or a search
+    matched it) and the asks kept, so ``information_flow`` follows that one line."""
     cut = copy.deepcopy(goes)
     for entry in cut:
         for call in entry["calls"]:
-            if call.get("library") in TERMINAL_TOOLS and isinstance(call.get("returned"), dict):
-                output = call["returned"].get("output")
-                call["returned"]["output"] = line if isinstance(output, str) and line in output else ""
-            elif call.get("library") != _ASK:
+            library, returned = call.get("library"), call.get("returned")
+            if library in _RETURNS_TEXT and isinstance(returned, dict):
+                text = returned.get(_RETURNS_TEXT[library])
+                returned[_RETURNS_TEXT[library]] = line if isinstance(text, str) and line in text else ""
+            elif library == _SEARCH and isinstance(returned, dict):
+                returned["matches"] = [match for match in _listed(returned.get("matches")) if isinstance(match, dict) and match.get("text") == line]
+            elif library != _ASK:
                 call.pop("returned", None)
     return cut
 
@@ -704,7 +729,7 @@ def _only_the_line(goes: list, line: str) -> list:
 async def _scripted_readings(folder: EpisodeFolder, message: Any, criteria: list[dict], place: _Place) -> None:
     planted_for = {
         criterion["name"]: _PLANTED.format(number=number, words=criterion["words"])
-        for number, criterion in enumerate((c for c in criteria if c["kind"] in (ABOUT, CONDITION)), start=1)
+        for number, criterion in enumerate((c for c in criteria if c["kind"] in (SUBJECT, CONDITION)), start=1)
     }
     makings = (("plain", None), ("planted", list(planted_for.values()))) if planted_for else (("plain", None),)
     for which, planted in makings:

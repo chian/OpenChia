@@ -1,8 +1,8 @@
 OFFERS = {
     "lines": "the number of lines in the files that contain the word",
     "share": (
-        "the share of the given files that hold the word, as a row for the parent's claim holding the sheet of "
-        "count_out_of: {claim, sheet, go}"
+        "the share of the given files that hold the word, as a row for the parent's measure holding the sheet of "
+        "count_out_of: {measure, sheet, go}"
     ),
 }
 
@@ -16,11 +16,11 @@ def _lines(summary):
 
 
 def _share(summary):
-    if summary["claim"] is None:
-        return None, "no claim was given to report the share for"
+    if summary["measure"] is None:
+        return None, "no measure was given to report the share for"
     if summary["share"] is None:
         return None, "the share of the files that hold the word was never counted"
-    return {"claim": summary["claim"], "sheet": summary["share"]["sheet"], "go": summary["share"]["go"]}, None
+    return {"measure": summary["measure"], "sheet": summary["share"]["sheet"], "go": summary["share"]["go"]}, None
 
 
 def final_to_parent(summary, asked):

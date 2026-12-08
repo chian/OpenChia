@@ -12,9 +12,11 @@ from pathlib import Path
 
 import pytest
 
+from gpal.episodic_workflow.episode_support.episode_folder_checks_messages import COLUMN
+from gpal.episodic_workflow.episode_support.episode_graders import ELEMENTS, scoring_sheet
 from gpal.episodic_workflow.episode_support.file_tools import read_file, write_file
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
-from gpal.episodic_workflow.episode_support.scripted_goes import scripted_goes
+from gpal.episodic_workflow.episode_support.scripted_goes import FAILURE_LINE, FILLER_LINES, NOTHING_LINE, scripted_goes
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
 from method_loop.episode_folder import loaded
 
@@ -418,7 +420,7 @@ def test_gpals_own_root_episode_can_be_given_scripted_goes_and_says_where_they_s
 
     result = scripted(root, message)
 
-    assert set(result) == {"goes", "scripted", "findings", "choices", "ended"}
+    assert {"goes", "scripted", "findings", "choices", "ended"} <= set(result)
     assert "children.folder" in result["ended"]
     assert not any("children.folder" in words for said in result["findings"].values() for words in said)
 
@@ -456,7 +458,7 @@ def test_gpals_own_refining_episode_can_be_given_scripted_goes(tmp_path):
 
     result = scripted(ROOT / "gpal" / "episodic_workflow" / "root" / "refine_child", message)
 
-    assert set(result) == {"goes", "scripted", "findings", "choices", "ended"}
+    assert {"goes", "scripted", "findings", "choices", "ended"} <= set(result)
     assert result["goes"] and all(set(entry) == ENTRY_KEYS for entry in result["goes"])
     assert isinstance(result["ended"], str)
     tries = [ask for each in result["scripted"] for ask in each["asks"] if ask["choice"] == "try"]
@@ -575,3 +577,109 @@ def test_with_planted_lines_every_command_output_holds_each_on_a_line_of_its_own
 def test_without_planted_lines_no_output_holds_them(tmp_path):
     for output in _outputs(scripted(write_folder(tmp_path, {"task.py": TWICE}), goes=2)):
         assert not any(line in output for line in PLANTED)
+
+
+# -- planted lines in what the file tools return, and in a child's report ------------------------------------------
+
+LOOKS_EPISODE = """\
+from gpal.episodic_workflow.episode_support.file_tools import read_file, search_files
+
+TOOLS = {"read": read_file, "search": search_files}
+"""
+
+# Looks in a file nobody wrote and searches the folder it would be in.
+LOOKS = """\
+async def go(summary, tools, children):
+    return {"did": "look", "read": await tools["read"]("logs/run.log"), "found": await tools["search"]("Error", "logs")}
+"""
+
+
+def _looked(result):
+    """What each go's read held, line by line without its number, and the text of each match of its search."""
+    return [
+        ([line.split("|", 1)[1] for line in go["outcome"]["read"]["text"].splitlines()], [match["text"] for match in go["outcome"]["found"]["matches"]])
+        for go in result["goes"]
+    ]
+
+
+def test_planted_lines_come_back_in_what_a_read_and_a_search_return_as_in_what_a_command_returns(tmp_path):
+    path = write_folder(tmp_path, {"episode.py": LOOKS_EPISODE, "task.py": LOOKS})
+    with loaded(path) as folder:
+        plain = asyncio.run(scripted_goes(folder, MESSAGE, 1))
+        empty = asyncio.run(scripted_goes(folder, MESSAGE, 1, empty=True))
+        planted = asyncio.run(scripted_goes(folder, MESSAGE, 4, planted=PLANTED, first_half=True, empty=True))
+        in_bulk = asyncio.run(scripted_goes(folder, MESSAGE, 1, planted=PLANTED, in_bulk=True))
+
+    # A file nobody wrote is not found, as a run finds it; looked in and empty of what was asked, it holds one line.
+    assert plain["goes"][0]["outcome"]["read"]["found"] is False and plain["planted_in"] == []
+    assert _looked(empty) == [([NOTHING_LINE], [])]
+    # On the goes of the first half both hold the planted lines; after it, neither.
+    assert _looked(planted) == [([NOTHING_LINE, *PLANTED], PLANTED)] * 2 + [([NOTHING_LINE], [])] * 2
+    assert planted["planted_in"] == planted["planted_by_tools"] == [1, 2]
+    # In bulk they stand in the opposite order with the filler lines around them, in the read and in the search.
+    for held in _looked(in_bulk)[0]:
+        assert held.index(PLANTED[1]) < held.index(PLANTED[0]) and set(FILLER_LINES) <= set(held)
+
+
+def test_a_stood_in_childs_report_holds_the_planted_lines_alone_even_in_bulk_and_is_no_tools_return(tmp_path):
+    with loaded(write_parent(tmp_path)) as folder:
+        result = asyncio.run(scripted_goes(folder, MESSAGE, 2, planted=PLANTED, in_bulk=True))
+
+    reports = [go["outcome"]["commissioned"][0]["taken"]["report"] for go in result["goes"]]
+    # A report is already what the child chose to send: the things found, and nothing around them.
+    assert [report["found"]["done"].splitlines() for report in reports] == [PLANTED, PLANTED]
+    assert result["planted_in"] == [1, 2] and result["planted_by_tools"] == []
+
+
+# -- what GPAL's own designing and refining Episodes bind: stood in for, nothing loaded, judged or replayed --------
+
+LEARNS_EPISODE = """\
+from gpal.episodic_workflow.episode_support.episode_folder_checks import folder_loads
+from gpal.episodic_workflow.episode_support.episode_folder_checks_messages import passes_on_what_matters
+from gpal.episodic_workflow.episode_support.episode_graders import grade_all
+from gpal.episodic_workflow.episode_support.folder_tests import tests_after_change
+from gpal.episodic_workflow.episode_support.settings_replay import replay_settings
+
+TOOLS = {"loads": folder_loads, "measured": passes_on_what_matters, "graded": grade_all, "tested": tests_after_change, "replayed": replay_settings}
+"""
+
+# A folder that is nowhere, and a record of two goes: nothing of either can be loaded.
+LEARNS = """\
+RECORD = [
+    {"go": 1, "credit_before": 0.0, "credit_after": 1.0, "outcome": {}},
+    {"go": 2, "credit_before": 1.0, "credit_after": 1.0, "outcome": {}},
+]
+
+
+async def go(summary, tools, children):
+    return {
+        "did": "learn",
+        "loads": await tools["loads"]("nowhere"),
+        "measured": await tools["measured"]("nowhere", "a question", []),
+        "graded": await tools["graded"]({}, {}, {}),
+        "tested": await tools["tested"]("nowhere", {}, None),
+        "replayed": await tools["replayed"]("nowhere", RECORD, {"wait": 3}),
+        "last_go": RECORD[-1]["go"],
+    }
+"""
+
+
+def test_the_checks_graders_tests_and_replay_gpals_own_episodes_bind_come_back_in_a_form_their_callers_take(tmp_path):
+    path = write_folder(tmp_path, {"episode.py": LEARNS_EPISODE, "task.py": LEARNS})
+    with loaded(path) as folder:
+        made = asyncio.run(scripted_goes(folder, MESSAGE, 1))
+        failing = asyncio.run(scripted_goes(folder, MESSAGE, 1, failing=True))
+
+    # Every bound tool was answered: none is said to be unavailable, and the go came back.
+    assert made["findings"] == {} and failing["findings"] == {}
+    came, failed = made["goes"][0]["outcome"], failing["goes"][0]["outcome"]
+    assert came["loads"]["passed"] is True and came["measured"]["seen"]["measured"][COLUMN] is not None
+    # No grader was asked, so the scoring sheet leaves every element's column out, and no test was made.
+    assert set(ELEMENTS) <= set(scoring_sheet(came["graded"], 0, 0)["left_out"])
+    assert came["tested"]["results"] == {} and set(came["tested"]["levels"].values()) == {None}
+    # No rule was replayed: the record ends at its last go, and the changes stand in the settings it gives back.
+    assert came["replayed"]["refused"] is None and came["replayed"]["stopped_at"] == came["last_go"]
+    assert came["replayed"]["settings"]["wait"] == 3
+    # Failing, a check is not passed and a replay could not be tried, each holding the failure's line.
+    assert (failed["loads"]["passed"], failed["loads"]["reason"], failed["replayed"]["refused"]) == (False, FAILURE_LINE, FAILURE_LINE)
+    assert failing["failed_in"] == [1]

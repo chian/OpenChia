@@ -53,6 +53,7 @@ import copy
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from episode_runtime.folder_runner import recorded_runs
 from gpal.episodic_workflow.episode_support import episode_graders
 from method_loop.episode_folder import loaded
 
@@ -283,6 +284,18 @@ def replayed(
         "fits": [fit for fit in walked["fits"] if not goes or fit["go"] <= goes[-1]["go"]],
         "raised": walked["raised"],
     }
+
+
+def recorded_run(record: str, run: str) -> dict[str, Any]:
+    """One ended run as the record file at ``record`` holds it: ``{"settings", "goes"}``, the settings its stop rule
+    was given and its goes as a parent is handed them. An Episode that tunes another's stop rule is told where that
+    run is kept, never handed the run, and reads it here. Raises OSError when the file cannot be read and LookupError
+    when it holds no such run."""
+
+    for each in recorded_runs(record):
+        if each.run == run:
+            return {"settings": copy.deepcopy(each.settings), "goes": [copy.deepcopy(dict(go)) for go in each.goes]}
+    raise LookupError(f"the record {record} holds no run {run}")
 
 
 async def replay_settings(folder: str, goes: list, changes: dict, weigh: dict | None = None, ran: dict | None = None) -> dict:

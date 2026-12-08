@@ -31,7 +31,7 @@ from gpal.episodic_workflow.root import yield_estimator as root_estimator
 
 SETTINGS = root_estimator.SETTINGS
 
-CLAIM = {
+MEASURE = {
     "name": "accuracy",
     "meaning": "the accuracy of the result on the held-out cases",
     "better": "higher",
@@ -44,13 +44,13 @@ CLAIM = {
 
 
 def _named(submissions=None, seconds=None, asking_spends=True):
-    """A name_claims outcome; submissions and seconds are the amounts of the limits, None for a limit not named."""
+    """A name_measures outcome; submissions and seconds are the amounts of the limits, None for a limit not named."""
 
     limits, truths = [], [
         {
             "name": "scorer",
             "what": "the accuracy a submission scores",
-            "claim": "accuracy",
+            "measure": "accuracy",
             "limit": "submissions" if submissions is not None and asking_spends else None,
             "quoted_from_task": "the scorer returns the accuracy",
         }
@@ -59,7 +59,7 @@ def _named(submissions=None, seconds=None, asking_spends=True):
         limits.append({"name": "submissions", "what": "submissions", "unit": "uses", "amount": submissions, "quoted_from_task": "3 submissions"})
     if seconds is not None:
         limits.append({"name": "time", "what": "the time allowed", "unit": "seconds", "amount": seconds, "quoted_from_task": "10 hours"})
-    return {"choice": "name_claims", "why": "the task says so", "claims": [CLAIM], "limits": limits, "truths": truths}
+    return {"choice": "name_measures", "why": "the task says so", "measures": [MEASURE], "limits": limits, "truths": truths}
 
 
 def _enter(way):
@@ -68,7 +68,7 @@ def _enter(way):
 
 RUN = {"choice": "run", "why": "settle which model", "runs": [], "commissioned": []}
 END = {"choice": "end", "why": "nothing further", "nothing_done": True}
-LOOK = {"choice": "look_inside", "why": "what went wrong", "episode": "fit_model", "shown": []}
+LOOK = {"choice": "read_task", "why": "what the statement says", "found": []}
 SUBMIT = {"choice": "carry_out", "why": "submit", "command": "python submit.py", "exit_code": 0, "output": "0.7\n", "truth": "scorer"}
 FAILED_SUBMIT = {**SUBMIT, "exit_code": 1}
 
@@ -318,8 +318,8 @@ def _single_fit(record, settings):
     registered = sum(1 for made in choice if made is not None)
     if registered <= 2:
         return {"fitted": False}
-    claims = next((entry["outcome"]["claims"] for entry, made in zip(record, choice) if made == "name_claims"), [])
-    limit = root_credit.most(claims) if claims else 1.0
+    measures = next((entry["outcome"]["measures"] for entry, made in zip(record, choice) if made == "name_measures"), [])
+    limit = root_credit.most(measures) if measures else 1.0
     working = [entry for entry in observed if entry["outcome"]["choice"] != "end"]
     count = len(working)
     weights = [settings["rate_memory"] ** (count - 1 - index) for index in range(count)]
@@ -339,7 +339,7 @@ def _single_fit(record, settings):
         acting_imagined + math.fsum(acting_weights)
     )
     left_now = max(limit - record[-1]["credit_after"], 0.0)
-    smallest = min(c["weight"] * c["change_that_matters"] / abs(c["target"] - c["without_work"]) for c in claims) if claims else 1.0
+    smallest = min(c["weight"] * c["change_that_matters"] / abs(c["target"] - c["without_work"]) for c in measures) if measures else 1.0
     upper = acting * max(share + settings["error_widths"] * error, 0.0) * left_now
     return {
         "fitted": True,
@@ -358,7 +358,7 @@ def _single_fit(record, settings):
 @pytest.mark.parametrize("seed", range(40))
 def test_with_no_limits_no_truths_and_only_calculated_attempts_the_fit_is_the_single_fit(seed):
     rng = random.Random(seed)
-    named = {"choice": "name_claims", "why": "the task says so", "claims": [CLAIM]}
+    named = {"choice": "name_measures", "why": "the task says so", "measures": [MEASURE]}
     goes = [(named, 0.0)]
     for _ in range(rng.randrange(1, 30)):
         kind = rng.choice(("calculated", "unnamed", "end", "look"))
@@ -375,9 +375,9 @@ def test_with_no_limits_no_truths_and_only_calculated_attempts_the_fit_is_the_si
 
 
 def test_what_there_is_to_earn_is_the_most_the_credit_holds():
-    claims = [CLAIM, {**CLAIM, "name": "speed", "weight": 2.5}]
-    goes = [({"choice": "name_claims", "why": "x", "claims": claims}, 0.0, 0.0), *[(_enter("calculated"), 0.1, 0.0)] * 3]
-    assert _fit(goes)["limit"] == pytest.approx(root_credit.most(claims))
+    measures = [MEASURE, {**MEASURE, "name": "speed", "weight": 2.5}]
+    goes = [({"choice": "name_measures", "why": "x", "measures": measures}, 0.0, 0.0), *[(_enter("calculated"), 0.1, 0.0)] * 3]
+    assert _fit(goes)["limit"] == pytest.approx(root_credit.most(measures))
 
 
 # -- before any free way has a forecast --------------------------------------------------------------------------
@@ -388,10 +388,10 @@ LOOKING = {"choice": "carry_out", "why": "look at the data", "command": "ls", "e
 
 
 def _at_a_start(submissions, seconds, elapsed):
-    """The fit of a root that has named its claims and only looked: nothing entered, no way has a forecast."""
+    """The fit of a root that has named its measures and only looked: nothing entered, no way has a forecast."""
 
     fitted = _fit([(_named(submissions=submissions, seconds=seconds), 0.0, elapsed), (LOOKING, 0.0, 1.0)])
-    return fitted["ways"][root_estimator.OBSERVED], root_estimator.most([CLAIM])
+    return fitted["ways"][root_estimator.OBSERVED], root_estimator.most([MEASURE])
 
 
 def test_with_all_its_time_ahead_and_no_forecast_yet_a_scarce_use_costs_the_most_it_ever_can():

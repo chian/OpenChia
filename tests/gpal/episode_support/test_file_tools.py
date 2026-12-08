@@ -94,6 +94,15 @@ def test_a_write_that_fails_says_why_and_reports_nothing_written(working_folder)
     assert not (working_folder / "taken" / "inside.txt").exists()
 
 
+def test_a_write_to_a_path_that_is_a_folder_says_nothing_was_written(working_folder):
+    (working_folder / "models").mkdir()
+
+    refused = do(write_file("models", "cannot be a file\n"))
+
+    assert refused["written"] is None and refused["error"] and refused["tested"] is None
+    assert (working_folder / "models").is_dir()
+
+
 def test_a_python_file_written_with_a_syntax_error_is_written_and_comes_back_naming_the_line(working_folder):
     text = "def train(rows):\n    return sum(rows\n"
 

@@ -5,8 +5,8 @@ Two more checks of an Episode folder, in the form every check of
 and like them facts for a designer, never a gate:
 
 - ``needs_come_back``: the message of a run is built exactly as the root's own
-  code builds it for this folder, from the needs, the situation and the claims
-  of the design request (``report_reading.code_given`` and ``asked_of``, which the
+  code builds it for this folder, from the needs, the situation, the measures,
+  the subject and the conditions of the design request (``report_reading.code_given`` and ``asked_of``, which the
   root's msg_to_child calls too; nothing a model made up), and the loop's own
   ``message_problems`` must find nothing wrong with it. Then one trial go is
   made (``episode_folder_checks_work._trial_go``), its commands answered with
@@ -15,7 +15,7 @@ and like them facts for a designer, never a gate:
   loop's ``report_problems`` must find nothing wrong with it for what was
   asked: every asked need stands in "found" or, with why, in "not_settled". A
   trial go made with stand-ins need not find anything, so no need is required
-  to be found; rows for a claim are the business of ``reports_rows``.
+  to be found; rows for a measure are the business of ``reports_rows``.
 - ``credit_rises_with_needs``: pairs of made-up summaries, the second with one
   more need filled. The folder's final_to_parent builds the report of each,
   ``report_reading.needs_answered`` says which needs each answers, and a pair
@@ -46,17 +46,28 @@ FOR = "What the parent will do with each piece it needs back:\n"
 
 
 def run_message(
-    settle: str, needs: Sequence[Mapping[str, Any]], situation: Sequence[Mapping[str, Any]] = (), claims: Sequence[Any] = ()
+    settle: str,
+    needs: Sequence[Mapping[str, Any]],
+    situation: Sequence[Mapping[str, Any]] = (),
+    measures: Sequence[Any] = (),
+    subject: Sequence[Any] = (),
+    conditions: Sequence[Any] = (),
 ) -> dict[str, Any]:
     """The message of a run of a built folder as the root's code builds it from the design request, with nothing a
-    model wrote under "given": its needs, the items it is built around, and the claims it is built for as the request
-    hands them (a bare name hands nothing)."""
+    model wrote under "given": its needs, the items it is built around, the measures it is built for as the request
+    hands them (a bare name hands nothing), and the subject and conditions of the task."""
 
     return {
         "settle": settle,
         "for": FOR + needs_words(needs),
         "asked": asked_of(needs),
-        "given": code_given(needs, situation, [dict(claim) for claim in claims if isinstance(claim, Mapping)]),
+        "given": code_given(
+            needs,
+            situation,
+            [dict(measure) for measure in measures if isinstance(measure, Mapping)],
+            list(subject),
+            [dict(condition) for condition in conditions if isinstance(condition, Mapping)],
+        ),
     }
 
 
@@ -65,27 +76,30 @@ async def needs_come_back(
     settle: str,
     needs: Sequence[Mapping[str, Any]],
     situation: Sequence[Mapping[str, Any]] = (),
-    claims: Sequence[Any] = (),
+    measures: Sequence[Any] = (),
     commands: list[Any] = (),
     answers: list[Any] = (),
+    subject: Sequence[Any] = (),
+    conditions: Sequence[Any] = (),
 ) -> dict[str, Any]:
     """Whether the folder takes the message the root's code builds for a run of it, and the report after a trial go
     is one a run takes for what was asked.
 
-    ``needs`` and ``situation`` are those of the design request, ``claims`` the claims it hands the designing Episode
-    (each {"name", "meaning", "about", "conditions"}, or a bare name), ``commands`` the made-up output of the commands
-    of the latest check go, which answer the commands the trial go runs, and ``answers`` the made-up answers to its
-    asks. Seen: whether the message was taken (or the loop's sentences refusing it), the report's problems when a run
+    ``needs`` and ``situation`` are those of the design request, ``measures`` the measures it hands the designing
+    Episode (each {"name", "meaning"}, or a bare name), ``subject`` and ``conditions`` those it hands with them,
+    ``commands`` the made-up output of the commands of the latest check go, which answer the commands the trial go
+    runs, and ``answers`` the made-up answers to its asks. Seen: whether the message was taken (or the loop's sentences refusing it), the report's problems when a run
     would refuse it, and otherwise the pieces the report found and what it says it could not settle, as it came.
     """
 
     needs = [dict(need) for need in needs]
-    message = run_message(settle, needs, situation, claims)
+    message = run_message(settle, needs, situation, measures, subject, conditions)
     tried = {
         "needs": [need["name"] for need in needs],
         "commands": len(commands),
         "answers": len(answers),
-        "how": "the message the root's code builds for a run (its needs, situation and claims under given, every need asked); "
+        "how": "the message the root's code builds for a run (its needs, situation, measures, subject and conditions under given, "
+        "every need asked); "
         "message_problems on it; one trial go, its commands answered with the made-up output and its asks with the "
         "made-up answers; final_to_parent on the summary after it, judged by report_problems",
     }

@@ -9,7 +9,7 @@ GOAL = (
     "to come of it; you carry that step out yourself, and set what came of it beside "
     "what was expected. Work counts as toward the goal when it establishes, from what a command "
     "actually printed, something the task is judged on, including finding out that an approach fails. "
-    "It counts as away from it when it adds only claims nobody has measured."
+    "It counts as away from it when it adds only what nobody has measured."
 )
 
 RESULT = (

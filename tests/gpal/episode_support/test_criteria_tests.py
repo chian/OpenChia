@@ -7,6 +7,7 @@ Each folder is written into pytest's tmp_path from the files of a small Episode 
 import asyncio
 import json
 import math
+import shutil
 import textwrap
 
 import pytest
@@ -27,12 +28,14 @@ from gpal.episodic_workflow.episode_support.terminal_command import run_command
 GOAL_FILE, TASK_FILE, CREDIT_FILE = "goal.py", "task.py", "credit.py"
 SUMMARY_FILE, REPORT_FILE = "messages/internal_summary.py", "messages/final_to_parent.py"
 
-ABOUT_WORDS = "B16-F10 melanoma cells expressing ovalbumin"
+SUBJECT_WORDS = "B16-F10 melanoma cells expressing ovalbumin"
 CONDITION = {"name": "female_mice", "quoted_from_task": "measured in female mice housed under a light-dark cycle"}
 NEED = {"name": "evidence", "what": "the quoted passages that settle it", "for": "the answer"}
 ITEM = {"name": "lit_tool", "kind": "command", "what": "a literature search", "how": "lit-tool search <words>", "mark": "lit-tool"}
 GIVEN = {
-    "claims": [{"name": "peak_time", "meaning": "when the count is highest", "about": [ABOUT_WORDS], "conditions": [CONDITION]}],
+    "measures": [{"name": "peak_time", "meaning": "when the count is highest"}],
+    "subject": [SUBJECT_WORDS],
+    "conditions": [CONDITION],
     "needs": [NEED],
     "situation": [ITEM],
 }
@@ -138,7 +141,10 @@ FILES = {
     ),
     "messages/read_from_parent.py": textwrap.dedent(
         """\
-        ACCEPTS = {"claims": "the claims", "needs": "what must come back", "situation": "the tools"}
+        ACCEPTS = {
+            "measures": "the measures", "subject": "the subject", "conditions": "the conditions",
+            "needs": "what must come back", "situation": "the tools",
+        }
         REQUIRED = ()
 
 
@@ -190,19 +196,18 @@ def _library(function):
 # -- the criteria of a request --------------------------------------------------------------------------------------
 
 
-def test_one_criterion_for_each_about_entry_condition_need_and_item():
+def test_one_criterion_for_each_subject_entry_condition_need_and_item():
     criteria = criteria_of(GIVEN)
 
     by_kind = {kind: [c for c in criteria if c["kind"] == kind] for kind in KINDS}
-    assert [c["words"] for c in by_kind["about"]] == [ABOUT_WORDS]
+    assert [c["words"] for c in by_kind["subject"]] == [SUBJECT_WORDS]
     assert by_kind["condition"] == [{"name": "female_mice", "kind": "condition", "words": CONDITION["quoted_from_task"]}]
     assert by_kind["comes_back"] == [{"name": "evidence", "kind": "comes_back", "words": NEED["what"]}]
     assert by_kind["tool"] == [{"name": "lit_tool", "kind": "tool", "words": "lit-tool"}]
 
 
 def test_criteria_named_alike_are_made_unique_and_a_need_keeps_its_name():
-    claim = GIVEN["claims"][0]
-    given = {**GIVEN, "claims": [claim, {**claim, "name": "other", "conditions": [{**CONDITION, "name": "evidence"}]}]}
+    given = {**GIVEN, "subject": [SUBJECT_WORDS, SUBJECT_WORDS], "conditions": [CONDITION, {**CONDITION, "name": "evidence"}]}
 
     names = [c["name"] for c in criteria_of(given)]
 
@@ -210,7 +215,7 @@ def test_criteria_named_alike_are_made_unique_and_a_need_keeps_its_name():
     assert "evidence" in [c["name"] for c in criteria_of(given) if c["kind"] == "comes_back"]
 
 
-@pytest.mark.parametrize("given", [None, {}, {"claims": [], "needs": [], "situation": []}, "not a dict"])
+@pytest.mark.parametrize("given", [None, {}, {"measures": [], "subject": [], "conditions": [], "needs": [], "situation": []}, "not a dict"])
 def test_a_request_that_hands_nothing_has_no_criteria(given):
     assert criteria_of(given) == []
 
@@ -292,7 +297,7 @@ def test_a_docstring_of_the_task_is_not_words_the_model_is_given(tmp_path):
 
     result = made_for(write_folder(tmp_path, {TASK_FILE: silent_but_docstring}))
 
-    assert row(result, "task_words_carry_it", ABOUT_WORDS)["met"] is False
+    assert row(result, "task_words_carry_it", SUBJECT_WORDS)["met"] is False
 
 
 def test_file_tests_are_made_for_a_folder_that_does_not_load(tmp_path):
@@ -314,7 +319,7 @@ PLANTED_TESTS = ("planted_line_reaches_summary", "planted_line_shown_on_next_ask
 def test_a_summary_that_keeps_what_tools_return_has_the_planted_line_tests_met(tmp_path):
     result = made_for(write_folder(tmp_path))
 
-    for criterion in (ABOUT_WORDS, "female_mice"):
+    for criterion in (SUBJECT_WORDS, "female_mice"):
         for test in PLANTED_TESTS:
             assert row(result, test, criterion)["met"] is True, (test, criterion)
     assert row(result, "told_on_first_ask", "female_mice")["met"] is True
@@ -345,13 +350,73 @@ def test_a_credit_that_ignores_what_the_evidence_holds_is_not_met_under_credit(t
     assert any("'female_mice'" in said for said in result["by_file"][CREDIT_FILE])
 
 
-def test_a_message_the_folder_refuses_leaves_the_scripted_tests_not_made_and_says_why(tmp_path):
-    refuses_claims = FILES["messages/read_from_parent.py"].replace('"claims": "the claims", ', "")
+# The same Episode looking in a file with read_file where the other runs a command.
+READS_A_FILE = {
+    "episode.py": textwrap.dedent(
+        """\
+        from gpal.episodic_workflow.episode_support.file_tools import read_file
+        from gpal.episodic_workflow.episode_support.model_asking import ask_model
 
-    result = made_for(write_folder(tmp_path, {"messages/read_from_parent.py": refuses_claims}))
+        TOOLS = {"ask": ask_model, "run": read_file}
+        """
+    ),
+    TASK_FILE: CARRYING_TASK.replace("""f"{MARK} search {answer['query']}\"""", '"papers/found.txt"').replace('ran["output"]', 'ran["text"]'),
+}
+
+
+def test_a_planted_line_is_followed_from_what_a_read_of_a_file_returns_as_from_a_commands_output(tmp_path):
+    result = made_for(write_folder(tmp_path, READS_A_FILE))
+
+    for test in (*PLANTED_TESTS, "credit_tells_planted_line_apart"):
+        assert row(result, test, "female_mice")["met"] is True, test
+
+
+# A parent with no tool of its own: every go sends its child, the searcher, and it takes the report as it came.
+PARENT_FILES = {
+    "episode.py": "TOOLS = {}\n",
+    TASK_FILE: 'async def go(summary, tools, children):\n    return {"commission": [{"child": "searcher", "request": summary["given"]}]}\n',
+    CREDIT_FILE: (
+        'MEANING = "Whether its child found evidence on B16-F10 melanoma cells expressing ovalbumin, measured in female '
+        'mice housed under a light-dark cycle."\n\n\ndef credit(summary):\n    return 1.0 if summary["outputs"] else 0.0\n'
+    ),
+    "messages/msg_to_child.py": (
+        "def msg_to_child(child, summary, request):\n"
+        '    return {"settle": "when the count is highest", "for": "the parent", "asked": ["evidence"], "given": request}\n'
+    ),
+    "messages/read_from_child.py": 'def read_from_child(child, report, summary, goes):\n    return {"evidence": report["found"].get("evidence")}\n',
+    SUMMARY_FILE: textwrap.dedent(
+        """\
+        def internal_summary(given, outcomes):
+            taken = [entry["taken"]["evidence"] for outcome in outcomes for entry in outcome.get("commissioned", ()) if "taken" in entry]
+            return {"given": given, "outputs": [evidence for evidence in taken if evidence]}
+        """
+    ),
+}
+
+
+def test_a_parents_credit_that_reads_its_childs_report_as_it_came_is_not_compared_with_and_without_the_planted_lines(tmp_path):
+    parent = tmp_path / "parent"
+    for name, text in {**FILES, **PARENT_FILES}.items():
+        path = parent / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    shutil.copytree(write_folder(tmp_path), parent / "searcher")
+
+    result = made_for(parent)
+
+    # Its child finds something with the lines planted and without, and the parent rightly counts both as found.
+    found = row(result, "credit_tells_planted_line_apart", "female_mice")
+    assert found["met"] is None and "children's reports" in found["why_not"]
+    assert CREDIT_FILE not in result["by_file"]
+
+
+def test_a_message_the_folder_refuses_leaves_the_scripted_tests_not_made_and_says_why(tmp_path):
+    refuses_subject = FILES["messages/read_from_parent.py"].replace('"subject": "the subject", ', "")
+
+    result = made_for(write_folder(tmp_path, {"messages/read_from_parent.py": refuses_subject}))
 
     scripted = [found for found in result["tests"] if found["level"] == "scripted"]
-    assert scripted and all(found["met"] is None and "claims" in found["why_not"] for found in scripted)
+    assert scripted and all(found["met"] is None and "subject" in found["why_not"] for found in scripted)
     assert result["by_level"]["files"]["made"] > 0
 
 
@@ -410,11 +475,11 @@ def test_a_run_that_searched_for_something_else_has_them_not_met(tmp_path):
     result = criteria_tests_of_real_run(tmp_path, MESSAGE, ELSEWHERE, REPORT_ELSEWHERE)
 
     for test in ("run_looked_for_it", "a_return_carries_it", "report_carries_it"):
-        for criterion in (ABOUT_WORDS, "female_mice"):
+        for criterion in (SUBJECT_WORDS, "female_mice"):
             assert row(result, test, criterion)["met"] is False, (test, criterion)
     assert row(result, "it_came_back", "evidence")["met"] is False
     assert row(result, "tool_was_used", "lit_tool")["met"] is True
-    assert any(f"'{ABOUT_WORDS}'" in said for said in result["by_file"][TASK_FILE])
+    assert any(f"'{SUBJECT_WORDS}'" in said for said in result["by_file"][TASK_FILE])
 
 
 def test_shares_are_met_over_made_and_a_test_not_made_is_left_out(tmp_path):

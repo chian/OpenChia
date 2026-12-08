@@ -3,6 +3,6 @@ GOAL = (
     "prints how many hold it out of how many were looked at?"
 )
 RESULT = (
-    "The share, as the sheet of the library's count_out_of for the parent's claim, beside the same share as one "
+    "The share, as the sheet of the library's count_out_of for the parent's measure, beside the same share as one "
     "number; and a line saying how many files hold the word."
 )

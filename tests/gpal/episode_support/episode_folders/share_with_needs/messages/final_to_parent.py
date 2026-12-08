@@ -7,12 +7,12 @@ OFFERS = {
 
 def final_to_parent(summary, asked):
     found, not_settled = {}, {}
-    share, claim = summary["share"], summary["claim"]
+    share, measure = summary["share"], summary["measure"]
     for piece in asked:
-        if piece == "share" and share is not None and claim is not None:
+        if piece == "share" and share is not None and measure is not None:
             found["share"] = [
-                {"claim": claim, "sheet": share["sheet"], "go": share["go"]},
-                {"claim": claim, "value": share["value"], "go": share["go"]},
+                {"measure": measure, "sheet": share["sheet"], "go": share["go"]},
+                {"measure": measure, "value": share["value"], "go": share["go"]},
             ]
         elif piece == "counted" and summary["counted"] is not None:
             found["counted"] = summary["counted"]

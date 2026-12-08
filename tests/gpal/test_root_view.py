@@ -6,7 +6,7 @@ These cases build long runs from made-up outcomes folded by the root's own
 scripted model service for the refusal.
 
 The contracts: whatever the length of the history, the task statement, the
-claims, limits, truths, each claim's sheet in compact form, the ways with
+measures, the subject and the conditions, limits, truths, each measure's sheet in compact form, the ways with
 their forecast and the last go are whole; a carried-out command older than the
 latest three is one line, with its go, the start of its command and its exit
 code, and what it printed is not shown; a row is one line with no sheet; a
@@ -36,8 +36,9 @@ import pytest
 
 from episode_runtime.folder_runner import continue_tree, run_tree
 from gpal.config import settings_from, terminal_from
-from gpal.episodic_workflow.episode_support import clock
+from gpal.episodic_workflow.episode_support import clock, outcome_words
 from gpal.episodic_workflow.episode_support.model_asking import RequestRefused
+from gpal.episodic_workflow.episode_support.report_reading import need_problems, needs_answered, outcome_of
 from gpal.episodic_workflow.root import task as root_task
 from gpal.episodic_workflow.root import task_view as root_view
 from gpal.episodic_workflow.root import task_words as root_words
@@ -51,7 +52,7 @@ SUBMITS = "You may submit to the scorer at most 3 times."
 SCORED = "Each submission is scored on the held-out files and its error is returned."
 HOURS = "You have 2 hours."
 TASK = f"Build a tokenizer for the files in data/. {JUDGED} {SUBMITS} {SCORED} {HOURS}"
-CLAIM = {
+MEASURE = {
     "name": "error_on_heldout",
     "meaning": "the error of the tokenizer on the held-out files",
     "better": "lower",
@@ -60,14 +61,11 @@ CLAIM = {
     "change_that_matters": 0.01,
     "weight": 1,
     "quoted_from_task": JUDGED,
-    "about": ["the held-out files"],
-    "conditions": [],
 }
 SUBMISSIONS = {"name": "submissions", "what": "submissions to the scorer", "unit": "uses", "amount": 3, "quoted_from_task": SUBMITS}
 TIME = {"name": "time", "what": "the time allowed", "unit": "seconds", "amount": 7200, "quoted_from_task": HOURS}
-SCORER = {"name": "scorer", "what": "the error of a submission", "claim": "error_on_heldout", "limit": "submissions", "quoted_from_task": SCORED}
-NAMING = {"choice": "name_claims", "why": "from the statement", "claims": [CLAIM], "limits": [SUBMISSIONS, TIME], "truths": [SCORER], "how_hard": "hard"}
-ELEMENTS = ("goal", "task", "credit", "yield_estimator", "messages", "always_holds", "fit")
+SCORER = {"name": "scorer", "what": "the error of a submission", "measure": "error_on_heldout", "limit": "submissions", "quoted_from_task": SCORED}
+NAMING = {"choice": "name_measures", "why": "from the statement", "measures": [MEASURE], "subject": ["the held-out files"], "conditions": [], "limits": [SUBMISSIONS, TIME], "truths": [SCORER], "how_hard": "hard"}
 TEXT_CHARS = 6000
 
 
@@ -90,42 +88,15 @@ def _output(go):
     return "".join(f"go {go:04d} line {line:04d}: " + "x" * 30 + "\n" for line in range(150))
 
 
-def _sheet(element, design):
-    """An element's sheet in the graders' form: two principles followed, quoting long lines, one not followed, and a
-    violation not found."""
-
-    def question(number, kind, answer, counts):
-        quoted = answer == "yes"
-        return {
-            "question": f"question {number} of {element}?",
-            "kind": kind,
-            "about": f"{element}.py",
-            "by": "grader",
-            "answer": answer,
-            "file": f"{element}.py" if quoted else None,
-            "quote": f"# design {design}, {element}, line {number}: " + "q" * 150 if quoted else None,
-            "quote_found": True if quoted else None,
-            "found_as": "as written" if quoted else None,
-            "not_found": None,
-            "why": "the quoted lines say so" if counts else f"what {element} lacks in design {design}",
-            "counts": counts,
-        }
-
-    questions = [question(1, "principle", "yes", True), question(2, "principle", "yes", True), question(3, "principle", "no", False),
-                 question(4, "violation", "no", True)]
-    return {"element": element, "questions": questions, "principles": {"followed": 2, "of": 3}, "violations": {"found": 0, "of": 1},
-            "unproven": 0, "met": 3, "of": 4, "share": 3 / 4, "failed": None, "kept": False}
+# What a design's report says stands against running the folder: long, since it is shown whole.
+NOT_READY = "not_looked: no real go of it was made; messages/final_to_parent.py: its report drops what its goes return " + "w" * 400
+LEVELS = {"static": 1.0, "scripted": 0.62, "real": None, "criteria": 0.5}
 
 
 def _design(go, name):
-    found = {
-        "episode": name,
-        "checks": {"it_loads": {"passed": True, "tried": name, "seen": "it loads", "reason": "it loads"}},
-        "sheets": {element: _sheet(element, name) for element in ELEMENTS},
-        "scoring": {"credit": 1.2, "most": 2.0},
-    }
+    found = {"episode": name, "levels": dict(LEVELS)}
     request = {"name": name, "settle": "which tokenizer", "needs": [{"name": "error", "what": "its error", "for": "to choose"}], "known": "data/"}
-    taken = {"found": found, "not_settled": {}, "needs": []}
+    taken = {"found": found, "not_settled": {"ready": f"{NOT_READY} ({name})"}, "needs": []}
     return {"choice": "design", "why": "a question", "episode": name, "commissioned": [{"child": DESIGN_CHILD, "request": request, "taken": taken}]}
 
 
@@ -133,7 +104,7 @@ SCORES = [0.21, 0.18, 0.24, 0.2, 0.23]
 
 
 def _long_run(goes):
-    """The outcomes of a long run: claims named, then in every eight goes six commands carried out, an enter from the
+    """The outcomes of a long run: measures named, then in every eight goes six commands carried out, an enter from the
     first of them, and a design."""
 
     outcomes = [{**NAMING, "at": 0.0, "started": 0.0}]
@@ -142,7 +113,7 @@ def _long_run(goes):
         go = len(outcomes) + 1
         if go % 8 == 3:
             step = {"go": go - 1, "command": outcomes[-1]["command"], "exit_code": 0, "output": outcomes[-1]["output"], "truth": None}
-            entries = [{"claim": CLAIM["name"], "test": "scores_over_splits", "scores": SCORES[: 2 + go % 4]}]
+            entries = [{"measure": MEASURE["name"], "test": "scores_over_splits", "scores": SCORES[: 2 + go % 4]}]
             outcomes.append({"choice": "enter", "why": "the numbers", "from_go": go - 1, "way": "calculated", **root_task.entered(entries, step, carried, "calculated", None)})
         elif go % 8 == 0:
             outcomes.append(_design(go, f"Episode{go:04d}"))
@@ -172,7 +143,7 @@ def test_whatever_the_length_of_the_history_the_parts_steering_needs_are_whole(t
     shown = _standing(text)
 
     assert f"THE TASK STATEMENT\n{TASK}" in text
-    for part in ("claims", "truths", "held", "most"):
+    for part in ("measures", "subject", "conditions", "truths", "held", "most"):
         assert shown[part] == summary[part]
     assert [limit["left"] for limit in shown["limits"]] == [limit["left"] for limit in summary["limits"]]
     for name, sheet in summary["sheets"].items():
@@ -202,31 +173,25 @@ def test_a_command_older_than_the_latest_three_is_one_line_and_what_it_printed_i
     for step in summary["carried_out"][: -root_words.KEPT_WHOLE]:
         assert f"go {step['go']:04d} line" not in text
         line = f"go {step['go']}: carry_out {step['command']!r} exited {step['exit_code']}"
-        assert shown["goes"][step["go"] - 1] == line + ("; entered for error_on_heldout" if step["go"] in entered else "")
+        added = f"; credit {root_view._credit_added(summary, step['go']):+g}"
+        assert shown["goes"][step["go"] - 1] == line + ("; entered for error_on_heldout" if step["go"] in entered else "") + added
     assert len(shown["goes"]) == len(summary["outcomes"]) - 1
     # A task score is one line, and no sheet of one is shown.
     assert len(shown["task_scores"]) == len(summary["rows"]) and all(isinstance(row, str) for row in shown["task_scores"])
     assert '"measured_by"' not in text
 
 
-def test_a_design_shows_its_checks_passed_its_counts_and_only_what_counts_against_it_and_a_built_episode_not_run_says_so(tmp_path):
+def test_a_design_shows_its_levels_and_whether_it_is_ready_whole_and_a_built_episode_not_run_says_so(tmp_path):
     summary, text = _view(61, tmp_path)
     shown = _standing(text)
-
     assert shown["episodes"]
     for name, episode in shown["episodes"].items():
         design = summary["episodes"][name]["design"]
-        assert episode["design"]["checks_passed"] == f"{len(design['checks'])} of {len(design['checks'])}"
-        for element, sheet in design["sheets"].items():
-            counted = f"{sheet['principles']['followed']} of {sheet['principles']['of']} principles followed"
-            assert episode["design"]["elements"][element].startswith(counted)
-        against = [(element, each) for element, sheet in design["sheets"].items() for each in sheet["questions"] if not each["counts"]]
-        assert len(episode["design"]["against"]) == len(against)
-        assert all(each["question"] in line and each["why"] in line for line, (_, each) in zip(episode["design"]["against"], against))
-        # A question answered the folder's way is not shown.
-        assert not any(each["question"] in json.dumps(episode) for sheet in design["sheets"].values() for each in sheet["questions"] if each["counts"])
+        # What stands against running it is shown whole, however long: it is what a revision would be told.
+        assert design["not_ready"] == f"{NOT_READY} ({name})"
+        assert episode["design"]["not_ready"] == design["not_ready"] and "ready" not in episode["design"]
+        assert episode["design"]["levels"] == "static 1.00, scripted 0.62, real not made, criteria 0.50"
         assert episode["never_run"] is True and episode["runs"] == 0
-    assert "q" * 150 not in text
 
 
 def test_over_three_hundred_goes_the_view_grows_by_no_more_than_a_few_hundred_characters_a_go(tmp_path):
@@ -242,7 +207,7 @@ def test_a_view_longer_than_its_size_is_shown_shorter_each_place_saying_so(tmp_p
     shown, whole = _standing(text), _standing(whole_text)
 
     assert len(text) <= size and "SHOWN SHORTER" in text and "saved_in" in text.split("SHOWN SHORTER", 1)[1]
-    for part in ("claims", "limits", "truths", "sheets", "situation", "ways", "last"):
+    for part in ("measures", "subject", "conditions", "limits", "truths", "sheets", "situation", "ways", "last"):
         assert shown[part] == whole[part]
     for kept, step in zip(shown["carried_out"], whole["carried_out"], strict=True):
         assert kept == step or "saved_in" in json.dumps(kept)
@@ -421,3 +386,136 @@ def test_the_design_line_is_marked_as_the_roots_own_estimate_only_while_no_episo
     # A naming with no estimate shows no figure for the design line, and so no mark.
     bare = line([{key: value for key, value in outcome.items() if key != "how_hard"} for outcome in _long_run(7)])
     assert bare["expected_gain"] is None and root_view.ESTIMATE_ONLY not in bare
+
+
+# -- what a run of a built Episode yielded: told apart where the root's next choice differs ------------------------
+
+EPISODE = "Episode0008"
+NEED = json.loads(root_words.WORDS_NEEDS_EXAMPLE)[0]
+PIECE = NEED["name"]
+THING = "jobs/run3.sh (jobs/run3.log, line 41: timeout after 300 s)"
+SENT = {"settle": "which script times out", "for": "to raise its limit", "given": {"folder": "jobs/", "words": "out of memory"}}
+
+
+def _ran(entry):
+    return {"choice": "run", "why": "run it", "commissioned": [{"child": EPISODE, "request": SENT, **entry}], "at": 90.0, "started": 0.0}
+
+
+def _taken(found, not_settled):
+    return {"taken": {"found": found, "not_settled": not_settled, "needs": [], "rows": [], "written": []}}
+
+
+# Runs after which the root should choose differently: the thing was found; nothing was there; the run ended before it
+# looked; the step failed; and the Episode itself failed.
+RAN_AND_FOUND = _ran(_taken({PIECE: THING}, {}))
+RAN_AND_NOTHING = _ran(_taken({PIECE: outcome_words.NOTHING_THERE}, {}))
+RAN_AND_NOT_LOOKED = _ran(_taken({}, {PIECE: outcome_words.NOT_LOOKED}))
+RAN_AND_COULD_NOT = _ran(_taken({}, {PIECE: f"{outcome_words.COULD_NOT_LOOK}: Permission denied"}))
+RAN_AND_FAILED = _ran({"failed": "the Episode's task.py raised KeyError('hits') in go 2"})
+DIFFERENT_RUNS = (RAN_AND_FOUND, RAN_AND_NOTHING, RAN_AND_NOT_LOOKED, RAN_AND_COULD_NOT, RAN_AND_FAILED)
+LOOKED_AFTER = {"choice": "carry_out", "why": "a look", "command": "ls jobs/", "truth": None, "spends": None, "exit_code": 0, "output": "run3.log\n", "spent": 0, "at": 95.0, "started": 0.0}
+
+
+def _after(ran, tmp_path):
+    """The standing one go after ``ran``, so the run is a line of the history and its report stands under its Episode."""
+
+    summary = internal_summary({"task": TASK}, [*_long_run(8), ran, LOOKED_AFTER])
+    return summary, _standing(root_view.view(summary, Children(tmp_path), 99.0, TEXT_CHARS, tmp_path / "saved").under(None))
+
+
+def test_runs_that_call_for_different_next_choices_give_different_history_lines_and_different_shown_reports(tmp_path):
+    shown = [_after(ran, tmp_path)[1] for ran in DIFFERENT_RUNS]
+    lines = [standing["goes"][8] for standing in shown]
+    reports = [json.dumps(standing["episodes"][EPISODE]["last_run"], sort_keys=True) for standing in shown]
+
+    assert len(set(lines)) == len(DIFFERENT_RUNS) and len(set(reports)) == len(DIFFERENT_RUNS)
+    found, nothing, not_looked, could_not, failed = lines
+    # Every line says the Episode as it was sent; then the found thing itself, or the one word for how it came out.
+    assert all(line.startswith(f'go 9: run {EPISODE} (jobs/, "out of memory")') for line in lines)
+    assert THING in found
+    assert outcome_words.NOTHING_THERE in nothing and outcome_words.NOT_LOOKED in not_looked
+    assert outcome_words.COULD_NOT_LOOK in could_not and "Permission denied" in could_not
+    assert "failed" in failed
+    said = [word for word in outcome_words.OUTCOME_WORDS if word in found] + [THING for line in lines[1:] if THING in line]
+    assert said == []
+
+
+def test_the_word_for_how_a_piece_came_out_is_read_wherever_the_piece_stands_in_the_report(tmp_path):
+    lines = [
+        _after(_ran(_taken(found, not_settled)), tmp_path)[1]["goes"][8]
+        for found, not_settled in (({PIECE: outcome_words.NOTHING_THERE}, {}), ({}, {PIECE: outcome_words.NOTHING_THERE}))
+    ]
+
+    assert lines[0] == lines[1] == f'go 9: run {EPISODE} (jobs/, "out of memory"): {outcome_words.NOTHING_THERE}; credit +0'
+
+
+def test_a_piece_that_says_no_word_and_was_not_settled_is_said_not_settled_and_several_pieces_stand_by_name(tmp_path):
+    ran = _ran(_taken({"slowest": "jobs/run5.sh"}, {PIECE: "3 searches were run, 9 logs located, 0 quoted lines"}))
+
+    line = _after(ran, tmp_path)[1]["goes"][8]
+
+    assert f"slowest: jobs/run5.sh, {PIECE}: not settled" in line and "9 logs" not in line
+
+
+def test_every_line_of_the_history_ends_with_the_credit_that_go_added_and_a_go_that_gained_nothing_says_so(tmp_path):
+    summary, standing = _after(RAN_AND_NOTHING, tmp_path)
+    added = [entry["credit_after"] - entry["credit_before"] for entry in summary["record"]]
+
+    assert len(standing["goes"]) == len(summary["outcomes"]) - 1
+    for number, line in enumerate(standing["goes"], start=1):
+        said = float(line.rsplit("; credit ", 1)[1])
+        assert said == pytest.approx(added[number - 1], abs=1e-6)
+        assert line.endswith("; credit +0") == (abs(added[number - 1]) < 5e-7)
+    # Some go of the history gained and some did not, so both are told.
+    assert any(line.endswith("; credit +0") for line in standing["goes"]) and any(not line.endswith("; credit +0") for line in standing["goes"])
+
+
+def test_an_asked_piece_is_shown_whole_whatever_its_length_with_the_credit_its_run_added(tmp_path):
+    passage = "the log line that says why, with what stands around it. " * 400
+    assert len(passage) > 3 * TEXT_CHARS
+    needs = [{"what": "the archive opened to the run", "why": "jobs/archive/ could not be read. " * 20}]
+    ran = _ran({"taken": {"found": {PIECE: passage}, "not_settled": {"cause": passage[::-1]}, "needs": needs, "rows": [], "written": []}})
+
+    summary, standing = _after(ran, tmp_path)
+    last = standing["episodes"][EPISODE]["last_run"]
+
+    assert last["found"] == {PIECE: passage} and last["not_settled"] == {"cause": passage[::-1]}
+    assert last["it_needs"] == [f"{needs[0]['what']}: {needs[0]['why']}"]
+    assert last["credit_added"] == pytest.approx(summary["record"][8]["credit_after"] - summary["record"][8]["credit_before"], abs=1e-6)
+    # The line of that go names what is too long for a line, and holds none of it.
+    assert f": {PIECE}: {outcome_words.FOUND}, cause: not settled" in standing["goes"][8] and passage[:40] not in standing["goes"][8]
+
+
+def test_the_examples_the_root_is_shown_of_needs_and_what_comes_back_are_ones_its_code_takes(tmp_path):
+    examples = ("WORDS_NEEDS_EXAMPLE", "WORDS_FOUND_EXAMPLE", "WORDS_NOTHING_EXAMPLE", "FILE_NEEDS_EXAMPLE", "FILE_FOUND_EXAMPLE")
+    words, found, nothing, files, file_found = (json.loads(getattr(root_words, name)) for name in examples)
+
+    assert all(getattr(root_words, name) in root_words.INSTRUCTIONS for name in examples)
+    assert need_problems(words, []) == [] and need_problems(files, [MEASURE["name"]]) == []
+    # What comes back answers every need of its example, each need a piece of its own, found or not.
+    names = [need["name"] for need in words]
+    assert needs_answered(words, found) == needs_answered(words, nothing) == names
+    assert needs_answered(files, file_found) == [need["name"] for need in files]
+    # Found, a piece is the thing itself; not found, it is the library's one word, never a number or a sentence.
+    assert all(outcome_of(found[name]) == (None, found[name]) for name in names)
+    assert all(outcome_of(nothing[name]) == (outcome_words.NOTHING_THERE, None) for name in names)
+    assert all(word in root_words.INSTRUCTIONS for word in outcome_words.OUTCOME_WORDS if word != outcome_words.FOUND)
+    # The history tells the three apart, and the file's score stands in its line by its value.
+    lines = [_after(_ran(_taken(back, {})), tmp_path)[1]["goes"][8] for back in (found, nothing, file_found)]
+    assert len(set(lines)) == 3 and found["times_out"] in lines[0] and found["times_out"] not in lines[1]
+    assert f"heldout_error: {file_found['heldout_error']['value']:g}" in lines[2] and file_found["tokenizer"] in lines[2]
+
+
+def test_a_report_shown_shorter_still_tells_how_each_asked_piece_came_out(tmp_path):
+    needs = [{"what": "the archive opened to the run", "why": "jobs/archive/ could not be read. " * 40}]
+    lines = {}
+    for name, ran in (("found", RAN_AND_FOUND), ("nothing", RAN_AND_NOTHING), ("failed_step", RAN_AND_COULD_NOT)):
+        entry = ran["commissioned"][0]
+        summary = _after({**ran, "commissioned": [{**entry, "taken": {**entry["taken"], "needs": needs}}]}, tmp_path)[0]
+        text = root_view.view(summary, Children(tmp_path), 99.0, TEXT_CHARS, tmp_path / "saved").under(1)
+        lines[name] = _standing(text)["episodes"][EPISODE]["last_run"]
+
+    # Brought under a size no view fits, the report is one line: still the found thing, or the word, never a count of pieces.
+    assert all(isinstance(line, str) for line in lines.values()) and len(set(lines.values())) == 3
+    assert THING in lines["found"] and outcome_words.NOTHING_THERE in lines["nothing"] and outcome_words.COULD_NOT_LOOK in lines["failed_step"]
+    assert not any("saved_in" in line or "pieces found" in line for line in lines.values())

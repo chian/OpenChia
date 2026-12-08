@@ -583,7 +583,7 @@ def test_a_credit_that_returns_no_finite_number_is_a_finding():
 
 
 def test_a_loaded_folder_is_read_as_its_own_functions_are():
-    given = {"word": "bloom", "files": ["a.txt", "b.txt"], "claim": None}
+    given = {"word": "bloom", "files": ["a.txt", "b.txt"], "measure": None}
     goes = [
         {
             "go": 1,

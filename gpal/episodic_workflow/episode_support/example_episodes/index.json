@@ -1,0 +1,23 @@
+{
+  "examples": [
+    {
+      "name": "why_jobs_fail",
+      "title": "Why jobs fail, from their logs in several folders",
+      "subject": "a parent Episode that sends a child to one folder at a time and chooses the next folder from how each run came out",
+      "description": "Finds the log lines that say why some jobs fail. Each go its model picks one folder; a child Episode searches that folder's logs and reports the lines themselves, or one word: nothing_there, not_looked or could_not_look. The parent keeps one line for each run of the child (the folder, the word, what it holds, the credit it added), earns credit from what the runs brought, and reports the lines found and one entry for each folder.",
+      "use_when": "the work is looking in several places for something, one place a run; a parent chooses between ways of working and needs to know, for each, whether it found the thing, found nothing, did not look or could not look; credit is read from a child's report",
+      "do_not_use_when": "the result is a measured number or a score to improve; the Episode has no child",
+      "shown_by": "the tests of a folder made with scripted parts (static reading, scripted goes, the pairs of reports); no real run of it has been made"
+    },
+    {
+      "name": "failure_in_logs",
+      "inside": "why_jobs_fail",
+      "title": "The log lines that say why a job failed, in one folder",
+      "subject": "a hands-on Episode that searches files with a command, has its model read what came back, and reports the thing found itself or one word",
+      "description": "Each go its model gives one grep pattern and says how the lines of the last search came out; code runs the search and says what code can tell (nothing matched, or the search failed). Lines that take reading are shown whole to the next go's model and then dropped, except those found. What was tried stays in the summary; the report holds the lines found, themselves, or nothing_there, however many goes it made. Its stop rule is the library's estimator for a finite target.",
+      "use_when": "searching sources, files or papers for a passage, line or fact with a command or tool and a model that reads what came back; the report must hold the thing found with where it stands, or say that nothing is there; a stop rule for a finite target is wanted",
+      "do_not_use_when": "the result is a measured number or a score to improve",
+      "shown_by": "the tests of a folder made with scripted parts (static reading, scripted goes, the pairs of reports); no real run of it has been made"
+    }
+  ]
+}

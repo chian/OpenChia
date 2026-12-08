@@ -10,7 +10,7 @@ import textwrap
 
 import pytest
 
-from gpal.episodic_workflow.episode_support.information_flow import HOPS, STOPS, information_flow
+from gpal.episodic_workflow.episode_support.information_flow import HOPS, STOPS, information_flow, line_stands
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
 from gpal.episodic_workflow.episode_support.scripted_goes import scripted_goes
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
@@ -348,3 +348,13 @@ def test_the_goes_scripted_goes_makes_can_be_read(tmp_path):
     assert result["report_from"] == "made here"
     assert result["lines"]["new"] > 0
     assert result["hops"]["returned_to_summary"]["share"] == 1.0
+
+
+def test_a_line_stands_in_a_value_through_white_space_and_one_level_of_escaping_and_not_inside_a_longer_word():
+    line = 'the job "run3" timed out   after 300 s'
+
+    assert line_stands(line, {"kept": ["before", 'the job "run3" timed out after 300 s']})
+    # A task that writes its summary into the ask with json.dumps holds the line escaped once more.
+    assert line_stands(line, {"ask": json.dumps({"kept": 'the job "run3" timed out after 300 s'})})
+    assert not line_stands("timed out after 300", {"kept": "it timed out after 3000 s"})
+    assert not line_stands(line, {"kept": "nothing of it"})

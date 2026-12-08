@@ -26,7 +26,7 @@ async def go(summary, tools, children):
         request = {"word": summary["word"], "files": summary["files"]}
         return {"commission": [{"child": "files_with_word", "request": request}]}
     shared = {}
-    if summary["claim"] is not None:
+    if summary["measure"] is not None:
         sheet = await _share(summary, tools)
         shared = {"share": sheet} if sheet is not None else {"remark": "the files holding the word could not be counted"}
     containing = taken["found"]["containing"]
