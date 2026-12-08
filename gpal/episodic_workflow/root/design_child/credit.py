@@ -1,30 +1,109 @@
-"""What the design Episode's work is worth: the checks its folder passed when they were last made.
+"""What the design Episode's work is worth: the scoring sheet of the graders' sheets and the code checks.
 
-Credit reads the summary's "checks", the checks made most recently: by a check
-go, or by code right after a sitting, which checks the folder as that sitting
-left it. So every go changes or confirms the credit at once, and a folder that
-regresses loses credit. Finding that a check fails is not credited; passing is.
+After every go that changes the folder and every check go, code checks the folder as it stands and
+the graders judge it, one grader for each element of a proper Episode, each
+filling its own sheet. The library's ``scoring_sheet`` combines the latest
+sheets, with the code checks as one more column, into the credit. So every go
+changes or confirms the credit at once, and a folder that regresses loses it.
 
-The formula is provisional and stays in this form: one point per check passed.
+The code checks' column is the share of this design's checks passed: those in
+CHECKS, reports_rows too when the parent gave claims, needs_come_back and
+credit_rises_with_needs when it gave needs, built_around_used when it
+gave what the Episode is to be built around, and own_grader_behaves when the folder holds a grader of its own. A check not yet made counts as not passed,
+so the checks made before any check go never fill the column. A grader whose
+answer could not be used gave no share; ``scoring_sheet`` leaves its column out
+rather than counting it as nothing met. Once a check go has given made-up
+commands, what passes_on_what_matters measured is one more column, a measured
+share (``scoring_sheet``'s ``measured``); before that it is left out.
+
+The prebuilt tests (``folder_tests``) give three more measured columns, one per
+level: "static" and "scripted", the shares of the tests made after the latest
+change, and "real", the share of the latest real run of the folder, kept after
+later changes until another real run is made. A level with no share (its tests
+could not be made yet, or no real run has been made) counts as 0.0 and is not
+left out: a folder that has never been tried does not read as finished. They
+weigh most of all the columns (episode_graders' SETTINGS), real most of the
+three, since what a folder does in a real go tells most about how it will do.
 """
 
 from __future__ import annotations
 
+from gpal.episodic_workflow.episode_support.episode_folder_checks_messages import COLUMN as MEASURED
+from gpal.episodic_workflow.episode_support.episode_graders import scoring_sheet
+from gpal.episodic_workflow.episode_support.folder_tests import LEVELS
+
+# Every check made of a design; CLAIMS_CHECK is made too when the parent's message gave claims, SITUATION_CHECK
+# when it gave what the Episode is to be built around, and OWN_GRADER_CHECK when the folder holds a grader of its own.
+CHECKS = (
+    "folder_loads",
+    "binds_library_tools",
+    "a_go_can_adjust",
+    "runs_its_own_chain",
+    "a_go_can_be_made",
+    "credit_responds",
+    "credit_rises_with_better",
+    "work_of_a_command_counts",
+    "estimator_behaviour",
+    "stop_holds_while_improving",
+    "asked_is_offered",
+    "report_is_a_report",
+)
+CLAIMS_CHECK = "reports_rows"
+# Made when the parent's message gave needs: the folder takes the message the parent's code builds and its report is
+# one a run takes, and its credit rises with one more need found.
+NEEDS_CHECKS = ("needs_come_back", "credit_rises_with_needs")
+SITUATION_CHECK = "built_around_used"
+OWN_GRADER_CHECK = "own_grader_behaves"
+
 MEANING = (
-    "How many checks the folder passed when they were last made, as it stands. Code checks the folder right after "
-    "every sitting, and a check go checks it on made-up inputs. Each check is one fact worked out by code about the "
-    "folder: that it loads; that its tools are the library's, bound in TOOLS; that one of them reaches a model, so "
-    "a go can look at what came back and adjust; that its own files run in the order a run uses them; that a go of "
-    "its task, tried with stand-ins in place of its tools, calls each tool as that tool takes it, hands run_command "
-    "only commands that can be read, and returns an outcome; that its credit answers to what is established; that "
-    "its yield estimator behaves on records; that what its parent asks for is something it offers; that what its "
-    "final_to_parent returns is a report a run takes; and, when the parent gave claims, that a report holds a "
-    'number for one of them in row form {"claim", "value", "go"}. Until there has been a check go, a sitting is '
-    "checked only on those that need nothing but the folder, since the others need made-up inputs. It runs from "
-    "zero, before any check is made, to the number of checks this design has, when every one passes. A folder that "
-    "passes more checks than before is closer to done; one that passes fewer has lost ground."
+    "How far the folder, as it stands, is a sound Episode for its question, as the scoring sheet reads it. Each "
+    "element of a proper Episode (its goal, its task, its credit, its yield estimator, its messages, the rules that "
+    "always hold, and how it fits what its parent asked) is asked basic questions, each answered yes or no by code "
+    "where code can and by that element's grader on lines code finds quoted; each is a principle (yes is good) or a "
+    "violation (yes is bad), and the element's share is the principles followed and the violations not found, out of "
+    "all its questions. One more column is the code checks: the share of this design's checks passed when they were "
+    "last made (a check not yet made counts as not passed). The checks on made-up inputs are facts about the folder "
+    "and are this one column, not the whole "
+    "credit. The scoring sheet multiplies 1 + K x share over the columns, each to its weight, and takes 1 away, "
+    "with K = (1 - epsilon) / epsilon. Zero means nothing met and no check passed; the most, when every column is "
+    "full, is what the scoring sheet gives as most (with epsilon 0.5 K is 1, so a full column doubles the credit). A "
+    "principle not followed, a violation found, or a check that fails, earns nothing by itself: it says what the next change "
+    "should change. A grader whose answer could not be used has its column left out, which is not a zero. Once a check "
+    "go has given made-up commands, the share passes_on_what_matters measured (how little of what a go's commands "
+    "return the folder hands on, and how much of what its parent needs still comes back) is one more column. Three "
+    "more are the prebuilt tests by level: static (the folder read without running it) and scripted (goes of its own "
+    "task made with scripted tools), the shares of the tests made after the latest change, and real, the share of the "
+    "latest real run of the folder; a level not yet made counts 0. They weigh the most, real the most of all, since "
+    "what a folder does in a real go tells most about how it will do."
 )
 
 
+def checks_of(given: dict) -> tuple[str, ...]:
+    """The checks this design has whatever its folder holds: CHECKS, reports_rows when the parent's message gave
+    claims, the checks of the needs when it gave needs, built_around_used when it gave what the Episode is to be
+    built around."""
+
+    return (
+        *CHECKS,
+        *((CLAIMS_CHECK,) if "claims" in given else ()),
+        *(NEEDS_CHECKS if given.get("needs") else ()),
+        *((SITUATION_CHECK,) if given.get("situation") else ()),
+    )
+
+
+def scoring(sheets: dict, checks: dict, given: dict, measured: dict | None = None, levels: dict | None = None) -> dict:
+    """The scoring sheet of these element sheets and these code checks, out of every check this design has and any
+    other check that was made (own_grader_behaves, made when the folder holds a grader of its own), with the share
+    ``measured`` (what passes_on_what_matters returned) as a measured column when one was measured, and the share of
+    each level of the tests in ``levels``, 0.0 for a level with none."""
+
+    passed = sum(1 for found in checks.values() if found.get("passed") is True)
+    # Before anything was measured the column is named, and left out: never counted as nothing.
+    columns = measured["seen"]["measured"] if measured is not None else {MEASURED: None}
+    tested = {level: (levels or {}).get(level) for level in LEVELS}
+    columns = {**columns, **{level: 0.0 if share is None else share for level, share in tested.items()}}
+    return scoring_sheet(sheets, passed, len(set(checks_of(given)) | set(checks)), measured=columns)
+
+
 def credit(summary: dict) -> float:
-    return float(sum(1 for result in summary["checks"].values() if result.get("passed") is True))
+    return float(summary["scoring"]["credit"])

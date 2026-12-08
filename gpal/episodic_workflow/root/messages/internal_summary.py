@@ -2,24 +2,94 @@
 
 Nothing is kept between goes but the outcomes themselves, so this is worked
 out again before every go from what the root was given and what each go
-came back with. The claims are the ones its first naming fixed. The rows are
-every row that came back, in the order they came: those a run of a built
-Episode showed, and those the root's own enter goes traced to what its own
-carry_out goes printed. Every row says its run, go and command counted from 1,
-and the exit code of the command that printed it. A whole number of any size
+came back with. The claims are the ones its first naming fixed, and so are the
+limits and truths named with them: what the task allows of something used up
+(attempts at the scorer, or seconds), and what the task returns during the run
+that tells about one claim or more, kept as named: a truth's "claim" is one
+name, as every truth recorded before a truth could name several, or a list,
+and the sheets read it only through ``credit.told_about``. So is "how_hard",
+how hard the root judged the task to be (None for a naming that states none),
+which the yield estimator reads. The rows are every row that came back, in the order
+they came: those a run of a built Episode showed, and those the root's own
+enter goes traced to what its own carry_out goes printed. Every row says its
+run, go and command counted from 1, the exit code of the command that printed
+it, its statistical test, and the way it was learned: "observed" when a step
+asked the task's own truth, or a later command read what such a step returned
+and the enter named that truth (the row holds the truth's name, and such an
+enter spends nothing), "calculated" when the run worked it out from what
+it has, "simulated" when it came from running a model the run built of what the
+task would return. A row recorded before rows said so is read as calculated, by
+one measurement, asking no truth, and a row recorded before rows carried the
+certainty their test states is given it here, as its test reads it. A whole number of any size
 can be printed and reported, but the credit weighs numbers as floats, so a row
 whose value is larger in size than a float holds is not among the rows: it
 stands under "not_weighed" with why, and adds nothing. The sheets, what is held and the most that can be held
-are the root's own credit worked out on those claims and rows.
+are worked out on those claims, rows and truths, with the situation's share.
 
-Each built Episode is shown by what the checks of its design saw, how many
-times it ran, and its last run: the request it was commissioned with and what
-it reported, which is where it says what it expects to come of the step it
-prepared. A run that failed reported nothing: its last run is the request and
+"situation" holds what the root has sussed out that the task provides, in the
+order sussed out, each item as its go took it ({"name", "kind", "what", "how",
+"mark", "quoted_from_task", "seen_in", "spends"} and, when the model gave
+them, "can_show", "covers" and "leaves_out", with "parts_found", the entries of
+those whose words code found), fixed once sussed out but for those three parts,
+which a later sussing go may add to ("parts_added"), with
+"tried": the goes whose carried-out command held the item's mark and exited 0,
+worked out by code from every carried-out command, and "uses": how many.
+"situation_sheet" is the credit's own sheet of it (its held, its share, and
+what one more item and the first use of an item would add). "held"
+is the credit: the claims' part ("claims_held", at most "most") and the
+situation's share combined, so "most" less "held" is what is left to earn.
+
+Each outcome holds "at", the seconds from the start of the run's first go to
+the start of that go; an outcome recorded without it reads as 0. "elapsed" is
+the latest outcome's. What is left of a "uses" limit falls by what each
+carried-out step spent: a step spends what its "spends" names, or 1 of the
+limit of the truth it asked when it names none, and only when its command's exit
+code was 0. What is left of the "seconds" limit is its amount less "elapsed".
+Neither falls below 0, and a limit the statement gives no amount for has none
+left to say.
+
+"ways" says, for each way of learning, running built Episodes ("child"),
+having them designed ("design") and refined ("refine"), how many goes went to
+it (an enter go is of the way its rows were learned by, a run go "child", a
+design go "design", a refine go "refine"), what those goes added to the credit (the
+credit worked out on where the root stood after each, less before it), and the
+seconds they took. Which way a go went to and how long it took are read as the
+root's yield estimator reads them (``way_of`` and ``seconds_taken``): a go ends
+when the next one starts, so each attempt's time runs from the end of the
+observed go before it (an enter, run or end go; the run's start for the first)
+to its own end, the goes leading up to it, a carried-out step among them,
+counted with it, and the last go's time is known one go later. For "observed"
+it also says how many uses are left: the least left of the "uses" limits its
+truths spend, or nothing when none is limited.
+
+"record" is the record the root's stop rule reads, as far as the goes so far
+make it: one entry a go, {"go", "credit_before", "credit_after", "outcome"},
+the credit worked out on where the root stood before and after the go, and the
+outcome kept to the parts the yield estimator reads, with each claim's
+"counts" after the go under COUNTS ({} while no row stands). So what the root
+is shown its yield estimator expects is the estimator's own fit of the same record. The record
+the stop rule itself reads holds whole outcomes and no COUNTS, so the
+estimator works the same "counts" out of them through ``counts_at``.
+
+Each built Episode is shown by what the checks of its design saw, the items it
+was built around ("built_around", by name, as its design request named them),
+the needs it was built for ("needs", as its design request named them), how
+many times it ran, "never_run" while it has not, its last run: the request
+it was commissioned with, the go it was, what it reported, which is where it
+says what it expects to come of the step it prepared, the task scores it
+brought, and where it stopped and how ("ended_by", its own stop or the time
+given); and its refines, each with its go, the weights the root gave, and
+refine_child's report with the credit it ended with, or how it failed. A
+refine stands under the Episode it named and is no run of any Episode: only a
+child that is not one of the root's own (design_child, refine_child) is an
+Episode built during the run. "built" lists each Episode built with what the
+credit reads of it (the line it is on, its design's share, its best refine),
+and "episodes_sheet" is the credit's sheet of them. A run that failed reported nothing: its last run is the request and
 the plain words under "failed", and a design that failed is shown by those
 words in place of what was found. Beside that stand the steps the root carried
 out itself, each with the go it was (the first go is 1), its command, exit code
-and everything it printed, so what was expected and what came can be read side
+and everything it printed, the truth it asked and what it spent, so what was
+expected and what came can be read side
 by side, and so an enter choice can name numbers from that output by the go. A
 carry_out go that was held back (its command may already have been carried out
 in a go that was cut off) carried nothing out, so it is listed apart under
@@ -40,16 +110,43 @@ go, that one or a later one, names the same command: held back or carried
 out, it is off the list, so the root is reminded of a command that may already
 have run until it has dealt with it, and choosing it once more after it was
 held back carries it out.
+
+A go whose own ask was refused in front of the model service for what its text
+held has "refused" in its outcome and is listed under "refused_goes": it added
+nothing to what the root is shown. Every go any outcome names under
+"left_out_goes" stands under "left_out_goes" here, so a continued run leaves
+out the same; the content of those goes stays whole here, since code reads it
+(an enter traces numbers in a carried-out output whatever is shown), and the
+task leaves it out of what the model is shown. "brought_by" says which go
+brought each row, each row too large to weigh, and each built Episode's design
+and last run, so the task can tell what a go added.
 """
 
 from __future__ import annotations
 
+import math
 import sys
 from typing import Any, Mapping, Sequence
 
-from ..credit import held, most, sheets
-from .msg_to_child import DESIGN_CHILD
+from gpal.episodic_workflow.episode_support.statistical_tests import TESTS, single_measurement
 
+from .. import credit as root_credit
+from ..credit import CALCULATED, CAN_SHOW, COVERS, LEAVES_OUT, OBSERVED, PARTS_FOUND, certainty_for, credit, designed_share, held, most, sheets, situation
+from ..yield_estimator import COUNTS, HOW_HARD, SECONDS, STOPPED, USES, WAYS, kept, seconds_taken, way_of
+from .msg_to_child import BUILT_AROUND, DESIGN_CHILD, NEEDS, OWN_CHILDREN, REFINE_CHILD, ROWS_FOR
+
+# Where a sussing go's outcome holds the parts it added to items sussed out before.
+PARTS_ADDED = "parts_added"
+
+# How a run ended, in the system's words: by its own stop, or by the time it was given.
+OWN_STOP, TIME_GIVEN = "yield_stop", "time_given"
+# What a row recorded before rows said how they were learned is read as.
+ROW_BEFORE_WAYS = {"way": CALCULATED, "test": "single_measurement", "truth": None}
+# Where an outcome says the root's own ask was refused in front of the model service for what its text held, and
+# the goes whose content is left out of what the root is shown from then on.
+REFUSED, LEFT_OUT_GOES = "refused", "left_out_goes"
+# Where the summary lists the goes whose own ask was refused so: they added nothing to what is shown.
+REFUSED_GOES = "refused_goes"
 
 NOT_WEIGHED = (
     f"the number is larger in size than {sys.float_info.max:.4g}, the largest number your credit can weigh, so it is "
@@ -63,13 +160,22 @@ def weighable(value: int | float) -> bool:
     return isinstance(value, float) or abs(value) <= sys.float_info.max
 
 
-def _claims(outcomes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The claims as first named. Once named they are fixed, so a later naming changes nothing here."""
+def _kept(row: Mapping[str, Any]) -> bool:
+    """Whether a row stands among the rows: one whose sheet gave no value is kept, and the credit takes it as no task score."""
 
-    return next(
-        (list(outcome["claims"]) for outcome in outcomes if outcome.get("choice") == "name_claims" and outcome.get("claims")),
-        [],
-    )
+    return row["value"] is None or weighable(row["value"])
+
+
+def _naming(outcomes: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
+    """The go that first named the claims, with the limits, truths and how_hard named with them; once named they are fixed."""
+
+    return next((outcome for outcome in outcomes if outcome.get("choice") == "name_claims" and outcome.get("claims")), {})
+
+
+def _at(outcome: Mapping[str, Any]) -> float:
+    """Seconds from the start of the run's first go to the start of this one; 0 for a go recorded without it."""
+
+    return float(outcome.get("at") or 0.0)
 
 
 def _commissioned(outcomes: Sequence[Mapping[str, Any]]):
@@ -79,46 +185,258 @@ def _commissioned(outcomes: Sequence[Mapping[str, Any]]):
         yield from outcome.get("commissioned", ())
 
 
-def _rows(outcomes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Every row traced, in the order the goes brought them: from a run's report, or from the root's own carried-out output."""
+def _with_certainty(row: dict[str, Any], claims: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """A row with the certainty its test states, for a row recorded before rows carried it: from its library test's
+    sheet when it holds one, else as one measurement."""
 
-    rows: list[dict[str, Any]] = []
+    if "certainty" in row:
+        return row
+    claim = next((claim for claim in claims if claim["name"] == row["claim"]), None)
+    sheet = row.get("sheet") if isinstance(row.get("sheet"), dict) and row["sheet"].get("test") in TESTS else None
+    if claim is None or (sheet is None and not isinstance(row["value"], (int, float))):
+        return row
+    try:
+        stated = certainty_for(claim, sheet or single_measurement(float(row["value"])))
+    except (OverflowError, ValueError):
+        return row
+    return {**row, **stated}
+
+
+def _brought(outcomes: Sequence[Mapping[str, Any]]) -> list[tuple[int, dict[str, Any]]]:
+    """Every row traced, with the go that brought it (the first go is 1), in the order the goes brought them: from a
+    run's report, or from the root's own carried-out output."""
+
+    rows: list[tuple[int, dict[str, Any]]] = []
+    for number, outcome in enumerate(outcomes, start=1):
+        for entry in outcome.get("commissioned", ()):
+            if entry["child"] not in OWN_CHILDREN and "taken" in entry:
+                rows.extend((number, row) for row in entry["taken"]["rows"])
+        if outcome.get("choice") == "enter":
+            rows.extend((number, row) for row in outcome["rows"])
+    return [(number, {**ROW_BEFORE_WAYS, **row}) for number, row in rows]
+
+
+def _noted(outcomes: Sequence[Mapping[str, Any]], carried: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Every item a sussing go took, in the order sussed out, the first of a name standing, with the parts later
+    sussing goes added to it (what it can show, covers and leaves out), each with the goes whose carried-out command
+    held its mark and exited 0, and how many."""
+
+    items: dict[str, dict[str, Any]] = {}
+    for outcome in outcomes:
+        if outcome.get("choice") == "note":
+            for item in outcome.get("noted", ()):
+                items.setdefault(item["name"], dict(item))
+            for added in outcome.get(PARTS_ADDED, ()):
+                item = items.get(added["name"])
+                for part in (CAN_SHOW, COVERS, LEAVES_OUT, PARTS_FOUND):
+                    if item is not None and added.get(part):
+                        item[part] = [*(item.get(part) or ()), *added[part]]
+    for item in items.values():
+        item["tried"] = [step["go"] for step in carried if step["exit_code"] == 0 and item["mark"] in step["command"]]
+        item["uses"] = len(item["tried"])
+    return list(items.values())
+
+
+def _built(outcomes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Each Episode built, in the order built, with what the credit reads of it: the line it is on (the Episode it
+    revised, followed back to the first, or itself), its design's share (``credit.designed_share``) and the best
+    credit a refining Episode earned for it, 0 while none has."""
+
+    built: dict[str, dict[str, Any]] = {}
     for outcome in outcomes:
         for entry in outcome.get("commissioned", ()):
-            if entry["child"] != DESIGN_CHILD and "taken" in entry:
-                rows.extend(entry["taken"]["rows"])
-        if outcome.get("choice") == "enter":
-            rows.extend(outcome["rows"])
-    return rows
+            if entry["child"] == DESIGN_CHILD:
+                name, revise = entry["request"]["name"], entry["request"].get("revise")
+                line = built[revise]["line"] if revise in built else name
+                design = None if "failed" in entry else entry["taken"]["found"]
+                built[name] = {"name": name, "line": line, "designed": designed_share(design), "refined": 0.0}
+            elif entry["child"] == REFINE_CHILD and "taken" in entry and outcome.get("episode") in built:
+                episode = built[outcome["episode"]]
+                episode["refined"] = max(episode["refined"], float(entry["taken"]["credit"]))
+    return list(built.values())
 
 
-def _episodes(outcomes: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Each built Episode by name: what its design's checks saw, its count of runs, and its last run or failure."""
+def _standing(outcomes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The claims, truths, situation, Episodes built and rows the credit is worked out on, with the rows too large to
+    weigh apart, and the go that brought each row of either list."""
+
+    naming = _naming(outcomes)
+    claims = list(naming.get("claims", ()))
+    traced = [(number, _with_certainty(row, claims)) for number, row in _brought(outcomes)]
+    truths = list(naming.get("truths", ()))
+    return {
+        "claims": claims,
+        "truths": truths,
+        "built": _built(outcomes),
+        "situation": _noted(outcomes, _carried_out(outcomes, truths)),
+        "rows": [row for _, row in traced if _kept(row)],
+        "not_weighed": [{**row, "why": NOT_WEIGHED} for _, row in traced if not _kept(row)],
+        "rows_brought_by": [number for number, row in traced if _kept(row)],
+        "not_weighed_brought_by": [number for number, row in traced if not _kept(row)],
+    }
+
+
+def _not_built() -> dict[str, Any]:
+    """What is known of an Episode no design go of this run reported, as one recorded before designs were."""
+
+    return {"design": None, BUILT_AROUND: [], NEEDS: [], ROWS_FOR: [], "runs": 0, "last_run": None, "refines": []}
+
+
+# What a refine is shown by: the pieces of refine_child's report, and the credit the refining Episode ended with.
+REFINE_TAKEN = ("found", "not_settled", "needs", "credit")
+
+
+def _refined(number: int, entry: Mapping[str, Any]) -> dict[str, Any]:
+    """One refine of a built Episode: its go, the weights the root gave, and what came of it or how it failed."""
+
+    request = entry["request"]
+    came = {"failed": entry["failed"]} if "failed" in entry else {part: entry["taken"][part] for part in REFINE_TAKEN}
+    return {"go": number, "refine_for": request.get("refine_for"), **came}
+
+
+def _episodes(outcomes: Sequence[Mapping[str, Any]]) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, int]]]:
+    """Each built Episode by name: what its design's checks saw, its count of runs, its last run or failure, with
+    the go it was and where it stopped, and its refines; and, by name, the go that brought its design ("design"), the
+    go of its last run ("last_run") and that of its latest refine ("refine"), the first go 1.
+
+    A refine is recorded under the Episode it named, never as a run of an Episode of its own."""
 
     episodes: dict[str, dict[str, Any]] = {}
-    for entry in _commissioned(outcomes):
-        if entry["child"] == DESIGN_CHILD:
-            design = {"failed": entry["failed"]} if "failed" in entry else entry["taken"]["found"]
-            episodes[entry["request"]["name"]] = {"design": design, "runs": 0, "last_run": None}
+    brought_by: dict[str, dict[str, int]] = {}
+    for number, outcome in enumerate(outcomes, start=1):
+        for entry in outcome.get("commissioned", ()):
+            if entry["child"] == DESIGN_CHILD:
+                design = {"failed": entry["failed"]} if "failed" in entry else entry["taken"]["found"]
+                built_around = list(entry["request"].get(BUILT_AROUND) or ())
+                needs = list(entry["request"].get(NEEDS) or ())
+                # The claims it was built for: those its design named in rows_for, or, left out, every claim (None).
+                rows_for = entry["request"].get(ROWS_FOR)
+                episodes[entry["request"]["name"]] = {**_not_built(), "design": design, BUILT_AROUND: built_around, NEEDS: needs, ROWS_FOR: rows_for}
+                brought_by[entry["request"]["name"]] = {"design": number}
+                continue
+            if entry["child"] == REFINE_CHILD:
+                name = outcome["episode"]
+                episodes.setdefault(name, _not_built())["refines"].append(_refined(number, entry))
+                brought_by.setdefault(name, {})["refine"] = number
+                continue
+            episode = episodes.setdefault(entry["child"], _not_built())
+            episode["runs"] += 1
+            if "failed" in entry:
+                came = {"failed": entry["failed"]}
+            else:
+                parts = ("found", "not_settled", "needs", STOPPED)
+                came = {part: entry["taken"][part] for part in parts if part in entry["taken"]}
+                came["ended_by"] = entry.get("ended_by", OWN_STOP)
+            episode["last_run"] = {"request": entry["request"], "go": number, **came}
+            brought_by.setdefault(entry["child"], {})["last_run"] = number
+    for episode in episodes.values():
+        episode["never_run"] = episode["runs"] == 0
+    return episodes, brought_by
+
+
+def _spends(outcome: Mapping[str, Any], truths: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """What a carried-out step spends: what it names, or 1 of the limit of the truth it asked when it names none."""
+
+    if outcome.get("spends") is not None:
+        return dict(outcome["spends"])
+    limit = next((truth["limit"] for truth in truths if truth["name"] == outcome.get("truth")), None)
+    return None if limit is None else {"limit": limit, "amount": 1}
+
+
+def _carried_out(outcomes: Sequence[Mapping[str, Any]], truths: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The steps the root carried out itself, each by its go number (the first go is 1), kept whole so it can be read and
+    entered from, with the truth it asked, what it spends and what it spent: nothing unless its exit code was 0."""
+
+    steps = []
+    for number, outcome in enumerate(outcomes, start=1):
+        if outcome.get("choice") != "carry_out" or "held_back" in outcome:
             continue
-        episode = episodes.setdefault(entry["child"], {"design": None, "runs": 0, "last_run": None})
-        episode["runs"] += 1
-        if "failed" in entry:
-            came = {"failed": entry["failed"]}
+        spends = _spends(outcome, truths)
+        spent = spends["amount"] if spends is not None and outcome["exit_code"] == 0 else 0
+        steps.append(
+            {
+                "go": number,
+                **{part: outcome[part] for part in ("command", "exit_code", "output", "saved") if part in outcome},
+                "truth": outcome.get("truth"),
+                "spends": spends,
+                "spent": spent,
+            }
+        )
+    return steps
+
+
+def limits_left(limits: Sequence[Mapping[str, Any]], carried: Sequence[Mapping[str, Any]], elapsed: float) -> list[dict[str, Any]]:
+    """Each limit with what is spent and what is left when ``elapsed`` seconds have gone: a "uses" limit by what the
+    carried-out steps spent, the "seconds" limit by ``elapsed``; never below 0, and None when the statement gives no amount."""
+
+    shown = []
+    for limit in limits:
+        if limit["unit"] == SECONDS:
+            spent = elapsed
         else:
-            came = {part: entry["taken"][part] for part in ("found", "not_settled", "needs")}
-        episode["last_run"] = {"request": entry["request"], **came}
-    return episodes
+            spent = math.fsum(step["spent"] for step in carried if step["spends"] and step["spends"]["limit"] == limit["name"])
+        left = None if limit["amount"] is None else max(float(limit["amount"]) - spent, 0.0)
+        shown.append({**limit, "spent": spent, "left": left})
+    return shown
 
 
-def _carried_out(outcomes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The steps the root carried out itself, each by its go number (the first go is 1), kept whole so it can be read and entered from."""
+def _counts(standing: Mapping[str, Any]) -> dict[str, float]:
+    """Each claim's "counts" by name, from its sheet where the root stands; {} while no row stands at all."""
+
+    if not standing["rows"]:
+        return {}
+    return {name: sheet["counts"] for name, sheet in sheets(standing["claims"], standing["rows"], standing["truths"]).items()}
+
+
+def counts_at(outcomes: Sequence[Mapping[str, Any]]) -> dict[str, float]:
+    """Each claim's "counts" by name after these goes, the one reading of it for the root's yield estimator."""
+
+    return _counts(_standing(outcomes))
+
+
+def _by_go(outcomes: Sequence[Mapping[str, Any]]) -> tuple[list[float], list[dict[str, float]]]:
+    """The credit, and each claim's "counts", where the root stood after each count of goes, from none to all of them."""
+
+    standings = [_standing(outcomes[:count]) for count in range(len(outcomes) + 1)]
+    return [credit(standing) for standing in standings], [_counts(standing) for standing in standings]
+
+
+def _record(outcomes: Sequence[Mapping[str, Any]], credits: Sequence[float], counts: Sequence[dict[str, float]]) -> list[dict[str, Any]]:
+    """The record the stop rule reads, each outcome kept to the parts the yield estimator reads, with each claim's
+    "counts" after that go under COUNTS."""
 
     return [
-        {"go": number, **{part: outcome[part] for part in ("command", "exit_code", "output")}}
+        {
+            "go": number,
+            "credit_before": credits[number - 1],
+            "credit_after": credits[number],
+            "outcome": {**kept(outcome), COUNTS: counts[number]},
+        }
         for number, outcome in enumerate(outcomes, start=1)
-        if outcome.get("choice") == "carry_out" and "held_back" not in outcome
     ]
+
+
+def _ways(
+    outcomes: Sequence[Mapping[str, Any]],
+    credits: Sequence[float],
+    truths: Sequence[Mapping[str, Any]],
+    limits: Sequence[Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """For each way: how many goes went to it, what they added to the credit, the seconds they took, and for
+    "observed" the least left of the "uses" limits its truths spend."""
+
+    ways: dict[str, dict[str, Any]] = {way: {"uses": 0, "credit_added": 0.0, "seconds": 0.0, "uses_left": None} for way in WAYS}
+    for count, outcome in enumerate(outcomes, start=1):
+        way = way_of(outcome)
+        if way is not None:
+            ways[way]["uses"] += 1
+            ways[way]["credit_added"] += credits[count] - credits[count - 1]
+    for way, took in seconds_taken(outcomes).items():
+        ways[way]["seconds"] = math.fsum(took)
+    spending = {truth["limit"] for truth in truths if truth.get("limit") is not None}
+    left = [limit["left"] for limit in limits if limit["unit"] == USES and limit["name"] in spending and limit["left"] is not None]
+    ways[OBSERVED]["uses_left"] = min(left) if left else None
+    return ways
 
 
 def _held_back(outcomes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -150,24 +468,52 @@ def _cut_off(outcomes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 
 def internal_summary(given: Mapping[str, Any], outcomes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Where the root stands: the task, its claims, rows and those too large to weigh, sheets, what it holds, the
-    Episodes it built, the steps it carried out or held back, the commands cut off that it has not yet dealt with,
-    and its last go."""
+    """Where the root stands: the task, its claims, its situation with its sheet, limits with what is spent and left, truths, the time elapsed, rows
+    and those too large to weigh, sheets, what it holds, each way of learning with its uses, what they added and the
+    time they took, the record its stop rule reads, the Episodes it built, the steps it carried out or held back, the commands cut off that it has not
+    yet dealt with, its last go, the goes whose ask was refused, the goes left out of what it is shown, and which go
+    brought each row, design and last run, and every go's outcome whole."""
 
-    claims = _claims(outcomes)
-    traced = _rows(outcomes)
-    rows = [row for row in traced if weighable(row["value"])]
+    standing = _standing(outcomes)
+    claims, truths, rows = standing["claims"], standing["truths"], standing["rows"]
+    situation_sheet = {key: value for key, value in situation(standing).items() if key not in ("items", "claims")}
+    episodes_sheet = {key: value for key, value in root_credit.episodes(standing).items() if key != "lines"}
+    elapsed = _at(outcomes[-1]) if outcomes else 0.0
+    carried = _carried_out(outcomes, truths)
+    limits = limits_left(_naming(outcomes).get("limits", ()), carried, elapsed)
+    credits, counts = _by_go(outcomes)
+    episodes, episodes_brought_by = _episodes(outcomes)
     return {
         "task": given["task"],
         "claims": claims,
+        "situation": standing["situation"],
+        "situation_sheet": situation_sheet,
+        "built": standing["built"],
+        "episodes_sheet": episodes_sheet,
+        "limits": limits,
+        "truths": truths,
+        HOW_HARD: _naming(outcomes).get(HOW_HARD),
+        "elapsed": elapsed,
         "rows": rows,
-        "not_weighed": [{**row, "why": NOT_WEIGHED} for row in traced if not weighable(row["value"])],
-        "sheets": sheets(claims, rows),
-        "held": held(claims, rows),
+        "not_weighed": standing["not_weighed"],
+        "sheets": sheets(claims, rows, truths, situation_sheet["share"], episodes_sheet["share"]),
+        "claims_held": held(claims, rows, truths),
+        "held": credit(standing),
         "most": most(claims),
-        "episodes": _episodes(outcomes),
-        "carried_out": _carried_out(outcomes),
+        "ways": _ways(outcomes, credits, truths, limits),
+        "record": _record(outcomes, credits, counts),
+        "episodes": episodes,
+        "carried_out": carried,
         "held_back": _held_back(outcomes),
         "cut_off": _cut_off(outcomes),
         "last": outcomes[-1] if outcomes else None,
+        # Every go's outcome whole, in order, for what the root is shown to be worked out from and looked back at.
+        "outcomes": list(outcomes),
+        REFUSED_GOES: [number for number, outcome in enumerate(outcomes, start=1) if REFUSED in outcome],
+        LEFT_OUT_GOES: sorted({go for outcome in outcomes for go in outcome.get(LEFT_OUT_GOES, ())}),
+        "brought_by": {
+            "rows": standing["rows_brought_by"],
+            "not_weighed": standing["not_weighed_brought_by"],
+            "episodes": episodes_brought_by,
+        },
     }

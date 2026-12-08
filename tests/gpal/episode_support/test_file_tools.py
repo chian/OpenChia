@@ -1,0 +1,166 @@
+"""The file tools: one step each on one file in the run's working folder, with no model.
+
+A write or a patch of a Python file comes back with what reading the file as
+the edit left it says; any other edit comes back with "tested" None.
+"""
+
+import asyncio
+
+import pytest
+
+from gpal.episodic_workflow.episode_support import file_tools, terminal_command
+from gpal.episodic_workflow.episode_support.file_tools import patch_file, read_file, search_files, write_file
+
+
+@pytest.fixture
+def working_folder(tmp_path, monkeypatch):
+    folder = tmp_path / "work"
+    folder.mkdir()
+    supplies = {"terminal": {"backend": "local", "cwd": str(folder)}, "state_dir": str(tmp_path / "state")}
+    for module in (file_tools, terminal_command):
+        monkeypatch.setattr(module, "supplied", supplies.__getitem__)
+    return folder
+
+
+def do(call):
+    return asyncio.run(call)
+
+
+def test_a_read_gives_the_lines_asked_for_with_their_numbers_and_how_long_the_file_is(working_folder):
+    (working_folder / "notes.txt").write_text("".join(f"line {number}\n" for number in range(1, 31)))
+
+    whole = do(read_file("notes.txt"))
+    part = do(read_file("notes.txt", first_line=10, lines=3))
+
+    assert whole["found"] and whole["lines_in_file"] == 30 and whole["text"].splitlines()[0] == "1|line 1"
+    assert part["text"].splitlines() == ["10|line 10", "11|line 11", "12|line 12"]
+    assert part["lines_in_file"] == whole["lines_in_file"]
+
+
+def test_a_file_that_is_not_there_is_said_to_be_missing_and_nothing_is_made(working_folder):
+    missing = do(read_file("nowhere.txt"))
+
+    assert not missing["found"] and missing["text"] == "" and missing["error"]
+    assert not (working_folder / "nowhere.txt").exists()
+
+
+def test_a_write_puts_the_whole_text_in_place_and_makes_the_folders_above_it(working_folder):
+    answered = do(write_file("made/here/task.py", "VALUE = 3\n"))
+
+    assert answered["error"] is None and answered["written"] == len("VALUE = 3\n")
+    assert (working_folder / "made" / "here" / "task.py").read_text() == "VALUE = 3\n"
+    assert do(read_file("made/here/task.py"))["text"] == "1|VALUE = 3"
+
+
+def test_a_write_over_a_file_already_there_replaces_it_though_no_earlier_call_read_it(working_folder):
+    # Every call is a step of its own: a file another call wrote, or one that was there before, is written over whole.
+    (working_folder / "credit.py").write_text("OLD = 1\n")
+    first = do(write_file("credit.py", "NEW = 2\n"))
+    second = do(write_file("credit.py", "NEWER = 3\n"))
+
+    assert first["error"] is None and second["error"] is None
+    assert (working_folder / "credit.py").read_text() == "NEWER = 3\n"
+
+
+def test_a_patch_changes_the_text_named_and_one_that_names_text_not_there_changes_nothing(working_folder):
+    (working_folder / "credit.py").write_text("def credit(summary):\n    return 0.0\n")
+
+    changed = do(patch_file("credit.py", "return 0.0", 'return float(summary["found"])'))
+    unchanged = do(patch_file("credit.py", "return 1.5", "return 2.5"))
+
+    assert changed["changed"] and changed["error"] is None and "+    return float" in changed["diff"]
+    assert not unchanged["changed"] and unchanged["error"] and unchanged["diff"] == ""
+    assert (working_folder / "credit.py").read_text() == 'def credit(summary):\n    return float(summary["found"])\n'
+
+
+def test_a_search_names_the_lines_that_hold_the_pattern_in_the_files_whose_names_fit(working_folder):
+    (working_folder / "tool_listing.txt").write_text("name: search\narguments: keyword, limit\nname: fetch\narguments: ids\n")
+    (working_folder / "other.md").write_text("arguments are not listed here\n")
+
+    found = do(search_files("^arguments:", name="*.txt"))
+    none = do(search_files("no such words anywhere"))
+
+    assert found["count"] == 2 and [match["line"] for match in found["matches"]] == [2, 4]
+    assert all(match["path"].endswith("tool_listing.txt") and match["text"].startswith("arguments:") for match in found["matches"])
+    assert none["count"] == 0 and none["matches"] == []
+
+
+def test_a_write_that_fails_says_why_and_reports_nothing_written(working_folder):
+    (working_folder / "taken").write_text("a file, not a folder\n")
+
+    refused = do(write_file("taken/inside.txt", "cannot go here\n"))
+
+    assert refused["written"] is None and refused["error"]
+    assert not (working_folder / "taken" / "inside.txt").exists()
+
+
+def test_a_python_file_written_with_a_syntax_error_is_written_and_comes_back_naming_the_line(working_folder):
+    text = "def train(rows):\n    return sum(rows\n"
+
+    answered = do(write_file("train.py", text))
+
+    assert answered["error"] is None and answered["written"] == len(text) and answered["path"] == "train.py"
+    assert (working_folder / "train.py").read_text() == text
+    tested = answered["tested"]
+    assert tested["clean"] is False and tested["more"] == 0
+    [problem] = tested["problems"]
+    assert problem["line"] == 2 and "compile" in problem["what"]
+
+
+def test_a_clean_python_file_written_comes_back_clean(working_folder):
+    answered = do(write_file("made/here/train.py", "def train(rows):\n    return sum(rows)\n"))
+
+    assert answered["error"] is None
+    assert answered["tested"] == {"clean": True, "problems": [], "more": 0, "cannot_read": [], "more_not_read": 0}
+
+
+def test_a_python_file_importing_a_module_gpal_s_python_does_not_find_comes_back_clean_with_that_said(working_folder):
+    answered = do(write_file("train.py", "import a_module_nobody_wrote\n\nprint(a_module_nobody_wrote.fit())\n"))
+
+    tested = answered["tested"]
+    assert tested["clean"] is True and tested["problems"] == []
+    [note] = tested["cannot_read"]
+    assert "a_module_nobody_wrote" in note and "not known" in note
+
+
+def test_what_could_not_be_read_is_named_for_the_first_few_with_how_many_more(working_folder):
+    modules = [f"nobody_wrote_{number}" for number in range(12)]
+
+    tested = do(write_file("many_imports.py", "".join(f"import {module}\n" for module in modules)))["tested"]
+
+    assert tested["clean"] is True
+    assert tested["cannot_read"] and len(tested["cannot_read"]) + tested["more_not_read"] == len(modules)
+
+
+def test_a_patch_that_uses_a_name_nothing_defines_comes_back_with_that_name_and_its_line(working_folder):
+    (working_folder / "credit.py").write_text("def credit(summary):\n    return 0.0\n")
+
+    patched = do(patch_file("credit.py", "return 0.0", "return 0.0 + bonus"))
+
+    assert patched["changed"] and patched["error"] is None and "+    return 0.0 + bonus" in patched["diff"]
+    [problem] = patched["tested"]["problems"]
+    assert problem["line"] == 2 and "bonus" in problem["what"] and problem["text"] == "return 0.0 + bonus"
+
+
+def test_a_python_file_with_many_problems_names_the_first_few_and_says_how_many_more(working_folder):
+    names = [f"missing_{number}" for number in range(12)]
+    text = "".join(f"value_{number} = {name}\n" for number, name in enumerate(names))
+
+    tested = do(write_file("many.py", text))["tested"]
+
+    assert tested["problems"] and len(tested["problems"]) + tested["more"] == len(names)
+    assert [problem["line"] for problem in tested["problems"]] == list(range(1, len(tested["problems"]) + 1))
+
+
+def test_an_edit_that_is_not_of_python_or_was_refused_comes_back_untested(working_folder):
+    (working_folder / "taken").write_text("a file, not a folder\n")
+
+    text_file = do(write_file("notes.txt", "def broken(:\n"))
+    refused = do(write_file("taken/inside.py", "def broken(:\n"))
+    not_patched = do(patch_file("notes.txt", "not there", "anything"))
+    unpatched_python = do(patch_file("absent.py", "not there", "anything"))
+
+    assert text_file["error"] is None and text_file["tested"] is None
+    assert refused["written"] is None and refused["error"] and refused["tested"] is None
+    assert not not_patched["changed"] and not_patched["tested"] is None
+    assert not unpatched_python["changed"] and unpatched_python["error"] and unpatched_python["tested"] is None

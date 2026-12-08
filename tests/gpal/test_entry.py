@@ -1,16 +1,17 @@
-"""GPAL's entry: what a run is supplied, when a start is refused, where the agent loop keeps its files, and
+"""GPAL's entry: what a run is supplied, when a start is refused, where the wrapped tools keep their files, and
 running again to continue.
 
 These tests run a small Episode folder of their own, written under a
 temporary directory and passed to ``gpal.run.run_task`` as the root, not the
 root in ``gpal/episodic_workflow/root``: what is tested is the entry itself.
-The small Episode writes one number a go into numbers.txt with a sitting and
-counts the lines with a single command; its credit is the count over the number
-the task statement names, and its stop rule ends it when the fitted gain of
-the next go is nil. The sitting and the single command are stand-ins supplied in
-place of ``gpal.episodic_workflow.episode_support.sitting.sitting`` and
+The small Episode writes numbers.txt a go with one more number in it, with
+write_file, and counts the lines with a single command; its credit is the count
+over the number the task statement names, and its stop rule ends it when the
+fitted gain of the next go is nil. The write and the single command are
+stand-ins supplied in place of
+``gpal.episodic_workflow.episode_support.file_tools.write_file`` and
 ``gpal.episodic_workflow.episode_support.terminal_command.run_command``, in their forms
-``sitting(text, toolsets)`` and ``run_command(command)``; they act in the
+``write_file(path, text)`` and ``run_command(command)``; they act in the
 working folder of the run's terminal, as the tools do. The model transport is
 scripted with no answers: the small Episode never asks the model.
 
@@ -36,7 +37,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import gpal.episodic_workflow.episode_support.sitting
+import gpal.episodic_workflow.episode_support.file_tools
 import gpal.episodic_workflow.episode_support.terminal_command
 import gpal.__main__ as entry
 import gpal.run
@@ -55,11 +56,11 @@ RESULT = "How many lines numbers.txt holds, as a single command counted them."
 ''',
     "task.py": '''\
 async def go(summary, tools, children):
-    """One sitting writes the next number; one command counts the lines."""
+    """One write gives numbers.txt the next number; one command counts the lines."""
     number = summary["counted"] + 1
-    sat = await tools["sitting"](f"Write the number {number} as a new last line of numbers.txt.", ["file"])
+    await tools["write_file"]("numbers.txt", "".join(f"{each}\\n" for each in range(1, number + 1)))
     counted = await tools["run_command"]("wc -l < numbers.txt")
-    return {"number": number, "account": sat["account"], "counted": int(counted["output"])}
+    return {"number": number, "counted": int(counted["output"])}
 ''',
     "credit.py": '''\
 MEANING = "The share of the numbers named that numbers.txt holds, as the last count found it."
@@ -88,10 +89,10 @@ def should_stop(fit_result, settings):
     return fit_result["expected_next_gain"] <= settings["enough"]
 ''',
     "episode.py": '''\
-from gpal.episodic_workflow.episode_support.sitting import sitting
+from gpal.episodic_workflow.episode_support.file_tools import write_file
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
 
-TOOLS = {"sitting": sitting, "run_command": run_command}
+TOOLS = {"write_file": write_file, "run_command": run_command}
 ''',
     "messages/read_from_parent.py": '''\
 import re
@@ -132,31 +133,31 @@ ASKING = {
 
 
 async def go(summary, tools, children):
-    """The model is asked about the next number; one sitting writes it; one command counts the lines."""
+    """The model is asked about the next number; one write gives it; one command counts the lines."""
     number = summary["counted"] + 1
     chosen = await tools["ask_model"](
         "counter", "Answer with one JSON object.", f"Write the number {number} next, or end?", dict, FORM
     )
-    sat = await tools["sitting"](f"Write the number {number} as a new last line of numbers.txt.", ["file"])
+    await tools["write_file"]("numbers.txt", "".join(f"{each}\\n" for each in range(1, number + 1)))
     counted = await tools["run_command"]("wc -l < numbers.txt")
-    return {"number": number, "chosen": chosen, "account": sat["account"], "counted": int(counted["output"])}
+    return {"number": number, "chosen": chosen, "counted": int(counted["output"])}
 ''',
     "episode.py": '''\
+from gpal.episodic_workflow.episode_support.file_tools import write_file
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
-from gpal.episodic_workflow.episode_support.sitting import sitting
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
 
-TOOLS = {"ask_model": ask_model, "sitting": sitting, "run_command": run_command}
+TOOLS = {"ask_model": ask_model, "write_file": write_file, "run_command": run_command}
 ''',
 }
 
 
 class StandIns:
-    """The sitting and the single command, acting in the working folder of the run's terminal.
+    """The write and the single command, acting in the working folder of the run's terminal.
 
-    Each call keeps what the run in progress was supplied and the home the agent
-    loop would use for its process-wide files. ``fail_at`` is the sitting, counted
-    from one, at which the model cannot be reached.
+    Each call keeps what the run in progress was supplied and the home the wrapped
+    tools would use for their process-wide files. ``fail_at`` is the write, counted
+    from one, at which the working folder cannot be reached.
     """
 
     def __init__(self, fail_at=None):
@@ -170,21 +171,18 @@ class StandIns:
                 "terminal": supplied("terminal"),
                 "state_dir": supplied("state_dir"),
                 "model_transport": supplied("model_transport"),
-                "model": supplied("model"),
                 "settings": supplied("settings"),
                 "process_home": get_hermes_home(),
                 **what,
             }
         )
 
-    async def sitting(self, text, toolsets):
-        self._seen("sitting", text=text, toolsets=list(toolsets))
-        if sum(call["kind"] == "sitting" for call in self.calls) == self._fail_at:
-            raise ConnectionError("the model cannot be reached")
-        number = re.findall(r"[0-9]+", text)[-1]
-        with (Path(supplied("terminal")["cwd"]) / "numbers.txt").open("a", encoding="utf-8") as numbers:
-            numbers.write(f"{number}\n")
-        return {"account": f"Wrote {number}.", "calls": [], "commands": [], "failure": None}
+    async def write_file(self, path, text):
+        self._seen("write", path=path, text=text)
+        if sum(call["kind"] == "write" for call in self.calls) == self._fail_at:
+            raise ConnectionError("the working folder cannot be reached")
+        (Path(supplied("terminal")["cwd"]) / path).write_text(text, encoding="utf-8")
+        return {"path": path, "written": len(text), "error": None}
 
     async def run_command(self, command):
         self._seen("command", command=command)
@@ -193,7 +191,7 @@ class StandIns:
         return {"command": command, "exit_code": 0, "output": f"{lines}\n"}
 
     def numbers_written(self):
-        return [int(re.findall(r"[0-9]+", call["text"])[-1]) for call in self.calls if call["kind"] == "sitting"]
+        return [int(re.findall(r"[0-9]+", call["text"])[-1]) for call in self.calls if call["kind"] == "write"]
 
 
 class Unasked:
@@ -235,16 +233,15 @@ def counter(tmp_path, monkeypatch):
 
     def stand_in(fail_at=None):
         tools = StandIns(fail_at)
-        monkeypatch.setattr(gpal.episodic_workflow.episode_support.sitting, "sitting", tools.sitting)
+        monkeypatch.setattr(gpal.episodic_workflow.episode_support.file_tools, "write_file", tools.write_file)
         monkeypatch.setattr(gpal.episodic_workflow.episode_support.terminal_command, "run_command", tools.run_command)
         return tools
 
-    def run(tools, transport=None, model=None, settings=None):
+    def run(tools, transport=None, settings=None):
         return asyncio.run(
             run_task(
                 TASK,
                 transport=transport or Unasked(),
-                model={} if model is None else model,
                 terminal=terminal_from(env),
                 out_dir=out,
                 settings=settings_from({}) if settings is None else settings,
@@ -297,18 +294,17 @@ def _entry_env(working):
 def test_every_tool_of_the_run_reaches_what_the_run_was_supplied_and_acts_in_the_working_folder(counter):
     transport = Unasked()
     terminal = terminal_from(counter.env)
-    model = {"base_url": "http://127.0.0.1:9", "model": "scripted"}
     settings = settings_from({"GPAL_SHOWN_TEXT_CHARS": "900"})
 
     tools = counter.stand_in()
-    result = counter.run(tools, transport, model=model, settings=settings)
+    result = counter.run(tools, transport, settings=settings)
 
     assert result["report"]["found"] == {"lines": NUMBERS}
     assert (counter.working / "numbers.txt").read_text().splitlines() == [str(number) for number in range(1, NUMBERS + 1)]
-    assert {call["kind"] for call in tools.calls} == {"sitting", "command"}
+    assert {call["kind"] for call in tools.calls} == {"write", "command"}
     for call in tools.calls:
         assert call["model_transport"] is transport
-        assert (call["model"], call["settings"], call["terminal"]) == (model, settings, terminal)
+        assert (call["settings"], call["terminal"]) == (settings, terminal)
         assert Path(call["state_dir"]) == counter.out.resolve() / STATE
     assert transport.asked == []
 
@@ -367,7 +363,7 @@ SPELLINGS = {
 
 
 @pytest.mark.parametrize("spelling", SPELLINGS)
-def test_however_out_is_spelt_the_agent_loop_keeps_its_files_inside_the_run_folder(counter, tmp_path, monkeypatch, spelling):
+def test_however_out_is_spelt_the_wrapped_tools_keep_their_files_inside_the_run_folder(counter, tmp_path, monkeypatch, spelling):
     monkeypatch.chdir(tmp_path)
     other = tmp_path / "other"
     tools = counter.stand_in()
@@ -537,7 +533,6 @@ def test_running_again_with_another_task_statement_is_refused_and_the_record_is_
             run_task(
                 "Write the numbers from 1 to 9 into numbers.txt, one a line.",
                 transport=Unasked(),
-                model={},
                 terminal=terminal_from(counter.env),
                 out_dir=counter.out,
                 root=counter.root,

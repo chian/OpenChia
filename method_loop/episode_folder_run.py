@@ -22,13 +22,28 @@ the parent and the child while it runs. Credit is read, the record entry
 appended, the estimator fitted and the stop rule applied after the whole go.
 A child's load is released when its run has ended.
 
+A commission entry may also carry ``"seconds"``, the time given to that run.
+The runner ends such a run once that much time has passed since it started,
+checked between its goes (a go in progress finishes, and the first go is
+always made): the only run ended from outside the Episode, for short test runs
+of a child. Its ``final_to_parent`` is still called on its summary as it
+stands; its ``report`` event says ``"ended_by": "time_given"`` with
+``seconds_given`` and ``seconds_taken``; and its entry under ``"commissioned"``
+says ``"ended_by": "time_given"``. A commission without ``"seconds"`` runs the
+child to its own stop.
+
 ``children``, the third argument of ``go``, is information only: the names of
 the child Episodes there are, the directory where this run may write new child
 Episode folders, and the goes of a child's last run that has ended, whether it
-reported or failed. Goes are handed to a parent one entry per go, in order:
-``{"go", "outcome", "calls"}``, each call ``{"call", "tool", "library",
+reported or failed (``children.goes(name)``), or that run whole with the
+message it was sent, its folder's hash and the settings it ran under
+(``children.last_run(name)``). Goes are handed to a parent one entry per go,
+in order: ``{"go", "outcome", "calls", "seconds", "credit_before",
+"credit_after", "fit", "stop"}``, each call ``{"call", "tool", "library",
 "arguments"}`` with ``"returned"`` or ``"raised"``; goes and calls are counted
-from 1. ``library`` is the bound function's ``module.qualname`` only when the
+from 1. ``seconds`` is how long the go took, the runs of the children it
+commissioned included; it is kept out of the outcome and of the record entries
+``fit`` is given. ``library`` is the bound function's ``module.qualname`` only when the
 bound function is the very object that name looks up, and None otherwise: a
 function the Episode's own folder defines, or one that only carries a library
 function's name, is not the library's.
@@ -52,8 +67,11 @@ plain is shared between Episodes.
 
 Every run gets its own ``Context`` whose boundary path is its parent's path.
 Every event names the run it belongs to (``run``), and a run's first event
-names the hash of its folder's own files (``folder``) and, for a child, the run
-and go that commissioned it (``parent_run``, ``parent_go``). The events are
+names the hash of its folder's own files (``folder``), the settings its
+``fit`` and ``should_stop`` are given (``settings``), the keys of them its
+folder's settings file replaced (``tuned``) and, for a child, the run and go
+that commissioned it (``parent_run``, ``parent_go``). A ``go`` event holds
+``seconds`` beside the outcome. The events are
 ``message`` (or ``continued``), ``message_refused``, ``tool_call`` (``go``,
 ``call``, ``tool``, ``library``, ``arguments``) when a tool is called and
 ``tool_return`` (``go``, ``call``, ``tool`` and ``returned`` or ``raised``,
@@ -74,7 +92,9 @@ calls earlier attempts made that never came back with a return: those with
 nothing back, and those that raised a failure of what the run is supplied, with
 ``"raised"``. A child run the go had commissioned is taken as the record holds
 it when it had reported or failed, resumed where it was when its folder is
-unchanged, and otherwise started anew.
+unchanged, and otherwise started anew. A go made again records the time of the
+attempt that completed. A resumed run given a time counts as already taken the
+seconds of the goes the record holds for it.
 """
 
 from __future__ import annotations
@@ -89,6 +109,7 @@ import json
 import math
 import os
 import sys
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -127,6 +148,8 @@ _WRONG_CALL = (ValueError, TypeError)
 # room under the interpreter's recursion limit. It is a fixed number, so a run cut off and continued in another
 # process judges the same report the same way.
 _DEEPEST = 200
+# How a run given a time by its commission says it was ended by that time, which no stop of its own says.
+_TIME_GIVEN = "time_given"
 
 
 def _copied(value: Any) -> Any:
@@ -322,9 +345,10 @@ def _number(value: Any) -> bool:
 class RecordedRun:
     """One run of one Episode as the record of an earlier process that was cut off holds it.
 
-    ``folder`` is the hash of the folder's own files its first event recorded.
-    ``goes`` are the goes it made, in order, each ``{"go", "outcome",
-    "calls"}`` as a parent is handed them; ``entries`` are the record entries
+    ``folder`` is the hash of the folder's own files its first event recorded,
+    and ``settings`` the settings it recorded (None in a record from before
+    runs recorded them). ``goes`` are the goes it made, in order, each as a
+    parent is handed them; ``entries`` are the record entries
     of those whose credit was read (one fewer when the process ended between a
     go and its credit). ``decided`` names the decision events (``fit``,
     ``stop``) the events hold for its last entry. ``finished_at`` is where its
@@ -357,6 +381,7 @@ class RecordedRun:
     failed: Optional[str] = None
     earlier_calls: tuple[Mapping[str, Any], ...] = ()
     interrupted: tuple[Mapping[str, Any], ...] = ()
+    settings: Optional[Mapping[str, Any]] = None
 
     @property
     def ended_at(self) -> Optional[int]:
@@ -423,15 +448,19 @@ class _OwnStopRule:
             return _Step(stop=False)
         estimator = self._run.folder.parts["yield_estimator"]
         where = f"{self._run.path}: yield_estimator.py"
-        fit_result = _json(estimator.fit(copy.deepcopy(self._record), copy.deepcopy(estimator.SETTINGS)), f"{where} fit")
+        handed = self._run.made[value["go"] - 1]
+        fit_result = _json(estimator.fit(copy.deepcopy(self._record), copy.deepcopy(self._run.settings)), f"{where} fit")
         check_fit(fit_result, where)
+        # A copy: should_stop is handed fit_result itself, and what it does to it is not what fit returned.
+        handed["fit"] = copy.deepcopy(fit_result)
         if not (replaying and "fit" in self._decided):
             self._run.emit("fit", go=value["go"], fit=fit_result)
         stop = False
         if fit_result["fitted"]:
-            stop = estimator.should_stop(fit_result, copy.deepcopy(estimator.SETTINGS))
+            stop = estimator.should_stop(fit_result, copy.deepcopy(self._run.settings))
             if not isinstance(stop, bool):
                 raise EpisodeFolderError([f"{where}: should_stop returned {stop!r}; it must return True or False."])
+            handed["stop"] = stop
             if not (replaying and "stop" in self._decided):
                 self._run.emit("stop", go=value["go"], stop=stop)
         self._stop = stop
@@ -511,9 +540,9 @@ class _Children:
 
     def __init__(self, run: "_Run") -> None:
         self._run = run
-        # Per child, the goes of its last run that has ended, with what orders the ends: a run that ended in
-        # an earlier process by where its last event sits in the record, one that ended here after all of those.
-        self._last: dict[str, tuple[tuple[int, int], list[dict[str, Any]]]] = {}
+        # Per child, its last run that has ended, with what orders the ends: a run that ended in an earlier
+        # process by where its last event sits in the record, one that ended here after all of those.
+        self._last: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
         self._ends_here = itertools.count()
         # A directory of this run's own, so a new run does not see what an earlier run left.
         self._folder = run.work_dir.joinpath(*run.path.split("/"), run.ident)
@@ -552,32 +581,61 @@ class _Children:
     def goes(self, name: str) -> list[dict[str, Any]]:
         """The goes of the last run of the child ``name`` that has ended, whether it reported or failed.
 
-        One entry per go, in order: ``{"go", "outcome", "calls"}``, counted from 1.
+        One entry per go, in order, counted from 1: ``{"go", "outcome", "calls",
+        "seconds", "credit_before", "credit_after", "fit", "stop"}``.
         """
         if name not in self._last:
             raise LookupError(f"{self._run.path} has not run a child named '{name}' to its end in this run.")
+        return copy.deepcopy(self._last[name][1]["goes"])
+
+    def last_run(self, name: str) -> Optional[dict[str, Any]]:
+        """The last run of the child ``name`` that has ended: ``{"run", "folder", "message", "settings", "goes"}``.
+
+        ``folder`` is the hash of its folder's files when it ran, ``message``
+        the message it was sent, ``settings`` what its ``fit`` and
+        ``should_stop`` were given, and ``goes`` as ``goes(name)`` gives them.
+        None when no run of that child has ended.
+        """
+        if name not in self._last:
+            return None
         return copy.deepcopy(self._last[name][1])
 
-    def _keep(self, name: str, order: tuple[int, int], goes: Sequence[Mapping[str, Any]]) -> None:
+    def _keep(self, name: str, order: tuple[int, int], run: dict[str, Any]) -> None:
         if name not in self._last or self._last[name][0] < order:
-            self._last[name] = (order, [dict(entry) for entry in goes])
+            self._last[name] = (order, run)
 
     def _ended_before(self, name: str, recorded: RecordedRun) -> None:
-        self._keep(name, (0, recorded.ended_at), recorded.goes)
+        run = {
+            "run": recorded.run,
+            "folder": recorded.folder,
+            "message": copy.deepcopy(recorded.message),
+            "settings": copy.deepcopy(recorded.settings),
+            "goes": [dict(entry) for entry in recorded.goes],
+        }
+        self._keep(name, (0, recorded.ended_at), run)
 
-    def _ended_now(self, name: str, goes: Sequence[Mapping[str, Any]]) -> None:
-        self._keep(name, (1, next(self._ends_here)), goes)
+    def _ended_now(self, name: str, ended: "_Run") -> None:
+        run = {
+            "run": ended.ident,
+            "folder": ended.folder_hash,
+            "message": ended.message,
+            "settings": ended.shown_settings,
+            "goes": [dict(entry) for entry in ended.made],
+        }
+        self._keep(name, (1, next(self._ends_here)), run)
 
 
 @dataclass(frozen=True)
 class _Commissioned:
-    """One child named in a go's commission, with its message made and the recorded run it resumes, if any."""
+    """One child named in a go's commission, with its message made, the recorded run it resumes, if any, and the
+    time given to its run, if any."""
 
     name: str
     request: Any
     message: Any
     path: Optional[Path]
     replay: Optional[RecordedRun]
+    seconds: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -612,6 +670,7 @@ class _Run:
         interrupted: Sequence[Mapping[str, Any]] = (),
         origin: Optional[Mapping[str, Any]] = None,
         recorded: Sequence[RecordedRun] = (),
+        seconds: Optional[float] = None,
     ) -> None:
         # A run resumed from the record keeps its name, and its message is already recorded.
         self.resumed = ident is not None
@@ -626,7 +685,16 @@ class _Run:
         self.path = path
         self.run_id = run_id
         self.parent = parent
-        # One entry per go made, as a parent is handed them: {"go", "outcome", "calls"}.
+        # Given to fit and should_stop, and recorded as the run's first event says them.
+        self.settings = folder.settings
+        self.shown_settings = _recordable(self.settings, folder.path)
+        self.folder_hash: Optional[str] = None
+        # The time given to this run by the commission that started it; None for a run ended only by its own stop.
+        self.seconds_given = seconds
+        self.ended_by_time = False
+        self._clock_started = 0.0
+        # One entry per go made, as a parent is handed them: {"go", "outcome", "calls", "seconds", "credit_before",
+        # "credit_after", "fit", "stop"}, the last four filled in as the go's credit is read and the estimator fitted.
         self.made = [_json(entry, f"{path}: a go already made") for entry in goes_already_made]
         self.made_before = len(self.made)
         self._kept_record = kept_record
@@ -767,17 +835,26 @@ class _Run:
             raise EpisodeFolderError([f"{self.path}/messages/{part}.py is missing; it is needed to commission a child."])
         return getattr(module, part)
 
-    def _commission_list(self, number: int, commission: Any) -> list[tuple[str, Any]]:
-        """The children and requests of a go's commission, or EpisodeFolderError saying how it is wrong."""
+    def _commission_list(self, number: int, commission: Any) -> list[tuple[str, Any, Optional[float]]]:
+        """The children, requests and times given of a go's commission, or EpisodeFolderError saying how it is wrong."""
         where = f"{self.path}: task.py go {number}"
-        shape = 'it must be a list of {"child": <name>, "request": <what msg_to_child makes the message from>}'
+        shape = (
+            'it must be a list of {"child": <name>, "request": <what msg_to_child makes the message from>}, '
+            'each with "seconds": <a number above 0> beside them when the run is given a time'
+        )
         if not isinstance(commission, list):
             raise EpisodeFolderError([f"{where} returned commission={commission!r}; {shape}."])
         named = []
         for index, item in enumerate(commission, start=1):
-            if not (isinstance(item, dict) and set(item) == {"child", "request"} and isinstance(item["child"], str)):
+            if not (
+                isinstance(item, dict)
+                and set(item) in ({"child", "request"}, {"child", "request", "seconds"})
+                and isinstance(item["child"], str)
+                and ("seconds" not in item or (_number(item["seconds"]) and item["seconds"] > 0))
+            ):
                 raise EpisodeFolderError([f"{where}: commission entry {index} is {item!r}; {shape}."])
-            named.append((item["child"], _json(item["request"], f"{where}: the request of commission entry {index}")))
+            request = _json(item["request"], f"{where}: the request of commission entry {index}")
+            named.append((item["child"], request, item.get("seconds")))
         return named
 
     def _replay(self, name: str, number: int, message: Any) -> Optional[RecordedRun]:
@@ -798,15 +875,23 @@ class _Run:
     async def _commission(self, number: int, commission: Any) -> list[dict[str, Any]]:
         """Run every child go ``number`` commissions, all at once, each to its own stop; what came of each."""
         named = self._commission_list(number, commission)
-        self.emit("commission", go=number, commission=[{"child": name, "request": request} for name, request in named])
+        self.emit(
+            "commission",
+            go=number,
+            commission=[
+                {"child": name, "request": request, **({"seconds": seconds} if seconds is not None else {})}
+                for name, request, seconds in named
+            ],
+        )
         if not named:
             return []
         writer, reader = self._part("msg_to_child"), self._part("read_from_child")
         paths = self.children._paths()
         prepared = []
-        for name, request in named:
+        for name, request, seconds in named:
             message = writer(name, copy.deepcopy(self.summary), copy.deepcopy(request))
-            prepared.append(_Commissioned(name, request, message, paths.get(name), self._replay(name, number, message)))
+            replay = self._replay(name, number, message)
+            prepared.append(_Commissioned(name, request, message, paths.get(name), replay, seconds))
         ended = await _each_to_its_end(
             [asyncio.ensure_future(self._run_child(number, child, sorted(paths))) for child in prepared]
         )
@@ -822,6 +907,8 @@ class _Run:
                 taken = _json(taken, f"{self.path}: what read_from_child took from '{child.name}'")
                 self.emit("taken", go=number, child=child.name, child_run=came.run, taken=taken)
                 entry["taken"] = taken
+                if came.result["ended_by"] == _TIME_GIVEN:
+                    entry["ended_by"] = _TIME_GIVEN
             commissioned.append(entry)
         return commissioned
 
@@ -853,6 +940,7 @@ class _Run:
                 parent=self,
                 origin={"parent_run": self.ident, "parent_go": number},
                 recorded=self.recorded,
+                seconds=child.seconds,
                 **(_resumed(replay) if replay is not None else {}),
             )
             try:
@@ -866,7 +954,7 @@ class _Run:
                 came = _Ended(run.ident, run.made, None, words)
             # A run whose message was refused never began, as no record of it begins.
             if run.received:
-                self.children._ended_now(child.name, came.goes)
+                self.children._ended_now(child.name, run)
             return came
         finally:
             release(folder)
@@ -887,6 +975,7 @@ class _Run:
         return words
 
     async def _make_go(self, number: int) -> dict[str, Any]:
+        began = time.monotonic()
         self.summary = self._summary(self.outcomes)
         if self._interrupted:
             self.summary["interrupted"] = self._interrupted
@@ -909,8 +998,20 @@ class _Run:
         too_deep = _too_deep(f"Go {number}, its outcome with what its tools returned,", made) if self.parent is not None else None
         if too_deep:
             raise EpisodeFolderError([f"{where}: {too_deep}"])
-        self.made.append({"go": number, "outcome": outcome, "calls": copy.deepcopy(calls_made)})
-        self.emit("go", go=number, outcome=outcome)
+        seconds = time.monotonic() - began
+        self.made.append(
+            {
+                "go": number,
+                "outcome": outcome,
+                "calls": copy.deepcopy(calls_made),
+                "seconds": seconds,
+                "credit_before": None,
+                "credit_after": None,
+                "fit": None,
+                "stop": None,
+            }
+        )
+        self.emit("go", go=number, outcome=outcome, seconds=seconds)
         return outcome
 
     def _enter_record(self, number: int, outcome: dict[str, Any]) -> dict[str, Any]:
@@ -918,10 +1019,18 @@ class _Run:
         after = self._credit(self.outcomes)
         entry = {"go": number, "credit_before": before, "credit_after": after, "outcome": outcome}
         self.record.append(entry)
+        self.made[number - 1].update(credit_before=before, credit_after=after)
         self.emit("credit", go=number, credit_before=before, credit_after=after)
         return entry
 
-    def next(self, view) -> Leaf:
+    def _seconds_taken(self) -> float:
+        return time.monotonic() - self._clock_started
+
+    def next(self, view) -> Optional[Leaf]:
+        # A run given a time is ended between its goes once that time has passed: the loop ends when no go is offered.
+        if self.seconds_given is not None and self.record and self._seconds_taken() >= self.seconds_given:
+            self.ended_by_time = True
+            return None
         number = len(self.record) + 1
         return Leaf(
             unit=number,
@@ -948,15 +1057,20 @@ class _Run:
         return _Closed(_json(report, f"{self.path}: the report"))
 
     async def run(self) -> dict[str, Any]:
+        # A resumed run has already taken the time of the goes the record holds for it.
+        self._clock_started = time.monotonic() - sum(entry["seconds"] or 0.0 for entry in self.made)
+        self.folder_hash = content_hash(self.folder.path)
         self._receive()
         self.goal = self._goal()
         kept = self._entries_already_made()
         self.kept = len(kept)
-        folder = content_hash(self.folder.path)
+        for entry in kept:
+            self.made[entry["go"] - 1].update(credit_before=entry["credit_before"], credit_after=entry["credit_after"])
+        first = dict(folder=self.folder_hash, settings=self.shown_settings, tuned=sorted(self.folder.tuned))
         if self.resumed:
-            self.emit("continued", folder=folder, goes_already_made=len(kept), **self.origin)
+            self.emit("continued", **first, goes_already_made=len(kept), **self.origin)
         else:
-            self.emit("message", folder=folder, message=self.message, **self.origin)
+            self.emit("message", **first, message=self.message, **self.origin)
         newly_credited = kept[self._credited :] if self._credited is not None else []
         for entry in newly_credited:
             self.emit("credit", go=entry["go"], credit_before=entry["credit_before"], credit_after=entry["credit_after"])
@@ -985,9 +1099,10 @@ class _Run:
             "report": report,
             "credit": self.record[-1]["credit_after"],
             "goes": len(self.record),
-            "ended_by": record.ended_by,
+            "ended_by": _TIME_GIVEN if self.ended_by_time else record.ended_by,
         }
-        self.emit("report", asked=self.asked, **result)
+        timed = dict(seconds_given=self.seconds_given, seconds_taken=self._seconds_taken()) if self.ended_by_time else {}
+        self.emit("report", asked=self.asked, **result, **timed)
         return result
 
 

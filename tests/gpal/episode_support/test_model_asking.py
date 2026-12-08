@@ -7,7 +7,7 @@ import json
 import pytest
 
 from gpal.episodic_workflow.episode_support import model_asking
-from gpal.episodic_workflow.episode_support.model_asking import ModelUnavailable, Rejection, RequestRefused, ask_model
+from gpal.episodic_workflow.episode_support.model_asking import ModelUnavailable, Rejection, RequestRefused, ask_model, form_and_check
 from llm_call_library import ModelTransportResponse
 from llm_call_library.transport import REFUSED_REQUEST, ModelCallFailed
 
@@ -113,3 +113,189 @@ def test_a_request_the_service_refuses_as_wrong_is_the_askers_own_mistake_and_no
     # what the run is supplied: the first fails the asking Episode's run, the second stops every run.
     assert isinstance(own_mistake.value, ValueError) and not issubclass(ModelUnavailable, ValueError)
     assert len(transport.seen) == 2
+
+
+def test_a_page_answered_with_403_by_a_real_http_reply_reaches_the_asker_as_a_refusal_and_the_services_own_403_stops_the_run(supply):
+    """The whole way, with the real transport against a local HTTP server: on a real task a firewall in front of the
+    model service answered 403 with its own page, and the run stopped because the page never reached this code."""
+
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from gpal.episodic_workflow.episode_support.model_asking import RefusedByFirewall
+    from llm_call_library.responses_transport import ResponsesTransport
+
+    page = b"<!DOCTYPE html>\n<html><head><title>Block Page | A Laboratory</title></head><body>blocked</body></html>"
+    replies = [(403, page, "text/html"), (403, json.dumps({"error": "this token may not ask"}).encode(), "application/json")]
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            status, payload, kind = replies.pop(0)
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        supply(ResponsesTransport(f"http://127.0.0.1:{server.server_port}", "a-model", pause_seconds=0))
+        with pytest.raises(RefusedByFirewall) as refused:
+            ask(positive)
+        with pytest.raises(ModelUnavailable) as unavailable:
+            ask(positive)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert isinstance(refused.value, RequestRefused) and "Block Page" in str(refused.value)
+    assert not isinstance(unavailable.value, RequestRefused)
+
+
+# -- the form and the check, from one description --------------------------------------------------------------------
+
+STEPS = {
+    "requires": {"why": "text"},
+    "choices": {
+        "look": {"requires": {"command": "text"}, "may": {"seconds": "number"}},
+        "note": {"requires": {"file": "text", "lines": "whole number", "sure": "yes or no", "found": "list", "by": "object"}},
+        "end": {},
+    },
+}
+
+# A value of each JSON schema type, as a model answering the form gives one.
+OF_TYPE = {"string": "some words", "number": 1.5, "integer": 2, "boolean": True, "array": ["a"], "object": {"k": 1}}
+
+
+def answer_from(form, step):
+    """An answer holding exactly what ``form`` requires for ``step``: its top's required pieces and its branch's, each
+    a value of the type the form gives it, read from the form alone."""
+
+    branch = next(each for each in form["anyOf"] if each["properties"]["choice"]["enum"] == [step])
+    described = {**form["properties"], **branch["properties"]}
+    answer = {name: OF_TYPE[described[name]["type"]] for name in [*form["required"], *branch.get("required", [])] if name != "choice"}
+    return {"choice": step, **answer}
+
+
+def refused(admit, value):
+    with pytest.raises(Rejection) as caught:
+        admit(value)
+    return caught.value
+
+
+def test_an_answer_of_exactly_what_the_form_requires_for_each_choice_is_admitted():
+    form, admit = form_and_check(STEPS)
+
+    assert form["properties"]["choice"]["enum"] == list(STEPS["choices"])
+    for step in STEPS["choices"]:
+        answer = answer_from(form, step)
+        assert admit(answer) == answer
+
+
+def test_a_missing_piece_a_wrong_kind_an_unknown_choice_and_empty_text_are_each_refused_naming_where():
+    form, admit = form_and_check(STEPS)
+    note = answer_from(form, "note")
+
+    missing = refused(admit, {key: value for key, value in note.items() if key != "file"})
+    assert (missing.code, missing.where) == ("missing_part", "file") and '"note"' in missing.detail
+    wrong = refused(admit, {**note, "lines": "seven"})
+    assert (wrong.code, wrong.where) == ("malformed_part", "lines")
+    assert refused(admit, {**note, "sure": 1}).where == "sure"
+    unknown = refused(admit, {**note, "choice": "jump"})
+    assert (unknown.code, unknown.where) == ("unknown_choice", "choice") and "look" in unknown.detail
+    empty = refused(admit, {**answer_from(form, "look"), "command": "   "})
+    assert (empty.code, empty.where) == ("missing_part", "command")
+    assert refused(admit, {**answer_from(form, "end"), "why": ""}).where == "why"
+    assert refused(admit, ["look"]).code == "not_an_object"
+
+
+def test_an_optional_piece_given_is_kept_and_a_piece_not_named_for_that_choice_is_left_out():
+    form, admit = form_and_check(STEPS)
+    look = answer_from(form, "look")
+
+    admitted = admit({**look, "seconds": 30, "file": "named only for note", "mood": "unnamed"})
+
+    assert admitted == {**look, "seconds": 30}
+    assert admit({**answer_from(form, "end"), "command": "ls"}) == answer_from(form, "end")
+
+
+def test_a_further_check_of_the_episodes_own_can_refuse_and_can_change_the_answer():
+    def inside(answer):
+        if answer.get("command", "").startswith("/"):
+            raise Rejection("malformed_part", "command", "the command works in the working folder")
+        return {**answer, "checked": True}
+
+    form, admit = form_and_check(STEPS, then=inside)
+    look = answer_from(form, "look")
+
+    assert admit(look) == {**look, "checked": True}
+    assert refused(admit, {**look, "command": "/bin/ls"}).detail == "the command works in the working folder"
+
+
+def test_the_form_made_for_what_the_refining_episodes_form_says_equals_that_form():
+    from gpal.episodic_workflow.root.refine_child.task import FORM
+
+    form, _ = form_and_check({"requires": {"why": "text"}, "choices": {"try": {"requires": {"settings": "object"}}, "test": {}}})
+
+    assert form == FORM
+
+
+def test_a_description_with_no_choice_makes_a_form_with_no_branches_and_a_check_of_its_required_pieces():
+    form, admit = form_and_check({"requires": {"found": "list", "count": "whole number"}, "may": {"note": "text"}})
+
+    assert "anyOf" not in form and set(form["required"]) == {"found", "count"}
+    answer = {name: OF_TYPE[form["properties"][name]["type"]] for name in form["required"]}
+    assert admit({**answer, "other": 1}) == answer
+    assert refused(admit, {"found": []}).where == "count"
+
+
+def test_a_description_that_cannot_be_read_is_refused_when_the_pair_is_made():
+    with pytest.raises(ValueError, match="whole number"):
+        form_and_check({"requires": {"count": "integer"}})
+    with pytest.raises(ValueError, match="optional"):
+        form_and_check({"requires": {"why": "text"}, "optional": {"note": "text"}})
+
+
+ASKING_TASK = """\
+from gpal.episodic_workflow.episode_support.model_asking import Rejection, form_and_check
+
+FORM, admit = form_and_check(STEPS)
+
+
+async def go(summary, tools, children):
+    try:
+        chosen = await tools["ask_model"]("steps", "Answer in JSON.", "choose the next step", admit, FORM)
+    except Rejection as refused:
+        return {"nothing_done": True, "remark": refused.detail}
+    if chosen["choice"] == "look":
+        ran = await tools["run_command"](chosen["command"])
+        return {"remark": ran["output"]}
+    return {"remark": chosen["choice"]}
+"""
+
+
+def test_scripted_goes_admit_every_choice_of_a_task_that_uses_the_pair_at_the_first_try(tmp_path):
+    import shutil
+    from pathlib import Path
+
+    from gpal.episodic_workflow.episode_support.scripted_goes import scripted_goes
+    from method_loop.episode_folder import loaded
+
+    folder = tmp_path / "steps"
+    fixture = Path(__file__).resolve().parent / "episode_folders" / "files_with_word_by_asking"
+    shutil.copytree(fixture, folder, ignore=shutil.ignore_patterns("__pycache__"))
+    (folder / "task.py").write_text(ASKING_TASK.replace("form_and_check(STEPS)", f"form_and_check({STEPS!r})"), encoding="utf-8")
+    message = {"settle": "which files hold the word", "for": "a test", "asked": ["containing"], "given": {"word": "x", "files": ["a.txt"]}}
+
+    with loaded(folder) as episode:
+        result = asyncio.run(scripted_goes(episode, message))
+
+    asks = [ask for each in result["scripted"] for ask in each["asks"]]
+    assert {ask["choice"] for ask in asks} == set(STEPS["choices"])
+    assert all(ask["admitted"] and ask["at_try"] == 1 for ask in asks)
+    assert "task.py" not in result["findings"]

@@ -205,8 +205,10 @@ def _marking(marks: Path) -> str:
 
 
 def _goes_in_record(events, run):
-    """What the record of ``run`` holds per go: its number, its outcome, and its calls with what came back."""
+    """What the record of ``run`` holds per go: its number, its outcome, its calls with what came back, its
+    seconds, its credit before and after, and what was fitted and decided after it (None where it holds none)."""
     calls: dict[tuple[int, int], dict] = {}
+    after: dict[int, dict] = {}
     for entry in events:
         if entry.get("run") != run:
             continue
@@ -218,8 +220,18 @@ def _goes_in_record(events, run):
             calls[(entry["go"], entry["call"])].update(
                 {key: entry[key] for key in ("returned", "raised") if key in entry}
             )
+        elif entry["event"] in ("credit", "fit", "stop"):
+            after.setdefault(entry["go"], {}).update(
+                {key: entry[key] for key in ("credit_before", "credit_after", "fit", "stop") if key in entry}
+            )
     return [
-        {"go": entry["go"], "outcome": entry["outcome"], "calls": [call for (go, _), call in calls.items() if go == entry["go"]]}
+        {
+            "go": entry["go"],
+            "outcome": entry["outcome"],
+            "calls": [call for (go, _), call in calls.items() if go == entry["go"]],
+            "seconds": entry["seconds"],
+            **{key: after.get(entry["go"], {}).get(key) for key in ("credit_before", "credit_after", "fit", "stop")},
+        }
         for entry in events
         if entry.get("run") == run and entry["event"] == "go" and "outcome" in entry
     ]
@@ -1495,3 +1507,330 @@ def test_a_run_continued_from_its_record_makes_no_call_that_came_back_again_and_
     }
     assert "the model cannot be reached" in shown["raised"]
     assert result["ended_by"] == "yield_stop"
+
+
+def test_a_refused_piece_is_said_to_belong_under_given_and_a_piece_named_like_a_message_part_is_told_apart_from_it():
+    """Regression: a real folder required "settle" and "for" as pieces under "given"; every run of it was refused with
+    words that did not say where the piece belonged."""
+
+    from types import SimpleNamespace
+
+    reader = SimpleNamespace(ACCEPTS={"settle": "", "for": "", "word": ""}, REQUIRED=("settle", "for", "word"))
+    folder = SimpleNamespace(name="built", parts={"read_from_parent": reader, "final_to_parent": SimpleNamespace(OFFERS={})})
+    message = {"settle": "s", "for": "f", "asked": [], "given": {"needs": [], "word": "needle"}}
+    problems = message_problems(folder, message)
+    settle = next(line for line in problems if line.startswith("'settle'"))
+    word_is_there = not any(line.startswith("'word'") for line in problems)
+    # Where the piece belongs, what "given" held, and that the message's own part of that name is another thing.
+    assert "as a piece under 'given'" in settle and "'given' holds needs, word" in settle and "another thing" in settle
+    assert word_is_there
+    needs = next(line for line in problems if line.startswith("'needs'"))
+    assert "stands under 'given'" in needs and "another thing" not in needs
+
+
+# --- tuned settings, the time of each go, a child's last run, and a run given a time -------
+
+# Fitted on every go; expects the next gain to be the distance from credit to settings["target"], and says the
+# settings it was given, so the record shows what fit was handed.
+SAYS_ITS_SETTINGS = """
+    FORMULA = "Expected next gain is the distance from credit to settings['target']."
+    SETTINGS = {"target": 3, "shape": {"rate": 0.5, "floor": 1}, "label": "plain", "sure": False}
+
+    def fit(record, settings):
+        room = settings["target"] - record[-1]["credit_after"]
+        return {"fitted": True, "expected_next_gain": room, "upper": settings["target"], "settings": settings}
+
+    def should_stop(fit_result, settings):
+        return settings["target"] - fit_result["upper"] + fit_result["expected_next_gain"] <= 0
+"""
+
+
+def _settings_folder(folder: Path, tuned=None) -> Path:
+    _write_episode(folder, yield_estimator=SAYS_ITS_SETTINGS)
+    if tuned is not None:
+        (folder / "yield_estimator_settings.json").write_text(
+            tuned if isinstance(tuned, str) else json.dumps(tuned), encoding="utf-8"
+        )
+    return folder
+
+
+def _declared_settings(folder: Path) -> dict:
+    with loaded(folder) as episode:
+        return dict(episode.parts["yield_estimator"].SETTINGS)
+
+
+def test_without_a_settings_file_fit_and_should_stop_are_given_settings_as_declared_and_the_run_says_so(tmp_path):
+    folder = _settings_folder(tmp_path / "plain")
+    declared = _declared_settings(folder)
+
+    result, events = _run(load(folder), _message(), tmp_path / "work")
+
+    (first,) = _of(events, "message", "plain")
+    assert first["settings"] == declared and first["tuned"] == []
+    assert all(entry["fit"]["settings"] == declared for entry in _of(events, "fit", "plain"))
+    assert result["goes"] == declared["target"]
+
+
+def test_a_settings_file_replaces_the_keys_it_names_for_fit_and_should_stop_and_the_first_event_says_which(tmp_path):
+    tuned = {"target": 2, "shape": {"floor": 4}, "sure": True}
+    folder = _settings_folder(tmp_path / "tuned", tuned)
+    declared = _declared_settings(folder)
+    expected = {**declared, **tuned, "shape": {**declared["shape"], **tuned["shape"]}}
+
+    result, events = _run(load(folder), _message(), tmp_path / "work")
+
+    (first,) = _of(events, "message", "tuned")
+    assert first["settings"] == expected and first["tuned"] == sorted(tuned)
+    assert all(entry["fit"]["settings"] == expected for entry in _of(events, "fit", "tuned"))
+    # should_stop was given the tuned target too: the run stopped where the tuned target is reached.
+    assert result["goes"] == tuned["target"] != declared["target"]
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        {"aim": 2},
+        {"target": "two"},
+        {"target": True},
+        {"label": 3},
+        {"shape": 0.5},
+        {"shape": {"rate": "fast"}},
+        {"shape": {"width": 1}},
+        [1, 2],
+        '{"target": 2',
+        '{"target": NaN}',
+    ],
+    ids=[
+        "a_key_settings_lacks",
+        "text_for_a_number",
+        "true_or_false_for_a_number",
+        "a_number_for_text",
+        "a_number_for_an_object",
+        "a_nested_value_of_the_wrong_kind",
+        "a_nested_key_settings_lacks",
+        "not_an_object",
+        "not_json",
+        "not_a_finite_number",
+    ],
+)
+def test_a_settings_file_that_breaks_the_rule_is_a_problem_of_the_folder_naming_the_file(tmp_path, written):
+    folder = _settings_folder(tmp_path / "broken", written if isinstance(written, str) else written)
+
+    found = problems(folder)
+
+    assert found and all("yield_estimator_settings.json" in line for line in found)
+    with pytest.raises(EpisodeFolderError):
+        load(folder)
+    (folder / "yield_estimator_settings.json").write_text(json.dumps({"target": 2}), encoding="utf-8")
+    assert problems(folder) == []
+
+
+def test_the_folder_hash_tells_runs_under_different_settings_files_apart(tmp_path):
+    folder = _settings_folder(tmp_path / "hashed")
+    without = content_hash(folder)
+    settings_file = folder / "yield_estimator_settings.json"
+    settings_file.write_text(json.dumps({"target": 2}), encoding="utf-8")
+    with_one = content_hash(folder)
+    settings_file.write_text(json.dumps({"target": 4}), encoding="utf-8")
+    with_another = content_hash(folder)
+    settings_file.write_text(json.dumps({"target": 2}), encoding="utf-8")
+
+    assert len({without, with_one, with_another}) == 3
+    assert content_hash(folder) == with_one
+    _, events = _run(load(folder), _message(), tmp_path / "work")
+    assert _of(events, "message", "hashed")[0]["folder"] == with_one
+
+
+SLEEPS = """
+    import asyncio
+
+    async def go(summary, tools, children):
+        await asyncio.sleep(summary["given"].get("sleep", 0))
+        return {"value": len(summary["outcomes"])}
+"""
+
+
+def test_each_go_records_the_seconds_it_took_its_childrens_runs_included_and_neither_outcome_nor_fit_sees_them(
+    tmp_path,
+):
+    sleep = 0.05
+    parent = _write_episode(
+        tmp_path / "timed",
+        task=f"""
+            async def go(summary, tools, children):
+                if not summary["outcomes"]:
+                    return {{"commission": [{{"child": "sleeper", "request": {{"sleep": {sleep}}}}}]}}
+                return {{"nothing_done": True}}
+        """,
+        yield_estimator="""
+            FORMULA = "The next gain is expected to equal the last one."
+            SETTINGS = {}
+
+            def fit(record, settings):
+                last = record[-1]["credit_after"] - record[-1]["credit_before"]
+                seen = sorted({key for entry in record for key in entry} | {key for entry in record for key in entry["outcome"]})
+                return {"fitted": True, "expected_next_gain": last, "upper": record[-1]["credit_after"] + last, "seen": seen}
+
+            def should_stop(fit_result, settings):
+                return fit_result["expected_next_gain"] <= 0
+        """,
+        messages__msg_to_child="""
+            def msg_to_child(child, summary, request):
+                return {"settle": "a count", "for": "the test", "asked": ["count"], "given": {"number": 1, "sleep": request["sleep"]}}
+        """,
+        messages__read_from_child=PASSES_COUNT_UP["messages__read_from_child"],
+    )
+    _write_episode(
+        parent / "sleeper",
+        task=SLEEPS,
+        messages__read_from_parent="""
+            ACCEPTS = {"number": "a number", "sleep": "the seconds each go sleeps"}
+            REQUIRED = ()
+
+            def read_from_parent(message):
+                return dict(message["given"])
+        """,
+    )
+
+    _, events = _run(load(parent), _message(), tmp_path / "work")
+
+    child_goes = _of(events, "go", "timed/sleeper")
+    assert child_goes and all(entry["seconds"] >= sleep for entry in child_goes)
+    parent_goes = _of(events, "go", "timed")
+    assert all(entry["seconds"] >= 0 for entry in parent_goes)
+    assert parent_goes[0]["seconds"] >= sum(entry["seconds"] for entry in child_goes)
+    for entry in parent_goes + child_goes:
+        assert "seconds" not in entry["outcome"]
+    assert all("seconds" not in entry["fit"]["seen"] for entry in _of(events, "fit", "timed"))
+
+
+def test_a_childs_last_run_is_given_whole_with_its_message_folder_and_settings_and_none_before_it_has_ended(tmp_path):
+    parent = _write_episode(
+        tmp_path / "looker",
+        task="""
+            async def go(summary, tools, children):
+                done = summary["outcomes"]
+                if not done:
+                    return {"before": children.last_run("child"), "commission": [{"child": "child", "request": {}}]}
+                if len(done) == 1:
+                    return {"last_run": children.last_run("child"), "goes": children.goes("child"), "absent": children.last_run("absent")}
+                return {"nothing_done": True}
+        """,
+        yield_estimator=ENDS_WHEN_GAIN_ENDS,
+        **PASSES_COUNT_UP,
+    )
+    _settings_folder(parent / "child", {"target": 2})
+
+    _, events = _run(load(parent), _message(), tmp_path / "work")
+
+    first, second = _outcomes(events, "looker")[:2]
+    assert first["before"] is None and second["absent"] is None
+    (run,) = _runs_of(events, "looker/child")
+    (message,) = _of(events, "message", "looker/child")
+    assert second["last_run"] == {
+        "run": run,
+        "folder": message["folder"],
+        "message": message["message"],
+        "settings": message["settings"],
+        "goes": _goes_in_record(events, run),
+    }
+    assert second["goes"] == second["last_run"]["goes"]
+    assert message["folder"] == content_hash(parent / "child")
+    for entry in second["goes"]:
+        assert entry["credit_after"] >= entry["credit_before"] and isinstance(entry["stop"], bool)
+        assert entry["fit"]["settings"] == message["settings"]
+
+
+# A child that would make many goes by its own stop rule, each sleeping for SLOW_GO seconds.
+SLOW_GO = 0.3
+OWN_STOP_AFTER = 40
+
+
+def _timed_parent(folder: Path, seconds) -> Path:
+    entry = {"child": "slow", "request": {}} if seconds is None else {"child": "slow", "request": {}, "seconds": seconds}
+    parent = _write_episode(
+        folder,
+        task=f"""
+            async def go(summary, tools, children):
+                if not summary["outcomes"]:
+                    return {{"commission": [{entry!r}]}}
+                return {{"nothing_done": True}}
+        """,
+        yield_estimator=ENDS_WHEN_GAIN_ENDS,
+        messages__msg_to_child=f"""
+            def msg_to_child(child, summary, request):
+                return {{"settle": "a count", "for": "the test", "asked": ["count"], "given": {{"sleep": {SLOW_GO}}}}}
+        """,
+        messages__read_from_child=PASSES_COUNT_UP["messages__read_from_child"],
+    )
+    _write_episode(
+        parent / "slow",
+        task=SLEEPS,
+        yield_estimator=DEFAULT_PARTS["yield_estimator.py"].replace('"target": 3', f'"target": {OWN_STOP_AFTER}'),
+        messages__read_from_parent="""
+            ACCEPTS = {"sleep": "the seconds each go sleeps"}
+            REQUIRED = ()
+
+            def read_from_parent(message):
+                return dict(message["given"])
+        """,
+    )
+    return parent
+
+
+def test_a_run_given_a_time_is_ended_between_its_goes_once_it_has_passed_and_its_report_still_comes_back(tmp_path):
+    given = 2.5 * SLOW_GO  # passes during the child's third go
+    parent = _timed_parent(tmp_path / "timer", given)
+
+    _, events = _run(load(parent), _message(), tmp_path / "work")
+
+    (run,) = _runs_of(events, "timer/slow")
+    child_events = [entry for entry in events if entry.get("run") == run]
+    report = child_events[-1]
+    assert report["event"] == "report"
+    assert report["ended_by"] == "time_given" and report["seconds_given"] == given
+    assert report["seconds_taken"] >= given
+    goes = _of(events, "go", "timer/slow")
+    # It was checked between goes: the time had not passed before its last go began, and its own rule had not stopped it.
+    assert sum(entry["seconds"] for entry in goes[:-1]) < given
+    assert len(goes) < OWN_STOP_AFTER and not any(entry["stop"] for entry in _of(events, "stop", "timer/slow"))
+    # final_to_parent was called on the summary as it stood, and the parent is told how the run was ended.
+    (commission,) = _of(events, "commission", "timer")
+    assert commission["commission"][0]["seconds"] == given
+    (entry,) = _outcomes(events, "timer")[0]["commissioned"]
+    assert entry["ended_by"] == "time_given"
+    assert entry["taken"] == report["report"]["found"] == {"count": len(goes)}
+
+
+def test_a_commission_without_a_time_runs_the_child_to_its_own_stop_and_says_nothing_of_time(tmp_path):
+    parent = _write_episode(
+        tmp_path / "untimed",
+        task="""
+            async def go(summary, tools, children):
+                if not summary["outcomes"]:
+                    return {"commission": [{"child": "child", "request": {}}]}
+                return {"nothing_done": True}
+        """,
+        yield_estimator=ENDS_WHEN_GAIN_ENDS,
+        **PASSES_COUNT_UP,
+    )
+    _write_episode(parent / "child")
+
+    _, events = _run(load(parent), _message(), tmp_path / "work")
+
+    (report,) = _of(events, "report", "untimed/child")
+    assert report["ended_by"] == "yield_stop" and "seconds_given" not in report
+    (entry,) = _outcomes(events, "untimed")[0]["commissioned"]
+    assert "ended_by" not in entry and "taken" in entry
+    (commission,) = _of(events, "commission", "untimed")
+    assert "seconds" not in commission["commission"][0]
+
+
+@pytest.mark.parametrize("seconds", [0, -1, "1", True, [2]])
+def test_a_commission_giving_a_time_that_is_not_a_number_above_zero_is_refused_in_plain_words(tmp_path, seconds):
+    parent = _timed_parent(tmp_path / "wrong", seconds)
+
+    with pytest.raises(EpisodeFolderError) as refused:
+        _run(load(parent), _message(), tmp_path / "work")
+
+    assert "seconds" in " ".join(refused.value.problems)

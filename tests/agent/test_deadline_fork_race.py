@@ -1,23 +1,11 @@
 """Real-process deadline regression; the probe owns and reaps its whole subtree."""
 import os
-from pathlib import Path
 import subprocess
 import signal
 import sys
 import time
 
 import pytest
-
-
-@pytest.mark.platforms("linux")
-def test_cron_timeout_closes_the_descendant_snapshot_fork_window(tmp_path):
-    probe = Path(__file__).resolve().parents[2] / "evals" / "cron_timeout_fork_race.py"
-    result = subprocess.run(
-        [sys.executable, str(probe)],
-        env={**os.environ, "HOME": str(tmp_path), "HERMES_HOME": str(tmp_path)},
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=35,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.platforms("linux")

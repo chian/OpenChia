@@ -1,10 +1,25 @@
-"""What the Episode that designs a child Episode folder is given by its parent, in the one message that commissions it."""
+"""What the Episode that designs a child Episode folder is given by its parent, in the one message that commissions it.
+
+The message's own "settle" and "for" are kept too, under "from_parent": what
+the root needs settled by this design and what it will do with the report. The
+root puts in "for" how it reads the report and that a step which uses up
+something finite or cannot be undone is its own to take, and the task shows
+both to its model at every go. What the Episode to design is to be
+built around ("situation") and the time the task allows are kept too, and
+shown at every go under headings of their own, and so are the needs: what
+the root needs back from the Episode, each by name.
+"""
 
 import json
 
 ACCEPTS = {
     "settle": "What the Episode to design must settle: the question, in the parent's words.",
-    "parent_needs": "What the parent needs back from that Episode and what it will do with it.",
+    "needs": (
+        'What the parent needs back from that Episode, as a list of needs, each {"name", "what", "for"} and "claim" '
+        'when it is a task score for one of the parent\'s claims: "what" is the thing wanted, "for" what the parent '
+        "will do with it. The Episode offers one piece per need under the need's name, and the parent hands it the "
+        'same list under "given", as "needs", in the message of every run.'
+    ),
     "known": "What is already known that bears on the question: what exists, what has been tried and what came of it.",
     "directory": (
         "The absolute path of the directory where the folder is to be written. The parent's code fills it in; it is "
@@ -17,14 +32,29 @@ ACCEPTS = {
     ),
     "went_wrong": "Optional: what was wrong with the last run of the Episode being revised.",
     "claims": (
-        'Optional: the claims the parent counts numbers for, as a list of {"name", "meaning"}. A number for one of '
+        'Optional: the claims the parent counts numbers for, as a list of {"name", "meaning", "about", "conditions"}: '
+        '"about", the words of the task that name the particular thing the claim concerns, and "conditions", each '
+        '{"name", "quoted_from_task"} the task puts on what counts. A number for one of '
         'them is counted only when the report gives it in row form, {"claim": its name, "value": the number, "go": '
-        'the go that printed it}, for example {"claim": "undamaged rows", "value": 240, "go": 1}; the parent\'s code '
-        'finds the command of that go that printed it. A plain number such as {"undamaged_rows": 240} is only written.'
+        'the go that printed it}, for example {"claim": "error on held-out", "value": 0.142, "go": 1}; the parent\'s code '
+        'finds the command of that go that printed it. A result measured several ways may come instead as the sheet a '
+        'statistical test returned for what the commands of one go printed, {"claim": its name, "sheet": the sheet, '
+        '"go": that go}. A plain number such as {"error_on_heldout": 0.142} is only written.'
     ),
+    "situation": (
+        'Optional: what the Episode to design is to be built around, as a list of {"name", "kind": "tool", "data" or '
+        '"other", "what", "how", "mark"}: what each is, how it is used, and its mark, a word or phrase every use of it '
+        "holds in a command's text; and, when the root gave them, \"can_show\" (for each claim, whether it "
+        'can give a result, only identify the thing the claim is about, or neither), "covers" and "leaves_out". '
+        "An item the root saw in what a command printed holds \"seen_in\": "
+        '{"command", "file", "chars"} and, when short, "text": the command that printed its own account of how it is '
+        "used, the file that keeps that whole output and its size, and the words copied from it. The root hands the "
+        "same list to the Episode when it runs it."
+    ),
+    "time": 'Optional: {"allowed": the seconds the task allows in all, or null, "elapsed": the seconds that have passed}.',
 }
 
-REQUIRED = ("settle", "parent_needs", "known", "directory", "name")
+REQUIRED = ("settle", "needs", "known", "directory", "name")
 
 OPTIONAL = ("revise", "went_wrong")
 
@@ -34,14 +64,57 @@ def _text(value):
 
 
 def read_from_parent(message):
-    """The pieces it was given, as text (a piece given as JSON stays JSON); an optional piece that was not given or
-    is empty is left out. The claims stay a list of {"name", "meaning"}, since code checks the report against their
-    names."""
+    """The message's own "settle" and "for" under "from_parent", and the pieces it gave, as text (a piece given as
+    JSON stays JSON); an optional piece that was not given or is empty is left out. The needs stay a list of
+    needs, each part as text, since code reads them by name. The claims stay
+    a list of {"name", "meaning"} with "about" and "conditions" when given, since code checks the report against
+    their names and hands them on in a run's message; the situation stays a list of items, each
+    part as text, since code looks for each mark, with the "seen_in" an item holds; and the time stays {"allowed",
+    "elapsed"} in seconds, None where not a number."""
     given = message["given"]
-    read = {piece: _text(given[piece]) for piece in REQUIRED}
+    read = {"from_parent": {"settle": _text(message["settle"]), "for": _text(message["for"])}}
+    read |= {piece: _text(given[piece]) for piece in REQUIRED if piece != "needs"}
+    read["needs"] = [_need(need) for need in given["needs"] if isinstance(need, dict)]
     for piece in OPTIONAL:
         if piece in given and _text(given[piece]):
             read[piece] = _text(given[piece])
     if given.get("claims"):
-        read["claims"] = [{"name": str(claim["name"]), "meaning": str(claim["meaning"])} for claim in given["claims"]]
+        read["claims"] = [_claim(claim) for claim in given["claims"]]
+    situation = [item for item in given.get("situation") or [] if isinstance(item, dict)]
+    if situation:
+        read["situation"] = [_item(item) for item in situation]
+    if isinstance(given.get("time"), dict):
+        read["time"] = {part: _seconds(given["time"].get(part)) for part in ("allowed", "elapsed")}
     return read
+
+
+# The parts of each item of the situation, kept as text; and those that are lists, kept as lists.
+SITUATION_PARTS = ("name", "kind", "what", "how", "mark")
+SHOWN_PARTS = ("can_show", "covers", "leaves_out")
+# The parts of an item's "seen_in" kept, each as text but "chars", a count.
+SEEN_PARTS = ("command", "file", "chars", "text")
+
+
+def _item(item):
+    """An item with its SITUATION_PARTS as text and, when it holds one, its "seen_in" kept to SEEN_PARTS."""
+    kept = {part: str(item.get(part) or "") for part in SITUATION_PARTS}
+    kept |= {part: list(item[part]) for part in SHOWN_PARTS if isinstance(item.get(part), list) and item[part]}
+    seen = item.get("seen_in")
+    if isinstance(seen, dict):
+        kept["seen_in"] = {part: seen[part] if part == "chars" else str(seen[part]) for part in SEEN_PARTS if part in seen}
+    return kept
+
+
+def _need(need):
+    """A need with each part as text."""
+    return {part: str(value) for part, value in need.items()}
+
+
+def _claim(claim):
+    """A claim by name and meaning, with what it is about and its conditions as lists when the parent gave them."""
+    kept = {"name": str(claim["name"]), "meaning": str(claim["meaning"])}
+    return kept | {part: list(claim[part]) for part in ("about", "conditions") if isinstance(claim.get(part), list)}
+
+
+def _seconds(value):
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None

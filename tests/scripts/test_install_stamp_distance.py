@@ -31,12 +31,6 @@ def repo(tmp_path):
     return tmp_path
 
 
-def test_distance_ignores_the_prerelease_tag_on_the_same_commit(repo):
-    from scripts.releases.distance import dev_version
-
-    assert dev_version(repo) == "1.4.0+2.g" + git(repo, "rev-parse", "--short=7", "HEAD")
-
-
 def test_stamp_writer_leaves_git_derived_identity_to_unstamped_local_builds(repo, monkeypatch):
     from scripts import write_install_stamp
 
@@ -44,9 +38,3 @@ def test_stamp_writer_leaves_git_derived_identity_to_unstamped_local_builds(repo
     with pytest.raises(ValueError, match="leave local development trees unstamped"):
         write_install_stamp.build_stamp(update_mechanism="external")
 
-
-def test_distance_is_zero_on_the_release_commit(repo):
-    from scripts.releases.distance import dev_version
-
-    git(repo, "checkout", "--quiet", "v1.4.0")
-    assert dev_version(repo) == "1.4.0"

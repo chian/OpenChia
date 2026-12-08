@@ -13,17 +13,48 @@ may itself be an orchestrator. For each Episode it builds, the root has the
 designing Episode write that Episode's whole folder: its goal, its credit, the
 messages to it and back, and its yield estimator and stop rule. Run it with
 `python -m gpal --task-file F --out DIR`; run records stay untracked inside the
-repository, and nothing is written outside it.
+repository, and nothing is written outside it. The folder contract, the tools,
+the checks and graders, and both Episodes are described in
+`docs/openchia/episode_folder.md`.
 
 **Organization of `gpal/`:**
 
-- `gpal/episodic_workflow/root/` is the root Episode's folder;
-  `root/design_child/` is the designing Episode's folder, which writes or revises
-  one Episode folder.
+- `gpal/episodic_workflow/root/` is the root Episode's folder. Its first
+  `name_claims` choice sets up, from the task statement, its claims, what is
+  limited (uses, seconds) and the truths the task returns, each quoted and
+  checked, fixed once made. It enters task scores through a statistical test, by
+  one of three ways of learning (observed, calculated, simulated); it is shown
+  what its yield estimator expects of each way and what a scarce use costs, and
+  chooses for itself. Its credit is of three kinds, each scored on its own
+  principle: sussing credit, for sussing out what the task provides; task
+  credit, for the task scores its work establishes on a claim; and forecast
+  credit, for a task score worked out ahead of the truth, by how accurate it is
+  expected to be and, once a trial has returned the truth, by how accurate it was.
+- `root/design_child/` is the designing Episode's folder, which writes or revises
+  one Episode folder, one step a go: it reads, searches, writes or patches one
+  file, checks the folder, or makes a short real run of it (one real go the
+  first time). After every go that changed the folder, the tests that change
+  triggers run by themselves (they are built ahead of time and need nothing
+  made up), then the code checks, and the graders judge it. Its credit is the
+  scoring sheet's, on which what the folder does counts for more than what its
+  files say: a static reading least, goes made with scripted parts more, a real
+  run most. Writing a folder is a job with a finite target, so it is stopped by
+  the library's estimator for completions, not the one for an open search.
+- `root/refine_child/` is the refining Episode's folder, which the root may
+  choose at any time for an Episode that has run: it tunes the numbers of that
+  Episode's stop rule for its next run in the same task, by replaying the run's
+  record under changed settings and by short timed test runs, weighing credit
+  kept against time saved as the root's own weights say. Its credit is the
+  share of what there was to gain.
 - `gpal/episodic_workflow/episode_support/` is GPAL's support: the reusable tools
-  Episodes bind by name (the sitting, the single command, asking the model, the
-  printed-number check, the checks of an Episode folder). Nothing only one
-  Episode uses goes in it.
+  Episodes bind by name (the single command, the file tools that read, write,
+  patch and search and hand back each Python edit tested, asking the model, the
+  printed-number check, the statistical tests, the clock, the checks of an
+  Episode folder, the graders that judge one, and the tests of a folder built
+  ahead of time: a static reading, goes made with scripted parts, what each
+  function reads against what it is handed, the reading of a real run, and the
+  table of which test a change to which file triggers and what each needs in
+  place). Nothing only one Episode uses goes in it.
 - `gpal/run.py`, `config.py`, `__main__.py`, `__init__.py` are the entry; it
   calls `episode_runtime.folder_runner.run_tree` on the root folder, or
   `continue_tree` when DIR already holds that task's record. A start it refuses
@@ -37,10 +68,12 @@ parts and can be tuned alone; Episodes share only reusable library tools, bound
 by name in its `episode.py`:
 
 - Goal: what is being settled (`goal.py`).
-- Task: how it works on the goal (`task.py`, `go(summary, tools, children)`);
-  one go at a hands-on task is a sitting of work, not one command.
+- Task: how it works on the goal (`task.py`, `go(summary, tools, children)`).
+  A go is one iteration the Episode itself governs: at most one model call that
+  picks one step, which code carries out with a library tool; what is kept for
+  the next go is what the Episode's own summary keeps.
 - Credit: its own measure of how much is now established (`credit.py`).
-- Yield estimator and stop: its own evidence ends it (`yield_estimator.py`).
+- Yield estimator and stop: its own record of credit ends it (`yield_estimator.py`).
 - Messages (`messages/`): what its parent needs settled, what it reports, and
   to itself only what its next choice needs.
 
@@ -58,8 +91,11 @@ needs an absolute path to it; a location in a message is relative to it. A new
 run has no memory of an earlier run: it starts from its message and finds the
 working folder as the work so far has left it. Goes, tool calls, commands and
 runs are all counted from 1. A number counts as a row only where a command of a
-library terminal tool (`run_command`, the sitting) printed it; what an Episode
-expects from a step is written as a plain number and is not a row. A sitting ends
+library terminal tool (`run_command`) worked it out and printed it:
+not on a line that stands whole in the command's own text (`echo "count: 2"`),
+and not as a number of three or more digits that text holds written the same
+way (a script that holds 0.142 and prints 0.142); what an Episode
+expects from a step is written as a plain number and is not a row. A command ends
 whatever it started, and a run that is continued answers a call that already came
 back from the record and never makes it twice.
 
@@ -76,11 +112,36 @@ back from the record and never makes it twice.
   with what it expects, and the root decides when and carries it out.
 - Every Episode is stopped only by its own yield estimator and stop rule, never
   by a model saying "done" and never by a counter. The estimator fits a formula
-  whose parameters can be tuned.
+  whose parameters can be tuned. It reads credit, go by go. A go on which
+  nothing could happen (its request refused, its choice unusable) is no
+  observation: the fit leaves it out, never counts it as a zero. Every other go
+  is registered with the credit it added, so an Episode whose own work has
+  stopped paying is shown that, and for how long. The estimator's numbers are
+  its `SETTINGS`; a folder may hold `yield_estimator_settings.json` beside it,
+  which replaces matching keys, so an Episode can be tuned and keep its name.
+  The one exception to an Episode's own stop: a commission may give a run a
+  time (`"seconds"`), after which the runner ends it between goes, records
+  `"ended_by": "time_given"` and still asks it for its report. It is for the
+  short test runs a refining Episode makes of a child whose stop rule it is
+  tuning and the short real runs a designing Episode makes of the folder it is
+  writing, and for nothing else.
+- Behaviour is changed through credit, never by a gate or a rule that forces or
+  forbids a choice. The credit pays for what code can check (a number a
+  command of the run printed, a quote found in a folder), with no order of
+  choices imposed; the same piece again adds nothing.
+- Every statistical test has its own grader, which fills its own sheet, and so
+  does every grader of an Episode folder; sheets are combined afterwards by a
+  scoring sheet, in which an empty column erases nothing.
 - A changed Episode design is a new Episode with a fresh record: a continued run
   does not resume a child run whose folder has changed, and refuses to continue
   when the root's folder has changed.
 - The model is a swappable transport, never a design decision.
+- No agent of anyone else's runs inside an Episode. GPAL uses no Hermes agent
+  and no Hermes concept; a single tool of that code may be wrapped in GPAL's own
+  library (`terminal_command`, `file_tools`) and is then called as one step of a
+  go. A tool that makes many model-chosen steps inside one call hides those
+  choices from the Episode's credit, yield estimator and messages, and is never
+  added (`tests/gpal/test_no_outside_agent.py`).
 - A benchmark's answers are kept from Episodes by an enforced sandbox around the
   whole run, never by instruction, and a run follows the rules of the benchmark
   it is run on.

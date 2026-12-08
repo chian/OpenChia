@@ -47,9 +47,10 @@ def service():
             Service.asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
             reply = Service.replies[min(len(Service.asked), len(Service.replies)) - 1]
             status, body = reply if isinstance(reply, tuple) else (200, reply)
-            payload = json.dumps(body).encode("utf-8")
+            # Bytes are sent as they are: a page from something in front of the service, not the service's JSON.
+            payload = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
             self.send_response(status)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "text/html" if isinstance(body, bytes) else "application/json")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
@@ -202,3 +203,19 @@ def test_a_request_refused_as_wrong_in_itself_says_so_with_the_service_s_words_a
     assert REFUSED_REQUEST not in wrong_asker.value.route
     # Neither is asked twice: the same request would be refused the same way.
     assert len(service.asked) == 2
+
+
+def test_what_is_said_with_a_403_is_kept_since_only_that_tells_a_page_in_front_of_the_service_from_the_service(service):
+    transport = ResponsesTransport(service.url, "a-model", pause_seconds=0)
+    page = b"<!DOCTYPE html>\n<html><head><title>Block Page | A Laboratory</title></head><body>Sorry, you have been blocked</body></html>"
+
+    service.replies = [(403, page)]
+    with pytest.raises(ModelCallFailed, match="Block Page") as by_a_page:
+        _ask(transport)
+    service.replies = [(403, {"error": "this token may not ask"})]
+    with pytest.raises(ModelCallFailed, match="this token may not ask") as by_the_service:
+        _ask(transport)
+
+    # Neither is asked twice, and neither claims the service called the request itself wrong.
+    assert len(service.asked) == 2
+    assert REFUSED_REQUEST not in by_a_page.value.route and REFUSED_REQUEST not in by_the_service.value.route

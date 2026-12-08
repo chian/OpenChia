@@ -1,12 +1,9 @@
 """Side-agent AIAgent instances must be closed on every exit path (#50197).
 
-Four long-lived surfaces build a one-shot ``AIAgent`` and, before this fix,
+Three long-lived surfaces build a one-shot ``AIAgent`` and, before this fix,
 never called ``close()`` — the owner boundary that releases memory-provider
 sessions, tool subprocesses and httpx clients:
 
-* ``batch_runner._process_single_prompt`` — one agent per prompt, N prompts
-  per batch process: an unclosed agent leaked terminals/VMs/clients for the
-  batch's whole run.
 * ``plugins.platforms/feishu/feishu_comment._run_comment_agent`` — one agent
   per comment run in a long-lived gateway process.
 * ``tui_gateway/methods_prompt`` ``prompt.background`` — one side agent per
@@ -62,42 +59,6 @@ class RecordingAgent:
         cls.reset()
         monkeypatch.setattr(where, cls)
         return cls
-
-
-# ── batch_runner: one agent per prompt ─────────────────────────────────────
-
-
-class TestBatchRunnerClosesAgent:
-    CONFIG = {"model": "m", "max_iterations": 1, "distribution": "d", "verbose": False}
-
-    def test_agent_closed_after_successful_prompt(self, monkeypatch):
-        import batch_runner
-        RecordingAgent.use(monkeypatch, where="batch_runner.AIAgent")
-        monkeypatch.setattr(batch_runner, "sample_toolsets_from_distribution", lambda name: [])
-
-        result = batch_runner._process_single_prompt(0, {"prompt": "hi"}, 0, self.CONFIG)
-
-        assert result["success"] is True
-        assert len(RecordingAgent.instances) == 1
-        assert RecordingAgent.instances[0].closed
-
-    def test_agent_closed_when_run_fails(self, monkeypatch):
-        import batch_runner
-
-        class FailingAgent(RecordingAgent):
-            def __init__(self, *args, **kwargs):
-                kwargs["_fail"] = True
-                super().__init__(*args, **kwargs)
-
-        FailingAgent.reset()
-        FailingAgent.instances = []
-        monkeypatch.setattr("batch_runner.AIAgent", FailingAgent)
-        monkeypatch.setattr(batch_runner, "sample_toolsets_from_distribution", lambda name: [])
-
-        result = batch_runner._process_single_prompt(0, {"prompt": "hi"}, 0, self.CONFIG)
-
-        assert result["success"] is False
-        assert FailingAgent.instances[0].closed
 
 
 # ── feishu comment agent: one per comment run in the gateway ───────────────

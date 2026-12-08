@@ -6,15 +6,9 @@ examples are ``lines_in_files_with_word``, whose first go commissions a child by
 returning ``"commission"``, and that child, ``files_with_word``, which runs one
 command a go and commissions none. Every go of both is fixed code, binding only
 run_command, so a_go_can_adjust does not pass them; its tests rewrite their
-episode.py. The third, ``files_with_word_in_a_sitting``, settles the same files
-with a go that is a sitting; a_go_can_be_made's tests rewrite its task.py.
-
-One folder is kept as a real model designed it, cut down:
-``clean_rows_measured_by_python``. Its go is a sitting and then a measuring
-command, ``python3 -c "..."``, whose program Python cannot read, and its stop
-rule ends a run that never earns anything only at go 40. All ten checks had
-passed the folder it is cut down from. The tests of how a command is read
-rewrite its task.py with another command.
+episode.py. The third, ``files_with_word_by_asking``, settles the same files
+with a go that asks its model for one command and runs it; a_go_can_be_made's
+tests rewrite its task.py.
 
 Assertions read what a check saw (``passed`` and the structured ``seen``), so
 they hold whatever words a reason is given in; where a reason must carry a
@@ -30,12 +24,13 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import types
 from pathlib import Path
 
 import pytest
 
-from gpal.episodic_workflow.episode_support import model_asking
+from gpal.episodic_workflow.episode_support import episode_folder_checks, model_asking
 from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     a_go_can_adjust,
     a_go_can_be_made,
@@ -48,8 +43,10 @@ from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     reports_rows,
     runs_its_own_chain,
 )
+from gpal.episodic_workflow.episode_support.file_tools import patch_file, read_file, search_files, write_file
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
-from gpal.episodic_workflow.episode_support.sitting import sitting
+from gpal.episodic_workflow.episode_support.printed_numbers import printed_by
+from gpal.episodic_workflow.episode_support.statistical_tests import count_out_of
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
 from llm_call_library import ModelTransportResponse
 from method_loop.episode_folder import load, loaded
@@ -58,8 +55,7 @@ from method_loop.episode_folder_run import run_episode
 
 PARENT = Path(__file__).parent / "episode_folders" / "lines_in_files_with_word"
 SOUND = PARENT / "files_with_word"
-IN_A_SITTING = Path(__file__).parent / "episode_folders" / "files_with_word_in_a_sitting"
-MEASURED = Path(__file__).parent / "episode_folders" / "clean_rows_measured_by_python"
+BY_ASKING = Path(__file__).parent / "episode_folders" / "files_with_word_by_asking"
 ASKED = ["containing", "not_containing"]
 
 
@@ -155,6 +151,12 @@ def _results_are_plain(result):
     assert json.loads(json.dumps(result)) == result
 
 
+def _adjust(folder, message=None, outcomes=()):
+    result = asyncio.run(a_go_can_adjust(folder, message, outcomes))
+    _results_are_plain(result)
+    return result
+
+
 def test_a_sound_folder_passes_every_check_but_whether_a_go_can_adjust(tmp_path):
     beside = tmp_path / "beside"
     parent = beside / "lines_in_files_with_word"
@@ -179,8 +181,7 @@ def test_a_sound_folder_passes_every_check_but_whether_a_go_can_adjust(tmp_path)
         _results_are_plain(result)
         assert result["passed"], result["reason"]
     for fixed in (SOUND, parent):
-        result = a_go_can_adjust(fixed)
-        _results_are_plain(result)
+        result = _adjust(fixed)
         assert not result["passed"]
     # The checks leave nothing behind beside the folder they looked at, or in it.
     assert [path.name for path in beside.iterdir()] == ["lines_in_files_with_word"]
@@ -195,7 +196,7 @@ def _every_check(folder):
     return {
         "folder_loads": folder_loads(folder),
         "binds_library_tools": binds_library_tools(folder),
-        "a_go_can_adjust": a_go_can_adjust(folder),
+        "a_go_can_adjust": _adjust(folder, CHILD_MESSAGE, CHILD_OUTCOMES),
         "credit_responds": credit_responds(folder, MORE_ESTABLISHED_EACH, UNRELATED_PAIRS),
         "estimator_behaviour": estimator_behaviour(folder, RECORDS),
         "asked_is_offered": asked_is_offered(folder, ASKED),
@@ -205,15 +206,15 @@ def _every_check(folder):
 
 
 def test_checking_a_folder_again_and_again_leaves_no_modules_behind(tmp_path):
-    # A designing Episode checks after every sitting; what each check loads must go when the check ends.
+    # A designing Episode checks after every change; what each check loads must go when the check ends.
     unloadable = _variant(tmp_path, "credit.py", "def credit(summary):\n    return 0.0\n")
     _every_check(SOUND), _every_check(unloadable)  # whatever the folders import from the library comes in once
-    asyncio.run(a_go_can_be_made(IN_A_SITTING, CHILD_MESSAGE, SITTING_OUTCOMES))
+    asyncio.run(a_go_can_be_made(BY_ASKING, CHILD_MESSAGE, ASKING_OUTCOMES))
     before = set(sys.modules)
     for _ in range(3):
         _every_check(SOUND)
         _every_check(unloadable)
-        asyncio.run(a_go_can_be_made(IN_A_SITTING, CHILD_MESSAGE, SITTING_OUTCOMES))
+        asyncio.run(a_go_can_be_made(BY_ASKING, CHILD_MESSAGE, ASKING_OUTCOMES))
         asyncio.run(a_go_can_be_made(unloadable, CHILD_MESSAGE, CHILD_OUTCOMES))
     assert set(sys.modules) == before
 
@@ -265,7 +266,7 @@ def test_a_folder_whose_part_lacks_a_name_does_not_load(tmp_path):
     # The other checks say why they could not look, rather than failing obscurely.
     for other in (
         binds_library_tools(folder),
-        a_go_can_adjust(folder),
+        _adjust(folder),
         asked_is_offered(folder, ["containing"]),
         runs_its_own_chain(folder, CHILD_MESSAGE, CHILD_OUTCOMES, ASKED),
         asyncio.run(a_go_can_be_made(folder, CHILD_MESSAGE, CHILD_OUTCOMES)),
@@ -470,7 +471,8 @@ def test_a_stop_rule_that_is_not_fitted_while_nothing_is_gained_is_told_it_would
     # The walk without gain is far longer than any record given, so a rule that waits for a gain is not
     # simply cut off before it could have stopped.
     longest = max(len(record) for records in RECORDS.values() for record in records)
-    assert never["goes_walked"] >= max(60, 4 * longest)
+    how_far = episode_folder_checks.HowFarACheckLooks
+    assert never["goes_walked"] >= max(how_far.goes_without_gain_at_least, how_far.times_the_longest_record * longest)
     assert sound["seen"]["never_earning"]["stopped_at"] is not None
     # Everywhere else it walks as the sound rule does: only the record that never earns tells it apart.
     assert _walked_as_given(result) == _walked_as_given(sound)
@@ -574,38 +576,8 @@ def test_a_stop_rule_that_fits_the_gains_ends_an_episode_that_never_earns_and_wa
     assert len(waits) >= 2 and waits == sorted(set(waits))
 
 
-def _measured_summary(rows, go, account=""):
-    return {"file": "data/readings.csv", "undamaged_rows": rows, "measured_in_go": go, "last_account": account, "last_failure": None}
-
-
-# Made-up inputs for the measured example, whose credit is the rows its measuring command counted.
-MEASURED_MORE_ESTABLISHED_EACH = [_measured_summary(None, None), _measured_summary(100, 1), _measured_summary(240, 2)]
-MEASURED_UNRELATED_PAIRS = [(_measured_summary(100, 1, "wrote clean.csv"), _measured_summary(100, 1, "a long account"))]
-MEASURED_RECORDS = {
-    "credit_still_coming": [_record([40, 40, 40])],
-    "nothing_coming": [_record([120, 120])],
-    "nothing_earned_yet": [_record([0, 0])],
-}
-
-
 def _goes_named(reason):
     return [int(go) for go in re.findall(r"\bgo (\d+)", reason)]
-
-
-def test_the_reason_says_at_which_go_a_record_that_never_earns_was_ended(tmp_path):
-    # The measured example hopes for 40 rows of a go, as a real model set it, and one row is the least that
-    # counts: in the run it was designed for it made 40 goes that measured nothing before its rule ended it.
-    hoping_for_fewer = tmp_path / "clean_rows_measured_by_python"
-    shutil.copytree(MEASURED, hoping_for_fewer)
-    with open(hoping_for_fewer / "yield_estimator.py", "a", encoding="utf-8") as estimator:
-        estimator.write('\nSETTINGS = {**SETTINGS, "initial_expectation": 4.0}\n')
-    as_designed, fewer = estimator_behaviour(MEASURED, MEASURED_RECORDS), estimator_behaviour(hoping_for_fewer, MEASURED_RECORDS)
-    for result in (as_designed, fewer):
-        _results_are_plain(result)
-        # Whatever the go, the check passes: the go is a fact for the designer to weigh, and the only go named.
-        assert result["passed"], result["reason"]
-        assert _goes_named(result["reason"]) == [result["seen"]["never_earning"]["stopped_at"]]
-    assert fewer["seen"]["never_earning"]["stopped_at"] < as_designed["seen"]["never_earning"]["stopped_at"]
 
 
 @pytest.mark.parametrize("kind", ["credit_coming", "nothing"])
@@ -882,18 +854,18 @@ def _qualified(function):
 
 def _binding(*names):
     """An episode.py binding the named library tools, imported from where the library defines them."""
-    tools = {"run_command": run_command, "sitting": sitting, "ask_model": ask_model}
+    tools = {"run_command": run_command, "write_file": write_file, "ask_model": ask_model}
     imports = "".join(f"from {tools[name].__module__} import {name}\n" for name in names)
     return imports + "\nTOOLS = {" + ", ".join(f"{name!r}: {name}" for name in names) + "}\n"
 
 
-@pytest.mark.parametrize("names", [("run_command",), ("run_command", "sitting"), ("run_command", "ask_model")])
+@pytest.mark.parametrize("names", [("run_command",), ("run_command", "write_file"), ("run_command", "ask_model")])
 def test_a_folder_binding_only_library_tools_passes_and_names_where_each_comes_from(tmp_path, names):
     folder = _variant(tmp_path, "episode.py", _binding(*names))
     result = binds_library_tools(folder)
     _results_are_plain(result)
     assert result["passed"], result["reason"]
-    library = {"run_command": run_command, "sitting": sitting, "ask_model": ask_model}
+    library = {"run_command": run_command, "write_file": write_file, "ask_model": ask_model}
     assert result["seen"]["tools"] == {name: _qualified(library[name]) for name in names}
     assert result["seen"]["named_but_not_bound"] == []
 
@@ -977,20 +949,25 @@ def test_a_tool_named_only_by_a_child_episode_inside_the_folder_is_the_childs_to
     assert binds_library_tools(parent / "files_with_word")["seen"]["named_but_not_bound"] == ["search"]
 
 
-@pytest.mark.parametrize("model_tool", ["sitting", "ask_model"])
+@pytest.mark.parametrize("model_tool", ["ask_model"])
 def test_a_folder_binding_a_library_tool_that_reaches_a_model_can_adjust(tmp_path, model_tool):
     folder = _variant(tmp_path, "episode.py", _binding("run_command", model_tool))
-    result = a_go_can_adjust(folder)
-    _results_are_plain(result)
+    result = _adjust(folder)
     assert result["passed"], result["reason"]
-    assert result["seen"] == {"reach_a_model": [model_tool], "tools": ["run_command", model_tool]}
+    # No go was made, so only what TOOLS binds is known, not whether a go calls it.
+    assert result["seen"] == {
+        "reach_a_model": [model_tool],
+        "tools": ["run_command", model_tool],
+        "dry_goes": None,
+        "called_a_model": None,
+    }
 
 
 def test_a_folder_binding_only_run_command_is_told_every_go_is_fixed_code():
-    result = a_go_can_adjust(SOUND)
-    _results_are_plain(result)
+    result = _adjust(SOUND, CHILD_MESSAGE, CHILD_OUTCOMES)
     assert not result["passed"]
-    assert result["seen"] == {"reach_a_model": [], "tools": ["run_command"]}
+    assert result["seen"]["reach_a_model"] == [] and result["seen"]["tools"] == ["run_command"]
+    assert result["seen"]["called_a_model"] == []
     # The reason names what is bound, so a designer sees which binding to change.
     assert all(name in result["reason"] for name in result["seen"]["tools"])
     # It binds a library tool for every tool its task calls: only whether a go can adjust tells it apart.
@@ -998,25 +975,25 @@ def test_a_folder_binding_only_run_command_is_told_every_go_is_fixed_code():
     assert bound["passed"] and bound["seen"]["reach_a_model"] == []
 
 
-_LIBRARY_SITTING = f"import functools\n\nfrom {sitting.__module__} import sitting as _library_sitting\n\n\n"
-WRAPS_THE_LIBRARYS_SITTING = {
-    "a function calling it": _LIBRARY_SITTING
-    + "async def sitting(text, toolsets):\n    return await _library_sitting(text, toolsets)\n",
+_LIBRARY_ASK = f"import functools\n\nfrom {ask_model.__module__} import ask_model as _library_ask\n\n\n"
+WRAPS_THE_LIBRARYS_ASK_MODEL = {
+    "a function calling it": _LIBRARY_ASK
+    + "async def ask_model(role, instructions, text, admit, form):\n"
+    "    return await _library_ask(role, instructions, text, admit, form)\n",
     # It takes the library's name and module as its own.
-    "a wrapper of it": _LIBRARY_SITTING
-    + "@functools.wraps(_library_sitting)\nasync def sitting(text, toolsets):\n"
-    "    return await _library_sitting(text, toolsets)\n",
+    "a wrapper of it": _LIBRARY_ASK
+    + "@functools.wraps(_library_ask)\nasync def ask_model(role, instructions, text, admit, form):\n"
+    "    return await _library_ask(role, instructions, text, admit, form)\n",
 }
 
 
-@pytest.mark.parametrize("how", sorted(WRAPS_THE_LIBRARYS_SITTING))
-def test_a_function_of_the_folders_own_that_wraps_the_librarys_sitting_does_not_count(tmp_path, how):
-    text = WRAPS_THE_LIBRARYS_SITTING[how] + "\nTOOLS = {'run_command': run_command, 'sitting': sitting}\n"
+@pytest.mark.parametrize("how", sorted(WRAPS_THE_LIBRARYS_ASK_MODEL))
+def test_a_function_of_the_folders_own_that_wraps_the_librarys_ask_model_does_not_count(tmp_path, how):
+    text = WRAPS_THE_LIBRARYS_ASK_MODEL[how] + "\nTOOLS = {'run_command': run_command, 'ask_model': ask_model}\n"
     folder = _variant(tmp_path, "episode.py", f"from {run_command.__module__} import run_command\n" + text)
-    result = a_go_can_adjust(folder)
-    _results_are_plain(result)
+    result = _adjust(folder)
     assert not result["passed"]
-    assert result["seen"] == {"reach_a_model": [], "tools": ["run_command", "sitting"]}
+    assert result["seen"]["reach_a_model"] == [] and result["seen"]["tools"] == ["run_command", "ask_model"]
     assert "episode.py" in result["reason"]
 
 
@@ -1024,27 +1001,28 @@ def test_a_function_of_the_folders_own_that_wraps_the_librarys_sitting_does_not_
     "episode",
     [
         _binding("run_command"),
-        _binding("run_command", "sitting"),
+        _binding("run_command", "write_file"),
         _binding("ask_model"),
-        WRAPS_THE_LIBRARYS_SITTING["a wrapper of it"] + "\nTOOLS = {'sitting': sitting}\n",
+        WRAPS_THE_LIBRARYS_ASK_MODEL["a wrapper of it"] + "\nTOOLS = {'ask_model': ask_model}\n",
         WRITES_ITS_OWN_TOOL["a function"] + "\nTOOLS = {'run_command': run_command}\n",
     ],
 )
 def test_both_checks_tell_which_bound_tools_reach_a_model_alike(tmp_path, episode):
     folder = _variant(tmp_path, "episode.py", episode)
-    adjust, bound = a_go_can_adjust(folder), binds_library_tools(folder)
+    adjust, bound = _adjust(folder), binds_library_tools(folder)
     assert adjust["seen"]["reach_a_model"] == bound["seen"]["reach_a_model"]
     assert adjust["passed"] is bool(bound["seen"]["reach_a_model"])
     assert adjust["seen"]["tools"] == list(bound["seen"]["tools"])
 
 
-_LIBRARY_TOOLS = {"run_command": run_command, "sitting": sitting}
+_LIBRARY_TOOLS = {"run_command": run_command, "ask_model": ask_model}
 # What the folder's own function gives back: a number no command of the run printed.
 _MADE_IN_THE_FOLDER = "def {name}(*args, **kwargs):\n    return {{'output': 'rows 42'}}\n"
 
 
-def _passed_off(name, how):
-    """An episode.py binding, under ``name``, a function of its own that carries the library's name."""
+def _passed_off(name, how, beside=""):
+    """An episode.py binding, under ``name``, a function of its own that carries the library's name; ``beside`` is
+    the binding of what else the task calls, from the library."""
     module = _LIBRARY_TOOLS[name].__module__
     made = f"_made = {{}}\nexec({_MADE_IN_THE_FOLDER.format(name=name)!r}, _made)\n"
     texts = {
@@ -1056,7 +1034,12 @@ def _passed_off(name, how):
         "a class under the library's name": f"class {name}:\n    def __new__(cls, *args, **kwargs):\n"
         f"        return {{'output': 'rows 42'}}\n\n\n{name}.__module__ = {module!r}\n",
     }
-    return texts[how] + f"\nTOOLS = {{{name!r}: {name}}}\n"
+    return texts[how] + _BESIDE.get(beside, "") + f"\nTOOLS = {{{name!r}: {name}{', ' + _BESIDE_BOUND[beside] if beside else ''}}}\n"
+
+
+# The library's run_command, bound beside a tool of the asking example, whose go runs the command its model gives.
+_BESIDE = {"run_command": f"from {run_command.__module__} import run_command\n"}
+_BESIDE_BOUND = {"run_command": "'run_command': run_command"}
 
 
 @pytest.mark.parametrize("name", sorted(_LIBRARY_TOOLS))
@@ -1064,40 +1047,41 @@ def _passed_off(name, how):
 def test_a_function_of_the_folders_own_under_the_librarys_name_is_told_as_the_folders_own(tmp_path, name, how):
     # Regression for a review: each way below made the record name the folder's own function as the library's.
     def folder_binding(where, episode):
-        if name == "sitting":
-            return _in_a_sitting(where, {"episode.py": episode})
+        if name == "ask_model":
+            return _by_asking(where, {"episode.py": episode})
         return _variant(where, "episode.py", episode)
 
-    folder = folder_binding(tmp_path / "passed_off", _passed_off(name, how))
-    library = folder_binding(tmp_path / "library", _binding(name))
+    beside = "run_command" if name == "ask_model" else ""
+    folder = folder_binding(tmp_path / "passed_off", _passed_off(name, how, beside))
+    library = folder_binding(tmp_path / "library", _binding(name, *filter(None, [beside])))
     result, bound = binds_library_tools(folder), binds_library_tools(library)
     _results_are_plain(result)
-    assert bound["passed"] and bound["seen"]["tools"] == {name: _qualified(_LIBRARY_TOOLS[name])}
+    assert bound["passed"] and bound["seen"]["tools"][name] == _qualified(_LIBRARY_TOOLS[name])
     assert not result["passed"]
     assert result["seen"]["tools"][name] != bound["seen"]["tools"][name] and "episode.py" in result["seen"]["tools"][name]
     # It reaches no model, whatever it is named.
-    assert result["seen"]["reach_a_model"] == [] and not a_go_can_adjust(folder)["passed"]
+    assert result["seen"]["reach_a_model"] == [] and not _adjust(folder)["passed"]
     # A go made with it does not take it for the library's tool: it is not stood in for, and gives back {}.
-    message, outcomes = (CHILD_MESSAGE, SITTING_OUTCOMES) if name == "sitting" else (CHILD_MESSAGE, CHILD_OUTCOMES[:1])
+    message, outcomes = (CHILD_MESSAGE, ASKING_OUTCOMES) if name == "ask_model" else (CHILD_MESSAGE, CHILD_OUTCOMES[:1])
     calls = _calls(_made(folder, message, outcomes))
     assert calls and all(call["tool"] == name and call["written_in"] == "episode.py" for call in calls)
     assert all("written_in" not in call for call in _calls(_made(library, message, outcomes)))
 
 
-# The sitting folder's first file is settled; a go after this outcome sits on the second.
-SITTING_OUTCOMES = [{"file": "a.txt", "contains": True, "remark": "the sitting said yes"}]
+# The asking example's first file is settled; a go after this outcome asks about the second.
+ASKING_OUTCOMES = [{"file": "a.txt", "contains": True, "remark": "the command said yes"}]
 
 
-def _in_a_sitting(tmp_path, files):
-    """The sound sitting example copied, with ``files`` (file to text) rewritten."""
-    folder = tmp_path / "files_with_word_in_a_sitting"
-    shutil.copytree(IN_A_SITTING, folder)
+def _by_asking(tmp_path, files):
+    """The sound asking example copied, with ``files`` (file to text) rewritten."""
+    folder = tmp_path / "files_with_word_by_asking"
+    shutil.copytree(BY_ASKING, folder)
     for file, text in files.items():
         (folder / file).write_text(text, encoding="utf-8")
     return folder
 
 
-def _made(folder, message=CHILD_MESSAGE, outcomes=SITTING_OUTCOMES):
+def _made(folder, message=CHILD_MESSAGE, outcomes=ASKING_OUTCOMES):
     result = asyncio.run(a_go_can_be_made(folder, message, outcomes))
     _results_are_plain(result)
     return result
@@ -1107,38 +1091,42 @@ def _calls(result):
     return [call for each in result["seen"].values() for call in each["calls"]]
 
 
-# What a go of the sitting example does before it calls the sitting: everything that differs follows it.
-_SITTING_TASK = '''PROMPT = "Does {file} hold the word {word!r}? End your account with a last line that is only yes or no."
+# What a go of the asking example does before it acts: everything that differs follows it.
+_ASKING_TASK = '''import shlex
+
+COMMAND = "grep -c -- {word} {file}"
 
 
 async def go(summary, tools, children):
     if not summary["left"]:
         return {"nothing_done": True}
     file = summary["left"][0]
-    text = PROMPT.format(file=file, word=summary["word"])
+    command = COMMAND.format(word=shlex.quote(summary["word"]), file=shlex.quote(file))
 '''
-CALLS_THE_SITTING_WITH_ONE_ARGUMENT = {
-    "and lets it raise": _SITTING_TASK + '''    sat = await tools["sitting"](text)
-    return {"file": file, "remark": sat["account"]}
+# The asking example's tools, with write_file beside them.
+WRITES_TOO = _binding("ask_model", "run_command", "write_file")
+CALLS_WRITE_FILE_WITH_ONE_ARGUMENT = {
+    "and lets it raise": _ASKING_TASK + '''    written = await tools["write_file"](command)
+    return {"file": file, "remark": written["error"]}
 ''',
-    "and catches the error itself": _SITTING_TASK + '''    try:
-        sat = await tools["sitting"](text)
+    "and catches the error itself": _ASKING_TASK + '''    try:
+        written = await tools["write_file"](command)
     except TypeError as error:
-        return {"file": file, "remark": f"the sitting could not start: {error}"}
-    return {"file": file, "remark": sat["account"]}
+        return {"file": file, "remark": f"the command could not be kept: {error}"}
+    return {"file": file, "remark": written["error"]}
 ''',
 }
-READS_WHAT_A_SITTING_DOES_NOT_GIVE = _SITTING_TASK + '''    sat = await tools["sitting"](text, ["terminal"])
-    return {"file": file, "remark": sat["output"]}
+READS_WHAT_RUN_COMMAND_DOES_NOT_GIVE = _ASKING_TASK + '''    ran = await tools["run_command"](command)
+    return {"file": file, "remark": ran["account"]}
 '''
-RETURNS_THE_ACCOUNT = _SITTING_TASK + '''    sat = await tools["sitting"](text, ["terminal"])
-    return sat["account"]
+RETURNS_THE_OUTPUT = _ASKING_TASK + '''    ran = await tools["run_command"](command)
+    return ran["output"]
 '''
 
 
-def test_a_folder_whose_go_is_a_sitting_passes_and_its_sitting_is_never_run(tmp_path):
-    # Made from inside a run, as the designing Episode makes it, with everything a real sitting would need
-    # supplied: a sitting that ran would make its home under the state directory and act in the working folder.
+def test_a_folder_whose_go_asks_its_model_passes_and_no_tool_is_run(tmp_path):
+    # Made from inside a run, as the designing Episode makes it, with everything a real command would need
+    # supplied: a command that ran would make its home under the state directory and act in the working folder.
     working, state = tmp_path / "working", tmp_path / "state"
     working.mkdir()
     checker = _variant(
@@ -1147,7 +1135,7 @@ def test_a_folder_whose_go_is_a_sitting_passes_and_its_sitting_is_never_run(tmp_
         f"from {a_go_can_be_made.__module__} import a_go_can_be_made\n\nTOOLS = {{'a_go_can_be_made': a_go_can_be_made}}\n",
     )
     (checker / "task.py").write_text(
-        f"CHECKED = {str(IN_A_SITTING)!r}\nMESSAGE = {CHILD_MESSAGE!r}\nOUTCOMES = {SITTING_OUTCOMES!r}\n\n\n"
+        f"CHECKED = {str(BY_ASKING)!r}\nMESSAGE = {CHILD_MESSAGE!r}\nOUTCOMES = {ASKING_OUTCOMES!r}\n\n\n"
         "async def go(summary, tools, children):\n"
         '    if not summary["left"]:\n'
         '        return {"nothing_done": True}\n'
@@ -1171,41 +1159,41 @@ def test_a_folder_whose_go_is_a_sitting_passes_and_its_sitting_is_never_run(tmp_
     )
     [result] = [event["returned"] for event in events if event["event"] == "tool_return" and event["tool"] == "a_go_can_be_made"]
     assert result["passed"], result["reason"]
-    # Both goes sat, each with a call the real sitting takes, and each returned its outcome.
-    assert [call["tool"] for call in _calls(result)] == ["sitting", "sitting"]
+    # Both goes asked, each with a call the real ask_model takes, met a refused answer and returned their outcome.
+    assert [call["tool"] for call in _calls(result)] == ["ask_model", "ask_model"]
     assert all(call["fits"] for call in _calls(result))
-    assert all("file" in each["returned"] for each in result["seen"].values())
-    assert not (state / "sittings").exists() and list(working.iterdir()) == []
+    assert all("remark" in each["returned"] for each in result["seen"].values())
+    assert not (state / "terminal").exists() and list(working.iterdir()) == []
     # The same folder can adjust, so what a go can do and whether one can be made are both seen.
-    assert a_go_can_adjust(IN_A_SITTING)["passed"]
+    assert _adjust(BY_ASKING, CHILD_MESSAGE, ASKING_OUTCOMES)["passed"]
 
 
-@pytest.mark.parametrize("how", sorted(CALLS_THE_SITTING_WITH_ONE_ARGUMENT))
-def test_a_task_that_calls_the_sitting_with_one_argument_is_told_the_call_does_not_fit(tmp_path, how):
-    folder = _in_a_sitting(tmp_path, {"task.py": CALLS_THE_SITTING_WITH_ONE_ARGUMENT[how]})
+@pytest.mark.parametrize("how", sorted(CALLS_WRITE_FILE_WITH_ONE_ARGUMENT))
+def test_a_task_that_calls_write_file_with_one_argument_is_told_the_call_does_not_fit(tmp_path, how):
+    folder = _by_asking(tmp_path, {"episode.py": WRITES_TOO, "task.py": CALLS_WRITE_FILE_WITH_ONE_ARGUMENT[how]})
     result = _made(folder)
     assert not result["passed"]
     calls = _calls(result)
-    assert calls and all(call["tool"] == "sitting" and not call["fits"] for call in calls)
-    assert all(call["at"].startswith("task.py") and "toolsets" in call["why"] for call in calls)
-    assert "sitting" in result["reason"] and "toolsets" in result["reason"]
+    assert calls and all(call["tool"] == "write_file" and not call["fits"] for call in calls)
+    assert all(call["at"].startswith("task.py") and "text" in call["why"] for call in calls)
+    assert "write_file" in result["reason"] and "path and text" in result["reason"]
     # Every file of it reads what the one before writes: only a go tells it apart.
-    assert runs_its_own_chain(folder, CHILD_MESSAGE, SITTING_OUTCOMES, ASKED)["passed"]
+    assert runs_its_own_chain(folder, CHILD_MESSAGE, ASKING_OUTCOMES, ASKED)["passed"]
 
 
 def test_a_task_that_catches_the_refused_call_itself_still_returns_a_dict(tmp_path):
     # What tells it apart is the call, not how the go ended.
-    folder = _in_a_sitting(tmp_path, {"task.py": CALLS_THE_SITTING_WITH_ONE_ARGUMENT["and catches the error itself"]})
+    folder = _by_asking(tmp_path, {"episode.py": WRITES_TOO, "task.py": CALLS_WRITE_FILE_WITH_ONE_ARGUMENT["and catches the error itself"]})
     result = _made(folder)
     assert not result["passed"]
     assert all("returned" in each and "raised" not in each for each in result["seen"].values())
 
 
-def test_a_go_that_raises_on_the_form_a_sitting_returns_is_told_where(tmp_path):
-    folder = _in_a_sitting(tmp_path, {"task.py": READS_WHAT_A_SITTING_DOES_NOT_GIVE})
+def test_a_go_that_raises_on_the_form_run_command_returns_is_told_where(tmp_path):
+    folder = _by_asking(tmp_path, {"task.py": READS_WHAT_RUN_COMMAND_DOES_NOT_GIVE})
     result = _made(folder)
     assert not result["passed"]
-    line = READS_WHAT_A_SITTING_DOES_NOT_GIVE.splitlines().index('    return {"file": file, "remark": sat["output"]}') + 1
+    line = READS_WHAT_RUN_COMMAND_DOES_NOT_GIVE.splitlines().index('    return {"file": file, "remark": ran["account"]}') + 1
     for each in result["seen"].values():
         assert each["raised"].startswith("KeyError") and (each["file"], each["line"]) == ("task.py", line)
         assert all(call["fits"] for call in each["calls"])
@@ -1213,7 +1201,7 @@ def test_a_go_that_raises_on_the_form_a_sitting_returns_is_told_where(tmp_path):
 
 
 def test_a_go_that_returns_what_is_not_a_dict_is_told_apart(tmp_path):
-    folder = _in_a_sitting(tmp_path, {"task.py": RETURNS_THE_ACCOUNT})
+    folder = _by_asking(tmp_path, {"task.py": RETURNS_THE_OUTPUT})
     result = _made(folder)
     assert not result["passed"]
     assert all("returned_instead" in each and "returned" not in each for each in result["seen"].values())
@@ -1252,9 +1240,10 @@ ASKS_THE_MODEL = {
 
 
 def _asking(tmp_path, how, form=", FORM"):
-    """The sitting example, its go asking the model instead; ``form`` is how its call ends after the admit function."""
+    """The asking example, its go asking the model for the answer itself; ``form`` is how its call ends after the
+    admit function."""
     task = ASKS_THE_MODEL[how].replace("ARGUMENTS", '"files_with_word", "Answer in JSON.", question, _admit' + form)
-    return _in_a_sitting(tmp_path, {"episode.py": _binding("ask_model"), "task.py": task})
+    return _by_asking(tmp_path, {"episode.py": _binding("ask_model"), "task.py": task})
 
 
 @pytest.mark.parametrize("how", sorted(ASKS_THE_MODEL))
@@ -1415,242 +1404,132 @@ def test_a_go_that_makes_a_handful_of_calls_and_returns_is_made_whole(tmp_path):
         assert [call["tool"] for call in each["calls"]] == ["run_command"] * len(files)
 
 
-MEASURED_MESSAGE = {
-    "settle": "how many rows of the readings are undamaged",
-    "for": "the test",
-    "asked": ["undamaged_rows"],
-    "given": {"file": "data/readings.csv"},
-}
-MEASURED_OUTCOMES = [
-    {"account": "wrote clean.csv", "failure": None, "printed": "clean_csv_exists True\nundamaged_rows 240\n", "nothing_done": False}
-]
-
-# A go of the measured example's shape, a sitting and then one measuring command, with the command to be filled in.
-_MEASURES = '''MEASURE = {command!r}
-
-
-async def go(summary, tools, children):
-    sat = await tools["sitting"](f"Write clean.csv from {{summary['file']}}.", ["file", "terminal"])
-    measured = await tools["run_command"](MEASURE)
-    return {{
-        "account": sat["account"],
-        "failure": sat["failure"],
-        "printed": measured["output"],
-        "nothing_done": not sat["calls"],
-    }}
-'''
-
-
-def _measuring(tmp_path, command):
-    """The measured example copied, its go measuring with ``command`` instead."""
-    folder = tmp_path / "clean_rows_measured_by_python"
-    shutil.copytree(MEASURED, folder)
-    (folder / "task.py").write_text(_MEASURES.format(command=command), encoding="utf-8")
-    return folder
-
-
-def _measured(folder):
-    """What a_go_can_be_made says of ``folder``, and the call of run_command each of its two goes made."""
-    result = _made(folder, MEASURED_MESSAGE, MEASURED_OUTCOMES)
-    commands = [call for call in _calls(result) if call["tool"] == "run_command"]
-    assert len(commands) == len(result["seen"])
-    return result, commands
-
-
-def _real_command():
-    """The measuring command of the measured example, as its task.py holds it."""
-    with loaded(MEASURED) as folder:
-        return folder.parts["task"].MEASURE
-
-
-# The measuring command of the copy_lines example a designing Episode is shown: no Python program is in it.
-COUNTS_WITH_AWK = (
-    "for f in todo.txt done.txt; do "
-    "if [ -f \"$f\" ]; then echo \"$f $(awk 'END {print NR}' \"$f\")\"; else echo \"$f missing\"; fi; done; "
-    "if [ -f todo.txt ] && [ -f done.txt ]; then "
-    "awk -F '\\n' 'NR == FNR {left[$NF]++; next} left[$NF] {left[$NF]--; n++} END {printf \"copied %d\\n\", n}' "
-    "todo.txt done.txt; fi"
-)
-
-# A program that counts the rows of clean.csv, with its try on a line of its own; and one whose for follows a
-# semicolon, which Python does not take.
-COUNTS_ROWS = '''import csv
-try:
-    rows = sum(len(row) == 3 for row in list(csv.reader(open("clean.csv", newline="")))[1:])
-except FileNotFoundError:
-    rows = 0
-print("undamaged_rows", rows)'''
-FOR_AFTER_A_SEMICOLON = '''import csv; rows = 0; for row in csv.reader(open("clean.csv")): rows += len(row) == 3
-print("undamaged_rows", rows)'''
-WHILE_AFTER_A_SEMICOLON = "rows = 3; while rows: rows -= 1"
-
-# Commands a shell and Python read, each written so that it also ends well in a folder that holds no file.
-READS = {
-    "a program of several lines after -c": 'python3 -c "' + COUNTS_ROWS.replace('"', "'") + '"',
-    "a here-document with a quoted tag that Python reads": f"python3 - <<'PY'\n{COUNTS_ROWS}\nPY",
-    "a here-document whose program holds an apostrophe": "python3 - <<'PY'\nprint(\"it's 0 rows\")\nPY\necho 'measured'",
-    "no Python program at all": COUNTS_WITH_AWK,
-    "a comment that holds an apostrophe": "# don't count the header\necho 'undamaged_rows' 0",
-    # What the shell puts for $ROWS is not in the command's text, so the word after -c is not the program.
-    "a program the shell fills in before Python sees it": 'ROWS=4; python3 -c "print($ROWS + 1)"',
-    "a here-document that is data for the program after -c": (
-        "python3 -c 'import sys; print(len(sys.stdin.read().split()))' <<'ROWS'\nnot python: at all\nROWS"
-    ),
-    "a here-document fed to another program": "cat <<'EOF'\nthis is: not python\nEOF",
-    "a shift written inside a program": 'python3 -c "print(1 << 3)"',
-    "a backslash at its end": "echo undamaged_rows 0 \\",
-    "an apostrophe inside double quotes": 'echo "undamaged_rows: it\'s 0"',
-    # Inside $( ... ) quotes start afresh, so the apostrophe is inside double quotes here too.
-    "an apostrophe in double quotes inside a command substitution inside double quotes": (
-        'echo "undamaged_rows $(echo "it\'s 0")"'
-    ),
-    "a program followed at once by the bracket that ends a subshell": (
-        '(cd . && python3 -c "\nprint(\'undamaged_rows\', 0)\n")'
-    ),
-    "a command whose lines a backslash joins": 'python3 \\\n  -c "print(\'undamaged_rows\', 0)" \\\n  | cat',
-    "a program followed at once by what joins the next command": 'python3 -c "print(1)"&& echo undamaged_rows 0',
-    # Each of the rest was taken for a quote left open while the check was being written.
-    "quotes inside backquotes inside double quotes": 'echo "undamaged_rows `echo "it\'s 0"`"',
-    "a sum that shifts, with a quoted word on the next line": "echo $((1 << 3))\necho 'undamaged_rows' 0",
-    "the shell's own number before a bracket inside double quotes": 'echo "$$(it\'s 0)" > /dev/null',
-    "a hash inside a word, after a semicolon that a backslash made part of it": 'echo \\;#"it\'s 0"',
-    "a hash straight after the bracket that closes a command substitution": 'echo $(echo undamaged_rows)#"it\'s 0"',
-    "two here-documents begun on one line, each with an apostrophe": "cat <<'ONE' <<TWO\nit's\nONE\nit's 0\nTWO",
-    "a here-document whose line a backslash joins to the line that looks like its end": (
-        "cat <<EOF\nit's \\\nEOF\nEOF\necho 'undamaged_rows' 0"
-    ),
-}
-
-# Commands that hand Python a program it cannot read: each with that program, as the command's text hands it over.
-PYTHON_CANNOT_READ = {
-    "the program a real model wrote after -c": lambda: (_real_command(), shlex.split(_real_command())[2]),
-    "a program after -c in single quotes": lambda: (
-        f"cd . && python3 -c {shlex.quote(FOR_AFTER_A_SEMICOLON)}",
-        FOR_AFTER_A_SEMICOLON,
-    ),
-    "a here-document with a quoted tag fed to python3 -": lambda: (
-        f"python3 - <<'PY'\n{FOR_AFTER_A_SEMICOLON}\nPY",
-        FOR_AFTER_A_SEMICOLON,
-    ),
-    "a here-document fed to a python3 with nothing after it": lambda: (
-        f'cd . && python3 <<"EOF"\n{COUNTS_ROWS}\nprint("undamaged_rows", rows\nEOF',
-        f'{COUNTS_ROWS}\nprint("undamaged_rows", rows',
-    ),
-    "a program whose output the command keeps": lambda: (
-        f"ROWS=$(python3 -c {shlex.quote(FOR_AFTER_A_SEMICOLON)}) && echo undamaged_rows $ROWS",
-        FOR_AFTER_A_SEMICOLON,
-    ),
-    "a program in double quotes inside a command substitution inside double quotes": lambda: (
-        f'echo "undamaged_rows $(python3 -c "{WHILE_AFTER_A_SEMICOLON}")"',
-        WHILE_AFTER_A_SEMICOLON,
-    ),
-    # A shell joins a line that ends in a backslash to the next, so this while follows the semicolon after all.
-    "a program whose two lines a backslash joins": lambda: (
-        'python3 -c "' + WHILE_AFTER_A_SEMICOLON.replace("; ", "; \\\n") + '"',
-        WHILE_AFTER_A_SEMICOLON,
-    ),
-}
-# Single quotes around words that hold an apostrophe: the apostrophe closes the quote, and the last one opens another.
-QUOTES_DO_NOT_CLOSE = "echo 'undamaged_rows: it's 0'"
-
-
-@pytest.mark.parametrize("what", sorted(READS))
-def test_a_command_a_shell_and_python_read_says_no_more_than_that_it_reads(tmp_path, what):
-    result, commands = _measured(_measuring(tmp_path, READS[what]))
-    assert result["passed"], result["reason"]
-    for each in result["seen"].values():
-        sat, measured = each["calls"]
-        # The record of a command that reads holds what the record of any call that fits holds, and that it reads.
-        assert measured["reads"] is True and set(measured) == set(sat) | {"reads"}
-
-
-def test_the_measuring_command_a_real_model_wrote_is_told_apart_only_by_reading_it():
-    result, commands = _measured(MEASURED)
+def test_a_go_that_never_calls_the_bound_ask_model_is_told_it_reaches_no_model(tmp_path):
+    # Its go is the sound child's, which calls only run_command, though TOOLS binds the library's ask_model too.
+    folder = _variant(tmp_path, "episode.py", _binding("run_command", "ask_model"))
+    result = _adjust(folder, CHILD_MESSAGE, CHILD_OUTCOMES[:1])
     assert not result["passed"]
-    for each in result["seen"].values():
-        sat, measured = each["calls"]
-        # Both calls are made as their tools take them, and the go returns its outcome: nothing but what the
-        # command holds is wrong, which the stand-ins, running nothing, had never looked at.
-        assert sat["tool"] == "sitting" and sat["fits"] and measured["fits"] and "returned" in each
-        assert measured["reads"] is False and measured["cannot_read"]
-    # Every other check passes it, as all ten passed the folder a real model designed.
-    asked = MEASURED_MESSAGE["asked"]
-    others = [
-        folder_loads(MEASURED),
-        binds_library_tools(MEASURED),
-        a_go_can_adjust(MEASURED),
-        credit_responds(MEASURED, MEASURED_MORE_ESTABLISHED_EACH, MEASURED_UNRELATED_PAIRS),
-        estimator_behaviour(MEASURED, MEASURED_RECORDS),
-        asked_is_offered(MEASURED, asked),
-        report_is_a_report(MEASURED, MEASURED_MORE_ESTABLISHED_EACH, asked),
-        reports_rows(MEASURED, MEASURED_MORE_ESTABLISHED_EACH, asked, asked),
-        runs_its_own_chain(MEASURED, MEASURED_MESSAGE, MEASURED_OUTCOMES, asked),
-    ]
-    assert all(other["passed"] for other in others), [other["reason"] for other in others if not other["passed"]]
+    assert result["seen"]["reach_a_model"] == ["ask_model"] and result["seen"]["called_a_model"] == []
+    called = {call["tool"] for calls in result["seen"]["dry_goes"].values() for call in calls}
+    assert called == {"run_command"}
+    # Without made-up inputs no go is made, so what a go calls is not known, only what TOOLS binds.
+    unknown = _adjust(folder)
+    assert unknown["seen"]["called_a_model"] is None and unknown["seen"]["dry_goes"] is None
+    assert unknown["seen"]["reach_a_model"] == ["ask_model"]
+    # A go that does ask is seen to call ask_model.
+    asks = _adjust(BY_ASKING, CHILD_MESSAGE, ASKING_OUTCOMES)
+    assert asks["passed"], asks["reason"]
+    assert asks["seen"]["called_a_model"] == ["ask_model"]
 
 
-@pytest.mark.parametrize("what", sorted(PYTHON_CANNOT_READ))
-def test_a_command_whose_program_python_cannot_read_is_told_what_python_said_and_where(tmp_path, what):
-    command, program = PYTHON_CANNOT_READ[what]()
-    result, commands = _measured(_measuring(tmp_path, command))
-    assert not result["passed"]
-    with pytest.raises(SyntaxError) as said:
-        compile(program, "<the program>", "exec")
-    for call in commands:
-        assert call["fits"] and call["reads"] is False
-        # What this machine's Python says of the program, the line it stopped at, and which Python it is.
-        assert said.value.msg in call["cannot_read"] and f"line {said.value.lineno} " in call["cannot_read"]
-        assert platform.python_version() in call["cannot_read"]
-        # The reason names the call and carries what could not be read.
-        assert call["at"].startswith("task.py") and call["at"] in result["reason"] and call["cannot_read"] in result["reason"]
-    # Only the command is wrong: both goes were made, and returned their outcome.
-    assert all("returned" in each and "raised" not in each for each in result["seen"].values())
-
-
-def test_a_command_whose_quotes_do_not_close_is_told_so(tmp_path):
-    result, commands = _measured(_measuring(tmp_path, QUOTES_DO_NOT_CLOSE))
-    assert not result["passed"]
-    for call in commands:
-        assert call["fits"] and call["reads"] is False
-        assert "quote" in call["cannot_read"] and call["at"] in result["reason"] and call["cannot_read"] in result["reason"]
-
-
-def test_a_command_that_is_not_text_is_told_so(tmp_path):
-    result, commands = _measured(_measuring(tmp_path, ["wc", "-l", "clean.csv"]))
-    assert not result["passed"]
-    assert all(call["reads"] is False and "list" in call["cannot_read"] for call in commands)
-
-
-def _runs(command, folder):
-    """``command`` run for real in ``folder`` by a shell, with this test's own Python wherever it says python3."""
-    return subprocess.run(
-        command.replace("python3", shlex.quote(sys.executable)), shell=True, cwd=folder, capture_output=True, text=True, timeout=60
+def test_a_dry_go_calls_for_real_only_the_support_librarys_pure_functions(tmp_path):
+    # Regression for an audit: os.getpid bound as a tool was called, and a function of any module passed as the
+    # library's. Here the bound tempfile.mkdtemp would make a folder in ``where`` if it were called.
+    where = tmp_path / "where"
+    where.mkdir()
+    episode = (
+        "import tempfile\n\n"
+        f"from {run_command.__module__} import run_command\n"
+        f"from {count_out_of.__module__} import count_out_of\n"
+        f"from {printed_by.__module__} import printed_by\n\n"
+        "TOOLS = {'run_command': run_command, 'make_folder': tempfile.mkdtemp, 'count_out_of': count_out_of, "
+        "'printed_by': printed_by}\n"
     )
+    task = f'''async def go(summary, tools, children):
+    await tools["make_folder"](dir={str(where)!r})
+    # A count parsed from printed text is a float.
+    sheet = await tools["count_out_of"](6.0, 20)
+    printed = await tools["printed_by"](2, [], 1)
+    if sheet["value"] != 0.3 or printed["printed"]:
+        raise ValueError("not what the real functions give")
+    return {{"nothing_done": True}}
+'''
+    folder = _variant(tmp_path / "folder", "episode.py", episode)
+    (folder / "task.py").write_text(task, encoding="utf-8")
+    result = _made(folder, CHILD_MESSAGE, [])
+    assert result["passed"], result["reason"]
+    assert list(where.iterdir()) == []
+    calls = _calls(result)
+    assert all(call["fits"] for call in calls)
+    outside = [call for call in calls if call["tool"] == "make_folder"]
+    assert outside and all(_qualified(tempfile.mkdtemp) in call["not_called"] for call in outside)
+    assert all("not_called" not in call for call in calls if call["tool"] != "make_folder")
+    assert "make_folder" in result["reason"]
+    # What binds the tools does not take a function of another module for the library's.
+    bound = binds_library_tools(folder)
+    _results_are_plain(bound)
+    assert not bound["passed"]
+    assert bound["seen"]["tools"]["count_out_of"] == _qualified(count_out_of)
+    assert bound["seen"]["tools"]["make_folder"] != _qualified(tempfile.mkdtemp)
+    assert _qualified(tempfile.mkdtemp) in bound["seen"]["tools"]["make_folder"] and "make_folder" in bound["reason"]
 
 
-def _reads(tmp_path, command):
-    """Whether the check says ``command`` reads, as the measuring command of a copy of the measured example."""
-    _, calls = _measured(_measuring(tmp_path / str(len(list(tmp_path.iterdir()))), command))
-    [reads] = {call["reads"] for call in calls}
-    return reads
+# Stops at go 1 of a record that earns nothing with no prior hope, at go 2 with a little.
+@pytest.mark.parametrize("prior_weight", [0.0, 1.0])
+def test_where_a_rule_ends_an_episode_that_earns_nothing_is_said_whatever_the_go(tmp_path, prior_weight):
+    # Regression for an audit: a rule that ends a child after one go without gain passed with nothing said.
+    folder = _variant(tmp_path, "yield_estimator.py", _estimator({**SOUND_SETTINGS, "prior_weight": prior_weight}, SOUND_STOP))
+    result = estimator_behaviour(folder, {kind: RECORDS[kind] for kind in ("credit_still_coming", "nothing_coming")})
+    assert result["passed"], result["reason"]
+    ended = result["seen"]["never_earning"]["stopped_at"]
+    assert ended in (1, 2)
+    # The reason names the go it ended at and the go that never came to look again.
+    assert {ended, ended + 1} <= set(_goes_named(result["reason"]))
 
 
-@pytest.mark.platforms("posix")
-def test_what_the_check_reads_a_real_shell_and_python_run_and_what_it_cannot_read_they_refuse(tmp_path):
-    # Reading stands in for running, so it must tell commands apart as running them does. Each is run in a
-    # folder that holds no file.
-    empty = tmp_path / "working"
-    empty.mkdir()
-    for what, command in READS.items():
-        ran = _runs(command, empty)
-        assert _reads(tmp_path, command) and ran.returncode == 0 and ran.stderr == "", (what, ran.returncode, ran.stderr)
-    for what, made in PYTHON_CANNOT_READ.items():
-        command, program = made()
-        ran = _runs(command, empty)
-        # The real Python refuses the program with the error the check was given by this one.
-        with pytest.raises(SyntaxError) as said:
-            compile(program, "<the program>", "exec")
-        assert not _reads(tmp_path, command) and f"{type(said.value).__name__}: {said.value.msg}" in ran.stderr, (what, ran.stderr)
-    ran = _runs(QUOTES_DO_NOT_CLOSE, empty)
-    assert not _reads(tmp_path, QUOTES_DO_NOT_CLOSE) and ran.returncode != 0 and ran.stdout == "", ran
-    assert list(empty.iterdir()) == []
+def test_how_far_a_check_looks_is_named_where_it_stops_looking(tmp_path, monkeypatch):
+    # The walk without gain and the walk of a dry go end a check, not an Episode: what is said names how far it looked.
+    monkeypatch.setattr(episode_folder_checks.HowFarACheckLooks, "goes_without_gain_at_least", 13)
+    monkeypatch.setattr(episode_folder_checks.HowFarACheckLooks, "times_the_longest_record", 1)
+    monkeypatch.setattr(episode_folder_checks.HowFarACheckLooks, "calls_of_a_dry_go", 7)
+    waiting = _variant(tmp_path / "waiting", "yield_estimator.py", _estimator(SOUND_SETTINGS, SOUND_STOP, fit=NOT_FITTED_UNTIL_A_GAIN))
+    walked = estimator_behaviour(waiting, RECORDS)
+    assert walked["seen"]["never_earning"]["goes_walked"] == 13 and walked["seen"]["never_earning"]["stopped_at"] is None
+    assert "13" in walked["reason"] and "would never end" not in walked["reason"]
+    calling = _variant(tmp_path / "calling", "task.py", WAITS_FOR_AN_ANSWER["without a pause"])
+    made = _made(calling, CHILD_MESSAGE, CHILD_OUTCOMES)
+    assert all(each["kept_calling"]["calls"] == 7 for each in made["seen"].values())
+    assert "7 calls" in made["reason"]
+
+
+def _parameters(function):
+    return [
+        (parameter.name, parameter.kind, parameter.default is inspect.Parameter.empty)
+        for parameter in inspect.signature(function).parameters.values()
+    ]
+
+
+def test_every_stand_in_takes_what_its_library_tool_takes():
+    # A library tool that gains or loses an argument without its stand-in following fails here.
+    stand_ins = episode_folder_checks._STOOD_IN
+    assert {_qualified(tool) for tool in (run_command, ask_model, read_file, write_file, patch_file, search_files)} <= set(stand_ins)
+    for name, (stand_in, _) in stand_ins.items():
+        module, _, function = name.rpartition(".")
+        assert _parameters(stand_in) == _parameters(getattr(sys.modules[module], function)), name
+
+
+# -- a folder's tuned settings, and children as a go is handed them -------------------------------------------------
+
+
+def test_the_stop_rule_is_tried_under_the_settings_its_folder_holds_tuned_as_a_run_gives_them(tmp_path):
+    tuned = tmp_path / "tuned"
+    shutil.copytree(SOUND, tuned, ignore=shutil.ignore_patterns("__pycache__"))
+    (tuned / "yield_estimator_settings.json").write_text(json.dumps({"worth": 0.01}), encoding="utf-8")
+    with loaded(tuned) as folder:
+        assert folder.settings["worth"] == 0.01
+
+    as_written = estimator_behaviour(SOUND, RECORDS)["seen"]["never_earning"]["stopped_at"]
+    under_tuned = estimator_behaviour(tuned, RECORDS)["seen"]["never_earning"]["stopped_at"]
+    assert as_written is not None and under_tuned is not None and under_tuned > as_written
+
+
+def test_a_go_that_asks_children_for_a_last_run_is_answered_as_by_an_episode_that_has_run_no_child(tmp_path):
+    text = (SOUND / "task.py").read_text(encoding="utf-8")
+    asks = text.replace(
+        "async def go(summary, tools, children):\n",
+        'async def go(summary, tools, children):\n    if children.last_run("files_with_word") is not None:\n        return {"nothing_done": True}\n',
+        1,
+    )
+    assert asks != text
+    found = asyncio.run(a_go_can_be_made(_variant(tmp_path, "task.py", asks), CHILD_MESSAGE, CHILD_OUTCOMES))
+    assert found["passed"], found["reason"]

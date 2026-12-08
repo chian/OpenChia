@@ -6,12 +6,18 @@ asking Episode's choice, made by its own task from the next go's summary. A
 model that cannot be reached is not an answer: it raises ``ModelUnavailable``.
 A request the service refuses as wrong in itself raises ``RequestRefused``:
 that is the asking Episode's own mistake, not the model being out of reach.
+A request that something in front of the service (a firewall) refuses for
+what its text holds raises ``RefusedByFirewall``, a kind of ``RequestRefused``.
 """
 
 
 from __future__ import annotations
 
-from typing import Any, Callable, Mapping
+import html
+import json
+import math
+import re
+from typing import Any, Callable, Mapping, NamedTuple
 
 from llm_call_library import (
     CallFailureKind,
@@ -60,6 +66,61 @@ class RequestRefused(ValueError):
     """
 
 
+class RefusedByFirewall(RequestRefused):
+    """Something in front of the model service refused this request for what its text holds.
+
+    A firewall in front of a service answers HTTP 403 with a page of its own
+    when a request's text matches one of its patterns for attacks on web sites,
+    and ordinary code can match one. The same text is refused however often it
+    is sent, so the asking Episode stops sending it. Its words say what refused
+    the request and never hold the request's text.
+    """
+
+
+# A 403, and what the service or what stands in front of it said with it, when a transport passes that on as it
+# passes on what is said with a 400 ("... replied HTTP 403: <what was said>").
+_STATUS_403 = re.compile(r"\bHTTP 403\b:?\s*(?P<said>.*)\Z", re.DOTALL)
+_TITLE = re.compile(r"<title[^>]*>(?P<title>.*?)</title>", re.IGNORECASE | re.DOTALL)
+_TAG = re.compile(r"<[^>]+>")
+# How much of a refusing page's own words the reason keeps.
+_PAGE_SHOWN = 160
+
+
+def _page_words(said: str) -> str:
+    """A refusing page's title, or its first words with its markup taken out."""
+
+    title = _TITLE.search(said)
+    words = title.group("title") if title else _TAG.sub(" ", said)
+    words = " ".join(html.unescape(words).split())
+    return words[:_PAGE_SHOWN] + ("..." if len(words) > _PAGE_SHOWN else "")
+
+
+def firewall_refusal(message: str) -> str | None:
+    """The reason, in plain words, when ``message`` says the request was refused in front of the service; else None.
+
+    It was when the reply is HTTP 403 and what came with it is not the service's
+    own JSON error but a page: the service says a 403 of its own (a token that
+    is not allowed, say) as a JSON object, and a firewall in front of it answers
+    with its block page. A 403 that comes with nothing said cannot be told
+    either way, and is not taken as one.
+    """
+
+    status = _STATUS_403.search(message)
+    said = status.group("said").strip() if status else ""
+    if not said:
+        return None
+    try:
+        if isinstance(json.loads(said), dict):
+            return None
+    except ValueError:
+        pass
+    return (
+        "something in front of the model service refused this request for what its text holds, before it reached "
+        f'the model: it answered HTTP 403 with a page of its own ("{_page_words(said)}"), not with the service\'s '
+        "own answer. The same text is refused however often it is sent."
+    )
+
+
 def _model_type() -> str:
     return supplied("settings").get("model_type", DEFAULT_MODEL_TYPE)
 
@@ -72,26 +133,41 @@ async def ask_model(role: str, instructions: str, text: str, admit: Callable[[An
     the ask in whatever the transport records.
 
     ``form`` is a JSON schema, as a dict, that says what one answer looks
-    like. It goes to the model service with the question. Told only to answer
+    like. It goes to the model service with the question. Make ``form`` and
+    ``admit`` together from one description of the answer with
+    ``form_and_check``, so the two cannot disagree. Told only to answer
     in JSON, a model that opens its replies with a sentence about what it will
     do next gave that sentence as the JSON and no answer; asked the same
     questions with the form of the answer, every answer it gave could be used.
     A form holds the keys every reply has, in the order a reply opens with
-    them. For a choice among "look", "write" and "end"::
+    them, and a piece that one choice needs is required by the ``anyOf``
+    branch that choice falls in, so the model service is told of it: a form
+    that leaves such a piece out lets the service answer that choice without
+    it, and ``admit`` then refuses every such answer the form allows. For a
+    choice among "look", "write" and "end", where a write needs its path and
+    its text::
 
         {"type": "object",
          "properties": {"choice": {"type": "string", "enum": ["look", "write", "end"]},
                         "why": {"type": "string"}},
-         "required": ["choice", "why"]}
+         "required": ["choice", "why"],
+         "anyOf": [{"properties": {"choice": {"enum": ["write"]},
+                                   "path": {"type": "string"}, "text": {"type": "string"}},
+                    "required": ["path", "text"]},
+                   {"properties": {"choice": {"enum": ["look", "end"]}}}]}
 
-    It need not spell out the further pieces of each choice or forbid further
-    keys: ``admit`` still decides what is admitted. Write it as an object at
+    It need not forbid further keys: ``admit`` still decides what is
+    admitted. Write it as an object at
     its top, which every Responses service takes, where some refuse a list
     there: an answer that is a list goes under one key, as in
     ``{"found": [...]}``. A form the
     service cannot take, such as one whose "enum" is not a list, makes it
     refuse the request: that raises ``RequestRefused`` with what the service
-    said, and the run of the Episode that asked fails by its own doing.
+    said, and the run of the Episode that asked fails by its own doing. A
+    request refused in front of the service for what its text holds (an HTTP
+    403 answered with a page, not the service's own JSON error) raises
+    ``RefusedByFirewall``, a ``RequestRefused`` whose words never hold the
+    request's text; an Episode that catches it can stop sending what was refused.
     """
 
     if not isinstance(form, Mapping):
@@ -118,6 +194,9 @@ async def ask_model(role: str, instructions: str, text: str, admit: Callable[[An
     if failure is None:
         return result.value
     if failure.kind is CallFailureKind.MODEL_CALL:
+        refused = firewall_refusal(failure.message)
+        if refused is not None:
+            raise RefusedByFirewall(refused)
         if REFUSED_REQUEST in dict(result.trace.route):
             raise RequestRefused(
                 f"{failure.message}. The service refused the request itself, so the same ask is refused every time: "
@@ -128,3 +207,169 @@ async def ask_model(role: str, instructions: str, text: str, admit: Callable[[An
     rejection = caught[0] if caught else Rejection(_CODES[failure.kind], "answer", failure.message)
     rejection.rejected = result.raw_response
     raise rejection
+
+
+# -- the form and the check, from one description ------------------------------------------------------------------
+
+
+def _number(value: Any) -> Any:
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else _WRONG
+
+
+def _whole(value: Any) -> Any:
+    # JSON Schema's "integer" holds 2.0 as well as 2, so a service may send either for a whole number.
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value if isinstance(value, int) and not isinstance(value, bool) else _WRONG
+
+
+def _of_type(kind: type) -> Callable[[Any], Any]:
+    return lambda value: value if isinstance(value, kind) else _WRONG
+
+
+class _Kind(NamedTuple):
+    type: str  # the JSON schema type the form gives a piece of this kind
+    words: str  # what a refusal says such a piece is
+    take: Callable[[Any], Any]  # the piece as admitted, or _WRONG
+
+
+_WRONG = object()
+
+# The kinds of piece a description names.
+KINDS = {
+    "text": _Kind("string", "text", _of_type(str)),
+    "number": _Kind("number", "a number", _number),
+    "whole number": _Kind("integer", "a whole number", _whole),
+    "yes or no": _Kind("boolean", "true or false", _of_type(bool)),
+    "list": _Kind("array", "a list", _of_type(list)),
+    "object": _Kind("object", "a JSON object", _of_type(dict)),
+}
+
+
+def _pieces(said: Any, where: str) -> dict[str, str]:
+    """``said``, a dict of piece names to kinds, or a ``ValueError`` saying what in the description is wrong."""
+
+    if not isinstance(said, Mapping) or not all(isinstance(name, str) and isinstance(kind, str) and kind in KINDS for name, kind in said.items()):
+        raise ValueError(f"{where} is a dict of piece names to kinds, each kind one of: {', '.join(KINDS)}; it was {said!r}")
+    return dict(said)
+
+
+def _parts(said: Any, keys: tuple[str, ...], where: str) -> tuple[dict[str, str], dict[str, str]]:
+    """What ``said`` requires and what it may hold; a ``ValueError`` when it holds a key other than ``keys``, so a
+    misspelt key is told and not passed over."""
+
+    if not isinstance(said, Mapping) or set(said) - set(keys):
+        raise ValueError(f"{where} is a dict with no keys but {', '.join(keys)}; it was {said!r}")
+    requires, may = (_pieces(said.get(key, {}), f'{where}["{key}"]') for key in ("requires", "may"))
+    if set(requires) & set(may):
+        raise ValueError(f"{where} names {sorted(set(requires) & set(may))} both as required and as one it may hold")
+    return requires, may
+
+
+def _properties(pieces: dict[str, str]) -> dict[str, Any]:
+    return {name: {"type": KINDS[kind].type} for name, kind in pieces.items()}
+
+
+def form_and_check(
+    description: Mapping[str, Any], then: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+) -> tuple[dict[str, Any], Callable[[Any], dict[str, Any]]]:
+    """The pair ``(form, admit)`` for ``ask_model``, both made from one description of an answer.
+
+    Written apart, a form and its check drifted: in every Episode folder built
+    and tried ahead of time, the task's check refused an answer its form
+    allowed (the form asked for the step and why, the check also needed the
+    command), so every such answer was refused. Made from one description, an
+    answer that holds what the form requires for its choice, each piece of its
+    kind, is admitted; the one exception is text that is empty or only spaces,
+    which counts as missing.
+
+    The description is a plain dict. "requires" names the pieces every answer
+    gives and "may" those it may give, each a dict of piece name to kind, a
+    kind being one of "text", "number", "whole number", "yes or no", "list"
+    or "object". "choices", when the answer is a choice among steps, names each
+    step with the pieces it "requires" and those it "may" hold; "choice" is the
+    name of the piece that holds the step, "choice" when left out. For a
+    choice among "measure", "fix" and "end", where a measure needs its command
+    and a fix the file and its text::
+
+        FORM, admit = form_and_check({
+            "requires": {"why": "text"},
+            "choices": {
+                "measure": {"requires": {"command": "text"}, "may": {"seconds": "number"}},
+                "fix": {"requires": {"file": "text", "text": "text"}},
+                "end": {},
+            },
+        })
+
+    The form is the shape GPAL's forms have, which the model service takes:
+    at its top the choice (with its ``enum``) and the pieces every answer
+    gives, in the order a reply opens with them; then an ``anyOf`` with one
+    branch per step, naming it, with that step's pieces and its ``required``
+    (a step that requires nothing more has no ``required``).
+
+    ``admit(value)`` returns the answer as admitted: the choice, the pieces
+    every answer requires, those of its step, and any of the step's optional
+    pieces that were given; a piece the description does not name for that
+    step is left out. A whole number sent as 2.0 is admitted as 2. Otherwise it
+    raises ``Rejection`` with the first thing wrong: not an object, a step not
+    named, a required piece missing or empty, a piece of the wrong kind.
+    ``then``, when given, is the Episode's own further check, for a rule a kind
+    cannot say (a path must stay inside a folder): it is called with the
+    admitted answer and returns it, changed or not, or raises ``Rejection``.
+
+    A description that cannot be read raises ``ValueError`` when the pair is
+    made, before anything is asked.
+    """
+
+    every = _parts(description, ("requires", "may", "choices", "choice"), "the description")
+    choice, steps = description.get("choice", "choice"), description.get("choices", {})
+    if not isinstance(steps, Mapping) or not isinstance(choice, str) or ("choices" in description and not steps):
+        raise ValueError(f'"choices" is a dict of each step\'s name to what it requires and may hold, and "choice" a name; they were {steps!r} and {choice!r}')
+    by_step = {step: _parts(said, ("requires", "may"), f'the step "{step}"') for step, said in steps.items()}
+    for step, pieces in by_step.items():
+        named_twice = ({choice} | set(every[0]) | set(every[1])) & (set(pieces[0]) | set(pieces[1]))
+        if named_twice:
+            raise ValueError(f'the step "{step}" names {sorted(named_twice)}, which every answer already holds')
+
+    top = {choice: {"type": "string", "enum": list(by_step)}} if by_step else {}
+    required = [choice, *every[0]] if by_step else list(every[0])
+    form: dict[str, Any] = {"type": "object", "properties": {**top, **_properties(every[0]), **_properties(every[1])}}
+    if required:
+        form["required"] = required
+    if by_step:
+        form["anyOf"] = [
+            {
+                "properties": {choice: {"enum": [step]}, **_properties(requires), **_properties(may)},
+                **({"required": list(requires)} if requires else {}),
+            }
+            for step, (requires, may) in by_step.items()
+        ]
+
+    def admit(value: Any) -> dict[str, Any]:
+        if not isinstance(value, dict):
+            raise Rejection("not_an_object", "answer", "an answer is one JSON object")
+        admitted: dict[str, Any] = {}
+        # Each piece the answer is read for: its name, its kind, and who gives it, or None when it may be left out.
+        pieces = [(name, kind, "every answer") for name, kind in every[0].items()]
+        pieces += [(name, kind, None) for name, kind in every[1].items()]
+        if by_step:
+            step = value.get(choice)
+            if not isinstance(step, str) or step not in by_step:
+                raise Rejection("unknown_choice", choice, f'"{choice}" is one of: {", ".join(by_step)}')
+            admitted[choice] = step
+            requires, may = by_step[step]
+            pieces += [(name, kind, f'an answer whose "{choice}" is "{step}"') for name, kind in requires.items()]
+            pieces += [(name, kind, None) for name, kind in may.items()]
+        for name, kind, needed_by in pieces:
+            given = value.get(name)
+            if given is None or (isinstance(given, str) and not given.strip()):
+                if needed_by is not None:
+                    raise Rejection("missing_part", name, f'"{name}" is {KINDS[kind].words}, and {needed_by} gives it')
+                continue
+            taken = KINDS[kind].take(given)
+            if taken is _WRONG:
+                raise Rejection("malformed_part", name, f'"{name}" is {KINDS[kind].words}')
+            admitted[name] = taken
+        return then(admitted) if then is not None else admitted
+
+    return form, admit

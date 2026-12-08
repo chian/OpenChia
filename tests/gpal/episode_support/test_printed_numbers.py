@@ -6,19 +6,23 @@ from decimal import Decimal
 
 import pytest
 
-from gpal.episodic_workflow.episode_support import sitting as sitting_module
 from gpal.episodic_workflow.episode_support import terminal_command
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
 from gpal.episodic_workflow.episode_support.printed_numbers import (
+    LINE_IN_TEXT,
+    LONG,
+    LONG_NUMBER_IN_TEXT,
     TERMINAL_TOOLS,
+    WHAT_COUNTS,
+    WRITTEN,
     commands_of,
     numbers_in,
     printed_by,
+    printed_in,
     row_forms,
     traced,
     where_printed,
 )
-from gpal.episodic_workflow.episode_support.sitting import sitting
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
 from tools.tool_output_limits import get_max_bytes
 from tools.tool_output_truncate import truncation_notice
@@ -29,7 +33,6 @@ def _library(function):
 
 
 RUN_COMMAND = _library(run_command)
-SITTING = _library(sitting)
 
 
 def _command(text, output, exit_code=0):
@@ -43,12 +46,6 @@ def _call(k, library, returned, tool):
 def _ran(k, text, output, exit_code=0):
     """A recorded call of the library's run_command that came back."""
     return _call(k, RUN_COMMAND, _command(text, output, exit_code), "run_command")
-
-
-def _sat(k, *commands):
-    """A recorded call of the library's sitting that came back with these commands."""
-    returned = {"account": "done", "calls": [], "commands": list(commands), "failure": None}
-    return _call(k, SITTING, returned, "sitting")
 
 
 def _go(n, *calls, outcome=None):
@@ -68,19 +65,17 @@ def supply(monkeypatch, tmp_path, working_folder):
         "terminal": {"backend": "local", "cwd": str(working_folder)},
         "state_dir": str(tmp_path / "state"),
     }
-    for module in (sitting_module, terminal_command):
+    for module in (terminal_command,):
         monkeypatch.setattr(module, "supplied", supplies.__getitem__)
     return supplies
 
 
-def test_terminal_tools_name_the_two_functions_as_they_name_themselves():
-    assert set(TERMINAL_TOOLS) == {
-        f"{function.__module__}.{function.__qualname__}" for function in (run_command, sitting)
-    }
+def test_terminal_tools_name_run_command_as_it_names_itself():
+    assert set(TERMINAL_TOOLS) == {f"{run_command.__module__}.{run_command.__qualname__}"}
 
 
 def test_a_number_a_recorded_run_command_call_returned_is_found_with_its_line_text_and_exit_code(supply):
-    command = "python3 -c \"print('rows', 6 * 7); raise SystemExit(3)\""
+    command = "python3 -c \"print('score', 6 * 7); raise SystemExit(3)\""
     returned = asyncio.run(run_command(command))
     goes = [_go(1, _call(1, RUN_COMMAND, returned, "run_command"))]
 
@@ -93,14 +88,14 @@ def test_a_number_a_recorded_run_command_call_returned_is_found_with_its_line_te
 
 
 def test_a_number_only_in_the_commands_an_outcome_wrote_is_not_found():
-    written = {"commands": [_command("python clean.py", "rows 42\n")]}
+    written = {"commands": [_command("python measure.py", "score 42\n")]}
     goes = [_go(1, outcome=written)]
 
     assert commands_of(goes[0]) == []
     assert printed_by(42, goes, 1, 1)["printed"] is False
     assert traced(42, goes)["traced"] is False
 
-    goes[0]["calls"].append(_ran(1, "python clean.py", "rows 42\n"))
+    goes[0]["calls"].append(_ran(1, "python measure.py", "score 42\n"))
     assert printed_by(42, goes, 1, 1)["printed"] is True
 
 
@@ -109,8 +104,8 @@ def test_a_call_that_is_not_a_library_terminal_tool_gives_no_command_whatever_it
     goes = [
         _go(
             1,
-            _call(1, library, _command("python clean.py", "rows 42\n"), "run_command"),
-            _call(2, library, {"commands": [_command("python clean.py", "rows 42\n")]}, "sitting"),
+            _call(1, library, _command("python measure.py", "score 42\n"), "run_command"),
+            _call(2, library, {"commands": [_command("python measure.py", "score 42\n")]}, "run_commands"),
         )
     ]
 
@@ -119,14 +114,15 @@ def test_a_call_that_is_not_a_library_terminal_tool_gives_no_command_whatever_it
     assert traced(42, goes)["traced"] is False
 
 
-def test_the_kth_command_of_a_go_counts_sitting_and_run_command_commands_in_the_order_they_ran():
+def test_the_kth_command_of_a_go_counts_run_command_commands_in_the_order_they_ran():
     goes = [
         _go(1, _ran(1, "ls", "a.py\n")),
         _go(
             2,
-            _sat(1, _command("python a.py", "first 11\n"), _command("python b.py", "second 22\n")),
-            _ran(2, "python c.py", "third 33\n"),
-            _sat(3, _command("python d.py", "fourth 44\n")),
+            _ran(1, "python a.py", "first 11\n"),
+            _ran(2, "python b.py", "second 22\n"),
+            _ran(3, "python c.py", "third 33\n"),
+            _ran(4, "python d.py", "fourth 44\n"),
         ),
     ]
     printed = [11, 22, 33, 44]
@@ -156,7 +152,7 @@ def test_a_number_in_the_commands_own_text_is_not_printed_by_it():
 
     assert printed_by(0.93, goes, 1, 1)["printed"] is False
     assert printed_by(0.93, goes, 1, 2)["printed"] is True
-    assert where_printed(0.93, commands_of(goes[0]))[0]["also_in_command_text"] is True
+    assert where_printed(0.93, commands_of(goes[0]))[0][WRITTEN] is True
 
 
 def test_a_go_or_command_that_does_not_exist_or_is_not_whole_is_said_in_plain_words():
@@ -175,26 +171,27 @@ def test_a_go_or_command_that_does_not_exist_or_is_not_whole_is_said_in_plain_wo
 
 def test_with_no_command_the_last_command_of_that_go_that_printed_the_number_is_found_and_named():
     goes = [
-        _go(1, _ran(1, "python other.py", "kept 240\n")),
+        _go(1, _ran(1, "python other.py", "score 360\n")),
         _go(
             2,
-            _ran(1, "python clean.py", "kept 240\n"),
-            _sat(2, _command("ls", "a.py\n"), _command("python clean.py --again", "rows kept: 240\n")),
-            _ran(3, "python report.py", "done\n"),
+            _ran(1, "python measure.py", "score 360\n"),
+            _ran(2, "ls", "a.py\n"),
+            _ran(3, "python measure.py --again", "score: 360\n"),
+            _ran(4, "python report.py", "done\n"),
         ),
     ]
     ran = commands_of(goes[1])
-    printers = [place for place, command in enumerate(ran, start=1) if where_printed(240, [command])]
+    printers = [place for place, command in enumerate(ran, start=1) if where_printed(360, [command])]
 
-    found = printed_by(240, goes, 2)
+    found = printed_by(360, goes, 2)
 
     assert found["printed"] is True
     assert found["command_number"] == max(printers)
     chosen = ran[found["command_number"] - 1]
     assert (found["command"], found["exit_code"]) == (chosen["command"], chosen["exit_code"])
     assert found["line"] in chosen["output"]
-    assert found == printed_by(240, goes, 2, found["command_number"])
-    assert printed_by(240, goes, 1)["command_number"] == 1
+    assert found == printed_by(360, goes, 2, found["command_number"])
+    assert printed_by(360, goes, 1)["command_number"] == 1
 
 
 def test_with_a_command_given_the_answer_is_for_that_command_and_names_it():
@@ -244,11 +241,11 @@ def test_with_no_command_and_none_that_printed_it_the_answer_says_how_many_the_g
 
 
 def test_with_no_command_two_real_run_command_calls_give_the_later_one(supply):
-    first = asyncio.run(run_command("python3 -c \"print('kept', 12 * 20)\""))
-    second = asyncio.run(run_command("python3 -c \"print('kept again', 6 * 40); raise SystemExit(2)\""))
+    first = asyncio.run(run_command("python3 -c \"print('score', 12 * 30)\""))
+    second = asyncio.run(run_command("python3 -c \"print('score again', 6 * 60); raise SystemExit(2)\""))
     goes = [_go(1, _call(1, RUN_COMMAND, first, "run_command"), _call(2, RUN_COMMAND, second, "run_command"))]
 
-    found = printed_by(240, goes, 1)
+    found = printed_by(360, goes, 1)
 
     assert found["printed"] is True
     assert (found["command_number"], found["command"], found["exit_code"]) == (
@@ -271,11 +268,9 @@ _SHAPES_OF_GOES = [
     [{"calls": [None, 3, "x"]}],
     [{"calls": [{"library": RUN_COMMAND}]}],
     [{"calls": [{"library": RUN_COMMAND, "returned": None}]}],
-    [{"calls": [{"library": RUN_COMMAND, "returned": "rows 42"}]}],
+    [{"calls": [{"library": RUN_COMMAND, "returned": "score 42"}]}],
     [{"calls": [{"library": RUN_COMMAND, "returned": {"output": 42, "command": 42, "exit_code": "0"}}]}],
-    [{"calls": [{"library": SITTING, "returned": None}]}],
-    [{"calls": [{"library": SITTING, "returned": {"commands": "rows 42"}}]}],
-    [{"calls": [{"library": SITTING, "returned": {"commands": [None, 42, {"output": ["rows 42"]}, {}]}}]}],
+    [{"calls": [{"library": RUN_COMMAND, "returned": {"commands": [None, 42, {"output": ["score 42"]}, {}]}}]}],
     [{"calls": [{"library": ["x"], "returned": {}}]}],
     [
         {
@@ -285,7 +280,7 @@ _SHAPES_OF_GOES = [
                     "call": 10**5000,
                     "library": RUN_COMMAND,
                     "arguments": {"timeout": 10**400},
-                    "returned": {"command": "run", "output": "rows 7\n", "exit_code": 10**5000},
+                    "returned": {"command": "run", "output": "score 7\n", "exit_code": 10**5000},
                 }
             ],
         }
@@ -380,7 +375,7 @@ def test_a_why_names_exactly_the_commands_whose_output_was_cut(cut_places):
 
 
 def test_digits_on_the_two_sides_of_a_cut_are_not_read_as_one_number():
-    goes = [_go(1, _ran(1, "python count.py", _cut_output("kept 12", "34 rows\n", flush=True)))]
+    goes = [_go(1, _ran(1, "python count.py", _cut_output("seen 12", "34 items\n", flush=True)))]
 
     assert printed_by(1234, goes, 1, 1)["printed"] is False
     assert where_printed(1234, commands_of(goes[0])) == []
@@ -423,7 +418,7 @@ def test_a_whole_number_of_any_size_as_the_go_or_command_is_said_to_be_missing()
 def test_traced_finds_the_first_go_and_command_counted_from_1():
     goes = [
         _go(1, _ran(1, "echo 12", "12\n")),
-        _go(2, _ran(1, "ls", "a.py\n"), _sat(2, _command("python count.py", "n=12\n"))),
+        _go(2, _ran(1, "ls", "a.py\n"), _ran(2, "python count.py", "n=12\n")),
     ]
 
     result = traced(12, goes)
@@ -482,13 +477,13 @@ def _stands_at(value, at):
 
 def test_row_forms_are_found_at_any_depth_in_lists_and_dicts_with_where_each_stands():
     first = _row("held-out error", 0.142, 3, 5)
-    second = _row("rows kept", 240, 1, 2)
-    third = _row("rows kept", 239, 2, 1)
+    second = _row("score", 360, 1, 2)
+    third = _row("score", 359, 2, 1)
     report = {
         "found": {
             "error": first,
             "by_part": [{"part": 1, "kept": second}, [7, ("x", third)]],
-            "plain": {"undamaged_rows": 240},
+            "plain": {"plain_score": 360},
         },
         "needs": [],
     }
@@ -502,7 +497,7 @@ def test_row_forms_are_found_at_any_depth_in_lists_and_dicts_with_where_each_sta
 
 
 def test_a_whole_value_in_row_form_stands_at_the_empty_path_and_one_inside_it_is_found_too():
-    inner = _row("rows kept", 240, 1, 2)
+    inner = _row("score", 360, 1, 2)
     outer = _row("summary", {"kept": inner}, 1, 1)
 
     found = row_forms(outer)
@@ -513,7 +508,7 @@ def test_a_whole_value_in_row_form_stands_at_the_empty_path_and_one_inside_it_is
 
 @pytest.mark.parametrize("missing", ["claim", "value", "go"])
 def test_an_object_lacking_claim_value_or_go_is_not_in_row_form(missing):
-    whole = _row("rows kept", 240, 1, 2)
+    whole = _row("score", 360, 1, 2)
     lacking = {key: item for key, item in whole.items() if key != missing}
 
     assert row_forms({"found": {"kept": whole}})
@@ -521,8 +516,8 @@ def test_an_object_lacking_claim_value_or_go_is_not_in_row_form(missing):
 
 
 def test_a_row_form_without_command_is_found_and_gives_command_none_while_a_given_command_is_kept():
-    named = _row("rows kept", 240, 1, 2)
-    unnamed = _row("rows kept", 240, 1)
+    named = _row("score", 360, 1, 2)
+    unnamed = _row("score", 360, 1)
     assert "command" not in unnamed
 
     found = row_forms({"named": named, "unnamed": unnamed})
@@ -533,16 +528,16 @@ def test_a_row_form_without_command_is_found_and_gives_command_none_while_a_give
 
 
 def test_keys_beside_the_row_keys_do_not_matter_and_what_they_hold_is_not_judged():
-    plain = _row("rows kept", 240, 1, 2)
-    with_more = _row("rows kept", 240, 1, 2, note="from clean.py", unit="rows")
+    plain = _row("score", 360, 1, 2)
+    with_more = _row("score", 360, 1, 2, note="from measure.py", unit="points")
     odd = _row(None, "many", 0, "first")
 
-    assert [row["value"] for row in row_forms([plain, with_more, odd])] == [240, 240, "many"]
+    assert [row["value"] for row in row_forms([plain, with_more, odd])] == [360, 360, "many"]
     assert row_forms(with_more)[0]["claim"] == row_forms(plain)[0]["claim"]
 
 
 def _cyclic():
-    loop = [_row("rows kept", 240, 1, 2)]
+    loop = [_row("score", 360, 1, 2)]
     loop.append(loop)
     held = {"found": {}}
     held["found"]["again"] = held
@@ -577,11 +572,111 @@ def test_no_shape_of_value_raises(value):
 
 
 def test_a_value_nested_deeper_than_python_recurses_still_gives_its_row_form():
-    deep = _row("rows kept", 240, 1, 2)
+    deep = _row("score", 360, 1, 2)
     for _ in range(10_000):
         deep = {"inner": [deep]}
 
     found = row_forms(deep)
 
-    assert [row["value"] for row in found] == [240]
-    assert _stands_at(deep, found[0]["at"])["value"] == 240
+    assert [row["value"] for row in found] == [360]
+    assert _stands_at(deep, found[0]["at"])["value"] == 360
+
+
+def test_a_count_is_printed_though_the_command_holds_that_value_written_another_way_and_a_number_it_only_repeats_is_not():
+    # A run on a benchmark task counted 2 designs above a threshold of 2.0; the count is not the threshold.
+    counted = where_printed(2, [_command("python3 count.py --above 2.0", "above 2.0: 2\n")])
+    repeated = where_printed(2, [_command("echo above 2.0", "above 2.0\n")])
+    typed = where_printed(2, [_command("echo above 2.0: 2", "above 2.0: 2\n")])
+
+    assert [found[WRITTEN] for found in counted] == [False]
+    assert [found[WRITTEN] for found in repeated] == [True]
+    assert [found[WRITTEN] for found in typed] == [True]
+
+
+def test_a_number_is_found_on_any_line_a_command_printed_it_not_only_the_first_that_shows_it():
+    # A run on a benchmark task printed its threshold on an earlier line and its count, the same value, on a later one.
+    goes = [_go(1, _ran(1, "python3 count.py --above 2.0", "above 2.0\ncount: 2\n"))]
+    found = printed_by(2, goes, 1)
+    named = printed_by(2, goes, 1, 1)
+    assert found["printed"] and found["line"] == "count: 2"
+    assert named["printed"] and named["line"] == found["line"]
+    # A command that only repeats what its own text holds still printed nothing of its own.
+    assert not printed_by(2, [_go(1, _ran(1, "echo above 2.0", "above 2.0\n"))], 1)["printed"]
+
+
+# -- which numbers were written in the command -----------------------------------------
+
+
+def test_a_line_that_stands_whole_in_the_commands_text_was_written_there_and_the_reason_says_so():
+    for text in ('echo "count: 2"', "python3 -c \"print('count: 2')\""):
+        goes = [_go(1, _ran(1, text, "count: 2\n"))]
+        [found] = where_printed(2, commands_of(goes[0]))
+        assert (found[LINE_IN_TEXT], found[LONG_NUMBER_IN_TEXT], found[WRITTEN]) == (True, False, True)
+        refused = printed_by(2, goes, 1, 1)
+        assert refused["printed"] is False
+        assert '"count: 2"' in refused["why"] and refused["why"].endswith(WHAT_COUNTS)
+        assert traced(2, goes)["traced"] is False
+
+
+def test_a_number_of_three_or_more_digits_the_commands_text_holds_was_written_there_and_a_shorter_one_was_not():
+    long_one = [_go(1, _ran(1, "python3 score.py --cut 0.142", "error 0.142\n"))]
+    [found] = where_printed(0.142, commands_of(long_one[0]))
+    assert (found[LINE_IN_TEXT], found[LONG_NUMBER_IN_TEXT], found[WRITTEN]) == (False, True, True)
+    refused = printed_by(0.142, long_one, 1, 1)
+    assert refused["printed"] is False and f"{LONG} or more digits" in refused["why"]
+
+    short_one = [_go(1, _ran(1, "python3 score.py --cut 0.5", "error 0.5\n"))]
+    assert printed_by(0.5, short_one, 1, 1)["printed"] is True
+    # The writing matters still: a text that holds 200.0 did not write the 200 a command printed.
+    written_otherwise = [_go(1, _ran(1, "python3 count.py --above 200.0", "above: 200\n"))]
+    assert printed_by(200, written_otherwise, 1, 1)["printed"] is True
+
+
+def test_a_long_script_whose_text_holds_small_numbers_counts_the_small_count_it_works_out_and_prints(supply):
+    script = (
+        "python3 - <<'PY'\n"
+        "values = [1.5, 2.7, 3.1, 0.25]\n"
+        "first = values[:2]\n"
+        "mean = round(sum(first) / len(first), 2)\n"
+        "above = sum(1 for value in values if value > 2.0)\n"
+        "print('mean of the first two:', mean)\n"
+        "print('count above 2.0:', above)\n"
+        "PY"
+    )
+    returned = asyncio.run(run_command(script))
+    goes = [_go(1, _call(1, RUN_COMMAND, returned, "run_command"))]
+    assert re.search(r"(?<![\w.])2(?![\w.])", script), "the script's own text holds a 2 on its own"
+
+    found = printed_by(2, goes, 1)
+
+    assert found["printed"] is True and found["line"] == "count above 2.0: 2"
+    assert printed_by(2, goes, 1, 1) == found
+    assert traced(2, goes)["traced"] is True
+
+
+def test_a_number_shown_on_several_lines_counts_when_any_line_shows_it_worked_out():
+    text = 'echo "count: 2"; python3 count.py'
+    goes = [_go(1, _ran(1, text, "count: 2\nfound 2 above the line\n"))]
+
+    shown = where_printed(2, commands_of(goes[0]))
+
+    assert [found[WRITTEN] for found in shown] == [True, False]
+    assert printed_by(2, goes, 1, 1)["line"] == shown[1]["line"]
+    assert printed_by(2, goes, 1)["line"] == shown[1]["line"]
+
+
+def test_every_reason_a_number_does_not_count_ends_with_what_would():
+    commands = {
+        "not printed": _command("cat results.csv", "1.5\n2.5\n"),
+        "line written": _command('echo "count: 2"', "count: 2\n"),
+        "long number written": _command("python3 s.py --cut 0.142", "error 0.142\n"),
+    }
+    then = "carry out a command that works it out and prints it, then enter from that go"
+    for name, command in commands.items():
+        value = 0.142 if name == "long number written" else 2
+        refused = printed_in(value, command, "the command of go 19", then)
+        assert refused["printed"] is False, name
+        assert refused["why"].startswith("the command of go 19 ") and refused["why"].endswith(then), name
+        goes = [_go(1, _ran(1, command["command"], command["output"]))]
+        assert printed_by(value, goes, 1)["why"].endswith(WHAT_COUNTS), name
+        assert printed_by(value, goes, 1, 1)["why"].endswith(WHAT_COUNTS), name

@@ -1,31 +1,70 @@
-"""What the root Episode reports when its own evidence says another go is not worth it.
+"""What the root Episode reports when its own record of credit says another go is not worth it.
 
 Everything here is read off the summary by plain code: where each claim stands
-is what its sheet holds, and what was shown for it is the rows traced to what a
-command printed, whether the command ran inside a built Episode or was carried
-out by the root itself. What a built Episode's last report expected and what
-the root's own carried-out steps printed are both given, so they can be read
-side by side.
+is what its sheet holds, column by way of learning, and what was shown for it
+is the rows traced to what a command printed, whether the command ran inside a
+built Episode or was carried out by the root itself. What a built Episode's
+last report expected and what the root's own carried-out steps printed are both
+given, so they can be read side by side, and so are what each way of learning
+was given and what it added, and what the task allowed and what was spent of
+it.
 """
 
 OFFERS = {
     "claims": (
         "Each claim the work is judged on, with its meaning, the words of the task statement it was named from, "
-        "where it stands (how well it is known, how far it has been shown to move, the latest value) and the rows "
-        "shown for it: each row says which run of which built Episode showed it, or that it came from the root's own "
-        "carried-out step, and in which go and command, and the exit code of that command. Runs, goes and commands "
-        "are counted from 1; for the root's own step the go is the go it was and the command is 1."
+        "and its sheet under \"stands\": the truths that tell about it, and a column for each way of learning "
+        "(observed, for a claim a truth tells about: the task's own source of truth "
+        "returned it; calculated: worked out from what the run had; simulated: from running a model the run built of "
+        "what the task would return), each with how many different task scores it holds, their weight, how "
+        "well they make it known, the latest of them, and what one more piece there would have added to the credit "
+        "where the claim stood; how well the columns together make the claim known, how far "
+        "it has been shown to move, how far that move counts (in full when the task's own truth showed it, as far "
+        "as the claim is known when the run worked it out itself) and how much of it the credit counted, "
+        "and where it stands, beside its value with no work and its target; the gap, the latest observed value less the latest value the "
+        "run worked out itself; and how many results showed it. Then the rows shown for it: each row says its value "
+        "and range, its statistical test, its way of learning and the truth it asked, which run of which built "
+        "Episode showed it, or that it came from the root's own carried-out step, and in which go and command, and "
+        "the exit code of that command, its certainty as its test read it, and, for a sheet a built Episode's own "
+        "grader filled, which grader. Runs, goes and commands are counted from 1; for the root's own step the go "
+        "is the go it was and the command is 1."
     ),
-    "held": "What the root's credit holds, and the most it could hold.",
+    "held": (
+        "What the root's credit holds, what its claims hold (the sum over claims of weight * (2 * knowing + the move it "
+        "counted)) and the most either could hold; the credit combines what the claims hold with the situation's share "
+        "and the share of the Episodes built, with that sheet: each Episode by its design's share and its best refine."
+    ),
+    "situation": (
+        "What the root sussed out that the task provides, each item with what it is, how it is used, the words it was "
+        "sussed out from, the limit each use spends if any, and the goes whose carried-out command used it; with the "
+        "situation's held and share."
+    ),
+    "limits": (
+        "What the task statement limits, each with the words it was named from, its unit (uses, or seconds), the "
+        "amount allowed (none when the statement gives none), what was spent and what was left at the end."
+    ),
+    "truths": (
+        "What the task returns during the run that tells about one claim or more, each with the words it was named "
+        "from, the claims it tells about under \"claim\" (one name, or a list of names) and the limit each asking "
+        "spends (none when asking is free)."
+    ),
+    "elapsed": "The seconds from the start of the root's first go to the start of its last.",
+    "ways": (
+        "For each way of learning (observed, calculated, simulated), for running built Episodes (child), for having "
+        "them designed (design) and refined (refine), and for sussing out the situation (situation): how many "
+        "goes went to it, what they added to the credit, the seconds they and the goes leading up to them took, and "
+        "for observed how many uses were left of what its truths spend."
+    ),
     "episodes_built": (
         "Each Episode built during the run: its name, what its designing Episode found when it wrote and checked the "
-        "folder (or, when that run failed, what went wrong), how many times it ran, and what its last run was asked "
+        "folder (or, when that run failed, what went wrong), how many times it ran, what its last run was asked "
         "and found (including any step it prepared and what it expected of it), could not settle and needed, or, "
-        "when that run failed, what went wrong."
+        "when that run failed, what went wrong, and each refine of it: the weights given and what the refining "
+        "Episode reported and earned, or what went wrong."
     ),
     "carried_out": (
-        "Each step the root carried out itself: the go it was (the first go is 1), the command, its exit code and "
-        "everything it printed."
+        "Each step the root carried out itself: the go it was (the first go is 1), the command, its exit code, "
+        "everything it printed, the truth it asked and what it spent."
     ),
     "held_back": (
         "Each carry_out go that carried nothing out, because its command was begun in a go that was cut off and may "
@@ -59,7 +98,27 @@ def _claims(summary):
 
 
 def _held(summary):
-    return {"held": summary["held"], "most": summary["most"]}
+    return {"held": summary["held"], "claims_held": summary["claims_held"], "most": summary["most"], "episodes": summary["episodes_sheet"]}
+
+
+def _situation(summary):
+    return {"items": list(summary["situation"]), **summary["situation_sheet"]}
+
+
+def _limits(summary):
+    return list(summary["limits"])
+
+
+def _truths(summary):
+    return list(summary["truths"])
+
+
+def _elapsed(summary):
+    return summary["elapsed"]
+
+
+def _ways(summary):
+    return dict(summary["ways"])
 
 
 def _episodes_built(summary):
@@ -69,6 +128,7 @@ def _episodes_built(summary):
             "design": episode["design"],
             "runs": episode["runs"],
             "last_run": episode["last_run"],
+            "refines": episode["refines"],
         }
         for name, episode in summary["episodes"].items()
     ]
@@ -114,6 +174,11 @@ def _unsettled(summary):
 PIECES = {
     "claims": _claims,
     "held": _held,
+    "situation": _situation,
+    "limits": _limits,
+    "truths": _truths,
+    "elapsed": _elapsed,
+    "ways": _ways,
     "episodes_built": _episodes_built,
     "carried_out": _carried_out,
     "held_back": _held_back,

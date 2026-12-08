@@ -5,9 +5,39 @@ of a command that ran. Only the library's terminal tools run a command of the
 run, so a go's commands are read from the tool calls the run recorded for it,
 never from what the go's own outcome says it ran: an outcome is written by the
 Episode's task, and a function written in the Episode's own folder runs
-nothing through the run's terminal, whatever it is named. A number that also
-stands in a command's own text was written there, so its being printed shows
-nothing.
+nothing through the run's terminal, whatever it is named.
+
+A number shown on an output line was written in the command, not worked out
+by it, when either of two things holds:
+
+  the line is in the command's text   the line, with the space around it
+                                      removed, stands whole in the command's
+                                      own text, not inside a longer word or
+                                      number: an echo, or a print of fixed
+                                      words, as `echo "count: 2"`;
+  a long number is in the text        the number as the line writes it has
+                                      LONG (3) or more digits and the
+                                      command's own text holds it written the
+                                      same way, as a script that holds 0.142
+                                      and prints 0.142.
+
+Otherwise the command printed it. A one- or two-digit number turns up in the
+text of nearly any real script (an index, a rounding, a parameter), so its
+standing there shows nothing: a script that counts the values above 2.0 and
+prints `count above 2.0: 2` worked that 2 out, wherever else a 2 stands in it.
+(A run counted 2 results above a threshold with a long script, and the count
+was refused as written there because a 2 stood somewhere in the script, so the
+run held no credit for what it measured.) The writing matters too: a command
+whose text holds 200.0 and that prints 200 printed it. A line that is nothing
+but the number stands whole in any text holding that number on its own, so a
+count is best printed with words beside it. Every line a command printed is
+looked at, and a number counts when any one line shows it worked out.
+
+``where_printed`` says of each line which of the two holds; ``printed_in``
+gives the answer for one command, with the reason a number does not count in
+one sentence that names which way it was written there and ends with what
+would count; ``printed_by`` and the root's enter both answer through it, so
+every caller holds the same rule and says it in the same words.
 
 A number matches a written number when they are equal at the precision the
 writing gave: 0.5 is shown by "0.5" and "0.50", not by "0.51" and not by
@@ -34,7 +64,6 @@ import reprlib
 from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 
-from gpal.episodic_workflow.episode_support.sitting import sitting
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
 
 
@@ -43,13 +72,27 @@ def _library_name(function):
 
 
 _RUN_COMMAND = _library_name(run_command)
-_SITTING = _library_name(sitting)
 
 # The tools whose recorded returns are commands of the run, by the name a
 # recorded call carries under "library".
-TERMINAL_TOOLS = (_RUN_COMMAND, _SITTING)
+TERMINAL_TOOLS = (_RUN_COMMAND,)
 
 _NUMBER = re.compile(r"(?<![\w.])[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?(?![\w])")
+
+# A number written with this many digits or more, and held written the same way in the command's own text, was
+# written there: a shorter one turns up in the text of nearly any script.
+LONG = 3
+
+# How a line that shows a number tells that the number was written in the command, each named in what
+# where_printed returns: the line stands whole in the command's text, or a number of LONG or more digits does.
+LINE_IN_TEXT, LONG_NUMBER_IN_TEXT = "line_in_command_text", "long_number_in_command_text"
+WRITTEN = "written_in_command"
+
+# What counts, said at the end of every reason a number does not.
+WHAT_COUNTS = "a command that works the number out and prints it counts"
+
+# The longest a line is quoted in a reason.
+_QUOTED = 120
 
 # The notice the terminal puts where it cut long output
 # (tools/tool_output_truncate.py); its counts are not printed numbers.
@@ -72,14 +115,19 @@ class _Said(reprlib.Repr):
 _said = _Said().repr
 
 
-def _written_numbers(text):
+def _written(text):
+    """Every number written in ``text``: (its value, how it is written, without a leading plus)."""
     found = []
     for token in _NUMBER.findall(text):
         try:
-            found.append(Decimal(token))
+            found.append((Decimal(token), token.lstrip("+")))
         except InvalidOperation:
             continue
     return found
+
+
+def _written_numbers(text):
+    return [value for value, _ in _written(text)]
 
 
 def _is_number(value):
@@ -123,20 +171,11 @@ def _readable(output):
     return kept, cuts > 0
 
 
-def _returned_commands(call):
-    returned = call["returned"]
-    if call.get("library") == _RUN_COMMAND:
-        return [returned]
-    ran = returned.get("commands") if isinstance(returned, dict) else None
-    return ran if isinstance(ran, list) else []
-
-
 def commands_of(go_entry):
     """The commands a go ran through the library's terminal tools, in the order they ran.
 
     ``go_entry`` is one entry of a run's goes: {"go", "outcome", "calls"}. A
-    recorded call that came back from run_command gives its return; one that
-    came back from a sitting gives each command of its "commands". Every
+    recorded call that came back from run_command gives its return. Every
     other call gives none, whatever the tool is named.
     """
     calls = go_entry.get("calls") if isinstance(go_entry, dict) else None
@@ -146,20 +185,44 @@ def commands_of(go_entry):
     for call in calls:
         if not isinstance(call, dict) or "returned" not in call or call.get("library") not in TERMINAL_TOOLS:
             continue
-        for entry in _returned_commands(call):
-            command = _command(entry)
-            if command is not None:
-                found.append(command)
+        command = _command(call["returned"])
+        if command is not None:
+            found.append(command)
     return found
 
 
+def _is_word(character):
+    return character.isalnum() or character == "_"
+
+
+def _digits(writing):
+    return sum(character.isdigit() for character in writing)
+
+
+def _stands_whole_in(line, text):
+    """Whether `line`, the space around it removed, stands in `text` whole: not inside a longer word or number.
+
+    So the line "3" does not stand in "python3", nor "2" in "2.0" or "20".
+    """
+    kept = line.strip()
+    if not kept:
+        return False
+    before = r"(?<![\w.])" if kept[0].isdigit() else r"(?<!\w)" if _is_word(kept[0]) else ""
+    after = r"(?!\w|\.\d)" if kept[-1].isdigit() else r"(?!\w)" if _is_word(kept[-1]) else ""
+    return re.search(before + re.escape(kept) + after, text) is not None
+
+
 def where_printed(value, commands):
-    """Every output line of every command that shows `value`.
+    """Every output line of every command that shows `value`, with whether it shows it written in the command.
 
     `commands` is [{"command": text, "exit_code", "output"}, ...]. Each line
     found is {"command": its place in `commands`, counted from 1, "line": the
-    output line, "also_in_command_text": whether the command's own text holds
-    the number}. The terminal's notice where it cut long output is not read.
+    output line, LINE_IN_TEXT: whether the line, the space around it removed,
+    stands whole in the command's own text, LONG_NUMBER_IN_TEXT: whether every
+    way the line writes the number has LONG or more digits and stands so in the
+    command's own text, WRITTEN: whether either holds, so the number on that line
+    was written in the command and not worked out by it}. The terminal's notice
+    where it cut long output is not read.
     """
     wanted = _as_decimal(value)
     shown = []
@@ -167,15 +230,42 @@ def where_printed(value, commands):
         command = _command(entry)
         if command is None:
             continue
-        in_text = wanted in _written_numbers(command["command"])
+        text = command["command"]
+        in_text = {writing for number, writing in _written(text) if number == wanted}
         for line in _readable(command["output"])[0].splitlines():
-            if wanted in _written_numbers(line):
-                shown.append({"command": place, "line": line, "also_in_command_text": in_text})
+            writings = {writing for number, writing in _written(line) if number == wanted}
+            if not writings:
+                continue
+            line_in_text = _stands_whole_in(line, text)
+            long_in_text = all(writing in in_text and _digits(writing) >= LONG for writing in writings)
+            shown.append(
+                {
+                    "command": place,
+                    "line": line,
+                    LINE_IN_TEXT: line_in_text,
+                    LONG_NUMBER_IN_TEXT: long_in_text,
+                    WRITTEN: line_in_text or long_in_text,
+                }
+            )
     return shown
 
 
+def _quoted(line):
+    kept = line.strip()
+    return kept if len(kept) <= _QUOTED else kept[: _QUOTED - 3] + "..."
+
+
+def _how_written(found, value):
+    """How a line that shows `value` shows it written in the command, as words that follow "printed it only"."""
+    if found[LINE_IN_TEXT]:
+        return f'on the line "{_quoted(found["line"])}", which stands whole in its own text'
+    wanted = _as_decimal(value)
+    writing = next(writing for number, writing in _written(found["line"]) if number == wanted)
+    return f"as {writing}, a number of {LONG} or more digits that its own text holds written the same way"
+
+
 def traced(value, goes):
-    """The first output line in `goes` where a command printed `value` and its own text does not hold it.
+    """The first output line in `goes` where a command printed `value` and did not have it written in its own text.
 
     `goes` is a run's goes, one {"go", "outcome", "calls"} per go in order.
     Answers {"traced": True, "go", "command", "line"}, both counted from 1,
@@ -183,22 +273,62 @@ def traced(value, goes):
     """
     if not _is_number(value):
         return {"traced": False, "why": f"{_said(value)} is not a number"}
-    only_in_text = False
+    written = None
     for go, entry in enumerate(goes if isinstance(goes, list) else [], start=1):
         for found in where_printed(value, commands_of(entry)):
-            if found["also_in_command_text"]:
-                only_in_text = True
+            if found[WRITTEN]:
+                written = written or (go, found)
                 continue
             return {"traced": True, "go": go, "command": found["command"], "line": found["line"]}
-    if only_in_text:
+    if written is not None:
+        go, found = written
         return {
             "traced": False,
-            "why": f"{_said(value)} was printed only by commands whose own text already held it, so it was written there",
+            "why": f"{_said(value)} was printed only where it was written in the command: command {found['command']} "
+            f"of go {go} printed it only {_how_written(found, value)}; {WHAT_COUNTS}",
         }
-    return {"traced": False, "why": f"{_said(value)} was never printed by a command the library's terminal tools ran"}
+    return {
+        "traced": False,
+        "why": f"{_said(value)} was never printed by a command the library's terminal tools ran; {WHAT_COUNTS}",
+    }
 
 
 _PRINT_LESS = "so print less, for example only the lines that hold the number"
+
+
+def printed_in(value, command, called, then=WHAT_COUNTS):
+    """Whether one command printed `value` worked out, not written in its own text, and if not, why in one sentence.
+
+    `command` is {"command", "exit_code", "output"}; `called` names it in the
+    reason ("command 2 of go 3"), and `then` says what would count, after the
+    facts. Answers {"printed": True, "line": the first line that shows it
+    worked out} or {"printed": False, "why"}: that the command did not print
+    it, did not print it where its output can be read because the output was
+    cut, or printed it only where it was written there, saying which of the
+    two ways (the line stands whole in its text, or a number of LONG or more
+    digits does).
+    """
+    if not _is_number(value):
+        return {"printed": False, "why": f"{_said(value)} is not a number"}
+    shown = where_printed(value, [command])
+    worked_out = [found for found in shown if not found[WRITTEN]]
+    if worked_out:
+        return {"printed": True, "line": worked_out[0]["line"]}
+    said = _said(value)
+    if shown:
+        return {
+            "printed": False,
+            "why": f"{called} printed {said} only {_how_written(shown[0], value)}, so it was written there, not "
+            f"worked out; {then}",
+        }
+    entry = _command(command)
+    if entry is not None and _readable(entry["output"])[1]:
+        return {
+            "printed": False,
+            "why": f"{called} did not print {said} where its output can be read: its output was cut and the middle "
+            f"left out, {_PRINT_LESS}",
+        }
+    return {"printed": False, "why": f"{called} did not print {said}; {then}"}
 
 
 def _printed(line, command_number, chosen):
@@ -219,7 +349,7 @@ def _named(places):
 
 
 def _the_named_command(value, ran, go, command):
-    """Whether command `command` of go `go`, whose commands are `ran`, printed `value` and its own text does not hold it."""
+    """Whether command `command` of go `go`, whose commands are `ran`, printed `value` worked out."""
     if not _is_count(command):
         return {"printed": False, "why": f"command {_said(command)} is not a whole number; commands are counted from 1"}
     if not 1 <= command <= len(ran):
@@ -229,64 +359,63 @@ def _the_named_command(value, ran, go, command):
             "terminal tools, counted from 1",
         }
     chosen = ran[command - 1]
-    shown = where_printed(value, [chosen])
-    if not shown:
-        if _readable(chosen["output"])[1]:
-            return {
-                "printed": False,
-                "why": f"command {command} of go {go} did not print {_said(value)} where its output can be read: its "
-                f"output was cut and the middle left out, {_PRINT_LESS}",
-            }
-        return {"printed": False, "why": f"command {command} of go {go} did not print {_said(value)}"}
-    if shown[0]["also_in_command_text"]:
-        return {
-            "printed": False,
-            "why": f"command {command} of go {go} printed {_said(value)} but its own text already holds it, so it was "
-            "written there",
-        }
-    return _printed(shown[0]["line"], command, chosen)
+    found = printed_in(value, chosen, f"command {command} of go {go}")
+    if not found["printed"]:
+        return found
+    return _printed(found["line"], command, chosen)
+
+
+# How the reason for a go names the commands that printed a number only where it was written, by the way it was.
+_WRITTEN_AS = {
+    LINE_IN_TEXT: "only on a line that stands whole in {its} own text",
+    LONG_NUMBER_IN_TEXT: f"only as a number of {LONG} or more digits that {{its}} own text holds written the same way",
+}
 
 
 def _the_last_command(value, ran, go):
-    """The last of go `go`'s commands `ran` that printed `value` and whose own text does not hold it."""
-    only_in_text = []
+    """The last of go `go`'s commands `ran` that printed `value` worked out."""
+    written = {LINE_IN_TEXT: [], LONG_NUMBER_IN_TEXT: []}
     cut = []
     for place in range(len(ran), 0, -1):
         chosen = ran[place - 1]
         shown = where_printed(value, [chosen])
-        if shown and not shown[0]["also_in_command_text"]:
-            return _printed(shown[0]["line"], place, chosen)
+        worked_out = [found for found in shown if not found[WRITTEN]]
+        if worked_out:
+            return _printed(worked_out[0]["line"], place, chosen)
         if shown:
-            only_in_text.insert(0, place)
+            written[LINE_IN_TEXT if shown[0][LINE_IN_TEXT] else LONG_NUMBER_IN_TEXT].insert(0, place)
         elif _readable(chosen["output"])[1]:
             cut.insert(0, place)
     if not ran:
         return {
             "printed": False,
-            "why": f"go {go} ran no command through the library's terminal tools, so nothing printed {_said(value)}",
+            "why": f"go {go} ran no command through the library's terminal tools, so nothing printed "
+            f"{_said(value)}; {WHAT_COUNTS}",
         }
     commands = "1 command" if len(ran) == 1 else f"{len(ran)} commands"
     why = f"go {go} ran {commands} through the library's terminal tools, counted from 1, and none printed {_said(value)}"
-    if only_in_text:
-        its = "its" if len(only_in_text) == 1 else "their"
-        why += (
-            f" other than in its own text: {_named(only_in_text)} printed it but {its} own text already holds it, "
-            "so it was written there"
-        )
+    clauses = [
+        f"{_named(places)} printed it " + _WRITTEN_AS[way].format(its="its" if len(places) == 1 else "their")
+        for way, places in written.items()
+        if places
+    ]
+    if clauses:
+        why += " worked out: " + "; ".join(clauses) + ", so it was written there"
     if cut:
         output, was = ("output", "was") if len(cut) == 1 else ("outputs", "were")
         why += f"; the {output} of {_named(cut)} {was} cut and the middle left out, {_PRINT_LESS}"
-    return {"printed": False, "why": why}
+    return {"printed": False, "why": f"{why}; {WHAT_COUNTS}"}
 
 
 def printed_by(value, goes, go, command=None):
-    """Whether a command of that go printed `value` and its own text does not hold it.
+    """Whether a command of that go printed `value` worked out, not written in its own text.
 
     `goes` is a run's goes, one {"go", "outcome", "calls"} per go in order;
     `go` counts from 1. With `command`, also counted from 1, the answer is
     for that one command, the k-th of commands_of that go. With none, it is
-    for the last command of that go that printed `value` and whose own text
-    does not hold it. Answers {"printed": True, "line", "command_number":
+    for the last command of that go that printed `value` worked out. The
+    reason a number does not count names which way it was written there, and
+    ends with what would count. Answers {"printed": True, "line", "command_number":
     which command of the go, from 1, "command": its text, "exit_code"} or
     {"printed": False, "why": plain words}. The same number printed in
     another go does not count.

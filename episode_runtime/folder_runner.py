@@ -4,8 +4,11 @@ The record is every event the method loop emits for the tree, one JSON line
 each in ``record.jsonl``, written as it happens, so a process that ends
 anywhere leaves a record of everything up to that moment: each message a
 child was sent, each tool call when it is made and when it comes back, each
-commission a go made, each child run that failed and how, each go and its
-credit, each fit and stop decision, and each report. Children commissioned in
+commission a go made, each child run that failed and how, each go with the
+seconds it took and its credit, each fit and stop decision, and each report;
+each run's first event holds the settings its yield estimator was given.
+Reading back, each go of a run gets back what a parent is handed of it:
+``seconds``, credit, fit and stop, as the record holds them. Children commissioned in
 one go run at once and interleave their events, each under its own run.
 ``log.txt`` carries the same events as readable lines, one per event.
 
@@ -286,6 +289,7 @@ def _read_message(found: dict[str, Any], event: Mapping[str, Any], index: int) -
         parent_go=event.get("parent_go"),
         message=event["message"],
         folder=event.get("folder"),
+        settings=event.get("settings"),
     )
 
 
@@ -294,7 +298,8 @@ def _read_continued(found: dict[str, Any], event: Mapping[str, Any], index: int)
 
 
 def _read_go(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
-    found["goes"][event["go"]] = {"outcome": event["outcome"], "attempt": found["attempt"]}
+    # A record written before goes were timed holds no seconds.
+    found["goes"][event["go"]] = {"outcome": event["outcome"], "attempt": found["attempt"], "seconds": event.get("seconds")}
 
 
 def _read_credit(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
@@ -302,7 +307,9 @@ def _read_credit(found: dict[str, Any], event: Mapping[str, Any], index: int) ->
 
 
 def _read_decision(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
-    found["decided"].setdefault(event["go"], set()).add(event["event"])
+    """What the fit or stop event decided for its go, under the event's name."""
+    kind = event["event"]
+    found["decided"].setdefault(event["go"], {})[kind] = event[kind]
 
 
 def _read_report(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
@@ -472,10 +479,7 @@ def _recorded_run(run: str, found: Mapping[str, Any]) -> RecordedRun:
                 "The record is damaged and cannot be continued: start a new run directory."
             ]
         )
-    goes = tuple(
-        {"go": go, "outcome": found["goes"][go]["outcome"], "calls": _calls(found, go, found["goes"][go]["attempt"])}
-        for go in numbers
-    )
+    goes = tuple(_handed(found, go) for go in numbers)
     entries = []
     for go in numbers:
         if go not in found["credits"]:
@@ -501,4 +505,22 @@ def _recorded_run(run: str, found: Mapping[str, Any]) -> RecordedRun:
         failed=found["failed"],
         earlier_calls=tuple(_earlier_calls(attempts)),
         interrupted=tuple(_never_came_back(attempts)),
+        settings=found["settings"],
     )
+
+
+def _handed(found: Mapping[str, Any], go: int) -> dict[str, Any]:
+    """Go ``go`` as a parent is handed it, each part the record lacks None."""
+    made = found["goes"][go]
+    before, after = found["credits"].get(go, (None, None))
+    decided = found["decided"].get(go, {})
+    return {
+        "go": go,
+        "outcome": made["outcome"],
+        "calls": _calls(found, go, made["attempt"]),
+        "seconds": made["seconds"],
+        "credit_before": before,
+        "credit_after": after,
+        "fit": decided.get("fit"),
+        "stop": decided.get("stop"),
+    }

@@ -30,14 +30,27 @@ def _names(pieces) -> str:
     return ", ".join(sorted(str(name) for name in pieces)) or "none"
 
 
+# The parts every message carries as its own, beside the pieces under "given".
+MESSAGE_PARTS = ("settle", "for", "asked", "given")
+
+
+def _own_part(piece: str) -> str:
+    """When a piece under "given" has the name of one of the message's own parts: that the part is another thing."""
+    if piece not in MESSAGE_PARTS:
+        return ""
+    return (
+        f" The message's own part '{piece}' is another thing: it stands beside 'given', and a piece of that name is "
+        "looked for only inside 'given'."
+    )
+
+
 def message_problems(folder, message: Any) -> list[str]:
     """What is wrong with ``message`` as a message to the Episode ``folder``."""
     if not isinstance(message, dict):
         return ["The message must be a dict with settle, for, asked and given."]
     problems: list[str] = []
-    expected = ("settle", "for", "asked", "given")
-    missing = [key for key in expected if key not in message]
-    extra = [key for key in message if key not in expected]
+    missing = [key for key in MESSAGE_PARTS if key not in message]
+    extra = [key for key in message if key not in MESSAGE_PARTS]
     if missing:
         problems.append(f"The message lacks: {_names(missing)}.")
     if extra:
@@ -57,11 +70,15 @@ def message_problems(folder, message: Any) -> list[str]:
             for piece in given:
                 if piece not in accepts:
                     problems.append(
-                        f"'{piece}' is given but {folder.name} does not accept it; it accepts: {_names(accepts)}."
+                        f"'{piece}' stands under 'given', and {folder.name} does not accept it there; it accepts: "
+                        f"{_names(accepts)}.{_own_part(piece)}"
                     )
             for piece in required:
                 if piece not in given:
-                    problems.append(f"'{piece}' is required by {folder.name} and is not given.")
+                    problems.append(
+                        f"'{piece}' is required by {folder.name} as a piece under 'given', and 'given' holds "
+                        f"{_names(given)}.{_own_part(piece)}"
+                    )
 
     offers = folder.parts["final_to_parent"].OFFERS
     asked = message.get("asked")

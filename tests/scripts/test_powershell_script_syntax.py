@@ -64,7 +64,6 @@ if ($failed) { exit 1 }
 # runs that copy with -File; see install_script.rs::prepare_cached_script_bytes.)
 FETCHED_AS_STRING = (
     REPO_ROOT / "scripts/install.ps1",
-    REPO_ROOT / "scripts/update-test/hermes-update-rehearsal.ps1",
 )
 
 

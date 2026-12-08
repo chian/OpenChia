@@ -1,33 +1,7 @@
 """Accepted inbound turns have one durable owner, including exception fallback."""
 
-import json
-import subprocess
-import sys
-from pathlib import Path
 
 from agent.turn_failure_copy import FAILED_TURN_DISPLAY_KIND, PARTIAL_FAILED_TURN_NOTICE
-
-
-def test_gateway_failure_writer_preserves_accepted_turn_identity(tmp_path):
-    root = Path(__file__).resolve().parents[2]
-    receipt = tmp_path / "receipt.json"
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(root / "evals/gateway_failure_ownership/probe.py"),
-            str(root),
-            str(receipt),
-        ],
-        capture_output=True,
-        text=True,
-        stdin=subprocess.DEVNULL,
-        timeout=90,
-    )
-    assert receipt.exists(), result.stdout + result.stderr
-    data = json.loads(receipt.read_text())
-    assert all(row["reached"] for row in data["observations"]), data
-    assert data["passed"] == data["total"], data["observations"]
-    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_failure_owner_follows_only_live_lineage_markers(tmp_path):

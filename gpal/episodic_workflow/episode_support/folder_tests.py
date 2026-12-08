@@ -1,0 +1,865 @@
+"""Which of the library's tests of an Episode folder a change to it triggers, and what they found, by file and by level.
+
+The designing Episode writes an Episode folder one file a go and cannot run what
+it writes. The library holds tests of a folder built ahead of time: a static
+reading of its files, scripted goes of its own task and the readings made of
+them, and the readings of a real run. Making all of them after every go would be
+slow and would say again what was already said, so each test is made when
+something it reads has changed (``TESTS[name]["reads"]``: a file of the folder
+written or patched; for the real tests, a real run coming back) and its needs
+are in place (a folder that loads, a run that made a go). A test whose needs are
+not in place is not made and says what it needs; so is one that finds nothing to
+try in what it was handed (a form that names no choice of step, scripted goes
+that ended at a go they cannot follow), since that is no fault of the folder.
+One not triggered keeps what it found last time. A test whose share is None
+takes no part in its level.
+
+A test is worth what it tells about later success, and that differs by how close
+it comes to a real run: a static reading tells little, scripted goes more, what
+a real run showed most. So the shares are given by level, and the designing
+Episode's credit weighs the levels; this only says the share of each.
+
+What is returned is small and JSON-storable, because the designing Episode's
+tool calls are recorded whole: never the goes, the calls or a test's full
+reading, only a share, a sentence per file and a few numbers per test. Nothing
+here raises, whatever the folder does: the folder's own code runs in a thread of
+its own and is given ``SECONDS_A_TEST``, and a test that fails to run or does not
+end in its time is an entry not made, with why.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures
+import copy
+import json
+import posixpath
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from gpal.episodic_workflow.episode_support.episode_folder_static import static_reading
+from gpal.episodic_workflow.episode_support.functions_repeat import functions_repeat
+from gpal.episodic_workflow.episode_support.information_flow import information_flow
+from gpal.episodic_workflow.episode_support.pieces_read import _credit_sentence, _steps, pieces_read_of_folder
+from gpal.episodic_workflow.episode_support.scripted_goes import MOST_GOES, scripted_goes
+from gpal.episodic_workflow.episode_support.stop_rule_reading import read_stop_rule_robustly
+from gpal.episodic_workflow.episode_support.trial_run_reading import read_trial_run
+from method_loop.episode_folder import PARTS, SETTINGS_FILE, EpisodeFolder, load, release
+
+__all__ = ["LEVELS", "SECONDS_A_TEST", "TESTS", "tests_after_change", "tests_of_real_run"]
+
+LEVELS = ("static", "scripted", "real")
+
+TASK, EPISODE, READER, SUMMARY, CREDIT, ESTIMATOR, REPORT, FROM_CHILD = (
+    "task.py",
+    "episode.py",
+    "messages/read_from_parent.py",
+    "messages/internal_summary.py",
+    "credit.py",
+    "yield_estimator.py",
+    "messages/final_to_parent.py",
+    "messages/read_from_child.py",
+)
+# What makes the goes of scripted goes: the task, the tools it is handed, and the summary it is handed each go.
+_GOES_MADE = (TASK, EPISODE, READER, SUMMARY)
+_STOP_RULE = (ESTIMATOR, SETTINGS_FILE)
+
+LOADS = "the folder loads"
+A_REAL_RUN = "a real run that made at least one go"
+CHILD_RUNS = "the runs of its children"
+
+# What each test is worth in its level's share: settings, to be tuned from records by how often a test's share went
+# with a run that earned credit. Today they rest on seven recorded folders and their real runs, all of which earned
+# nothing. Of the real tests, those that read the outcome of the run weigh 4; those that read full on every one of
+# those failed runs, and say only where to look when the outcome is bad, weigh 1. Of the scripted tests, those that
+# found a fault in some of the seven weigh 2; those that read full on all seven weigh 1.
+WORTH = {
+    "reads_clean": 1.0,
+    "form_asks_what_check_requires": 2.0,
+    "a_go_can_be_made_of_each_choice": 1.0,
+    "summary_carries_what_the_task_returns": 2.0,
+    "credit_reads_what_the_summary_holds": 2.0,
+    "report_is_one_a_run_takes": 2.0,
+    "functions_give_the_same_again": 1.0,
+    "stop_rule_lets_a_gaining_run_go_on": 1.0,
+    "goes_take_steps": 1.0,
+    "goes_return_something_new": 1.0,
+    "credit_rises_on_working_goes": 4.0,
+    "not_ended_before_anything_was_earned": 4.0,
+    "what_was_asked_came_back": 4.0,
+    "summary_remembers_real_goes": 1.0,
+    # It reads the outcome of the run too: for an Episode that works through children, what its children establish
+    # reaching its own credit is where its credit comes from.
+    "credit_passes_through_children": 4.0,
+    # These two give no share, on purpose: how much should get through has two sides, too little kept and too much
+    # handed on, and which mix is good is the owner's to decide. Their worth is here so that deciding is one edit.
+    "information_flow_in_scripted_goes": 1.0,
+    "information_flow_in_the_real_run": 1.0,
+}
+
+TESTS: dict[str, dict[str, Any]] = {
+    "reads_clean": {
+        "level": "static",
+        "reads": ("*",),
+        "needs": (),
+        "about": "Every Python file of the folder read from its text: whether it compiles, the names nothing "
+        "defines, the imports not found, and each part against the runner's contract.",
+    },
+    "form_asks_what_check_requires": {
+        "level": "scripted",
+        "reads": _GOES_MADE,
+        "needs": (LOADS,),
+        "about": "Whether the task's own check admits, at the first try, an answer made from what its answer form "
+        "requires.",
+    },
+    "a_go_can_be_made_of_each_choice": {
+        "level": "scripted",
+        "reads": (*_GOES_MADE, CREDIT, *_STOP_RULE),
+        "needs": (LOADS,),
+        "about": "Whether a scripted go is made, and returns an outcome, for each choice of step the form offers.",
+    },
+    "summary_carries_what_the_task_returns": {
+        "level": "scripted",
+        "reads": _GOES_MADE,
+        "needs": (LOADS,),
+        "about": "Whether the summary reads what the task returned and keeps a trace of each step a scripted go took.",
+    },
+    "credit_reads_what_the_summary_holds": {
+        "level": "scripted",
+        "reads": (*_GOES_MADE, CREDIT),
+        "needs": (LOADS,),
+        "about": "Whether credit reads only pieces some summary of the scripted goes holds.",
+    },
+    "report_is_one_a_run_takes": {
+        "level": "scripted",
+        "reads": (*_GOES_MADE, REPORT),
+        "needs": (LOADS,),
+        "about": "Whether the report made from the last summary is one a run takes and reads only what that "
+        "summary holds.",
+    },
+    "functions_give_the_same_again": {
+        "level": "scripted",
+        "reads": (*_GOES_MADE, CREDIT, *_STOP_RULE, REPORT),
+        "needs": (LOADS,),
+        "about": "Whether the plain functions give the same answer when made again, give what can be stored, and "
+        "leave what they are handed alone.",
+    },
+    "stop_rule_lets_a_gaining_run_go_on": {
+        "level": "scripted",
+        "reads": (*_GOES_MADE, CREDIT, *_STOP_RULE),
+        "needs": (LOADS,),
+        "about": "Whether the stop rule lets a run that gains on every go go on, and how long it waits with no gain.",
+    },
+    "information_flow_in_scripted_goes": {
+        "level": "scripted",
+        "reads": (*_GOES_MADE, REPORT),
+        "needs": (LOADS,),
+        "about": "How much of what the tools returned on the scripted goes gets through the outcome, the summary, the "
+        "next ask and the report, and where it stops; shown, not scored.",
+    },
+    "goes_take_steps": {
+        "level": "real",
+        "reads": (TASK, EPISODE),
+        "needs": (A_REAL_RUN,),
+        "about": "The share of the real run's goes that took a step that came back.",
+    },
+    "goes_return_something_new": {
+        "level": "real",
+        "reads": (TASK, EPISODE),
+        "needs": (A_REAL_RUN,),
+        "about": "The share of the lines the real run's tools returned that no earlier go had returned.",
+    },
+    "credit_rises_on_working_goes": {
+        "level": "real",
+        "reads": (CREDIT, SUMMARY),
+        "needs": (A_REAL_RUN,),
+        "about": "The share of the real run's goes that took a step on which credit rose.",
+    },
+    "not_ended_before_anything_was_earned": {
+        "level": "real",
+        "reads": _STOP_RULE,
+        "needs": (A_REAL_RUN,),
+        "about": "Whether the stop rule let the real run go on until credit had risen.",
+    },
+    "what_was_asked_came_back": {
+        "level": "real",
+        "reads": (REPORT,),
+        "needs": (A_REAL_RUN,),
+        "about": "The share of the asked pieces the real run's report holds as found.",
+    },
+    "summary_remembers_real_goes": {
+        "level": "real",
+        "reads": (SUMMARY,),
+        "needs": (A_REAL_RUN, LOADS),
+        "about": "The share of the real run's goes that took a step whose summary after it keeps a trace of it.",
+    },
+    "credit_passes_through_children": {
+        "level": "real",
+        "reads": (CREDIT, SUMMARY, FROM_CHILD),
+        "needs": (A_REAL_RUN, CHILD_RUNS),
+        "about": "Of the child runs in which the child's own credit rose, the share on whose commissioning go this "
+        "Episode's credit rose too.",
+    },
+    "information_flow_in_the_real_run": {
+        "level": "real",
+        "reads": (TASK, READER, SUMMARY, REPORT),
+        "needs": (A_REAL_RUN, LOADS),
+        "about": "How much of what the tools returned on the real run's goes gets through the outcome, the summary, "
+        "the next ask and the run's report, and where it stops; shown, not scored.",
+    },
+}
+TESTS = {name: {**test, "worth": WORTH[name]} for name, test in TESTS.items()}
+
+# How long the folder's own code is given for one test (and for its load) before the test counts as not made.
+SECONDS_A_TEST = 30.0
+# How many problems of one file the static test names before it says how many more there are.
+_PROBLEMS_NAMED = 5
+# The longest a sentence is kept; what is returned is recorded whole.
+_LONGEST = 800
+# How a piece of the library begins the sentence of a file it found nothing against.
+_NOTHING_AGAINST = ("nothing was found", "showed nothing against it")
+# What is said of a real run that made no go.
+_NO_GO = "no go was made, so the run showed nothing about what a go does and earned nothing."
+# The shortest outcome, as JSON text, that the stop rule's words are cut of where they quote it; a shorter one would
+# match by chance.
+_QUOTED_AT_LEAST = 20
+
+
+class _NotMade(Exception):
+    """A test could not be made; ``why`` says why, in words."""
+
+    def __init__(self, why: str) -> None:
+        super().__init__(why)
+        self.why = why
+
+
+class _Waiting(Exception):
+    """A test with nothing to try in what this call has: not made, as a test whose needs are not in place is not
+    made, and ``needs`` say what it waits for. Nothing in it is a fault of the folder."""
+
+    def __init__(self, needs: list[str]) -> None:
+        super().__init__("; ".join(needs))
+        self.needs = needs
+
+
+@dataclass
+class _State:
+    """What the tests of one call read: the folder, and the readings shared by several tests, each made once."""
+
+    path: Path
+    message: Any
+    folder: Optional[EpisodeFolder] = None
+    goes: list = field(default_factory=list)
+    report: Any = None
+    ended_by: Any = None
+    child_runs: Optional[list] = None
+    scripted: Optional[dict] = None
+    scripted_why: Optional[str] = None
+    readings: dict[str, tuple[Any, Optional[str]]] = field(default_factory=dict)
+
+
+_IN_PLACE: dict[str, Callable[[_State], bool]] = {
+    LOADS: lambda state: state.folder is not None,
+    A_REAL_RUN: lambda state: bool(state.goes),
+    CHILD_RUNS: lambda state: state.child_runs is not None,
+}
+
+
+# --- the folder's code, given its time ------------------------------------------------------------------------------
+
+
+def _started(work: Callable[[], Any]) -> concurrent.futures.Future:
+    """``work()`` begun in a daemon thread of its own, so that a loop of the folder's that never ends is left behind."""
+    done: concurrent.futures.Future = concurrent.futures.Future()
+
+    def run() -> None:
+        try:
+            value = work()
+        except BaseException as exc:  # the folder's code under a test: handed back to be said, never let loose
+            done.set_exception(exc if isinstance(exc, Exception) else RuntimeError(f"{type(exc).__name__}: {exc}"))
+        else:
+            done.set_result(value)
+
+    threading.Thread(target=run, name="folder test", daemon=True).start()
+    return done
+
+
+_RAN_OVER = f"it did not end within {SECONDS_A_TEST:g} seconds"
+
+
+async def _awaited(work: Callable[[], Any]) -> Any:
+    try:
+        return await asyncio.wait_for(asyncio.wrap_future(_started(work)), SECONDS_A_TEST)
+    except TimeoutError:
+        raise _NotMade(_RAN_OVER) from None
+
+
+def _waited(work: Callable[[], Any]) -> Any:
+    try:
+        return _started(work).result(timeout=SECONDS_A_TEST)
+    except TimeoutError:
+        raise _NotMade(_RAN_OVER) from None
+
+
+def _error(exc: BaseException) -> str:
+    return exc.why if isinstance(exc, _NotMade) else f"{type(exc).__name__}: {exc}"
+
+
+def _once(state: _State, key: str, work: Callable[[], Any]) -> Any:
+    """A reading several tests share, made once in a call; raises ``_NotMade`` when it could not be made.
+
+    It is marked as not ended before it begins, so a reading whose thread was left behind is not begun again by the
+    next test that asks for it.
+    """
+    if key not in state.readings:
+        state.readings[key] = (None, f"{key} {_RAN_OVER}")
+        try:
+            state.readings[key] = (work(), None)
+        except Exception as exc:  # the folder's code, or a reading it could not be made of
+            state.readings[key] = (None, f"{key}: {_error(exc)}")
+    value, why = state.readings[key]
+    if why is not None:
+        raise _NotMade(why)
+    return value
+
+
+# --- shared readings -------------------------------------------------------------------------------------------------
+
+
+def _scripted(state: _State) -> dict:
+    if state.scripted is None:
+        raise _NotMade(state.scripted_why or "no scripted goes were made")
+    return state.scripted
+
+
+def _asked(state: _State) -> list:
+    """The pieces the message asks for; none when it names none, so a test that reads only the goes is still made."""
+    asked = state.message.get("asked") if isinstance(state.message, dict) else None
+    return list(asked) if isinstance(asked, list) else []
+
+
+def _given(state: _State) -> Any:
+    reader = state.folder.parts["read_from_parent"].read_from_parent
+    return _once(state, "read_from_parent(message)", lambda: reader(copy.deepcopy(state.message)))
+
+
+def _pieces(state: _State, goes: list) -> dict:
+    return _once(state, "pieces_read", lambda: pieces_read_of_folder(state.folder, _given(state), _asked(state), goes))
+
+
+def _trial(state: _State) -> dict:
+    return _once(
+        state,
+        "read_trial_run",
+        lambda: read_trial_run(state.goes, state.report, _asked(state), state.ended_by, state.child_runs),
+    )
+
+
+def _against(file: str, sentence: str) -> bool:
+    """Whether a piece's sentence for ``file`` says something against its job."""
+    return not sentence.startswith(tuple(f"{file}: {nothing}" for nothing in _NOTHING_AGAINST))
+
+
+def _share(part: int, whole: int) -> Optional[float]:
+    return part / whole if whole else None
+
+
+def _shown(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, default=repr)
+
+
+# --- the tests, each made from the readings ----------------------------------------------------------------------------
+# Each returns (share, {file: sentence}, {name: number}).
+
+
+def _reads_clean(state: _State) -> tuple:
+    seen = static_reading(state.path)
+    by_file = {}
+    for file, problems in seen["problems"].items():
+        said = [(f"line {p['line']}: " if p["line"] is not None else "") + p["what"] for p in problems]
+        if len(said) > _PROBLEMS_NAMED:
+            said = [*said[:_PROBLEMS_NAMED], f"And {len(said) - _PROBLEMS_NAMED} more problems."]
+        by_file[file] = " ".join(said)
+    numbers = {"files_read": seen["files_read"], "files_with_a_problem": len(seen["problems"])}
+    return seen["share_clean"], by_file, numbers
+
+
+def _form_asks(state: _State) -> tuple:
+    run = _scripted(state)
+    asks = [ask for each in run["scripted"] for ask in each["asks"]]
+    first = sum(1 for ask in asks if ask.get("at_try") == 1)
+    share = _share(first, len(asks))
+    by_file = {}
+    if share is not None and share < 1.0:
+        said = [words for words in run["findings"].get(TASK, []) if words != run["ended"]]
+        if said:
+            by_file[TASK] = " ".join(said)
+    return share, by_file, {"asks": len(asks), "admitted_at_first_try": first}
+
+
+def _ended_against_the_folder(run: dict) -> bool:
+    """Whether scripted goes ended on a finding against the folder: their ``ended`` is then one of the findings."""
+    return any(run["ended"] in said for said in run["findings"].values())
+
+
+def _ended_at_a_limit(run: dict) -> bool:
+    """Whether scripted goes ended where they cannot follow a go (it reached ``children.folder``, or a bound tool with
+    no stand-in): a go was begun and not made, and why is no finding against the folder."""
+    return not _ended_against_the_folder(run) and len(run["scripted"]) > len(run["goes"])
+
+
+def _each_choice(state: _State) -> tuple:
+    run = _scripted(state)
+    against, at_limit = _ended_against_the_folder(run), _ended_at_a_limit(run)
+    made = {entry["go"] for entry in run["goes"]}
+    if at_limit and not made:
+        raise _Waiting([f"a go scripted goes can follow; {run['ended']}"])
+    if not run["choices"] and not against:
+        raise _Waiting(["an answer form that names choices of step"])
+    taken = {
+        _shown(ask["choice"])
+        for each in run["scripted"]
+        if each["go"] in made
+        for ask in each["asks"]
+        if ask.get("admitted") and ask.get("choice") is not None
+    }
+    if run["choices"]:
+        # Scripted goes take the choices in turn, as many goes as there are choices up to MOST_GOES; when they ended
+        # at a limit, only the choices whose turn came on a go that was made are wanted.
+        wanted = list(dict.fromkeys(_shown(choice) for choice in run["choices"]))[:MOST_GOES]
+        if at_limit:
+            turned = {_shown(ask["choice"]) for each in run["scripted"] if each["go"] in made for ask in each["asks"]}
+            wanted = [choice for choice in wanted if choice in turned]
+        if not wanted:
+            raise _Waiting([f"a go scripted goes can follow that asks for a choice; {run['ended']}"])
+        made_of = len(taken.intersection(wanted))
+        share = made_of / len(wanted)
+    else:
+        made_of = None
+        share = _share(len(run["goes"]), len(run["scripted"])) or 0.0
+    by_file = {file: run["ended"] for file, said in run["findings"].items() if run["ended"] in said}
+    numbers = {"choices": len(run["choices"] or ()), "choices_made": made_of, "goes_made": len(run["goes"])}
+    return share, by_file, numbers
+
+
+def _summary_carries(state: _State) -> tuple:
+    run = _scripted(state)
+    read = _pieces(state, run["goes"])
+    found, shares = read["findings"][SUMMARY], read["shares"]
+    parts = []
+    if any(isinstance(entry.get("outcome"), dict) and entry["outcome"] for entry in run["goes"]):
+        parts.append(0.0 if found["read_nothing_the_task_returned"] else 1.0)
+    if shares["remembered_share"] is not None:
+        parts.append(shares["remembered_share"])
+    sentence = read["by_file"][SUMMARY]
+    by_file = {SUMMARY: sentence} if _against(SUMMARY, sentence) else {}
+    numbers = {"remembered_share": shares["remembered_share"], "carried_share": shares["carried_share"]}
+    return (sum(parts) / len(parts) if parts else None), by_file, numbers
+
+
+def _credit_reads(state: _State) -> tuple:
+    run = _scripted(state)
+    found = _pieces(state, run["goes"])["findings"][CREDIT]
+    by_file = {}
+    if found["raised"] or found["not_a_number"] or found["changed_what_it_was_handed"] or found["read_never_held"]:
+        numbers = [entry["go"] for entry in run["goes"]]
+
+        def where(k: int) -> str:
+            return "before any go" if k == 0 else f"after go {numbers[k - 1]}"
+
+        # Credit does not rise on what scripted goes return, so whether it moved is left out of what is said.
+        by_file[CREDIT] = _credit_sentence({**found, "moved": None}, where)
+    return (0.0 if found["read_never_held"] else 1.0), by_file, {"pieces_read": len(found["read"])}
+
+
+def _report(state: _State) -> tuple:
+    run = _scripted(state)
+    read = _pieces(state, run["goes"])
+    found = read["findings"][REPORT]
+    if found["on_summary"] is None:
+        share = None
+    else:
+        share = 0.0 if found["raised"] or found["report_problems"] or found["read_not_held"] else 1.0
+    sentence = read["by_file"][REPORT]
+    return share, ({REPORT: sentence} if _against(REPORT, sentence) else {}), {}
+
+
+def _functions_repeat(state: _State) -> tuple:
+    read = functions_repeat(state.folder, state.message, _scripted(state)["goes"])
+    by_file = {file: read["by_file"][file] for file, found in read["findings"].items() if found}
+    return read["repeats_share"], by_file, {}
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _least_and_most(spread: Any) -> dict:
+    return {"least": spread["least"], "most": spread["most"]} if isinstance(spread, dict) else {"least": None, "most": None}
+
+
+def _stop_rule(state: _State) -> tuple:
+    """1 when the rule lets a run gaining the gain the reading made its records of go on through the look, 0 when it
+    stops such a run (or goes wrong on it); no share when no outcome of a scripted go was counted by the estimator,
+    since then nothing could be read, which is no fault of the folder."""
+    goes = _scripted(state)["goes"]
+    stepped = [entry for entry in goes if _steps(entry)]
+    if not stepped:
+        raise _Waiting(["a scripted go that took a step, whose outcome the made-up goes of the stop rule carry"])
+    rises = [
+        entry["credit_after"] - entry["credit_before"]
+        for entry in goes
+        if _number(entry["credit_before"]) and _number(entry["credit_after"])
+        and entry["credit_after"] > entry["credit_before"]
+    ]
+    start = goes[0]["credit_before"] if _number(goes[0]["credit_before"]) else 0.0
+    read = read_stop_rule_robustly(
+        state.folder.parts["yield_estimator"], state.folder.settings, [entry["outcome"] for entry in stepped], start, rises
+    )
+    numbers = {
+        "waits_at_start": _least_and_most(read["waits_at_start"]),
+        "expected_at_start": _least_and_most(read["expected_at_start"]),
+    }
+    if not read["readable"]:
+        return None, {ESTIMATOR: read["words"]}, numbers
+    size = read["gain"]["size"]
+    at_size = next(entry["stopped_at"] for entry in read["sizes"]["stopped_at"] if entry["size"] == size)
+    # A walk the estimator went wrong on is named in the findings of the outcome it carried, by its measure.
+    wrong = any(f"gaining {size:g} on every go" in reading.get("findings", {}) for reading in read["outcomes"])
+    stops = at_size["least"] is not None or wrong
+    words = read["words"]
+    # The outcomes are scripted ones, which tell the designer nothing: where the words quote one, it is named instead.
+    for entry in stepped:
+        outcome = entry["outcome"]
+        for quoted in {json.dumps(outcome, sort_keys=True, default=repr), json.dumps(outcome, default=repr), repr(outcome)}:
+            if len(quoted) >= _QUOTED_AT_LEAST:
+                words = words.replace(quoted, f"the outcome of scripted go {entry['go']}")
+    return (0.0 if stops else 1.0), {ESTIMATOR: words}, {**numbers, "gain": size}
+
+
+def _real_sentence(trial: dict, file: str) -> dict[str, str]:
+    sentence = trial["by_file"][file]
+    return {file: sentence} if _against(file, sentence) else {}
+
+
+def _goes_take_steps(state: _State) -> tuple:
+    trial = _trial(state)
+    task = trial[TASK]
+    numbers = {"goes": task["goes"], "goes_with_a_step": task["goes_with_a_step"], "repeated": task["repeated"]}
+    numbers.update({key: task[key] for key in ("commissioned", "commissions_not_back") if key in task})
+    return _share(task["goes_with_a_step"], task["goes"]), _real_sentence(trial, TASK), numbers
+
+
+def _goes_return_something_new(state: _State) -> tuple:
+    task = _trial(state)[TASK]
+    lines = sum(go["lines"] for go in task["returned_lines"])
+    return task["new_lines_share"], {}, {"lines": lines, "new_steps_share": task["new_steps_share"]}
+
+
+def _credit_rises(state: _State) -> tuple:
+    trial = _trial(state)
+    credit = trial[CREDIT]
+    numbers = {"first_rise": credit["first_rise"], "end": credit["end"]}
+    # It reads the outcome of the run: when no go took a step that came back, nothing was earned.
+    share = credit["rose_share"] if credit["rose_share"] is not None else 0.0
+    return share, _real_sentence(trial, CREDIT), numbers
+
+
+def _not_ended_early(state: _State) -> tuple:
+    """0 when the run's own stop rule ended it before credit ever rose, 1 when credit rose; no share when it was
+    ended otherwise (by the time it was given, or nobody knows how) with credit never rising, since then the stop rule
+    did not end it and the run says nothing about it."""
+    trial = _trial(state)
+    estimator = trial[ESTIMATOR]
+    early = estimator["stopped_before_any_rise"] or (
+        state.ended_by == "yield_stop" and trial[CREDIT]["first_rise"] is None
+    )
+    if early:
+        share = 0.0
+    elif trial[CREDIT]["first_rise"] is not None:
+        share = 1.0
+    else:
+        share = None
+    numbers = {
+        "stopped_at": estimator["stopped_at"],
+        "expected_at_first_go": estimator["expected_at_first_go"],
+        "goes_after_last_gain": estimator["goes_after_last_gain"],
+    }
+    # Only an end before anything was earned is said here; whether credit rose is said by credit's own test.
+    return share, (_real_sentence(trial, ESTIMATOR) if early else {}), numbers
+
+
+def _asked_came_back(state: _State) -> tuple:
+    trial = _trial(state)
+    asked = _asked(state)
+    found = trial[REPORT]["found"]
+    return _share(len(found), len(asked)), _real_sentence(trial, REPORT), {"asked": len(asked), "found": len(found)}
+
+
+def _summary_remembers(state: _State) -> tuple:
+    read = _pieces(state, state.goes)
+    sentence = read["by_file"][SUMMARY]
+    by_file = {SUMMARY: sentence} if _against(SUMMARY, sentence) else {}
+    if read["findings"][CREDIT]["read_never_held"]:
+        by_file[CREDIT] = read["by_file"][CREDIT]
+    return read["shares"]["remembered_share"], by_file, {"carried_share": read["shares"]["carried_share"]}
+
+
+def _credit_passes(state: _State) -> tuple:
+    """The share of the child runs that earned on whose go this Episode's credit rose; none when no child earned."""
+    trial = _trial(state)
+    children = trial["children"]
+    # The reading's credit sentence names the child runs that earned with this Episode's credit not moving.
+    by_file = {CREDIT: trial["by_file"][CREDIT]} if children["passed"] < children["earned"] else {}
+    return children["passes_through"], by_file, {"earned": children["earned"], "passed": children["passed"]}
+
+
+# Which file each hop of the flow is the job of, and at which file a line that stops there stopped; a line stopped
+# before a station a function could not make is said under that function's file. The hop all the way through is the
+# chain's as a whole, said by where its lines stop.
+_HOP_FILE = {
+    "returned_to_outcome": TASK,
+    "summary_to_next_ask": TASK,
+    "returned_to_summary": SUMMARY,
+    "kept_to_the_end": SUMMARY,
+    "summary_to_report": REPORT,
+}
+_STOP_FILE = {
+    "never_in_the_outcome": TASK,
+    "in_the_outcome_not_the_summary": SUMMARY,
+    "in_the_summary_gone_by_the_end": SUMMARY,
+    "in_the_last_summary_not_the_report": REPORT,
+}
+# The files whose sentence the flow gives; a station read_from_parent could not make is said in the summary's.
+_FLOW_FILE = {TASK: TASK, READER: SUMMARY, SUMMARY: SUMMARY, REPORT: REPORT}
+
+
+def _flow(state: _State, goes: list, report: Any) -> tuple:
+    """No share, on purpose (see WORTH). A sentence for each file the flow says something against, decided from its
+    counts: a hop of that file where lines came and none got through, or lines that stopped at it."""
+    flow = information_flow(state.folder, state.message, goes, report)
+    hops, stops = flow["hops"], flow["where_it_stops"]
+    against = {file for hop, file in _HOP_FILE.items() if hops[hop]["of"] and not hops[hop]["through"]}
+    against |= {file for stop, file in _STOP_FILE.items() if stops[stop]}
+    against |= {_FLOW_FILE[file] for file in flow["not_made"] if file in _FLOW_FILE}
+    # A hop no line came to says nothing, so it is left out.
+    numbers = {
+        "hops": {hop: dict(counts) for hop, counts in hops.items() if counts["of"]},
+        "sizes": flow["sizes"],
+    }
+    return None, {file: flow["by_file"][file] for file in sorted(against)}, numbers
+
+
+def _flow_in_scripted_goes(state: _State) -> tuple:
+    return _flow(state, _scripted(state)["goes"], None)
+
+
+def _flow_in_the_real_run(state: _State) -> tuple:
+    return _flow(state, state.goes, state.report)
+
+
+_MAKERS: dict[str, Callable[[_State], tuple]] = {
+    "reads_clean": _reads_clean,
+    "form_asks_what_check_requires": _form_asks,
+    "a_go_can_be_made_of_each_choice": _each_choice,
+    "summary_carries_what_the_task_returns": _summary_carries,
+    "credit_reads_what_the_summary_holds": _credit_reads,
+    "report_is_one_a_run_takes": _report,
+    "functions_give_the_same_again": _functions_repeat,
+    "stop_rule_lets_a_gaining_run_go_on": _stop_rule,
+    "information_flow_in_scripted_goes": _flow_in_scripted_goes,
+    "goes_take_steps": _goes_take_steps,
+    "goes_return_something_new": _goes_return_something_new,
+    "credit_rises_on_working_goes": _credit_rises,
+    "not_ended_before_anything_was_earned": _not_ended_early,
+    "what_was_asked_came_back": _asked_came_back,
+    "summary_remembers_real_goes": _summary_remembers,
+    "credit_passes_through_children": _credit_passes,
+    "information_flow_in_the_real_run": _flow_in_the_real_run,
+}
+
+
+# --- entries ---------------------------------------------------------------------------------------------------------
+
+
+def _small(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _small(inner) for key, inner in value.items()}
+    return round(value, 4) if isinstance(value, float) else value
+
+
+def _said(file: str, sentence: str) -> str:
+    """A sentence as kept under ``file``: without the file's name before it, and no longer than ``_LONGEST``."""
+    if sentence.startswith(f"{file}: "):
+        sentence = sentence[len(file) + 2 :]
+    return sentence if len(sentence) <= _LONGEST else sentence[: _LONGEST - 3] + "..."
+
+
+def _entry(name: str, made: bool, needs: list[str], share: Any = None, by_file: Any = None, numbers: Any = None) -> dict:
+    return {
+        "level": TESTS[name]["level"],
+        "made": made,
+        "kept": False,
+        "needs": needs,
+        "share": _small(share) if _number(share) else None,
+        "by_file": {file: _said(file, sentence) for file, sentence in (by_file or {}).items() if sentence},
+        "numbers": {key: _small(value) for key, value in (numbers or {}).items()},
+    }
+
+
+def _failed(name: str, why: str) -> dict:
+    return {**_entry(name, False, []), "why": why}
+
+
+def _missing(name: str, state: _State) -> list[str]:
+    return [need for need in TESTS[name]["needs"] if not _IN_PLACE[need](state)]
+
+
+async def _made_now(name: str, state: _State) -> dict:
+    try:
+        share, by_file, numbers = await _awaited(lambda: _MAKERS[name](state))
+    except _Waiting as waiting:
+        return _entry(name, False, waiting.needs)
+    except Exception as exc:  # a test that could not be made of this folder: an entry that says why
+        return _failed(name, _error(exc))
+    return _entry(name, True, [], share, by_file, numbers)
+
+
+def _made_waiting(name: str, state: _State) -> dict:
+    try:
+        share, by_file, numbers = _waited(lambda: _MAKERS[name](state))
+    except _Waiting as waiting:
+        return _entry(name, False, waiting.needs)
+    except Exception as exc:  # a test that could not be made of this folder: an entry that says why
+        return _failed(name, _error(exc))
+    return _entry(name, True, [], share, by_file, numbers)
+
+
+def _returned(results: dict[str, dict], levels: tuple[str, ...]) -> dict:
+    by_file: dict[str, list[str]] = {}
+    for entry in results.values():
+        if entry["made"] or entry["kept"]:
+            for file, sentence in entry["by_file"].items():
+                said = by_file.setdefault(file, [])
+                if sentence not in said:
+                    said.append(sentence)
+    shares = {}
+    for level in levels:
+        # A test with no share takes no part; the others count by what they are worth.
+        counted = [
+            (TESTS[name]["worth"], entry["share"])
+            for name, entry in results.items()
+            if entry["level"] == level and (entry["made"] or entry["kept"]) and entry["share"] is not None
+        ]
+        weight = sum(worth for worth, _ in counted)
+        shares[level] = _small(sum(worth * share for worth, share in counted) / weight) if counted else None
+    not_made = {
+        name: entry["needs"] or [entry["why"]]
+        for name, entry in results.items()
+        if not entry["made"] and not entry["kept"]
+    }
+    return {"results": results, "by_file": by_file, "levels": shares, "not_made": not_made}
+
+
+# --- what changed, and what it triggers ------------------------------------------------------------------------------
+
+
+def _triggers(file: str, reads: tuple[str, ...]) -> bool:
+    """Whether a change to ``file`` triggers a test that reads ``reads``. A Python file that is no part may be
+    imported by any part, so it triggers every test."""
+    return "*" in reads or file in reads or (file.endswith(".py") and file not in PARTS)
+
+
+def _keeps(name: str, changed: Optional[set[str]], kept: dict) -> Optional[dict]:
+    """The entry ``name`` keeps from ``kept`` when nothing it reads changed, or None when it is to be made."""
+    before = kept.get(name)
+    if changed is None or not isinstance(before, dict) or not (before.get("made") or before.get("kept")):
+        return None
+    if any(_triggers(file, TESTS[name]["reads"]) for file in changed):
+        return None
+    return {**copy.deepcopy(before), "made": False, "kept": True}
+
+
+async def _load_awaited(path: Path) -> Optional[EpisodeFolder]:
+    try:
+        return await _awaited(lambda: load(path))
+    except Exception:  # a folder that does not load, or whose load does not end: the tests that need it say so
+        return None
+
+
+def _load_waiting(path: Path) -> Optional[EpisodeFolder]:
+    try:
+        return _waited(lambda: load(path))
+    except Exception:  # a folder that does not load, or whose load does not end: the tests that need it say so
+        return None
+
+
+async def tests_after_change(path: Any, message: Any, changed: Optional[list[str]], kept: Optional[dict] = None) -> dict:
+    """The static and scripted tests of the folder at ``path`` that a change to the files ``changed`` triggers.
+
+    ``message`` is what a run of the folder is sent (``{"settle", "for", "asked", "given"}``); ``changed`` the files
+    of the folder the change touched, by their names in it (``"messages/internal_summary.py"``), or None for every
+    file; ``kept`` the ``"results"`` this returned last time. A test not triggered keeps its entry from ``kept``,
+    marked ``"kept": True``; a test whose needs are not in place is not made and names them. One call of scripted
+    goes serves every scripted test made. Returns ``{"results": {test: {"level", "made", "kept", "needs", "share",
+    "by_file", "numbers"}}, "by_file": {file: [sentence]}, "levels": {"static", "scripted"}, "not_made": {test:
+    [what it needs, or why it failed]}}``; an entry that failed to run also holds ``"why"``.
+    """
+    names = [name for name, test in TESTS.items() if test["level"] != "real"]
+    touched = None if changed is None else {posixpath.normpath(str(file)) for file in changed}
+    kept = kept if isinstance(kept, dict) else {}
+    state = _State(Path(path), message, await _load_awaited(Path(path)))
+    results: dict[str, dict] = {}
+    try:
+        to_make = []
+        for name in names:
+            missing = _missing(name, state)
+            if missing:
+                results[name] = _entry(name, False, missing)
+            elif (keeps := _keeps(name, touched, kept)) is not None:
+                results[name] = keeps
+            else:
+                to_make.append(name)
+        if any(TESTS[name]["level"] == "scripted" for name in to_make):
+            try:
+                state.scripted = await scripted_goes(state.folder, message)
+            except (Exception, SystemExit) as exc:  # the folder's code let loose in scripted goes
+                state.scripted_why = f"scripted goes could not be made: {_error(exc)}"
+        for name in to_make:
+            results[name] = await _made_now(name, state)
+    finally:
+        if state.folder is not None:
+            release(state.folder)
+    return _returned({name: results[name] for name in names}, ("static", "scripted"))
+
+
+def tests_of_real_run(path: Any, message: Any, goes: Any, report: Any, ended_by: Any, child_runs: Any = None) -> dict:
+    """The real tests of a run of the folder at ``path`` that has ended.
+
+    ``message`` is what the run was sent, ``goes`` its goes as the runner hands them to a parent, ``report`` its
+    report (or None) and ``ended_by`` how it ended; ``child_runs``, when known, the runs of the children it
+    commissioned, in the shape ``trial_run_reading.read_trial_run`` takes them. The tests that read only the goes are
+    made whether or not the folder still loads. Returns what ``tests_after_change`` returns, with ``"levels":
+    {"real"}`` and ``"goes"``: how many goes the run made.
+    """
+    names = [name for name, test in TESTS.items() if test["level"] == "real"]
+    state = _State(
+        Path(path), message, _load_waiting(Path(path)), goes if isinstance(goes, list) else [], report, ended_by,
+        child_runs if isinstance(child_runs, list) else None,
+    )
+    results: dict[str, dict] = {}
+    try:
+        for name in names:
+            missing = _missing(name, state)
+            results[name] = _entry(name, False, missing) if missing else _made_waiting(name, state)
+    finally:
+        if state.folder is not None:
+            release(state.folder)
+    returned = _returned(results, ("real",))
+    if not state.goes:
+        # A run that made no go earned nothing: its level is 0, not left without a share.
+        returned["levels"]["real"] = 0.0
+        returned["by_file"][TASK] = [_NO_GO]
+    return {**returned, "goes": len(state.goes)}

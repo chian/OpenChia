@@ -1,94 +1,215 @@
 """When the Episode that designs a child Episode folder has had enough goes.
 
-Designing gains about a check at a time, not a share of what is left: a sitting
-that fixes one part makes one more check pass, whatever else is still wrong. So
-the library's accumulation curve is fitted with no outstanding credit given,
-which makes it the line through the record. It is imported from
-``numeric_control_library`` and not written again.
+Designing a folder is a job with a finite target, not an open search: the
+folder is done when every column of its scoring sheet is full. So the estimator
+is the library's completion estimator
+(``numeric_control_library.completion``), whose forecast of the next gain is
+limited by the distance left to the target and is exactly zero at it. An
+estimator for an open search, which expects of the next go the average gain per
+go so far, ends a design whose every go is one step at a fixed count of goes
+whatever it is doing, since one step adds only a few hundredths of the way.
 
-Every go is one observation, scored with the credit after it. A sitting is
-checked by code as soon as it ends, so its own gain is known at once; a check
-go confirms or changes the credit; a go whose answer from the model could not
-be used gained nothing, and its score says so. With every go an observation
-and the fit made from the first, a folder that passes every check stops at
-once, and an Episode whose goes gain nothing stops by the line through them.
+The credit is the scoring sheet's, a product over its columns, so the same
+step in one column's share is worth little near the bottom and much near the
+top: with epsilon 0.5 and nine columns each of weight 1, four full and five at
+nothing give 15 of the most 511, though nearly half the columns are full. The estimator therefore reads the
+credit as progress, log(1 + credit) / log(1 + most), where each column adds its
+own part: 15 of 511 is log 16 / log 512 = 0.44. "most" is what the library's
+``scoring_sheet`` gives as most when every column is there and full, read from
+it and not written here. Progress runs from 0 to 1, and 1 is the target.
 
-How many checks there are depends on the design: nine, and a tenth,
-reports_rows, when the parent gave claims. The record shows which: every
-outcome that holds checks holds those made of the folder, and reports_rows is
-among them from the first check go on whenever it is made at all. Before any
-check go only folder_loads, binds_library_tools and a_go_can_adjust are made,
-so the credit cannot reach nine while the count is still unknown, and taking
-nine then never ends an Episode that has a tenth check to pass.
+An action is a go that did something: a write, a patch, a check, a read, a
+search or a try (a short real run of the folder). Each is observed with the signed rise of progress it made and the real
+time it ended, so a quick read weighs as the short time it took and a long
+stretch of goes that add nothing wears the forecast down. A go that did nothing
+(an answer from the model that could not be used, an ask refused in front of the
+model service) could have changed nothing; it is left out of everything, so the
+fit is exactly what it would be without it, and a record with no action is not
+fitted and never stopped.
+
+A credit that falls (a grader whose answer could not be used leaves its column
+out, a regraded folder may be judged lower) is observed as the fall it is: it
+reopens the distance left.
+
+The forecast is not known when the record holds no usable times (an old record)
+or the fit cannot be made: that is not a zero, the run asks no stop of it, and
+only reaching the target ends such a design.
 """
 
 from __future__ import annotations
 
+import math
+from fractions import Fraction
 from typing import Any
 
-from numeric_control_library.accumulation import accumulation_curve, accumulation_yield
-
-# The check made only for a design whose parent gave claims: that a report holds a number for one of them in row form.
-ROWS_CHECK = "reports_rows"
+from gpal.episodic_workflow.episode_support.episode_graders import ELEMENTS, MEASURED_COLUMNS, scoring_sheet
+from numeric_control_library.completion import (
+    PROGRESS_TIME_VERSION,
+    STATUS_NORMAL,
+    CompletionYieldEstimator,
+    predicted_gain_upper_bound,
+)
 
 FORMULA = (
-    "The line through the credit record: the library's accumulation curve "
-    "(numeric_control_library.accumulation.accumulation_yield) with no outstanding credit given. Credit is the "
-    "number of checks the folder passed when they were last made. max_score is the number of checks there are for "
-    "this design: checks (9), plus 1 when the record shows reports_rows made, which happens only when the parent "
-    "gave claims and from the first check go on; before any check go at most three checks are made, so 9 is taken. "
-    "The scores are s0, the credit before go 1, then s_n, the most credit held after go n (a credit that falls is "
-    "held at its best, so earning it back is no new gain). Every go n = 1, 2, ... is one observation, a sitting, a "
-    "check or a go whose answer could not be used. After n goes: expected_next_gain = (initial_expectation + s_n - "
-    "s0) / (n + 1), the checks one more go is expected to add; upper = max_score - s_n, the checks not yet passed, "
-    "which no go can exceed. Fitted from the first go. Stop when s_n >= max_score (every check passes) or when "
-    "expected_next_gain < score_resolution (less than half a check expected from another go). For example, with "
-    "initial_expectation 3 and score_resolution 0.5, goes that gain nothing give expected gains 1.5, 1, 0.75, 0.6, "
-    "0.5, 0.43: it stops after the sixth go; goes that gain one check every second go (credits 0, 1, 1, 2, 2, ...) "
-    "never expect less than 0.5 and go on until all nine checks pass, after the eighteenth go; credits 2, 10 with "
-    "reports_rows made stop after the second go, every one of the ten checks passing."
+    "progress p = log(1 + credit) / log(1 + most), where most is the scoring sheet's most with every column there "
+    "and full; p runs from 0 (nothing met, no check passed) to 1 (every column full), each column adding its own part, "
+    "and 1 is the target. The fit is the library's completion estimator "
+    "(numeric_control_library.completion.CompletionYieldEstimator) with the progress before the record's first go as "
+    "its initial credit and 1 as its target. Each action (a write, a patch, a check, a read, a search or a try, in order) is "
+    "observed with the signed rise of progress it made, p after it minus p before it, a fall included, and with the "
+    "seconds from the start of the record's first go to the end of the action as its real time; a go that did "
+    "nothing is left out of everything. The estimator fits a declining rate of gain against real time to the whole "
+    "history and forecasts the gain of the next action as a band (expected_next_gain, lower, upper) at the "
+    "certainty uncertainty_alpha sets, limited by the progress left, remaining = 1 - p, and exactly zero at the "
+    "target. Stop when the band is known and its upper bound is at or below continuation_cost; a band that is not "
+    "known (no usable times in the record, or a fit that cannot be made) never stops the design. With no action the "
+    "record is not fitted. For example, with continuation_cost 0.02 and uncertainty_alpha 0.05: twelve writes a "
+    "minute apart that each add 1/30 of the way (p 0.4) expect 0.031 with upper 0.128 and go on; if every write "
+    "after them, at the same pace, adds nothing, the upper bound falls, not evenly (0.115 after the first, 0.054 "
+    "after the tenth, 0.021 after the seventeenth), and the rule ends the design at the eighteenth flat write, upper "
+    "0.019; thirty such gaining writes reach p 1, where the forecast is exactly zero and the rule stops."
 )
 
 SETTINGS: dict[str, Any] = {
-    # The checks made of every design: folder_loads, binds_library_tools, a_go_can_adjust, a_go_can_be_made,
-    # runs_its_own_chain, credit_responds, estimator_behaviour, asked_is_offered, report_is_a_report. reports_rows
-    # adds one when the parent gave claims.
-    "checks": 9,
-    # The checks expected from a go before any go is seen: a sitting on an empty folder is expected to make a few
-    # pass. Every go moves the line from here, a gain up by its size and a go without gain down.
-    "initial_expectation": 3.0,
-    # Credit rises by whole checks, but a design often gains one only every second go, a sitting and then a check go
-    # that tries it, so another go is worth making while half a check is expected of it. With a whole check, three
-    # goes without gain ended a design before any check go, and one check every second go stopped it at 2 of 9.
-    "score_resolution": 0.5,
+    # The smallest progress, from 0 to 1, worth one more go: the design is ended when even the upper bound of what the
+    # next go is expected to add is at or below it. The forecast is limited by the progress left, so it also ends a
+    # design that is within this distance of the target.
+    "continuation_cost": 0.02,
+    # The estimator's own setting for the certainty of its band: the band is its 1 - uncertainty_alpha band.
+    "uncertainty_alpha": 0.05,
 }
 
+# What a go did when it did something: only these goes are actions.
+ACTIONS = ("write", "patch", "check", "read", "search", "try")
+TARGET = 1.0
+# Every receipt is of this one record, so its run, Episode and boot are named the same in each.
+SAME_CLOCK = "design_child_record"
 
-def max_score(record: list[dict[str, Any]], settings: dict[str, Any]) -> float:
-    """The checks there are for this design: ``checks``, and one more once the record shows reports_rows made."""
 
-    rows = any(ROWS_CHECK in entry["outcome"].get("checks", {}) for entry in record)
-    return float(settings["checks"] + (1 if rows else 0))
+def most() -> float:
+    """The most credit there is: the scoring sheet's most with every element's sheet, the code checks and every
+    measured column full, the tests' levels among them."""
+
+    full = {element: {"share": 1.0, "failed": None} for element in ELEMENTS}
+    return float(scoring_sheet(full, 1, 1, measured=dict.fromkeys(MEASURED_COLUMNS, 1.0))["most"])
+
+
+def progress(credit: float, top: float) -> float:
+    """How far up the scoring sheet's scale a credit is, from 0 to 1, each column adding its own part."""
+
+    return math.log1p(credit) / math.log1p(top)
+
+
+def actions(record: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The goes of the record that did something: its writes, patches, checks, reads, searches and tries, in order."""
+
+    return [entry for entry in record if entry["outcome"].get("did") in ACTIONS]
+
+
+def _marks(initial: float, done: list[dict[str, Any]], top: float) -> list[float]:
+    """Each action's signed rise of progress, kept so that the running sum stays where the estimator can take it."""
+
+    marks: list[float] = []
+    for entry in done:
+        after = progress(entry["credit_after"], top)
+        mark = after - progress(entry["credit_before"], top)
+        # The rises add up to the progress after each action, but each difference is rounded, so their sum can leave
+        # [0, 1] by a rounding error, which the estimator refuses, or stop a rounding error short of a target the
+        # credit has reached. The mark that would do so is corrected by exactly that excess: it becomes the bound less
+        # the exact sum before it, rounded once, which fsum then sums to the bound itself (at 0, to just above it).
+        total = math.fsum((initial, *marks, mark))
+        bound = TARGET if total > TARGET or (after == TARGET and total != TARGET) else 0.0 if total < 0.0 else None
+        if bound is not None:
+            mark = float(Fraction(bound) - sum(map(Fraction, (initial, *marks))))
+            if math.fsum((initial, *marks, mark)) < 0.0:
+                mark = math.nextafter(mark, math.inf)
+        marks.append(mark)
+    return marks
+
+
+def _seconds(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _receipts(record: list[dict[str, Any]], done: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """The progress-time receipt of each action, as the estimator reads them, or None when there is no action or
+    any time is missing.
+
+    An action's time is from the start of the record's first go to the end of
+    the action, in whole nanoseconds, at least 1 and never before the receipt
+    before it (the clock is the wall clock, which can step back). The first
+    action's time is the reference every receipt carries: the estimator scales
+    real time by it.
+    """
+
+    origin = record[0]["outcome"].get("started")
+    ends = [entry["outcome"].get("ended") for entry in done]
+    if not done or not all(_seconds(value) for value in (origin, *ends)):
+        return None
+    observed, previous = [], 1
+    for end in ends:
+        previous = max(previous, round((end - origin) * 1e9))
+        observed.append(previous)
+    reference = observed[0]
+    return [
+        {
+            "version": PROGRESS_TIME_VERSION,
+            "status": "available",
+            "point_kind": "progress_receipt",
+            "run_id": SAME_CLOCK,
+            "episode_id": SAME_CLOCK,
+            "boot_id": SAME_CLOCK,
+            "origin_monotonic_ns": 0,
+            "observed_monotonic_ns": nanoseconds,
+            "reference_observation_monotonic_ns": reference,
+            "reference_elapsed_seconds": reference / 1e9,
+            "elapsed_seconds": nanoseconds / 1e9,
+        }
+        for nanoseconds in observed
+    ]
+
+
+def _why_not_known(diagnostics: dict[str, Any]) -> str | None:
+    """The estimator's reason for a forecast that is not known: its own, or that of its gain or loss part."""
+
+    for part in (diagnostics, *(diagnostics.get(name, {}).get("diagnostics", {}) for name in ("gain_component", "loss_component"))):
+        reason = part.get("unavailable_reason") or part.get("fit_status")
+        if reason:
+            return reason
+    return None
 
 
 def fit(record: list[dict[str, Any]], settings: dict[str, Any]) -> dict[str, Any]:
-    """The library's report on the record: its starting credit, then the credit after each go."""
+    """The completion estimator's forecast of the next action's gain of progress, and its stop decision.
 
-    most = max_score(record, settings)
-    held = accumulation_curve([record[0]["credit_before"], *(entry["credit_after"] for entry in record)])
-    report = accumulation_yield(
-        held,
-        initial_expectation=settings["initial_expectation"],
-        max_score=most,
-        score_resolution=settings["score_resolution"],
-    )
+    "fitted" is whether the forecast is known: a run asks the stop rule only of
+    a fitted record and takes its expected_next_gain and upper as numbers.
+    """
+
+    top = most()
+    done = actions(record)
+    initial = progress(record[0]["credit_before"], top)
+    estimator = CompletionYieldEstimator(initial, TARGET, {"uncertainty_alpha": settings["uncertainty_alpha"]})
+    receipts = _receipts(record, done) or [None] * len(done)
+    for mark, receipt in zip(_marks(initial, done, top), receipts):
+        estimator.observe(mark, context=None if receipt is None else {"progress_time": receipt})
+    state = estimator.state()
+    band = state.expected_next_gain
+    known = bool(done) and band.status_code == STATUS_NORMAL
+    remaining = state.diagnostics["remaining_deliverable_credit"]
     return {
-        "fitted": True,
-        "expected_next_gain": report.yield_expectation,
-        "upper": max(0.0, most - report.score),
-        "accumulation_report": report.as_record(),
+        "fitted": known,
+        "expected_next_gain": band.value if known else None,
+        "lower": band.lower if known else None,
+        "upper": band.upper if known else None,
+        "why_not_known": _why_not_known(state.diagnostics) if done and not known else None,
+        "remaining": remaining,
+        "reached": remaining == 0.0,
+        "actions": len(done),
+        "continuation_cost": settings["continuation_cost"],
+        "stop": bool(done) and predicted_gain_upper_bound(band, settings["continuation_cost"]).stop,
     }
 
 
 def should_stop(fit_result: dict[str, Any], settings: dict[str, Any]) -> bool:
-    return bool(fit_result["accumulation_report"]["should_yield"])
+    return fit_result["stop"]

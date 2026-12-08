@@ -9,11 +9,11 @@ import sys
 from pathlib import Path
 from typing import Mapping, Sequence
 
-# config reaches no code of the agent loop, so it can be imported before the process home is set.
+# config reaches no code of the wrapped Hermes tools, so it can be imported before the process home is set.
 from . import config
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-# The agent loop a sitting runs on keeps process-wide files under HERMES_HOME, which is the user's home
+# The wrapped terminal and file tools keep process-wide files under HERMES_HOME, which is the user's home
 # directory when it is unset. A run keeps everything inside its own folder.
 PROCESS_HOME = ("state", "process_home")
 
@@ -46,7 +46,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         return 2
     home = out.joinpath(*PROCESS_HOME)
     os.environ["HERMES_HOME"] = str(home)
-    # Imported only now: the run reaches the agent loop, which reads its home as it loads.
+    # Imported only now: the run reaches the wrapped tools, which read their home as they load.
     from method_loop.episode_folder import EpisodeFolderError
 
     from .run import RESULT, run_task, run_to_continue
@@ -60,13 +60,12 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     try:
         held = run_to_continue(task, out)
         transport = config.transport_from(env)
-        model = config.sitting_model_from(env)
         terminal = config.terminal_from(env)
         settings = config.settings_from(env)
         # Made only now that everything a start can be refused for has been looked at: a refused start
         # leaves nothing behind.
         home.mkdir(parents=True, exist_ok=True)
-        result = asyncio.run(run_task(task, transport=transport, model=model, terminal=terminal, out_dir=out, settings=settings))
+        result = asyncio.run(run_task(task, transport=transport, terminal=terminal, out_dir=out, settings=settings))
     except (config.ConfigError, EpisodeFolderError) as exc:
         print(f"gpal: {exc}", file=sys.stderr)
         return 2

@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from gpal.episodic_workflow.episode_support import sitting as sitting_module
 from gpal.episodic_workflow.episode_support import terminal_command
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
 
@@ -27,8 +26,7 @@ def supply(monkeypatch, tmp_path, working_folder):
         "terminal": {"backend": "local", "cwd": str(working_folder)},
         "state_dir": str(tmp_path / "state"),
     }
-    for module in (sitting_module, terminal_command):
-        monkeypatch.setattr(module, "supplied", supplies.__getitem__)
+    monkeypatch.setattr(terminal_command, "supplied", supplies.__getitem__)
     return supplies
 
 

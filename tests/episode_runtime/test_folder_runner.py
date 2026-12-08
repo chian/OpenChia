@@ -186,7 +186,9 @@ def _tree(tmp_path: Path, commission: list[dict], children: dict[str, dict[str, 
                 return {{"commission": COMMISSION}}
             if summary["seen"] is None:
                 names = children.names()
-                return {{"seen": {{entry["child"]: children.goes(entry["child"]) for entry in COMMISSION if entry["child"] in names}}}}
+                # Without the seconds each go took, which differ from one process to the next.
+                untimed = lambda goes: [{{key: value for key, value in go.items() if key != "seconds"}} for go in goes]
+                return {{"seen": {{entry["child"]: untimed(children.goes(entry["child"])) for entry in COMMISSION if entry["child"] in names}}}}
             return {{"nothing_done": True}}
     """
     _write(root, {**_PARENT, "task.py": task})
@@ -252,9 +254,13 @@ def _done(events: list[dict]) -> Counter:
 
 
 def _without_run_ids(events: list[dict]) -> list[dict]:
-    """The events with every field naming a run left out, since each run's name is drawn fresh."""
+    """The events with every field naming a run left out, since each run's name is drawn fresh, and the seconds
+    each go took, which differ from one run to the next."""
     ids = {event["run"] for event in events if event.get("run")}
-    return [{key: value for key, value in event.items() if not (isinstance(value, str) and value in ids)} for event in events]
+    return [
+        {key: value for key, value in event.items() if not (isinstance(value, str) and value in ids) and key != "seconds"}
+        for event in events
+    ]
 
 
 def _first(events: list[dict], kind: str, episode: str) -> int:
@@ -796,3 +802,136 @@ def test_a_record_with_a_damaged_line_before_its_end_is_refused_naming_the_line(
 
     assert f"{damaged + 1}" in " ".join(refused.value.problems)
     assert _marks(marks) == Counter()
+
+
+def _looking_tree(tmp_path: Path, commission: list[dict], children: dict[str, dict[str, str]]) -> Path:
+    """A parent like ``_tree``'s whose second go writes down what ``children.last_run`` answers for each child."""
+    root = tmp_path / "parent"
+    task = f"""
+        COMMISSION = {commission!r}
+
+        async def go(summary, tools, children):
+            if summary["commissioned"] is None:
+                return {{"commission": COMMISSION}}
+            if summary["seen"] is None:
+                return {{"seen": {{entry["child"]: children.last_run(entry["child"]) for entry in COMMISSION}}}}
+            return {{"nothing_done": True}}
+    """
+    _write(root, {**_PARENT, "task.py": task})
+    for name, parts in children.items():
+        _write(root / name, parts)
+    return root
+
+
+def _run_as_recorded(events: list[dict], run: str) -> dict:
+    """What the record holds of ``run``, as ``children.last_run`` gives it, leaving out each go's calls."""
+    of_run = [event for event in events if event.get("run") == run]
+    message = next(event for event in of_run if event["event"] == "message")
+    goes: dict[int, dict] = {}
+    for event in of_run:
+        if event["event"] == "go":
+            goes[event["go"]] = {"go": event["go"], "outcome": event["outcome"], "seconds": event["seconds"], "fit": None, "stop": None}
+    for event in of_run:
+        if event["event"] == "credit":
+            goes[event["go"]].update(credit_before=event["credit_before"], credit_after=event["credit_after"])
+        elif event["event"] in ("fit", "stop"):
+            goes[event["go"]][event["event"]] = event[event["event"]]
+    return {
+        "run": run,
+        "folder": message["folder"],
+        "message": message["message"],
+        "settings": message["settings"],
+        "goes": [goes[number] for number in sorted(goes)],
+    }
+
+
+def _without_calls(last_run: dict) -> dict:
+    return {**last_run, "goes": [{key: value for key, value in go.items() if key != "calls"} for go in last_run["goes"]]}
+
+
+def test_a_childs_last_run_after_continuing_from_any_cut_is_what_the_record_holds_of_it_seconds_and_settings_included(
+    tmp_path,
+):
+    tuned = {**_STEPPING, "yield_estimator_settings.json": '{"unused": 2}'}
+    estimator = _LAST_GAIN.replace("SETTINGS = {}", 'SETTINGS = {"unused": 1}')
+    root = _looking_tree(
+        tmp_path,
+        [{"child": "first", "request": {"steps": 2}}, {"child": "broken", "request": {"steps": 1}}],
+        {"first": {**tuned, "yield_estimator.py": estimator}, "broken": _BROKEN},
+    )
+    _, lines, _ = _whole(root, _ASK, tmp_path)
+
+    for cut in range(1, len(lines)):
+        record_dir = tmp_path / f"cut_{cut}"
+        _cut(lines, record_dir, cut)
+
+        continued = asyncio.run(continue_tree(root, record_dir=record_dir, supplies=_supplies(tmp_path / f"marks_{cut}")))
+
+        events = _events(record_dir)
+        seen = continued["report"]["found"]["seen"]
+        for child in ("first", "broken"):
+            assert _without_calls(seen[child]) == _run_as_recorded(events, seen[child]["run"]), (cut, child)
+        assert seen["first"]["settings"] == {"unused": 2}, cut
+        # Each go of every run is recorded once, with the seconds of the attempt that completed it.
+        assert set(_per_go(events, "go").values()) == {1}, cut
+        assert all(event["seconds"] >= 0 for event in events if event["event"] == "go"), cut
+        for run in recorded_runs(record_dir / "record.jsonl"):
+            first = next(event for event in events if event.get("run") == run.run and event["event"] in ("message", "continued"))
+            assert run.settings == first["settings"], cut
+
+
+_SLEEP = 0.3
+
+# The stepping Episode whose every go first sleeps, given far more steps than any time given lets it take.
+_SLOW = {
+    **_STEPPING,
+    "task.py": _STEPPING["task.py"].replace(
+        "async def go(summary, tools, children):\n",
+        f"async def go(summary, tools, children):\n            import asyncio\n            await asyncio.sleep({_SLEEP})\n",
+    ),
+}
+
+
+def _timed_run(events: list[dict]) -> tuple[list[dict], dict]:
+    """The go events and the report of the slow child's run."""
+    goes = [event for event in events if event["episode"] == "parent/slow" and event["event"] == "go"]
+    (report,) = [event for event in events if event["episode"] == "parent/slow" and event["event"] == "report"]
+    return goes, report
+
+
+def test_a_child_ended_by_the_time_given_is_never_run_further_when_its_tree_is_continued(tmp_path):
+    given = 2.5 * _SLEEP
+    root = _tree(tmp_path, [{"child": "slow", "request": {"steps": 40}, "seconds": given}], {"slow": _SLOW})
+    whole, lines, _ = _whole(root, _ASK, tmp_path)
+    whole_events = [json.loads(line) for line in lines]
+    goes, report = _timed_run(whole_events)
+    assert report["ended_by"] == "time_given" and report["seconds_taken"] >= given
+    assert sum(event["seconds"] for event in goes[:-1]) < given
+    reported_at = whole_events.index(report)
+
+    # Every cut after its report: it is taken as the record holds it.
+    for cut in range(reported_at + 1, _first(whole_events, "go", "parent") + 1):
+        record_dir = tmp_path / f"cut_{cut}"
+        _cut(lines, record_dir, cut)
+        marks = tmp_path / f"marks_{cut}"
+
+        continued = asyncio.run(continue_tree(root, record_dir=record_dir, supplies=_supplies(marks)))
+
+        assert [event for event in _events(record_dir)[cut:] if event["episode"] == "parent/slow"] == [], cut
+        assert not any(mark.startswith(("slow:", "report:slow")) for mark in _marks(marks)), cut
+        (entry,) = continued["report"]["found"]["commissioned"]
+        assert entry["ended_by"] == "time_given" and entry["taken"]["done"] == report["report"]["found"]["done"], cut
+        assert continued == whole, cut
+
+    # A cut after its first go: the run resumed counts the seconds the record holds as already taken.
+    cut = whole_events.index(goes[0]) + 1
+    record_dir = tmp_path / "cut_in_the_run"
+    _cut(lines, record_dir, cut)
+
+    continued = asyncio.run(continue_tree(root, record_dir=record_dir, supplies=_supplies(tmp_path / "marks_in_the_run")))
+
+    goes_again, report_again = _timed_run(_events(record_dir))
+    assert report_again["ended_by"] == "time_given"
+    assert sum(event["seconds"] for event in goes_again[:-1]) < given
+    (entry,) = continued["report"]["found"]["commissioned"]
+    assert entry["ended_by"] == "time_given" and entry["taken"]["done"] == len(goes_again)

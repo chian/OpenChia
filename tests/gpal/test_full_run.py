@@ -1,790 +1,983 @@
-"""The toy task run end to end: the root names its claim, has a child Episode designed, runs it, and is stopped.
+"""One whole GPAL run, from the real entry through the real loop, with a child designed, run, and the record continued.
 
-Only the model, the sitting and the single command are scripted (see
-conftest.py); every Episode folder, the system that runs them, the checks and
-the tracing of printed numbers are the real ones. Each test gives the root more
-answers than it takes, so that what ends an Episode is seen to be its own stop
-rule and not a script running out.
+The run goes through ``gpal.run.run_task`` on the real root folder. What is
+scripted is only what would reach outside the process: the model transport,
+which answers each ask by its role (the root's choices, read_task's question,
+the designing Episode's choices, the built Episode's ask for its counting
+command and each grader's ask), every answer checked against the form the ask
+carries: the designing Episode writes, one file a go, the example folder
+``share_with_needs`` of the checks' own tests with a read_from_parent that
+requires "settle" and "for" as pieces under "given" (the fault a real run's
+folder had), and after its check go writes that file as it is; the built
+Episode runs one real command in the working folder; and the clock, which
+reads the times the table gives at the root's goes, one second a reading at the
+designing Episode's (which reads it when each go begins and when its step has
+finished), and the time each go takes as the runner measures it, one second a
+go, the same in every process. The file tools are the library's own. A grader answers every question
+its ask carries: a principle yes, quoting a real line of a file it was shown, a
+violation no, and each principle about the goal no, with a sentence saying what
+is wrong. Every command is real and runs in a temporary working folder.
 
-A built Episode that differs from the example is the example with some of its
-files wrapped: the example's own file is kept beside it under another name and
-the wrapping file changes only what the test is about.
+The run, as the table below has it: the root names one claim, a limit in uses,
+a limit in seconds and one truth; reads the task; lists the working folder;
+susses out two things the task provides, one quoted from the statement and one
+seen in what the listing printed; susses out the first of them again; uses it
+in a command; has design_child build the folder around it with a list of needs
+(a write for each file, a check go on made-up inputs holding an unmistakable
+number, a write that fixes one file, a try that makes one real go of the folder,
+which runs its one real command, then reads until its own stop rule ends it); runs the folder, which counts the
+files holding the word with one real command and reports the share as the
+sheet of the library's count_out_of beside the same share as one number, and
+the lines of each file, which no need names; has refine_child tune that
+folder's stop rule on that run, weighing what a run keeps and saves evenly, its
+model trying settings until its own stop rule ends it; carries out a calculation and
+enters it through scores_over_splits; carries out a step that asks the truth
+and enters what it printed; reads the saved output of its listing with a
+command; and ends by its own stop rule once the seconds the task allows are
+spent.
+
+The contracts, each stated again where it is asserted: the root's credit rises
+when it susses out an item and at the first use of one, and the same name again
+adds nothing; the item the design is built around reaches design_child under
+given -> situation with the time, every ask of its model, and the built
+Episode's message at its run; the needs reach design_child under given -> needs,
+every ask of its model shows them, and the built Episode's run message holds them, every need
+asked; the binding check needs_come_back tries the folder on the message the
+root's own code builds and judges its trial report as a run judges one:
+it fails while the folder requires a piece the root's code does not give, and
+passes once that is fixed; the record holds the designing Episode's run with
+code checks and a sheet for every element, and its credit is the scoring
+sheet's; the design's report, as the root's summary and every view hold it,
+carries no made-up value from the check go and no quoted line, and shows the
+Episode as never run until it runs; the root's summary and view hold, for the
+run, what it found and could not settle as they came, and the file the whole
+report is kept in; the single measurement the report gives beside
+the sheet of the same share is taken once; the root's summary shows the
+design's sheets, the child's run and what came of it, the limits with what is
+left after the truth step, task scores in the right columns, the gap when both
+exist, and what the yield estimator expects of each way that has been used,
+the "design" line marked as the root's own estimate until the design and the
+"refine" line naming the Episode between its run and its refine and nothing
+after; the refine go commissions refine_child with the Episode, its folder, the
+message its run was sent, that run whole and the root's weights, takes its
+report as it stands with the credit it ended with, records it under the Episode
+and not as a run, and shows how the run ended and what the refine produced; the
+design go raises the root's credit, and the refine go does when the refine
+earned anything; at
+no go is any way's cost above what is left to earn at that go; no number of a
+child reaches the root's sheet as observed; every carried-out command's output
+is in the file its outcome names, which a later command of the run reads, and
+no choice look_back exists; the root's credit after each go is credit.credit
+of the summary at that go, and the stop decision recorded is should_stop of the
+fit of the record up to that go; a run cut in the middle of a go and continued
+gives the same result, makes no command or ask twice and replays the clock;
+and the final report holds every piece the root offers.
 """
 
+from __future__ import annotations
+
+import asyncio
+import copy
+import itertools
 import json
 import re
+import shutil
+import subprocess
+import sys
+from collections import Counter
+from collections.abc import Mapping
+from pathlib import Path
+from types import SimpleNamespace
 
+import jsonschema
 import pytest
 
-from gpal.episodic_workflow.episode_support.sitting import sitting as library_sitting
-from gpal.episodic_workflow.episode_support.terminal_command import run_command as library_run_command
-from gpal.episodic_workflow.root.design_child.task import EXAMPLE
+from episode_runtime import folder_runner
+from gpal.config import settings_from, terminal_from
+from gpal.episodic_workflow.episode_support import clock
+from gpal.episodic_workflow.episode_support import episode_folder_checks_needs as needs_check
+from gpal.episodic_workflow.episode_support.episode_graders import ELEMENTS
+from gpal.episodic_workflow.episode_support.episode_graders_questions import PRINCIPLE, QUESTIONS
+from gpal.episodic_workflow.episode_support.statistical_tests import count_out_of
+from gpal.episodic_workflow.root import credit as root_credit
+from gpal.episodic_workflow.root import task as root_task
+from gpal.episodic_workflow.root import task_view as root_view
+from gpal.episodic_workflow.root import task_words as root_words
+from gpal.episodic_workflow.root import yield_estimator
+from gpal.episodic_workflow.root.design_child import task as design_task
+from gpal.episodic_workflow.root.design_child.credit import checks_of
+from gpal.episodic_workflow.root.messages.final_to_parent import OFFERS
+from gpal.episodic_workflow.root.messages.internal_summary import internal_summary
+from gpal.episodic_workflow.root.messages.msg_to_child import DESIGN_CHILD, REFINE_CHILD, SITUATION, SITUATION_PARTS
+from gpal.episodic_workflow.root.messages.read_from_child import read_from_child
+from gpal.episodic_workflow.root.task_admit import ADMIT
+from gpal.episodic_workflow.root.yield_estimator import FIRST_USE_OF
+from gpal.run import ROOT_FOLDER, run_task
+from llm_call_library import ModelTransportResponse
+from method_loop import episode_folder_run
+from method_loop.episode_folder import loaded
+from tests.gpal.episode_support.test_episode_folder_checks import RECORDS
+from tests.gpal.test_root_planner import CLAIM, ENTRIES, NAMED, PRINTS, PRINTS_SCORES, SCORER, TASK, TIME, _standing
 
-pytestmark = pytest.mark.platforms("posix")  # the toy task's commands are run by bash
+# -- the scripted run, in one table ------------------------------------------------------------------------------
 
-REPORT = EXAMPLE["messages/final_to_parent.py"]
-# The names the record gives the library's terminal tools.
-SITTING = f"{library_sitting.__module__}.{library_sitting.__qualname__}"
-RUN_COMMAND = f"{library_run_command.__module__}.{library_run_command.__qualname__}"
-
-
-# -- reading the record ------------------------------------------------------------
-
-
-def _go_numbers(toy, episode, choice):
-    return [event["go"] for event in toy.events("go", episode) if event["outcome"].get("choice") == choice]
-
-
-def _credit_around(toy, episode, choice):
-    """(credit before, credit after) of each go of ``episode`` that made ``choice``."""
-
-    chosen = set(_go_numbers(toy, episode, choice))
-    return [(event["credit_before"], event["credit_after"]) for event in toy.events("credit", episode) if event["go"] in chosen]
-
-
-def _stopped_by_its_own_stop_rule(toy, episode):
-    """Every run of ``episode`` reported, and its stop rule said stop at its last go and at no go before."""
-
-    reports = toy.events("report", episode)
-    if not reports:
-        return False
-    for report in reports:
-        stops = [event["stop"] for event in toy.events("stop", episode) if event["run"] == report["run"]]
-        if not (stops and stops[-1] is True and not any(stops[:-1]) and report["ended_by"] == "yield_stop"):
-            return False
-    return True
-
-
-def _asks_became_goes(toy, done):
-    """Every time the root's model was asked, that ask made one go of the root."""
-
-    return len(done.model.texts(toy.roles.root)) == len(toy.events("go", "root"))
-
-
-def _tool_calls(toy, episode, tool):
-    return [event for event in toy.events("tool_call", episode) if event["tool"] == tool]
-
-
-def _library_commands(toy, episode, go):
-    """The commands the library's terminal tools ran in go ``go`` of ``episode``'s run, in order, as the record holds
-    what they returned: a run_command's return, and each command a sitting returned."""
-
-    calls = {}
-    for event in toy.all_events():
-        if event["episode"] != episode or event.get("go") != go:
-            continue
-        if event["event"] == "tool_call":
-            calls[event["call"]] = {"library": event["library"]}
-        elif event["event"] == "tool_return" and "returned" in event:
-            calls[event["call"]]["returned"] = event["returned"]
-    commands = []
-    for number in sorted(calls):
-        call = calls[number]
-        if "returned" not in call:
-            continue
-        if call["library"] == RUN_COMMAND:
-            commands.append(call["returned"])
-        elif call["library"] == SITTING:
-            commands += call["returned"]["commands"]
-    return commands
-
-
-def _places(events):
-    """Where each event stands in a record, whichever run of an Episode it belongs to."""
-
-    return {tuple(event.get(key) for key in ("event", "episode", "go", "call", "child")) for event in events}
-
-
-def _credits(toy, episode):
-    """(go, credit before, credit after) of each go of ``episode``, in the order the record holds them."""
-
-    return [(event["go"], event["credit_before"], event["credit_after"]) for event in toy.events("credit", episode)]
-
-
-def _came_back_more_than_once(toy):
-    """The tool calls, by Episode, run, go and call, that were made and came back more than once."""
-
-    came_back = {}
-    for event in toy.all_events():
-        if event["event"] == "tool_return" and "returned" in event and not event.get("replayed"):
-            place = (event["episode"], event["run"], event["go"], event["call"], event["tool"])
-            came_back[place] = came_back.get(place, 0) + 1
-    return [place for place, count in came_back.items() if count > 1]
+# The statement of the planner's tests, with a sentence offering the tool the built Episode is built around.
+OFFERED = "You can count the lines of files with wc -l."
+STATEMENT = f"{TASK} {OFFERED}"
+FIXED = Path(__file__).parent / "episode_support" / "episode_folders" / "share_with_needs"
+NAME = FIXED.name  # the folder the root has built
+START = 1000.0
+END = {"choice": "end", "why": "nothing further"}
+LOOK_GO, NOTE_GO, NOTED_AGAIN, FIRST_USE, DESIGN_GO, RUN_GO, REFINE_GO, TRUTH_STEP, READ_AGAIN = 3, 4, 5, 6, 7, 8, 9, 12, 14
+# Two things the task provides: one quoted from the statement, one seen in what the listing of go 3 printed.
+COUNTER = {
+    "name": "line_counter",
+    "kind": "tool",
+    "what": "counts the lines of files",
+    "how": "cat <files> | wc -l",
+    "mark": "wc -l",
+    "quoted_from_task": OFFERED,
+    "seen_in": None,
+    "spends": None,
+    # What it can show for the claim, and what it covers, in the statement's words.
+    "can_show": [{"claim": CLAIM["name"], "shows": "neither", "quoted": "count the lines of files"}],
+    "covers": ["the lines of files"],
+}
+# What the Episode built around the counter is handed of it.
+HANDED = [{part: COUNTER[part] for part in (*SITUATION_PARTS, "can_show", "covers")}]
+TEXTS = {
+    "name": "texts",
+    "kind": "data",
+    "what": "the text files the word is looked for in",
+    "how": "a.txt",
+    "mark": "a.txt",
+    "quoted_from_task": None,
+    "seen_in": {"go": LOOK_GO, "text": "a.txt"},
+    "spends": None,
+}
+# What the root needs back from the Episode it has built: the share for its claim, and a line of words.
+NEEDS = [
+    {"name": "share", "what": "the share of the text files that hold the word", "for": "to weigh it on the claim", "claim": CLAIM["name"]},
+    {"name": "counted", "what": "how many files hold the word, in words", "for": "to read beside the share"},
+]
+DESIGN = {
+    "choice": "design",
+    "why": "the share of the files that hold the word is to be counted",
+    "name": NAME,
+    "settle": "What share of the text files in the working folder hold the word needle.",
+    "needs": NEEDS,
+    "known": "the files are a.txt and b.txt in the working folder",
+    "built_around": [COUNTER["name"]],
+}
+# The root's model leaves "asked" out, and gives nothing under "given": code adds the needs and the situation.
+RUN = {
+    "choice": "run",
+    "why": "the folder is built",
+    "runs": [{"episode": NAME, "settle": "what share of the files hold the word", "for": "weighing", "given": {}}],
+}
+# The root has the built Episode's stop rule tuned for its next run, weighing what a run keeps and saves evenly.
+REFINE = {"choice": "refine", "why": "its run went on after its last gain", "episode": NAME, "refine_for": {"kept": 0.5, "time_saved": 0.5}}
+# The refining Episode's tries, each a setting of the built Episode's stop rule, until its own stop rule ends it.
+REFINE_TRIES = [
+    {"choice": "try", "why": "stop sooner after the credit stops coming", "settings": {"worth": worth}}
+    for worth in (0.3, 0.5, 0.8, 1.2, 2.0, 3.0, 5.0, 8.0, 0.25, 0.22, 0.21, 0.4)
+]
+# The role refine_child asks its model under.
+REFINING = "refine_child"
 
 
-def _numbers(text):
-    return re.findall(r"-?\d+(?:\.\d+)?", text)
+def _root_goes(saved: Path) -> list:
+    """The root's goes, each with the seconds from the start of its first go at which it starts. ``saved`` is where
+    the run keeps the root's outputs, which a later command reads."""
+
+    return [
+        (NAMED, 0.0),  # 1: one claim, a limit in uses, a limit in seconds, one truth
+        ({"choice": "read_task", "why": "to see what the statement says"}, 10.0),  # 2
+        ({"choice": "carry_out", "why": "where things are", "command": "ls"}, 20.0),  # 3: prints a.txt and b.txt
+        ({"choice": "note", "why": "what the task provides", "items": [COUNTER, TEXTS]}, 30.0),  # 4
+        ({"choice": "note", "why": "once more", "items": [{**COUNTER, "what": "counts lines"}]}, 40.0),  # 5: the same name
+        ({"choice": "carry_out", "why": "try the counter", "command": "cat b.txt | wc -l"}, 50.0),  # 6: its first use
+        (DESIGN, 60.0),  # 7: design_child builds the folder around the counter, for the needs
+        (RUN, 70.0),  # 8: the folder runs
+        (REFINE, 75.0),  # 9: refine_child tunes the folder's stop rule on that run
+        ({"choice": "carry_out", "why": "scores over splits", "command": PRINTS_SCORES}, 80.0),  # 10: a calculation
+        ({"choice": "enter", "why": "the scores", "from_go": 10, "entries": ENTRIES[:1]}, 90.0),  # 11: calculated
+        ({"choice": "carry_out", "why": "ask the scorer", "command": PRINTS, "truth": SCORER["name"]}, 100.0),  # 12
+        ({"choice": "enter", "why": "the scorer's error", "from_go": 12, "entries": [{"claim": CLAIM["name"], "value": 0.23}]}, 110.0),
+        # 14: the listing of go 3 is no longer shown; its saved output is read again by a command.
+        ({"choice": "carry_out", "why": "what the listing printed", "command": f"grep -n 'txt' {saved / f'go_{LOOK_GO}_output.txt'}"}, 120.0),
+        (END, 130.0),  # 15
+        (END, TIME["amount"] + 100.0),  # 16: the seconds the task allows are spent, so the stop rule ends the root
+    ]
 
 
-def _printed_it(command, value):
-    """Whether a library command printed ``value`` and its own text does not hold it."""
+ROOT_GOES = _root_goes(Path("saved"))
+# read_task's answer: what the naming says, in read_task's form.
+READ_TASK_ANSWER = {
+    root_words.JUDGED_ON: [{"quantity": CLAIM["meaning"], "sentence": CLAIM["quoted_from_task"]}],
+    root_words.LIMITS: [
+        {"what": limit["what"], "unit": limit["unit"], "amount": limit["amount"], "sentence": limit["quoted_from_task"]}
+        for limit in (NAMED["limits"])
+    ],
+    root_words.TRUTHS: [
+        {"what": SCORER["what"], "about": CLAIM["meaning"], "uses_up": "one submission", "sentence": SCORER["quoted_from_task"]}
+    ],
+}
+# design_child's goes after its writes and its check go: a try, then reads, to its stop.
+TRY = {"choice": "try", "why": "see what one real go of the folder does"}
+AGAIN = {"choice": "read", "why": "look again", "file": "task.py"}
+MOST_DESIGN_GOES = 40
+# The role the built Episode asks its model for the counting command under.
+COUNTING = "writes the counting command"
+# A number nothing but the check go's made-up outcomes holds.
+MADE_UP = 918273645
+# The files the built Episode counts: 1 of the 2 holds the word.
+FILES = {"a.txt": "hay needle hay\nmore hay\nneedle again\n", "b.txt": "hay hay\n"}
+SHARE = count_out_of(1, len(FILES))
+# The one real command the built Episode runs: it works out and prints the count, the share and the lines of the
+# files of one-letter names, so the output a run keeps beside them is never counted.
+COUNTS = (
+    "python3 -c \"import glob; f = sorted(glob.glob('?.txt')); h = [x for x in f if 'needle' in open(x).read()]; "
+    "print('files holding the word:', len(h), 'of', len(f)); print('share:', len(h) / len(f)); "
+    "[print('lines in', x + ':', len(open(x).read().splitlines())) for x in f]\""
+)
+# What a check go makes up: what the command of a go of the folder prints, and what its model answers.
+MADE_UP_COMMANDS = [
+    {"command": "python3 count.py", "exit_code": 0, "output": "files holding the word: 1 of 2\nshare: 0.5\nlines in a.txt: 3\nlines in b.txt: 1\n"}
+]
+# The read_from_parent of the folder as it is first written: "settle" and "for" required under "given".
+UNFIXED_READ = (FIXED / "messages" / "read_from_parent.py").read_text(encoding="utf-8").replace(
+    "REQUIRED = ()", 'REQUIRED = ("settle", "for")'
+).replace('ACCEPTS = {', 'ACCEPTS = {\n    "settle": "what to settle",\n    "for": "what the parent does with it",')
+# What a grader says of a principle about the goal: it answers no, and says what is wrong.
+WRONG = "goal.py names no command whose output settles it"
 
-    return str(value) in _numbers(command["output"]) and str(value) not in _numbers(command["command"])
+ROOT, DESIGN_PATH, CHILD_PATH = ROOT_FOLDER.name, f"{ROOT_FOLDER.name}/{DESIGN_CHILD}", f"{ROOT_FOLDER.name}/{NAME}"
+REFINE_PATH = f"{ROOT}/{REFINE_CHILD}"
+GRADER = "episode_graders."
+TEXT_CHARS = settings_from({})["shown_text_chars"]
 
 
-def _reported(found, claim):
-    """The object in what was found that reports a number for ``claim``."""
+def _check():
+    message = {"settle": "s", "for": "f", "asked": [need["name"] for need in NEEDS], "given": {"needs": NEEDS}}
+    made_up = [{"sheet": SHARE, "share": 0.5, "counted": "1 of the 2 files hold the word", "lines_per_file": {"a.txt": MADE_UP}}]
+    with loaded(FIXED) as folder:
+        given = folder.parts["read_from_parent"].read_from_parent(copy.deepcopy(message))
+        summary = folder.parts["internal_summary"].internal_summary
+        more_established = [summary(copy.deepcopy(given), []), summary(copy.deepcopy(given), copy.deepcopy(made_up))]
+        counted_only = summary(copy.deepcopy(given), [{"counted": "1 of the 2 files hold the word"}])
+    return {
+        "choice": "check",
+        "why": "try the folder's parts",
+        "asked": message["asked"],
+        "given": message["given"],
+        "outcomes": made_up,
+        "more_established": more_established,
+        "unrelated_pairs": [],
+        "records": RECORDS,
+        "commands": MADE_UP_COMMANDS,
+        "answers": [{"command": "python3 count.py", "why": "it counts the files"}],
+        "filled_pairs": [[counted_only, more_established[1]]],
+    }
 
-    (reported,) = [value for value in found.values() if isinstance(value, dict) and value.get("claim") == claim]
-    return reported
+
+def _design_goes() -> list[dict]:
+    """design_child's goes: a write for each file of the folder, read_from_parent with the fault; a check go; a write
+    of read_from_parent as it is; a try; then reads to its stop."""
+
+    files = {path.relative_to(FIXED).as_posix(): path.read_text(encoding="utf-8") for path in sorted(FIXED.rglob("*.py"))}
+    files["messages/read_from_parent.py"] = UNFIXED_READ
+    writes = [{"choice": "write", "why": f"{file} is to be written", "file": file, "text": text} for file, text in files.items()]
+    fixed = (FIXED / "messages" / "read_from_parent.py").read_text(encoding="utf-8")
+    fix = {"choice": "write", "why": "the message the root builds is refused", "file": "messages/read_from_parent.py", "text": fixed}
+    return [*writes, _check(), fix, TRY] + [AGAIN] * MOST_DESIGN_GOES
 
 
-def _written(taken, value):
-    return [entry for entry in taken["written"] if entry["value"] == value]
+def _answered(request) -> dict:
+    """Every question the grader's ask carries, answered: a principle yes, quoting the first line of the first file it
+    was shown that the folder holds, but a principle about the goal no; a violation no."""
+
+    element = request.call_role[len(GRADER) :]
+    text = request.messages[-1]["content"]
+    files, questions = text.split("\nFILES\n", 1)[1].rsplit("\n\nQUESTIONS\n", 1)
+    shown = re.split(r"(?m)^=== (.+) ===\n", files)[1:]
+    file, held = next((file, held) for file, held in zip(shown[::2], shown[1::2]) if not held.startswith("(this folder has no"))
+    quote = next(line for line in held.splitlines() if line.strip())
+    kinds = {question["ask"]: question["kind"] for question in QUESTIONS[element]}
+    answers = []
+    for number, ask in re.findall(r"(?m)^(\d+)\. (.*)$", questions):
+        if kinds[ask] == PRINCIPLE and element != "goal":
+            answers.append({"question": int(number), "answer": "yes", "file": file, "quote": quote, "why": f"{file} says so"})
+        else:
+            why = WRONG if kinds[ask] == PRINCIPLE else "nothing in the files does that"
+            answers.append({"question": int(number), "answer": "no", "file": None, "quote": None, "why": why})
+    return {"answers": answers}
 
 
-def _claim_written(taken, claim):
-    """The numbers listed as only written that stood in the object reporting a number for ``claim``."""
+def _thawed(value):
+    """A form as the transport is handed it, read-only views and tuples within, as plain JSON."""
 
-    (piece,) = [name for name, value in taken["found"].items() if isinstance(value, dict) and value.get("claim") == claim]
-    return [entry["value"] for entry in taken["written"] if re.match(rf"{re.escape(piece)}\b", entry["where"])]
-
-
-def _shows(text, words):
-    """Whether a text the model was shown holds ``words``, as written or as JSON writes them inside a string."""
-
-    return words in text or json.dumps(words)[1:-1] in text
+    if isinstance(value, Mapping):
+        return {key: _thawed(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_thawed(item) for item in value]
+    return value
 
 
-def _holds(value, words):
-    """Whether any text inside a JSON value holds ``words``."""
+# The designing Episode's task, whose goes read the clock on a timeline of their own.
+DESIGN_TASK = Path(design_task.__file__).resolve()
 
-    if isinstance(value, str):
-        return words in value
-    if isinstance(value, dict):
-        return any(_holds(item, words) for item in value.values())
-    if isinstance(value, list):
-        return any(_holds(item, words) for item in value)
+
+def _designing() -> bool:
+    """Whether the clock is being read by a go of the designing Episode."""
+
+    frame = sys._getframe(1)
+    while frame is not None:
+        if Path(frame.f_code.co_filename).resolve() == DESIGN_TASK:
+            return True
+        frame = frame.f_back
     return False
 
 
-# -- the runs ----------------------------------------------------------------------
+class ScriptEnded(BaseException):
+    """The table has no answer left: the run went on past where the table ends."""
 
 
-def _copying(toy):
-    """A built Episode's sittings: three lines, then the other three, then a line that is not in todo.txt."""
+class Cut(BaseException):
+    """Ends the process right after one event is written, as a process that is cut off ends."""
 
-    return [
-        {"commands": [f"cd {toy.directory} && head -n 3 todo.txt > done.txt"], "account": "Copied the first three lines."},
-        {"commands": [f"cd {toy.directory} && tail -n +4 todo.txt >> done.txt"], "account": "Copied the other three."},
-        # Never reached: the built Episode's own stop rule ends it first, so done.txt never holds these.
-        *[{"commands": [f"cd {toy.directory} && echo not-a-line >> done.txt"], "account": "Added one more line."}] * 4,
+
+class World:
+    """Everything outside the process, scripted: the model and the clock.
+
+    A run and its continuation share one World, as a process cut off and the one that continues it share the
+    world outside them.
+    """
+
+    def __init__(self, base: Path):
+        self.base = base
+        self.working = base / "working"
+        self.working.mkdir(parents=True)
+        for file, text in FILES.items():
+            (self.working / file).write_text(text, encoding="utf-8")
+        self.out = base / "run"
+        self.saved = self.out.resolve() / "state" / "saved"
+        self.table = _root_goes(self.saved)
+        self.root_goes = [choice for choice, _ in self.table]
+        self.readings = [START + at for _, at in self.table]
+        self.design_goes = _design_goes()
+        self.refine_goes = list(REFINE_TRIES)
+        self.asked: list = []
+        # The time each go takes, as the runner measures it: one second a go, the same in every process.
+        self.ticks = itertools.count()
+        # The designing Episode's readings: one second apart, after the table's last reading.
+        self.design_readings = itertools.count(START + self.table[-1][1] + 1)
+
+    async def transport(self, request):
+        role = request.call_role or ""
+        if role.startswith(GRADER):
+            answer = _answered(request)
+        elif role == root_words.READ_TASK_ROLE:
+            answer = READ_TASK_ANSWER
+        elif role == COUNTING:
+            answer = {"command": COUNTS, "why": "it counts the files and prints the share"}
+        else:
+            script = {root_task.ROLE: self.root_goes, design_task.ROLE: self.design_goes, REFINING: self.refine_goes}[role]
+            if not script:
+                raise ScriptEnded(role)
+            answer = script.pop(0)
+        jsonschema.validate(answer, _thawed(request.answer_schema))
+        self.asked.append((role, request))
+        return ModelTransportResponse(text=json.dumps(answer), route={"model": "scripted"})
+
+    def now(self) -> float:
+        if _designing():
+            return float(next(self.design_readings))
+        if not self.readings:
+            raise ScriptEnded("clock")
+        return self.readings.pop(0)
+
+    def design_views(self) -> list[str]:
+        """What the designing Episode's model was shown at each of its asks."""
+
+        return [request.messages[-1]["content"] for role, request in self.asked if role == design_task.ROLE]
+
+    def counting_asks(self) -> int:
+        return sum(1 for role, _ in self.asked if role == COUNTING)
+
+    def run(self, cut=None) -> dict:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(clock, "time", SimpleNamespace(time=self.now))
+            patch.setattr(episode_folder_run, "time", SimpleNamespace(monotonic=lambda: float(next(self.ticks))))
+            if cut is not None:
+                written = folder_runner._Recorder.__call__
+
+                def record(recorder, event):
+                    written(recorder, event)
+                    if cut(event):
+                        raise Cut()
+
+                patch.setattr(folder_runner._Recorder, "__call__", record)
+            return asyncio.run(
+                run_task(
+                    STATEMENT,
+                    transport=self.transport,
+                    terminal=terminal_from({"GPAL_WORKING_DIRECTORY": str(self.working)}),
+                    out_dir=self.out,
+                    settings=settings_from({}),
+                )
+            )
+
+    def events(self, kind: str | None = None, episode: str | None = None) -> list[dict]:
+        lines = (self.out / folder_runner.RECORD).read_text(encoding="utf-8").splitlines()
+        return [
+            event
+            for event in map(json.loads, lines)
+            if (kind is None or event["event"] == kind) and (episode is None or event["episode"] == episode)
+        ]
+
+    def outcomes(self) -> list[dict]:
+        return [event["outcome"] for event in self.events("go", ROOT)]
+
+    def summary(self, count: int | None = None) -> dict:
+        outcomes = self.outcomes()
+        return internal_summary({"task": STATEMENT}, outcomes if count is None else outcomes[:count])
+
+    def views(self) -> dict[int, str]:
+        """The whole text the root was shown at each go, by go number."""
+
+        asks = [request for role, request in self.asked if role == root_task.ROLE]
+        return {go: request.messages[-1]["content"] for go, request in enumerate(asks, start=1)}
+
+    def shown(self) -> dict[int, dict]:
+        """What the root was shown of where it stands at each go, by go number."""
+
+        asks = [request for role, request in self.asked if role == root_task.ROLE]
+        return {go: _standing(request) for go, request in enumerate(asks, start=1)}
+
+
+@pytest.fixture(scope="module")
+def whole(tmp_path_factory):
+    """The run made whole, with no cut: its result and the world it ran in."""
+
+    world = World(tmp_path_factory.mktemp("whole"))
+    world.result = world.run()
+    return world
+
+
+# -- the run went as the table says ---------------------------------------------------------------------------------
+
+
+def test_the_run_makes_the_tables_goes_and_ends_by_its_own_stop_rule(whole):
+    outcomes = whole.outcomes()
+    assert [outcome.get("choice") for outcome in outcomes] == [
+        None if go == NOTED_AGAIN else choice["choice"] for go, (choice, _) in enumerate(ROOT_GOES, start=1)
     ]
+    assert [outcome["at"] for outcome in outcomes] == [at for _, at in ROOT_GOES]
+    # Only sussing out a name already in the situation was refused.
+    assert [go for go, outcome in enumerate(outcomes, start=1) if outcome.get("rejected")] == [NOTED_AGAIN]
+    stops = whole.events("stop", ROOT)
+    assert [event["stop"] for event in stops][-1] is True and not any(event["stop"] for event in stops[:-1])
+    assert whole.result["ended_by"] == "yield_stop" and whole.result["goes"] == len(ROOT_GOES)
+    # The built Episode ran its one real command once in the design's try and once in the root's run, and the run's
+    # report holds the share it printed.
+    assert whole.counting_asks() == 2
+    assert whole.events("report", CHILD_PATH)[0]["report"]["found"]["share"][0]["sheet"] == SHARE
 
 
-def _copier_answers(toy, asked=None, after_run=()):
-    """The root names its claim, has "copier" designed, runs it, makes the choices ``after_run``, and then chooses
-    end until its own stop rule ends it."""
-
-    return [toy.name_claims(), toy.design("copier"), toy.run_episode("copier", asked), *after_run, *toy.ends()]
+# -- what the task provides, sussed out and used -----------------------------------------------------------------------------
 
 
-def _copier_run(toy, copying=None, changes=None, asked=None, after_run=()):
-    """The root's run with "copier" designed from the example with ``changes`` ({file: text}) and run once."""
+def test_the_credit_rises_when_an_item_is_sussed_out_and_at_a_first_use_and_the_same_name_again_adds_nothing(whole):
+    credits = {event["go"]: event for event in whole.events("credit", ROOT)}
+    outcomes = whole.outcomes()
+    noted = whole.summary()[SITUATION]
 
-    return toy.run(
-        _copier_answers(toy, asked, after_run),
-        toy.designing(),
-        toy.writes_folder("copier", changes),
-        _copying(toy) if copying is None else copying,
-    )
-
-
-def _wrapped_report(body):
-    """The example's final_to_parent kept as messages/example_report.py, and a final_to_parent that changes it by ``body``."""
-
-    wrapping = (
-        '"""The example\'s report, changed for a test."""\n\n'
-        "from .example_report import OFFERS, final_to_parent as example_final_to_parent\n\n\n"
-        "def final_to_parent(summary, asked):\n"
-        "    report = example_final_to_parent(summary, asked)\n" + body + "    return report\n"
-    )
-    return {"messages/example_report.py": REPORT, "messages/final_to_parent.py": wrapping}
-
-
-# -- the whole run -------------------------------------------------------------------
+    # The two items, one quoted from the statement and one seen in what the listing printed, each as sussed out.
+    assert [item["name"] for item in noted] == [COUNTER["name"], TEXTS["name"]]
+    seen = noted[1]["seen_in"]
+    assert noted[0]["quoted_from_task"] == OFFERED and {part: seen[part] for part in TEXTS["seen_in"]} == TEXTS["seen_in"]
+    # Code adds the command carried out at that go and the file that keeps its whole output.
+    assert seen["command"] == outcomes[LOOK_GO - 1]["command"] and Path(seen["file"]).read_text(encoding="utf-8") == outcomes[LOOK_GO - 1]["output"]
+    assert TEXTS["seen_in"]["text"] in outcomes[LOOK_GO - 1]["output"]
+    assert credits[NOTE_GO]["credit_after"] > credits[NOTE_GO]["credit_before"]
+    # The same name again is refused and adds nothing; the item stays as first sussed out.
+    assert "already in your situation" in outcomes[NOTED_AGAIN - 1]["rejected"]["why"]
+    assert credits[NOTED_AGAIN]["credit_after"] == credits[NOTED_AGAIN]["credit_before"]
+    assert noted[0]["what"] == COUNTER["what"]
+    # The first command that held the counter's mark and exited 0 is its first use, and the credit rose again.
+    assert outcomes[FIRST_USE - 1][FIRST_USE_OF] == [COUNTER["name"]] and outcomes[FIRST_USE - 1]["exit_code"] == 0
+    assert credits[FIRST_USE]["credit_after"] > credits[FIRST_USE]["credit_before"]
+    assert noted[0]["tried"] == [FIRST_USE] and noted[1]["tried"] == []
 
 
-def test_the_root_has_a_copier_designed_runs_it_inside_one_go_takes_its_row_counted_from_one_and_every_episode_stops_itself(toy):
-    done = _copier_run(toy)
+def test_what_the_design_is_built_around_reaches_design_child_its_model_and_the_built_episode_at_its_run(whole):
+    handed = HANDED
+    given = whole.events("message", DESIGN_PATH)[0]["message"]["given"]
 
-    assert done.model.unscripted == [] and done.tools.unscripted == []
-    assert _asks_became_goes(toy, done)
-
-    # design_child was commissioned by the go that returned its commission, wrote the folder in sittings with the
-    # "file" tool set alone, and the folder passes every check made of it.
-    (designed,) = toy.commissioned("design")
-    assert designed["child"] == "design_child" and designed["request"]["name"] == "copier"
-    assert designed["taken"]["found"]["episode"] == "copier"
-    checks = designed["taken"]["found"]["checks"]
-    assert checks and all(check["passed"] for check in checks.values())
-    # It was given the claim the root had named, and so it also checked that the folder's report holds a row for it.
-    (design_message,) = toy.events("message", "root/design_child")
-    given_claims = design_message["message"]["given"]["claims"]
-    assert [(claim["name"], claim["meaning"]) for claim in given_claims] == [(toy.claim["name"], toy.claim["meaning"])]
-    assert checks["reports_rows"]["passed"] is True
-    # Its go is a sitting, so the checks saw that a go of it can look at what came back and adjust, and a go of it was
-    # made with stand-ins for its tools, every call one its tool takes.
-    assert checks["a_go_can_adjust"]["passed"] is True
-    assert checks["a_go_can_be_made"]["passed"] is True
-    assert toy.built["copier"].parent.is_absolute()
-    design_sittings = _tool_calls(toy, "root/design_child", "sitting")
-    assert design_sittings and all(call["arguments"]["toolsets"] == ["file"] for call in design_sittings)
-    assert _stopped_by_its_own_stop_rule(toy, "root/design_child")
-
-    # The copier copied the lines in two of its scripted sittings, and its own stop rule ended it.
-    assert done.tools.left("work") == len(_copying(toy)) - 2
-    assert toy.done_lines() == toy.lines
-    assert _stopped_by_its_own_stop_rule(toy, "root/copier")
-    assert len(toy.events("report", "root/copier")) == 1
-
-    # Its whole run was one go of the root: it was commissioned by that go, every event of it lies between that
-    # go's commission and the go's own outcome, and the root's model was not asked meanwhile.
-    (run_go,) = _go_numbers(toy, "root", "run")
-    events = toy.all_events()
-    commission = next(i for i, e in enumerate(events) if e["event"] == "commission" and e["episode"] == "root" and e["go"] == run_go)
-    outcome = next(i for i, e in enumerate(events) if e["event"] == "go" and e["episode"] == "root" and e["go"] == run_go)
-    copier = [i for i, e in enumerate(events) if e["episode"] == "root/copier"]
-    assert commission < min(copier) and max(copier) < outcome
-    assert all(events[i]["episode"] != "root" or events[i]["event"] == "taken" for i in range(commission + 1, outcome))
-    (message,) = toy.events("message", "root/copier")
-    assert (message["parent_run"], message["parent_go"]) == (toy.events("message", "root")[0]["run"], run_go)
-
-    # Its one report gave the count with the go of its run, counted from 1 as the record counts goes; that is taken
-    # as a row for the claim, holding the command code found: the last of that go's library commands that printed
-    # the count and whose own text does not hold it, counted from 1.
-    (ran,) = toy.commissioned("run")
-    assert ran["child"] == "copier"
-    taken = ran["taken"]
-    (report,) = toy.events("report", "root/copier")
-    assert {part: taken[part] for part in ("found", "not_settled", "needs")} == report["report"]
-    reported = _reported(taken["found"], toy.claim["name"])
-    assert reported["value"] == len(toy.lines)
-    assert reported["go"] in [event["go"] for event in toy.events("go", "root/copier")]
-    (row,) = taken["rows"]
-    commands = _library_commands(toy, "root/copier", reported["go"])
-    printed = commands[row["command"] - 1]
-    assert _printed_it(printed, len(toy.lines))
-    assert not any(_printed_it(later, len(toy.lines)) for later in commands[row["command"] :])
-    assert taken["rows"] == [
-        {
-            "claim": toy.claim["name"],
-            "value": len(toy.lines),
-            "episode": "copier",
-            "run": 1,
-            "go": reported["go"],
-            "command": row["command"],
-            "exit_code": printed["exit_code"],
-            "printed_by": printed["command"],
-        }
-    ]
-    assert _claim_written(taken, toy.claim["name"]) == []
-    ((before, after),) = _credit_around(toy, "root", "run")
-    assert after > before
-    # The row reached the root's sheet for the claim, and the root's report shows it there.
-    (claimed,) = done.result["report"]["found"]["claims"]
-    assert claimed["name"] == toy.claim["name"]
-    assert claimed["shown"] == taken["rows"]
-    assert (claimed["stands"]["stands_at"], claimed["stands"]["runs"]) == (len(toy.lines), 1)
-
-    # The root chose end and went on being asked until its own stop rule ended it, its script not used up.
-    assert _stopped_by_its_own_stop_rule(toy, "root")
-    assert done.result["ended_by"] == "yield_stop" and done.result["credit"] == after
-    assert done.model.left(toy.roles.root) > 0
-    assert json.loads((toy.out / "result.json").read_text())["credit"] == done.result["credit"]
+    assert given[SITUATION] == handed
+    assert given["time"] == {"allowed": TIME["amount"], "elapsed": ROOT_GOES[DESIGN_GO - 1][1]}
+    assert whole.design_views()
+    for text in whole.design_views():
+        assert "WHAT THE EPISODE IS TO BE BUILT AROUND" in text and "THE TIME" in text
+        assert all(COUNTER[part] in text for part in ("name", "what", "how", "mark"))
+        assert COUNTER["can_show"][0]["quoted"] in text and COUNTER["covers"][0] in text
+    # The built Episode is handed it again in the message of its run, whatever the root's model wrote there.
+    assert whole.events("message", CHILD_PATH)[0]["message"]["given"][SITUATION] == handed
+    assert SITUATION not in RUN["runs"][0]["given"]
+    # It was built around it, as the summary and the checks of its design say.
+    assert whole.summary()["episodes"][NAME]["built_around"] == [COUNTER["name"]]
+    assert whole.events("report", DESIGN_PATH)[0]["report"]["found"]["checks"]["built_around_used"]["passed"] is True
 
 
-def test_each_go_of_the_root_and_of_design_child_made_a_choice_that_the_form_its_ask_carried_names(toy):
-    """Each ask goes to the model service with the form of its answer, and that form names the choice the go made."""
+def test_the_needs_reach_design_child_every_ask_of_its_model_and_the_built_episodes_run_message(whole):
+    given = whole.events("message", DESIGN_PATH)[0]["message"]["given"]
+    assert given["needs"] == NEEDS
+    for text in whole.design_views():
+        assert "WHAT ITS PARENT NEEDS BACK, NEED BY NEED" in text
+        assert all(need["name"] in text and need["what"] in text for need in NEEDS)
+    # The run message: code adds the needs under "given", and every need is asked, since the root's request names none.
+    message = whole.events("message", CHILD_PATH)[0]["message"]
+    assert message["given"]["needs"] == NEEDS and "needs" not in RUN["runs"][0]["given"]
+    assert message["asked"] == [need["name"] for need in NEEDS] and "asked" not in RUN["runs"][0]
+    # The claim it was built for, with what it is about and its conditions, reaches design_child, its model and the run.
+    claim = {part: CLAIM[part] for part in ("name", "meaning", "about", "conditions")}
+    assert given["claims"] == [claim] and message["given"]["claims"] == [claim] and "claims" not in RUN["runs"][0]["given"]
+    assert all(f"It is about: {CLAIM['about'][0]}." in text for text in whole.design_views())
 
-    done = _copier_run(toy)
-    assert done.model.unscripted == [] and _asks_became_goes(toy, done)
-    made = {
-        toy.roles.root: [event["outcome"].get("choice") for event in toy.events("go", "root")],
-        toy.roles.design: [event["outcome"].get("did") for event in toy.events("go", "root/design_child")],
+
+def test_the_binding_check_tries_the_roots_own_message_and_reader_failing_while_a_piece_is_required_the_root_never_gives(whole):
+    goes = [go["outcome"] for go in whole.events("go", DESIGN_PATH)]
+    bound = [go["checks"]["needs_come_back"] for go in goes if "checks" in go]
+    # read_from_parent was written requiring "settle" and "for" as pieces under "given": once the folder loads, the
+    # message the root's code builds gives neither there, so it is refused, and the reason says where each belongs.
+    refusing = next(found for found in bound if "message_refused" in found["seen"])
+    assert not refusing["passed"]
+    refused = " ".join(refusing["seen"]["message_refused"])
+    assert "'settle' is required by" in refused and "as a piece under 'given'" in refused and "another thing" in refused
+    # Once a write gave it as it is, the message is taken and the trial report is one a run takes.
+    fixed = next(index for index, found in enumerate(bound) if found["passed"])
+    assert all(found["passed"] for found in bound[fixed:])
+    seen = bound[fixed]["seen"]
+    assert {need["name"] for need in NEEDS} <= set(seen["found"]) | set(seen["not_settled"])
+    # The message it was tried on gives under "given" exactly what the root's code gave the real run there.
+    real = whole.events("message", CHILD_PATH)[0]["message"]
+    trial = needs_check.run_message(DESIGN["settle"], NEEDS, HANDED, real["given"]["claims"])
+    assert trial["given"] == {piece: real["given"][piece] for piece in trial["given"]} and trial["asked"] == real["asked"]
+    assert whole.events("report", DESIGN_PATH)[0]["report"]["found"]["checks"]["needs_come_back"]["passed"] is True
+    assert whole.events("report", DESIGN_PATH)[0]["report"]["found"]["checks"]["credit_rises_with_needs"]["passed"] is True
+
+
+# -- the designing Episode in the record ------------------------------------------------------------------------------
+
+
+def test_the_record_holds_the_design_run_with_code_checks_and_a_sheet_for_every_element_and_its_credit_is_the_scoring_sheets(whole):
+    every_go = whole.events("go", DESIGN_PATH)
+    credits = whole.events("credit", DESIGN_PATH)
+    given = whole.events("message", DESIGN_PATH)[0]["message"]["given"]
+    assert len(every_go) == len(credits) > 2
+    assert {go["outcome"]["did"] for go in every_go} == {"write", "check", "read", "try"}
+    # A read or a try changed nothing and was not checked; every write and check go was.
+    goes, credits = zip(*((go, credit) for go, credit in zip(every_go, credits) if go["outcome"]["did"] not in ("read", "try")))
+    for go, credit in zip(goes, credits):
+        outcome = go["outcome"]
+        assert outcome["checks"] and all(isinstance(found["passed"], bool) for found in outcome["checks"].values())
+        assert set(outcome["sheets"]) == set(ELEMENTS) and all(sheet["failed"] is None for sheet in outcome["sheets"].values())
+        # Every yes a grader gave quoted lines the folder holds, and code found every one.
+        assert all(
+            each["quote_found"]
+            for sheet in outcome["sheets"].values()
+            for each in sheet["questions"]
+            if each["by"] == "grader" and each["answer"] == "yes"
+        )
+        assert credit["credit_after"] == outcome["scoring"]["credit"]
+    # The check go made every check this design has, and every write after it made them all again.
+    first_check = next(index for index, go in enumerate(goes) if go["outcome"]["did"] == "check")
+    assert all(set(go["outcome"]["checks"]) == set(checks_of(given)) for go in goes[first_check:])
+    # It ended by its own stop rule, and its report is of the folder as the last go left it.
+    assert whole.events("stop", DESIGN_PATH)[-1]["stop"] is True
+    report = whole.events("report", DESIGN_PATH)[0]
+    assert report["report"]["found"]["sheets"] == goes[-1]["outcome"]["sheets"]
+    assert report["credit"] == report["report"]["found"]["scoring"]["credit"] == whole.events("credit", DESIGN_PATH)[-1]["credit_after"]
+    # Once the check go gave made-up commands, what passes_on_what_matters measured is a column of the credit.
+    assert goes[-1]["outcome"]["measured"]["seen"]["share"] == report["report"]["found"]["scoring"]["columns"]["passes_on_what_matters"]
+
+
+def test_the_designs_report_carries_nothing_made_up_and_shows_the_episode_never_run_until_it_runs(whole):
+    # The check go's made-up outcomes held the number, and the designing Episode's own record keeps them ...
+    check = next(go["outcome"] for go in whole.events("go", DESIGN_PATH) if go["outcome"]["did"] == "check")
+    assert str(MADE_UP) in json.dumps(check["made_up"])
+    # ... and nothing of them is in its report, in the root's summary, or in anything the root was shown.
+    assert str(MADE_UP) not in json.dumps(whole.events("report", DESIGN_PATH)[0]["report"])
+    assert str(MADE_UP) not in json.dumps(whole.summary())
+    assert not any(str(MADE_UP) in text for text in whole.views().values())
+    # Until the run go is made the Episode is shown as never run; after it, as run once.
+    for go, standing in whole.shown().items():
+        if go > DESIGN_GO:
+            ran = go > RUN_GO
+            assert standing["episodes"][NAME]["never_run"] is (not ran) and standing["episodes"][NAME]["runs"] == int(ran), go
+            assert whole.summary(go - 1)["episodes"][NAME]["never_run"] is (not ran)
+
+
+def test_the_root_is_shown_of_a_design_what_steers_and_no_quoted_line(whole):
+    design = whole.summary()["episodes"][NAME]["design"]
+    shown = whole.shown()[DESIGN_GO + 1]
+    entry = shown["episodes"][NAME]
+    last = entry["design"]
+    # The design is shown once, under "episodes"; the last go says where it stands.
+    assert shown["last"]["commissioned"][0]["design"] == root_view.DESIGN_STANDS.format(name=NAME)
+    checks = design["checks"]
+    assert last["checks_passed"] == f"{sum(found['passed'] for found in checks.values())} of {len(checks)}"
+    assert set(last.get("not_passed", {})) == {name for name, found in checks.items() if not found["passed"]}
+    for element, sheet in design["sheets"].items():
+        line = last["elements"][element]
+        assert line.startswith(f"{sheet['principles']['followed']} of {sheet['principles']['of']} principles followed")
+        assert f"{sheet['violations']['found']} of {sheet['violations']['of']} violations found" in line
+    # Each question answered against the folder, and only those, with what is wrong; a grader's no among them.
+    against = [(element, each) for element, sheet in design["sheets"].items() for each in sheet["questions"] if not each["counts"]]
+    assert len(last["against"]) == len(against) and any(WRONG in line for line in last["against"])
+    assert all(line.startswith(f"{element}: {each['question']}") for line, (element, each) in zip(last["against"], against))
+    # What it was built around and that it has not run stand beside it.
+    assert entry["built_around"] == [COUNTER["name"]] and entry["never_run"] is True
+    # No line a grader or code quoted from the folder is shown at any go.
+    quotes = {each["quote"] for sheet in design["sheets"].values() for each in sheet["questions"] if each["quote"]}
+    assert quotes and not any(quote in text for quote in quotes for text in whole.views().values())
+
+
+def test_the_designs_try_makes_one_real_go_whose_reading_raises_its_credit_and_reaches_the_roots_view(whole):
+    every_go = whole.events("go", DESIGN_PATH)
+    credits = {event["go"]: event for event in whole.events("credit", DESIGN_PATH)}
+    [tried] = [go for go in every_go if go["outcome"]["did"] == "try"]
+    # The first try is given one second, which the runner turns into exactly one real go of the folder as it stood.
+    assert tried["outcome"]["seconds"] == design_task.FIRST_TRY_SECONDS
+    [entry] = tried["outcome"]["commissioned"]
+    tried_path = f"{DESIGN_PATH}/{NAME}"
+    assert len(whole.events("go", tried_path)) == 1 and entry["ended_by"] == "time_given"
+    # It was sent what the root's own code gives a run of it: the same pieces under "given", every need asked.
+    sent, real = (whole.events("message", path)[0]["message"] for path in (tried_path, CHILD_PATH))
+    assert sent["given"] == real["given"] and sent["asked"] == real["asked"]
+    # What was kept of it is the tests' reading, never its goes; its share is a column of the design's credit.
+    taken = entry["taken"]
+    assert taken["goes"] == 1 and taken["levels"]["real"] is not None and "calls" not in json.dumps(taken)
+    assert credits[tried["go"]]["credit_after"] > credits[tried["go"]]["credit_before"]
+    found = whole.events("report", DESIGN_PATH)[0]["report"]["found"]
+    assert found["tests"]["levels"]["real"] == taken["levels"]["real"] == found["scoring"]["columns"]["real"]
+    assert found["never_run"] is False
+    # The root sees the three shares and what the try showed before it runs the Episode.
+    lines = whole.shown()[DESIGN_GO + 1]["episodes"][NAME]["design"]["tests"]
+    assert lines[0].startswith("static ") and "real" in lines[0]
+    assert lines[1].startswith("its real run made 1 goes and ended by the time given")
+
+
+# -- what the root's summary shows -------------------------------------------------------------------------------------
+
+
+def test_the_summary_shows_the_designs_sheets_and_the_childs_run_and_what_came_of_it(whole):
+    summary = whole.summary()
+    built = summary["episodes"][NAME]
+    designed = whole.events("report", DESIGN_PATH)[0]["report"]["found"]
+    assert {part: built["design"][part] for part in ("checks", "sheets", "scoring")} == {
+        part: designed[part] for part in ("checks", "sheets", "scoring")
     }
-    for role, choices in made.items():
-        forms = done.model.forms(role)
-        assert choices and len(forms) == len(choices), role
-        for form, choice in zip(forms, choices):
-            assert form["type"] == "object" and choice in form["properties"]["choice"]["enum"], (role, choice)
-
-
-def test_the_message_a_built_episode_is_sent_holds_no_path_of_the_episodes_directory_and_not_the_task_statement(toy):
-    done = _copier_run(toy)
-
-    assert done.model.unscripted == [] and _asks_became_goes(toy, done)
-    episodes = str(toy.built["copier"].parent)  # the directory the Episode folders of the run are written in
-    (message,) = toy.events("message", "root/copier")
-    assert message["message"]["given"] == toy.given
-    sent = json.dumps(message["message"])
-    assert episodes not in sent and toy.task not in sent
-    # The root could not have passed that directory on: its model is never shown it.
-    assert all(episodes not in text for text in done.model.texts(toy.roles.root))
-    sittings = _tool_calls(toy, "root/copier", "sitting")
-    assert sittings and all(toy.task not in call["arguments"]["text"] for call in sittings)
-    # The root's own model was shown the task statement: what the copier was not sent, the root had.
-    assert all(toy.task in text for text in done.model.texts(toy.roles.root))
-
-
-# -- numbers that are not rows -------------------------------------------------------
-
-# The example's tools with run_command written in the folder: it runs the command with bash in the working folder,
-# but not through the run's terminal, and nothing it returns is a command of the run.
-OWN_RUN_COMMAND = {
-    "example_episode.py": EXAMPLE["episode.py"],
-    "episode.py": '''"""The example's tools, with run_command written in this folder instead of bound from the library."""
-
-import subprocess
-
-from method_loop.episode_folder_run import supplied
-
-from .example_episode import TOOLS as LIBRARY_TOOLS
-
-
-async def run_command(command):
-    done = subprocess.run(["bash", "-c", command], cwd=supplied("terminal")["cwd"], capture_output=True, text=True)
-    return {"command": command, "exit_code": done.returncode, "output": done.stdout + done.stderr}
-
-
-TOOLS = {**LIBRARY_TOOLS, "run_command": run_command}
-''',
-}
-
-
-def test_a_built_episode_whose_outcome_lists_a_command_no_library_call_ran_gets_no_row_for_its_number(toy):
-    done = _copier_run(toy, changes=OWN_RUN_COMMAND)
-
-    assert done.model.unscripted == [] and _asks_became_goes(toy, done)
-    # design_child's checks told the root that a tool of the folder is its own.
-    (designed,) = toy.commissioned("design")
-    assert designed["taken"]["found"]["checks"]["binds_library_tools"]["passed"] is False
-
-    # The folder's own run_command really ran the measuring command and printed the count; the record names it as
-    # no library tool, and the sitting, bound from the library, as the library's.
-    own = _tool_calls(toy, "root/copier", "run_command")
-    assert own and all(call["library"] is None for call in own)
-    assert all(call["library"] == SITTING for call in _tool_calls(toy, "root/copier", "sitting"))
-    returns = [event for event in toy.events("tool_return", "root/copier") if event["tool"] == "run_command"]
-    assert any(str(len(toy.lines)) in _numbers(event["returned"]["output"]) for event in returns)
-    assert toy.done_lines() == toy.lines
-
-    # The count it reported was printed only by the folder's own run_command, which is no library call: it is only
-    # written.
-    (ran,) = toy.commissioned("run")
-    taken = ran["taken"]
-    assert _reported(taken["found"], toy.claim["name"])["value"] == len(toy.lines)
-    assert taken["rows"] == []
-    assert _claim_written(taken, toy.claim["name"]) == [len(toy.lines)]
-    ((before, after),) = _credit_around(toy, "root", "run")
-    assert after == before
-    assert _stopped_by_its_own_stop_rule(toy, "root/copier")
-    assert _stopped_by_its_own_stop_rule(toy, "root")
-
-
-CLAIMED = 4817  # printed only by a command whose own text holds it
-# The example's report with its count replaced by CLAIMED, at the first go and no command named, so code looks
-# through every command of that go for it.
-ONLY_WRITTEN = _wrapped_report(
-    "    for value in report['found'].values():\n"
-    "        if isinstance(value, dict) and 'claim' in value:\n"
-    f"            value.update({{'value': {CLAIMED}, 'go': 1}})\n"
-    "            value.pop('command', None)\n"
-)
-
-
-def test_a_number_printed_only_by_a_command_whose_own_text_holds_it_holds_nothing(toy):
-    telling = [
-        {
-            "commands": [f"cd {toy.directory} && cp todo.txt done.txt && echo done.txt now holds {CLAIMED} lines"],
-            "account": f"done.txt now holds {CLAIMED} lines.",
-        }
-    ] * 4
-    done = _copier_run(toy, telling, ONLY_WRITTEN)
-
-    assert done.model.unscripted == [] and _asks_became_goes(toy, done)
-    first = _library_commands(toy, "root/copier", 1)[0]
-    assert str(CLAIMED) in _numbers(first["output"]) and str(CLAIMED) in _numbers(first["command"])
-    (ran,) = toy.commissioned("run")
-    taken = ran["taken"]
-    reported = _reported(taken["found"], toy.claim["name"])
-    assert reported["value"] == CLAIMED and "command" not in reported
-    assert taken["rows"] == []
-    assert _claim_written(taken, toy.claim["name"]) == [CLAIMED]
-    ((before, after),) = _credit_around(toy, "root", "run")
-    assert after == before
-    assert toy.done_lines() == toy.lines  # the lines were copied; the number reported for them was only written
-    assert _stopped_by_its_own_stop_rule(toy, "root/copier")
-    assert _stopped_by_its_own_stop_rule(toy, "root")
-
-
-# The example's report with its true count attributed to the first command of its go.
-WRONG_COMMAND = _wrapped_report(
-    "    for value in report['found'].values():\n"
-    "        if isinstance(value, dict) and 'claim' in value:\n"
-    "            value['command'] = 1\n"
-)
-
-
-def test_a_number_attributed_to_a_command_that_did_not_print_it_holds_nothing(toy):
-    done = _copier_run(toy, changes=WRONG_COMMAND)
-
-    assert done.model.unscripted == [] and _asks_became_goes(toy, done)
-    (ran,) = toy.commissioned("run")
-    taken = ran["taken"]
-    reported = _reported(taken["found"], toy.claim["name"])
-    assert reported["value"] == len(toy.lines) and reported["command"] == 1
-    commands = _library_commands(toy, "root/copier", reported["go"])
-    # Another command of the same go did print it; that does not make the number named for command 1 a row.
-    assert str(len(toy.lines)) not in _numbers(commands[0]["output"])
-    assert any(str(len(toy.lines)) in _numbers(command["output"]) for command in commands[1:])
-    assert taken["rows"] == []
-    assert _claim_written(taken, toy.claim["name"]) == [len(toy.lines)]
-    ((before, after),) = _credit_around(toy, "root", "run")
-    assert after == before
-    assert _stopped_by_its_own_stop_rule(toy, "root")
-
-
-# The example's task with entries in each outcome's "commands" that are not commands.
-MALFORMED = {
-    "example_task.py": EXAMPLE["task.py"],
-    "task.py": '''"""The example's task, with entries in its outcome's commands that are not commands."""
-
-from .example_task import go as example_go
-
-NOT_COMMANDS = [None, "cd lists", 7, ["copied", 6], {"command": 6}, {"command": "wc -l", "exit_code": "none", "output": None}]
-
-
-async def go(summary, tools, children):
-    outcome = await example_go(summary, tools, children)
-    return {**outcome, "commands": [*outcome.get("commands", []), *NOT_COMMANDS]}
-''',
-}
-
-
-def test_a_built_episode_whose_outcomes_hold_malformed_command_entries_does_not_end_the_run(toy):
-    done = _copier_run(toy, changes=MALFORMED, after_run=[toy.look_inside("copier")])
-
-    assert done.model.unscripted == [] and _asks_became_goes(toy, done)
-    assert all(None in outcome["commands"] for outcome in toy.outcomes("root/copier"))
-    # The row is taken from what the library's tools returned, whatever the outcome lists.
-    (ran,) = toy.commissioned("run")
-    taken = ran["taken"]
-    reported = _reported(taken["found"], toy.claim["name"])
-    (row,) = taken["rows"]
-    printed = _library_commands(toy, "root/copier", reported["go"])[row["command"] - 1]
-    assert row["printed_by"] == printed["command"] and _printed_it(printed, len(toy.lines))
-    # Looking inside showed each go, numbered from 1, with the commands the library's tools ran in it.
-    (looked,) = toy.outcomes("root", "look_inside")
-    assert [shown["go"] for shown in looked["shown"]] == [event["go"] for event in toy.events("go", "root/copier")]
-    assert all(shown["commands"] == _library_commands(toy, "root/copier", shown["go"]) for shown in looked["shown"])
-    assert _stopped_by_its_own_stop_rule(toy, "root")
-    assert done.result["ended_by"] == "yield_stop"
-
-
-EXPECTED = 42  # what the built Episode expects; its first sitting printed it
-# The example's report offering "expected" too: what the Episode expects, as a plain number.
-EXPECTING = {
-    "messages/example_report.py": REPORT,
-    "messages/final_to_parent.py": f'''"""The example's report, which also says, as a plain number, what the Episode expects."""
-
-from .example_report import OFFERS as EXAMPLE_OFFERS, final_to_parent as example_final_to_parent
-
-OFFERS = {{**EXAMPLE_OFFERS, "expected": "what it expects the count to come to after seven files like todo.txt"}}
-
-
-def final_to_parent(summary, asked):
-    report = example_final_to_parent(summary, [piece for piece in asked if piece != "expected"])
-    if "expected" in asked:
-        report["found"]["expected"] = {{"expected_lines_copied": {EXPECTED}}}
-    return report
-''',
-}
-
-
-def test_an_expected_value_a_built_episode_writes_as_a_plain_number_is_listed_as_written_and_holds_nothing(toy):
-    copying = _copying(toy)
-    copying[0] = {**copying[0], "commands": [*copying[0]["commands"], f"cd {toy.directory} && awk 'END {{print NR * 7}}' todo.txt"]}
-    done = _copier_run(toy, copying, EXPECTING, asked=(*toy.asked, "expected"))
-
-    assert done.model.unscripted == [] and _asks_became_goes(toy, done)
-    # A command of the run printed the number the Episode expects, and its own text does not hold it.
-    printed = [command for command in _library_commands(toy, "root/copier", 1) if str(EXPECTED) in _numbers(command["output"])]
-    assert printed and all(str(EXPECTED) not in _numbers(command["command"]) for command in printed)
-    (ran,) = toy.commissioned("run")
-    taken = ran["taken"]
-    assert taken["found"]["expected"] == {"expected_lines_copied": EXPECTED}
-    # It is listed as written, where it stood, and no row holds it; the count the Episode measured is a row.
-    (written,) = _written(taken, EXPECTED)
-    assert "expected" in written["where"]
-    assert all(row["value"] != EXPECTED for row in taken["rows"])
-    assert [row["value"] for row in taken["rows"]] == [len(toy.lines)]
-    assert _stopped_by_its_own_stop_rule(toy, "root")
-
-
-# -- a built Episode's run that fails -------------------------------------------------
-
-# The example's report carrying a part that is not part of a report.
-ACCOUNTED = {
-    "messages/example_report.py": REPORT,
-    "messages/final_to_parent.py": '''"""The example's report with a part that is not part of a report."""
-
-from .example_report import OFFERS, final_to_parent as example_final_to_parent
-
-
-def final_to_parent(summary, asked):
-    return {**example_final_to_parent(summary, asked), "account": "how the lines were copied"}
-''',
-}
-
-
-def test_a_built_episode_whose_report_is_refused_is_a_failed_run_the_root_is_shown_and_goes_on_from(toy):
-    done = _copier_run(toy, changes=ACCOUNTED)
-
-    assert done.model.unscripted == [] and done.tools.unscripted == [] and _asks_became_goes(toy, done)
-    assert _stopped_by_its_own_stop_rule(toy, "root/design_child")
-    # design_child's checks saw that what the folder reports is not a report, and said so.
-    (designed,) = toy.commissioned("design")
-    report_check = designed["taken"]["found"]["checks"]["report_is_a_report"]
-    assert report_check["passed"] is False and "account" in report_check["reason"]
-
-    # The built Episode did its work and its own stop rule ended it; then its report was refused, so it sent none.
-    assert toy.done_lines() == toy.lines
-    assert [event["stop"] for event in toy.events("stop", "root/copier")][-1] is True
-    assert toy.events("report", "root/copier") == []
-    (failed,) = toy.events("failed", "root/copier")
-    (ran,) = toy.commissioned("run")
-    assert "taken" not in ran and ran["failed"] == failed["failed"]
-    assert "root/copier" in ran["failed"] and "account" in ran["failed"]
-    ((before, after),) = _credit_around(toy, "root", "run")
-    assert after == before
-
-    # The root was not ended by it: its next choice was shown the failure as the root received it, its own stop
-    # rule ended it, and its report carries the failure.
-    (run_go,) = _go_numbers(toy, "root", "run")
-    shown_next = done.model.texts(toy.roles.root)[run_go]
-    assert _shows(shown_next, ran["failed"])
-    assert len(toy.events("go", "root")) > run_go
-    assert _stopped_by_its_own_stop_rule(toy, "root")
-    assert _holds(done.result["report"], ran["failed"])
-
-
-# -- the root's own steps ---------------------------------------------------------------
-
-
-def test_the_roots_own_carry_out_runs_one_command_and_a_number_it_printed_is_entered_and_counts(toy):
-    command = f"cd {toy.directory} && cp todo.txt done.txt && awk 'END {{print NR}}' done.txt"
-    never_printed = 4817
-    done = toy.run([toy.name_claims(), toy.carry_out(command), toy.enter(2, [len(toy.lines), never_printed]), *toy.ends()])
-
-    assert done.model.unscripted == [] and _asks_became_goes(toy, done)
-    # The one command ran, once, through the root's own run_command, and what it printed is in the go's outcome.
-    calls = _tool_calls(toy, "root", "run_command")
-    assert [call["arguments"]["command"] for call in calls] == [command]
-    assert [call["library"] for call in calls] == [RUN_COMMAND]
-    assert done.tools.ran == [command]
-    (carried,) = toy.outcomes("root", "carry_out")
-    assert (carried["command"], carried["exit_code"]) == (command, 0)
-    assert carried["output"].split() == [str(len(toy.lines))]
-    assert toy.done_lines() == toy.lines
-
-    # The number it printed is a row of the root's own, its go and its one command counted from 1; the number it
-    # never printed is only written.
-    (carry_go,) = _go_numbers(toy, "root", "carry_out")
-    (entering,) = toy.outcomes("root", "enter")
-    assert entering["from_go"] == carry_go
-    assert entering["rows"] == [
-        {
-            "claim": toy.claim["name"],
-            "value": len(toy.lines),
-            "episode": "root",
-            "run": 1,
-            "go": carry_go,
-            "command": 1,
-            "exit_code": carried["exit_code"],
-            "printed_by": command,
-        }
-    ]
-    assert [entry["value"] for entry in entering["written"]] == [never_printed]
-    ((carry_before, carry_after),) = _credit_around(toy, "root", "carry_out")
-    ((enter_before, enter_after),) = _credit_around(toy, "root", "enter")
-    assert carry_after == carry_before and enter_after > enter_before
-    assert _stopped_by_its_own_stop_rule(toy, "root")
-    assert done.result["credit"] == enter_after
-
-
-def test_a_refused_model_answer_is_a_go_that_did_nothing_and_the_next_go_shows_it(toy):
-    misquoted = {**toy.claim, "quoted_from_task": "judged on how loud the lines are"}
-    done = toy.run([toy.name_claims(misquoted), toy.name_claims(), *toy.ends()])
-
-    assert done.model.unscripted == [] and _asks_became_goes(toy, done)
-    refused, named, *_ = toy.outcomes("root")
-    assert refused["nothing_done"] is True
-    assert "how loud the lines are" in refused["rejected"]["gave"]
-    assert "quoted_from_task" in refused["rejected"]["why"]
-    # The next go showed the model what it gave and why it was refused, and it then named the claim.
-    shown_next = done.model.texts(toy.roles.root)[1]
-    assert _shows(shown_next, refused["rejected"]["why"]) and "how loud the lines are" in shown_next
-    assert named["claims"][0]["quoted_from_task"] == toy.claim["quoted_from_task"]
-    # The refused go was a go of the root's record like any other, and the root's own stop rule ended it.
-    assert toy.events("credit", "root")[0]["go"] == 1
-    assert _stopped_by_its_own_stop_rule(toy, "root")
-
-
-# -- runs that are cut off and continued ------------------------------------------------
-
-
-def test_a_run_cut_after_every_event_and_continued_each_time_reaches_the_same_credit_and_makes_nothing_twice(toys):
-    whole_toy, cut_toy = toys("whole"), toys("cut")
-    whole = _copier_run(whole_toy)
-    whole_events = whole_toy.all_events()
-
-    pieces = cut_toy.run_in_pieces(
-        _copier_answers(cut_toy),
-        cut_toy.designing(),
-        cut_toy.writes_folder("copier"),
-        _copying(cut_toy),
-        most=3 * len(whole_events),
+    ran = whole.events("report", CHILD_PATH)
+    assert built["runs"] == len(ran) == 1
+    # The request is the message the root's choice wrote for it.
+    assert built["last_run"]["request"] == {part: value for part, value in RUN["runs"][0].items() if part != "episode"}
+    assert {part: built["last_run"][part] for part in ("found", "not_settled", "needs")} == {
+        part: ran[0]["report"][part] for part in ("found", "not_settled", "needs")
+    }
+
+
+def test_the_summary_and_view_hold_what_the_run_found_as_it_came_and_the_report_is_kept_whole(whole):
+    report = whole.events("report", CHILD_PATH)[0]["report"]
+    last = whole.summary(RUN_GO)["episodes"][NAME]["last_run"]
+    assert (last["found"], last["not_settled"]) == (report["found"], report["not_settled"])
+    # The view shows every piece found, the lines of each file that no need names among them.
+    shown = whole.shown()[RUN_GO + 1]["episodes"][NAME]["last_run"]
+    assert list(shown["found"]) == list(report["found"]) and "lines_per_file" in shown["found"]
+    # The whole report is kept as a file in the folder the view names, which a command can read.
+    place = Path(whole.shown()[RUN_GO + 1]["saved_in"]) / shown["whole_report"].split(",")[0]
+    kept = json.loads(place.read_text(encoding="utf-8"))
+    assert kept == {part: whole.events("report", CHILD_PATH)[0]["report"][part] for part in ("found", "not_settled", "needs")}
+
+
+def test_the_summary_shows_the_limits_with_what_is_left_after_the_truth_step(whole):
+    before, after = whole.summary(TRUTH_STEP - 1), whole.summary(TRUTH_STEP)
+    step = next(step for step in after["carried_out"] if step["go"] == TRUTH_STEP)
+    assert step["truth"] == SCORER["name"] and step["exit_code"] == 0
+    # The step spent one use of its truth's limit, since its command's exit code was 0.
+    assert step["spends"] == {"limit": SCORER["limit"], "amount": 1} and step["spent"] == 1
+    for limit_before, limit_after in zip(before["limits"], after["limits"]):
+        assert limit_after["left"] == max(limit_after["amount"] - limit_after["spent"], 0)
+        if limit_after["unit"] == root_words.USES:
+            # The limit the truth spends falls by what the step spent, and no other limit of uses falls.
+            fell = step["spent"] if limit_after["name"] == SCORER["limit"] else 0
+            assert limit_after["spent"] - limit_before["spent"] == fell
+        else:
+            assert limit_after["spent"] == after["elapsed"]
+
+
+def test_the_summary_puts_each_entry_in_its_ways_column_and_the_gap_once_both_exist(whole):
+    outcomes = whole.outcomes()
+    sheets = [whole.summary(count)["sheets"][CLAIM["name"]] for count in range(1, len(outcomes) + 1)]
+    for go, outcome in enumerate(outcomes[1:], start=2):
+        before, after = sheets[go - 2], sheets[go - 1]
+        gained = {way: after["columns"][way]["pieces"] - before["columns"][way]["pieces"] for way in after["columns"]}
+        if outcome.get("choice") == "enter":
+            # A step that asked the truth is observed; any other is the way the enter named, calculated when none.
+            asked_truth = outcomes[outcome["from_go"] - 1].get("truth") is not None
+            assert outcome["way"] == (root_words.OBSERVED if asked_truth else root_words.CALCULATED)
+            assert gained == {way: len(outcome["rows"]) if way == outcome["way"] else 0 for way in gained}
+        elif outcome.get("choice") == "run":
+            # A run brings the rows its report gave, each in the way the reader took it by.
+            taken = Counter(row["way"] for entry in outcome["commissioned"] for row in entry["taken"]["rows"])
+            assert gained == {way: taken[way] for way in gained} and sum(gained.values()) == 1
+        else:
+            assert set(gained.values()) == {0}, go
+        observed, worked_out = after["columns"][root_words.OBSERVED]["latest"], after["columns"][root_words.CALCULATED]["latest"]
+        if observed and worked_out:
+            assert after["gap"] == pytest.approx(observed["value"] - worked_out["value"])
+        else:
+            assert after["gap"] is None
+    assert sheets[-1]["gap"] is not None
+
+
+def test_the_root_is_shown_what_its_yield_estimator_expects_of_each_way_it_has_used(whole):
+    shown, fits = whole.shown(), {event["go"]: event["fit"] for event in whole.events("fit", ROOT)}
+    forecast_for_every_used_way, estimated, refine_lines = [], [], {}
+    for go, standing in shown.items():
+        if not fits.get(go - 1, {}).get("fitted"):
+            continue
+        used = {way for way, so_far in standing["ways"].items() if so_far["uses"]}
+        forecast = {way for way in used if standing["ways"][way]["one_more"]["expected_gain"] is not None}
+        # Every way used that is still open has an expectation; a way not used never has, but for "design", which
+        # holds the root's own estimate from its "how_hard", marked as only that until an Episode is designed, and
+        # "refine", which holds what code works out a built Episode stands to gain.
+        assert forecast == {way for way in used if standing["ways"][way]["one_more"]["open"]}, go
+        assert all(standing["ways"][way]["one_more"] is None or standing["ways"][way]["one_more"]["expected_gain"] is None
+                   for way in standing["ways"] if way not in used | {root_words.DESIGN, root_words.REFINE}), go
+        design = standing["ways"][root_words.DESIGN]["one_more"]
+        assert (design["expected_gain"] is not None) == design["open"], go
+        assert (root_view.ESTIMATE_ONLY in design) == (design["open"] and root_words.DESIGN not in used), go
+        estimated.append(root_view.ESTIMATE_ONLY in design)
+        refine_lines[go] = standing["ways"][root_words.REFINE]["one_more"]
+        forecast_for_every_used_way.append(forecast == used)
+    assert any(forecast_for_every_used_way)
+    # The mark is there before the design and gone after it.
+    assert estimated[0] and not estimated[-1]
+    # Between the run and the refine, the refine line holds the starting value for the Episode that ran, by name;
+    # after the refine, with no later run, it holds nothing.
+    assert refine_lines[REFINE_GO]["episode"] == NAME and refine_lines[REFINE_GO]["expected_gain"] > 0
+    assert all(line["expected_gain"] in (None, 0.0) for go, line in refine_lines.items() if go > REFINE_GO)
+    # The ways used are noting and first using, the design, the child's run, the refine, the calculation and the truth.
+    assert {way for way, so_far in whole.summary()["ways"].items() if so_far["uses"]} == {
+        root_words.SITUATION, root_words.DESIGN, root_words.CHILD, root_words.REFINE, root_words.CALCULATED, root_words.OBSERVED,
+    }
+
+
+def test_the_refine_go_commissions_refine_child_with_the_built_episodes_last_run_and_its_report_is_recorded_under_it(whole):
+    outcome = whole.outcomes()[REFINE_GO - 1]
+    [entry] = outcome["commissioned"]
+    assert entry["child"] == REFINE_CHILD and outcome["episode"] == NAME and outcome["refine_for"] == REFINE["refine_for"]
+    # Its message gives the Episode, its folder, the message its run was sent and that run whole, and the root's weights.
+    message = whole.events("message", REFINE_PATH)[0]["message"]
+    given = message["given"]
+    assert given["episode"] == NAME and Path(given["folder"]).name == NAME and (Path(given["folder"]) / "task.py").is_file()
+    assert given["message"] == whole.events("message", CHILD_PATH)[0]["message"]
+    assert [go["go"] for go in given["run"]["goes"]] == [event["go"] for event in whole.events("go", CHILD_PATH)]
+    assert given["refine_for"] == REFINE["refine_for"] and given["why"] == REFINE["why"]
+    assert set(message["asked"]) == {"settings", "replay", "tests", "about_the_episode"}
+    # What is taken is the report as it stands and the credit the refining Episode ended with.
+    report = whole.events("report", REFINE_PATH)[0]["report"]
+    assert {part: entry["taken"][part] for part in report} == report
+    assert entry["taken"]["credit"] == whole.events("credit", REFINE_PATH)[-1]["credit_after"]
+    # It stands under the Episode it named, and is no run of an Episode of its own.
+    episodes = whole.summary()["episodes"]
+    assert REFINE_CHILD not in episodes and episodes[NAME]["runs"] == 1 and [each["go"] for each in episodes[NAME]["refines"]] == [REFINE_GO]
+    shown = whole.shown()[REFINE_GO + 1]["episodes"][NAME]
+    assert shown["refined"]["refine_for"] == REFINE["refine_for"] and shown["refined"]["credit"] == entry["taken"]["credit"]
+    assert shown["last_run_ended"]["by"] == "its own stop" and shown["last_run_ended"]["goes"] == len(given["run"]["goes"])
+    # The design go and the refine go each raise the root's credit by what the Episode built is worth to it.
+    credits = {event["go"]: event for event in whole.events("credit", ROOT)}
+    assert credits[DESIGN_GO]["credit_after"] > credits[DESIGN_GO]["credit_before"]
+    assert (credits[REFINE_GO]["credit_after"] > credits[REFINE_GO]["credit_before"]) == (entry["taken"]["credit"] > 0)
+
+
+def test_no_way_ever_costs_more_than_what_is_left_to_earn(whole):
+    costs_shown = 0
+    for go, standing in whole.shown().items():
+        left_to_earn = standing["most"] - standing["held"]
+        for way, so_far in standing["ways"].items():
+            one_more = so_far["one_more"]
+            if one_more is not None and one_more["cost"] is not None:
+                costs_shown += 1
+                assert one_more["cost"] <= left_to_earn + 1e-12, (go, way)
+    assert costs_shown
+
+
+# -- the child's numbers ---------------------------------------------------------------------------------------------
+
+
+def test_the_childs_sheet_row_reaches_the_roots_sheet_with_its_tests_certainty_and_a_sheet_altered_by_hand_does_not(whole):
+    taken = whole.outcomes()[RUN_GO - 1]["commissioned"][0]["taken"]
+    # The report gave the share twice, as the sheet and as one number from the same command: it is taken once, as
+    # the more certain sheet, and the single number is listed as not taken, with that reason.
+    [row] = taken["rows"]
+    [once] = [each for each in taken["written"] if each.get("counted_once")]
+    assert once["value"] == SHARE["value"] and "counted once" in once["why"]
+    stated = root_credit.certainty_for(CLAIM, SHARE)
+    assert row["sheet"] == SHARE and row["test"] == "count_out_of" and row["value"] == SHARE["value"]
+    assert {part: row[part] for part in stated} == stated and "graded_by" not in row
+    assert row["way"] == root_words.CALCULATED and row["episode"] == NAME and row["truth"] is None
+    # It stands on the root's sheet as the latest calculated piece, with that certainty.
+    column = whole.summary(RUN_GO)["sheets"][CLAIM["name"]]["columns"][root_words.CALCULATED]
+    assert column["pieces"] == 1 and column["latest"]["test"] == "count_out_of"
+    assert column["latest"]["certainty"] == stated["certainty"]
+    # Read again from the record, the report gives the same row; with its sheet altered by hand it gives none.
+    report = whole.events("report", CHILD_PATH)[0]["report"]
+    goes = next(run for run in folder_runner.recorded_runs(whole.out / folder_runner.RECORD) if run.path == CHILD_PATH).goes
+    before = whole.summary(RUN_GO - 1)
+    assert read_from_child(NAME, report, before, list(goes))["rows"] == taken["rows"]
+    altered = copy.deepcopy(report)
+    altered["found"]["share"][0]["sheet"]["value"] = 0.4
+    read = read_from_child(NAME, altered, before, list(goes))
+    assert [each["test"] for each in read["rows"]] == ["single_measurement"]
+    assert any("sheet" in each and "library" in each["why"] for each in read["written"])
+
+
+def test_no_number_of_a_child_reaches_the_roots_sheet_as_observed(whole):
+    # The example reports the lines of each file plainly, not in row form, so they reach the root as written.
+    taken = whole.outcomes()[RUN_GO - 1]["commissioned"][0]["taken"]
+    assert sorted(each["where"] for each in taken["written"] if not each.get("counted_once")) == ["lines_per_file.a.txt", "lines_per_file.b.txt"]
+    rows = whole.summary()["rows"]
+    assert all(row["way"] != root_words.OBSERVED for row in rows if row["episode"] != root_words.ROOT)
+    observed = whole.summary()["sheets"][CLAIM["name"]]["columns"][root_words.OBSERVED]["pieces"]
+    assert observed == len([row for row in rows if row["way"] == root_words.OBSERVED and row["go"] == TRUTH_STEP])
+
+
+# -- what the root is shown, go by go ----------------------------------------------------------------------------------
+
+
+def test_every_output_is_kept_where_its_outcome_says_a_later_command_reads_it_and_the_last_view_holds_every_older_go_as_one_line(whole):
+    shown, views = whole.shown(), whole.views()
+    outcomes = whole.outcomes()
+    # Every carried-out command's whole output is in the file its outcome names, of the size it gives.
+    carried = [outcome for outcome in outcomes if outcome.get("choice") == "carry_out"]
+    assert carried and all(Path(each["saved"]["path"]).read_text(encoding="utf-8") == each["output"] for each in carried)
+    assert all(each["saved"]["chars"] == len(each["output"]) for each in carried)
+    # The listing of go 3 is no longer shown at go 13, its line naming its file; the command of go 13 read that file.
+    assert all(step["go"] != LOOK_GO for step in shown[READ_AGAIN]["carried_out"])
+    assert shown[READ_AGAIN]["goes"][LOOK_GO - 1].endswith(Path(outcomes[LOOK_GO - 1]["saved"]["path"]).name)
+    assert "a.txt" in outcomes[READ_AGAIN - 1]["output"] and outcomes[READ_AGAIN - 1]["exit_code"] == 0
+    # No choice looks back: there is none.
+    assert "look_back" not in ADMIT and "look_back" not in root_words.INSTRUCTIONS
+    assert not any(outcome.get("choice") == "look_back" for outcome in outcomes)
+    # The bound: at its last go the root is shown the parts code works out (fixed by the claims, limits, truths,
+    # items of its situation and ways, not by the number of goes), the latest KEPT_WHOLE carried-out commands whole,
+    # the last go, and every older go as one line. So each go older than the last adds at most one line of LINE
+    # characters, and the rest does not grow with goes: the view grows by at most LINE a go once nothing new but goes
+    # is added.
+    last = max(shown)
+    standing = shown[last]
+    assert len(standing["goes"]) == last - 2 and all(len(line) <= LINE for line in standing["goes"])
+    assert [step["go"] for step in standing["carried_out"]] == [step["go"] for step in whole.summary(last - 1)["carried_out"]][-root_words.KEPT_WHOLE :]
+    # The two end goes add nothing but their lines: the view at the last go is the one before it, grown by at most a line.
+    assert len(views[last]) - len(views[last - 1]) <= LINE
+    # And it is small beside the record it is worked out from: the whole outcomes of every go, the design's sheets
+    # and the child's report among them.
+    assert len(views[last]) < len(json.dumps(whole.summary(last - 1)["outcomes"]))
+
+
+# The most one older go takes in the view: its number, choice, the start of its command (120 characters at most)
+# and what it spent and entered.
+LINE = 300
+
+
+# -- credit and the stop rule, go by go --------------------------------------------------------------------------------
+
+
+def test_the_roots_credit_after_each_go_is_its_credit_of_the_summary_and_each_stop_is_its_estimators(whole):
+    outcomes = whole.outcomes()
+    credits = whole.events("credit", ROOT)
+    assert [event["go"] for event in credits] == list(range(1, len(outcomes) + 1))
+    record = []
+    fits = {event["go"]: event["fit"] for event in whole.events("fit", ROOT)}
+    stops = {event["go"]: event["stop"] for event in whole.events("stop", ROOT)}
+    for go, event in enumerate(credits, start=1):
+        assert event["credit_before"] == root_credit.credit(whole.summary(go - 1))
+        assert event["credit_after"] == root_credit.credit(whole.summary(go))
+        record.append({"go": go, "credit_before": event["credit_before"], "credit_after": event["credit_after"], "outcome": outcomes[go - 1]})
+        fitted = yield_estimator.fit(copy.deepcopy(record), copy.deepcopy(yield_estimator.SETTINGS))
+        assert fits[go] == json.loads(json.dumps(fitted)), go
+        if fitted["fitted"]:
+            assert stops[go] == yield_estimator.should_stop(fitted, copy.deepcopy(yield_estimator.SETTINGS)), go
+        else:
+            assert go not in stops
+    assert whole.result["credit"] == credits[-1]["credit_after"]
+
+
+# -- the final report ----------------------------------------------------------------------------------------------
+
+
+def test_the_final_report_holds_every_piece_the_root_offers(whole):
+    report = whole.result["report"]
+    assert set(report["found"]) == set(OFFERS) and report["not_settled"] == {}
+    written = json.loads((whole.out / "result.json").read_text(encoding="utf-8"))
+    assert written == whole.result
+
+
+# -- a cut in the middle of a go, and continuing --------------------------------------------------------------------
+
+
+def _same_run(world: World, text: str) -> str:
+    """The text with what tells two runs apart, their directories and run names, taken out."""
+
+    for path in sorted({str(world.base), str(world.base.resolve())}, key=len, reverse=True):
+        text = text.replace(path, "<base>")
+    return re.sub(r"\b[0-9a-f]{32}\b", "<run>", text)
+
+
+def _commands(world: World) -> Counter:
+    """Every command made live, not answered from the record: by Episode, go and command."""
+
+    calls = world.events("tool_call")
+    return Counter(
+        (event["episode"], event["go"], _same_run(world, event["arguments"]["command"]))
+        for event in calls
+        if event["tool"] == root_words.RUN_COMMAND and not event.get("replayed")
     )
 
-    # No tool call that had come back was made again: an answer the model gave, and a command a sitting or
-    # run_command ran, was taken from the record when its go was made again.
-    assert _came_back_more_than_once(cut_toy) == []
-    # It was cut right after every event the run never cut records: in the root, inside the design go and inside
-    # the built Episode's run.
-    assert _places(whole_events) <= _places(pieces.cuts)
-    assert pieces.result["ended_by"] == "yield_stop"
-    assert pieces.result["credit"] == whole.result["credit"]
-    # Every Episode made the same goes, each with the same credit before and after it, as in the run never cut.
-    for episode in ("root", "root/design_child", "root/copier"):
-        assert _credits(cut_toy, episode) == _credits(whole_toy, episode)
-    (whole_ran,), (cut_ran,) = whole_toy.commissioned("run"), cut_toy.commissioned("run")
-    assert cut_ran["taken"]["rows"] == whole_ran["taken"]["rows"]
 
-    assert pieces.model.unscripted == [] and pieces.tools.unscripted == []
-    for role in (cut_toy.roles.root, cut_toy.roles.design):
-        assert len(pieces.model.texts(role)) == len(whole.model.texts(role))
-    assert _asks_became_goes(cut_toy, pieces)
-    # Every command was run as many times as in the run never cut, and done.txt holds each line once.
-    assert sorted(pieces.tools.ran) == sorted(whole.tools.ran)
-    assert cut_toy.done_lines() == whole_toy.done_lines() == cut_toy.lines
-    assert _stopped_by_its_own_stop_rule(cut_toy, "root")
+CUTS = {
+    # After the built Episode's first call came back, inside the root's run go and before the built Episode's go was recorded.
+    "inside the child's run": lambda event: event["event"] == "tool_return" and event["episode"] == CHILD_PATH,
+    # After the truth step's command came back, before the root's go was recorded.
+    "after the truth step's command": lambda event: (
+        event["event"] == "tool_return" and event["episode"] == ROOT and event["tool"] == root_words.RUN_COMMAND
+        and event["go"] == TRUTH_STEP
+    ),
+}
 
 
-def test_a_root_go_cut_after_its_command_was_sent_and_before_anything_came_back_is_held_back_and_the_next_go_shows_why(toy):
-    command = f"cd {toy.directory} && cp todo.txt done.txt && awk 'END {{print NR}}' done.txt"
-    scripted = toy.script([toy.name_claims(), toy.carry_out(command), toy.carry_out(command), *toy.ends()])
-    scripted.tools.cut_once_after(command)
-    toy.start_cut(scripted)
-    toy.start(scripted)
+@pytest.mark.parametrize("where", sorted(CUTS))
+def test_a_run_cut_in_the_middle_of_a_go_and_continued_gives_the_same_result_makes_no_command_twice_and_replays_the_clock(
+    whole, tmp_path, where
+):
+    world = World(tmp_path / "cut")
+    with pytest.raises(Cut):
+        world.run(cut=CUTS[where])
+    made_before = len(world.outcomes())
+    result = world.run()
 
-    # The go made again did not carry the command out: it may already have been, and nothing came back from it.
-    held = toy.events("go", "root")[1]
-    outcome = held["outcome"]
-    assert held["go"] == 2
-    assert (outcome["choice"], outcome["command"], outcome["nothing_done"]) == ("carry_out", command, True)
-    assert isinstance(outcome["held_back"], str) and outcome["held_back"].strip()
-    ((before, after),) = [(e["credit_before"], e["credit_after"]) for e in toy.events("credit", "root") if e["go"] == 2]
-    assert after == before
-
-    # The command ran once in the go that was cut off, and once more only for a later go that carried it out.
-    carried = [found for found in toy.outcomes("root", "carry_out") if not found.get("nothing_done")]
-    assert scripted.tools.ran.count(command) == 1 + len(carried)
-    # A later go was shown why it was held back, and the root's own stop rule ended it.
-    assert any(_shows(text, outcome["held_back"]) for text in scripted.model.texts(toy.roles.root))
-    assert scripted.model.unscripted == []
-    assert _stopped_by_its_own_stop_rule(toy, "root")
-
-
-@pytest.mark.parametrize("stopped", ["cut", "terminal_gone"])
-def test_a_command_cut_off_and_passed_over_is_held_back_once_when_a_later_go_chooses_it_and_then_carried_out(toy, stopped):
-    """The root is stopped after its command ran: its process is cut, or the terminal raises a failure of what the
-    run is supplied after running it. The go made again chooses other commands; a later go that chooses the
-    cut-off command is held back, and the go after it that chooses it again carries it out."""
-
-    command = f"cd {toy.directory} && cp todo.txt done.txt && awk 'END {{print NR}}' done.txt"
-    looks = [f"cat {toy.directory}/todo.txt", f"ls {toy.directory}"]
-    answers = [
-        toy.name_claims(),
-        toy.carry_out(command),
-        *[toy.carry_out(look) for look in looks],
-        toy.carry_out(command),
-        toy.carry_out(command),
-        *toy.ends(),
-    ]
-    scripted = toy.script(answers)
-    (scripted.tools.cut_once_after if stopped == "cut" else scripted.tools.gone_once_after)(command)
-    toy.start_cut(scripted)
-    toy.start(scripted)
-
-    assert scripted.model.unscripted == []
-    outcomes = toy.outcomes("root")
-    # The go made again chose another command, and its outcome keeps the command that was cut off, with what was
-    # raised when something was.
-    made_again = outcomes[1]
-    assert made_again["command"] == looks[0] and "held_back" not in made_again
-    (cut_off,) = made_again["cut_off"]
-    assert cut_off["command"] == command
-    if stopped == "cut":
-        assert "raised" not in cut_off
-    else:
-        assert scripted.tools.stopping.__name__ in cut_off["raised"] and command in cut_off["raised"]
-    # The cut-off command stays before the model at the goes after it, though neither "last" nor what was
-    # carried out holds it: the go that chooses it next is held back and sends nothing, and the one after sends it.
-    held, carried = outcomes[3], outcomes[4]
-    assert _shows(scripted.model.texts(toy.roles.root)[4], command)
-    assert (held["command"], held["nothing_done"]) == (command, True) and held["held_back"]
-    assert carried["command"] == command and "held_back" not in carried and carried["exit_code"] == 0
-    assert carried["output"].split() == [str(len(toy.lines))]
-    # Counted, the command was sent once before it was held back and once after.
-    assert scripted.tools.ran == [command, *looks, command]
-    assert toy.done_lines() == toy.lines
-    assert _stopped_by_its_own_stop_rule(toy, "root")
-
-
-HUGE = 10**400  # an int of any size is a finite number; nothing raises on one
-
-
-def test_a_claim_and_an_enter_holding_a_huge_number_add_nothing_and_say_why_and_the_run_goes_on(toy):
-    huge_claim = {**toy.claim, "target": HUGE}
-    command = "printf '1%0400d\\n' 0"  # prints 10**400; its own text does not hold that number
-    answers = [toy.name_claims(huge_claim), toy.name_claims(), toy.carry_out(command), toy.enter(3, [HUGE]), *toy.ends()]
-    done = toy.run(answers)
-
-    assert done.model.unscripted == [] and _asks_became_goes(toy, done)
-    huge_named, named, carried, entering, *_ = toy.outcomes("root")
-    assert carried["output"].strip() == str(HUGE)
-    # The claim holding the huge number made a go that did nothing; the next naming named the claim.
-    assert huge_named["nothing_done"] is True
-    assert named["claims"][0]["target"] == toy.claim["target"]
-    # The enter holding it holds no row for it and adds nothing; a refusal says why in words.
-    assert all(row["value"] != HUGE for row in entering.get("rows", []))
-    credits = {go: (before, after) for go, before, after in _credits(toy, "root")}
-    for number, outcome in ((1, huge_named), (4, entering)):
-        assert credits[number][0] == credits[number][1]
-        if "rejected" in outcome:
-            assert isinstance(outcome["rejected"]["why"], str) and outcome["rejected"]["why"].strip()
-    assert done.result["ended_by"] == "yield_stop"
-    assert _stopped_by_its_own_stop_rule(toy, "root")
-
-
-# -- what the root asks design_child to check ----------------------------------------------
-
-
-@pytest.mark.parametrize("rows_for", [None, ["lines_copied"], []], ids=["left_out", "the_claim", "none"])
-def test_design_child_is_given_the_claims_the_design_choice_names_and_checks_rows_only_for_them(toy, rows_for):
-    answers = [toy.name_claims(), toy.design("copier", rows_for), toy.run_episode("copier"), *toy.ends()]
-    done = toy.run(answers, toy.designing(), toy.writes_folder("copier"), _copying(toy))
-
-    assert done.model.unscripted == [] and _asks_became_goes(toy, done)
-    asked_for = [toy.claim["name"]] if rows_for is None else rows_for
-    (design_message,) = toy.events("message", "root/design_child")
-    given_claims = design_message["message"]["given"].get("claims", [])
-    assert [claim["name"] for claim in given_claims] == asked_for
-    # design_child checks that the folder's report holds a row exactly when it was given a claim to hold one for.
-    (designed,) = toy.commissioned("design")
-    checks = designed["taken"]["found"]["checks"]
-    assert checks and all(check["passed"] for check in checks.values())
-    assert ("reports_rows" in checks) == bool(asked_for)
-    assert _stopped_by_its_own_stop_rule(toy, "root/design_child")
-    assert _stopped_by_its_own_stop_rule(toy, "root")
+    assert _same_run(world, json.dumps(result, sort_keys=True)) == _same_run(whole, json.dumps(whole.result, sort_keys=True))
+    # Every command was made live exactly as often as in the run made whole: none twice.
+    assert _commands(world) == _commands(whole)
+    # The go cut off read the clock once, and the continuing answered that reading from the record.
+    clock_reads = world.events("tool_call", ROOT)
+    replayed = [event["go"] for event in clock_reads if event["tool"] == root_words.CLOCK and event.get("replayed")]
+    assert replayed == [made_before + 1]
+    assert [outcome["at"] for outcome in world.outcomes()] == [outcome["at"] for outcome in whole.outcomes()]
+    assert world.readings == whole.readings == []
+    # Nothing that came back was asked again: the model and the clock were each asked as often as whole.
+    assert Counter(role for role, _ in world.asked) == Counter(role for role, _ in whole.asked)
+    assert world.counting_asks() == whole.counting_asks() == 2

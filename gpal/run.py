@@ -1,8 +1,8 @@
 """One GPAL run: the root Episode is handed the task statement and works until its own stop rule ends it.
 
 A run is kept in its own directory: the record it can be continued from, the
-log, the working files of every Episode, the agent loop's own files and the
-result. Running the task again on a directory that already holds its record
+log, the working files of every Episode, the wrapped terminal and file tools'
+own files and the result. Running the task again on a directory that already holds its record
 continues that run; a run whose root has reported is left as it is.
 """
 
@@ -22,7 +22,7 @@ from method_loop.episode_folder_run import RecordedRun
 from . import config
 
 ROOT_FOLDER = Path(__file__).resolve().parent / "episodic_workflow" / "root"
-# Under the run's directory: where the agent loop of every sitting keeps its own files.
+# Under the run's directory: where the wrapped terminal and file tools keep their own files, and the root its outputs.
 STATE = "state"
 RESULT = "result.json"
 
@@ -47,17 +47,15 @@ def root_message(task: str, root: EpisodeFolder | str | Path = ROOT_FOLDER) -> d
 def supplies_for(
     *,
     transport: ModelTransport,
-    model: Mapping[str, Any],
     terminal: Mapping[str, Any],
     out_dir: str | Path,
     settings: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """What the run is supplied: the model transport, the sitting's model connection, the run's terminal (its
-    backend and working folder), where the agent loop keeps its own files, and the run-wide settings."""
+    """What the run is supplied: the model transport, the run's terminal (its backend and working folder), where the
+    wrapped terminal and file tools keep their own files, and the run-wide settings."""
 
     return {
         "model_transport": transport,
-        "model": model,
         "terminal": dict(terminal),
         "state_dir": str(Path(out_dir).resolve() / STATE),
         "settings": dict(settings),
@@ -135,7 +133,6 @@ async def run_task(
     task: str,
     *,
     transport: ModelTransport,
-    model: Mapping[str, Any],
     terminal: Mapping[str, Any],
     out_dir: str | Path,
     settings: Mapping[str, Any] | None = None,
@@ -143,11 +140,10 @@ async def run_task(
 ) -> dict[str, Any]:
     """Run ``task`` to its end and return the root's result, also written to ``result.json`` in ``out_dir``.
 
-    ``transport`` carries every ``ask_model``; ``model`` is the connection a
-    sitting's agent loop uses, and ``terminal`` is the run's terminal, where a
-    sitting's tools and a single command act. The record, the log, the working
-    files of every Episode and the agent loop's own files are all under
-    ``out_dir``.
+    ``transport`` carries every ``ask_model``, and ``terminal`` is the run's
+    terminal, where a single command and a file tool act. The record, the log,
+    the working files of every Episode and the wrapped tools' own files are all
+    under ``out_dir``.
 
     When ``out_dir`` already holds the record of a run of ``task``, that run
     is continued with what is supplied now, and no finished go is made again;
@@ -162,7 +158,6 @@ async def run_task(
     out = Path(out_dir)
     supplies = supplies_for(
         transport=transport,
-        model=model,
         terminal=terminal,
         out_dir=out,
         settings=config.settings_from({}) if settings is None else settings,

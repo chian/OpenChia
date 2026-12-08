@@ -31,6 +31,9 @@ class _NoAnswerText(Exception):
 # The replies that say what was sent is itself wrong (too long, or with a schema the service cannot take), as
 # against who is asking (401, 403) or where (404). Such a failure names itself in its route under REFUSED_REQUEST.
 _REQUEST_IS_WRONG = (400, 413, 422)
+# A 403 comes from two places: the service, saying who asks may not, and whatever stands in front of the service,
+# refusing this request for what its text holds. Only what was said with it tells them apart, so it is kept.
+_SAID_WITH_IT_TELLS_WHY = (403,)
 # How much of what the service said of a refused request is kept in the failure's words.
 _SAID_SHOWN = 400
 
@@ -169,6 +172,10 @@ class ResponsesTransport:
                     raise ModelCallFailed(
                         f"{failure}: {said[:_SAID_SHOWN]}", {"model": self._model, REFUSED_REQUEST: exc.code}
                     ) from exc
+                if exc.code in _SAID_WITH_IT_TELLS_WHY:
+                    said = " ".join(exc.read().decode("utf-8", "replace").split())
+                    if said:
+                        failure = f"{failure}: {said[:_SAID_SHOWN]}"
                 if exc.code < 500 and exc.code != 429:
                     break  # the request itself was refused; repeating it changes nothing
             except (URLError, TimeoutError, ConnectionError, json.JSONDecodeError) as exc:

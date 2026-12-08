@@ -36,23 +36,40 @@ run, in order, counted from 1 as the record counts them::
 
 where a call that raised holds ``"raised": "Type: words"`` in place of
 ``"returned"``, and ``"library"`` is None for a function written in the
-Episode's own folder. A go that commissions children says so in its outcome
-(``"commission"``); the run, not the task, carries the children out.
+Episode's own folder. Each entry also holds ``"seconds"`` (how long the go
+took, the runs of the children it commissioned included), ``"credit_before"``,
+``"credit_after"``, ``"fit"`` (what ``fit`` returned after the go) and
+``"stop"`` (what ``should_stop`` answered; None when the fit was not fitted),
+each None where the record of the go lacks it. ``children.last_run(name)``
+gives that run whole: ``{"run", "folder", "message", "settings", "goes"}``,
+or None when the child has not ended a run. A go that commissions children
+says so in its outcome (``"commission"``); the run, not the task, carries the
+children out.
+
+A folder may hold ``yield_estimator_settings.json`` beside its
+``yield_estimator.py``: tuned settings, a JSON object whose keys are keys of
+``SETTINGS`` and whose values are each of the kind of the value they replace
+(a nested object by the same rule, key by key). ``fit`` and ``should_stop``
+are then given ``SETTINGS`` with those keys replaced (``folder.settings``);
+without the file, ``SETTINGS`` as it is. A file that breaks the rule is one of
+the folder's problems.
 """
 
 from __future__ import annotations
 
 import contextlib
+import copy
 import hashlib
 import importlib
 import importlib.abc
 import importlib.util
 import inspect
 import itertools
+import json
 import os
 import reprlib
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Callable, Iterator, Mapping
@@ -60,6 +77,7 @@ from typing import Any, Callable, Iterator, Mapping
 __all__ = [
     "PARTS",
     "PARTS_FOR_CHILDREN",
+    "SETTINGS_FILE",
     "EpisodeFolder",
     "EpisodeFolderError",
     "children_in",
@@ -88,6 +106,9 @@ PARTS: dict[str, tuple[str, ...]] = {
 # without them still loads; a go that commissions a child without them fails
 # as that Episode's own doing.
 PARTS_FOR_CHILDREN = ("messages/msg_to_child.py", "messages/read_from_child.py")
+
+# Tuned settings of the yield estimator. A folder need not hold it, so it is not one of PARTS.
+SETTINGS_FILE = "yield_estimator_settings.json"
 
 
 def _part_name(file: str) -> str:
@@ -242,13 +263,88 @@ class EpisodeFolderError(Exception):
         super().__init__("\n".join(self.problems))
 
 
+def _kind(value: Any) -> str:
+    """The kind of a setting's value, in words; a tuned value must be of the kind of the value it replaces."""
+    if isinstance(value, bool):
+        return "true or false"
+    if isinstance(value, (int, float)):
+        return "a number"
+    if isinstance(value, str):
+        return "text"
+    if isinstance(value, (list, tuple)):
+        return "a list"
+    if isinstance(value, dict):
+        return "an object"
+    if value is None:
+        return "null"
+    return f"the {type(value).__name__}"
+
+
+def _tuned_problems(tuned: Mapping[str, Any], settings: Mapping[Any, Any], where: str) -> list[str]:
+    """What keeps each key of ``tuned`` from replacing the same key of ``settings``, in plain sentences."""
+    said = []
+    for key, value in tuned.items():
+        if key not in settings:
+            held = ", ".join(repr(name) for name in settings) or "nothing"
+            said.append(f"{where} names '{key}', which SETTINGS does not hold there; it holds: {held}.")
+        elif _kind(value) != _kind(settings[key]):
+            said.append(
+                f"{where}: '{key}' is {_kind(value)}, and the value it replaces is {_kind(settings[key])}; "
+                "a tuned value must be of the kind of the value it replaces."
+            )
+        elif isinstance(value, dict):
+            said.extend(_tuned_problems(value, settings[key], f"{where} under '{key}'"))
+    return said
+
+
+def _refuse_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not a finite number")
+
+
+def _read_tuned(folder: Path, estimator: ModuleType | None) -> tuple[dict[str, Any], list[str]]:
+    """The tuned settings the folder's settings file holds, and what is wrong with it; ``{}`` when it has none."""
+    file = folder / SETTINGS_FILE
+    if not file.is_file():
+        return {}, []
+    where = f"{folder.name}/{SETTINGS_FILE}"
+    try:
+        tuned = json.loads(file.read_text(encoding="utf-8"), parse_constant=_refuse_constant)
+    except ValueError as exc:  # bytes that are not text, text that is not JSON, and NaN or Infinity
+        return {}, [f"{where} is not JSON: {exc}."]
+    if not isinstance(tuned, dict):
+        return {}, [f"{where} is {_what_it_is(tuned)}; it must be a JSON object of SETTINGS key to tuned value."]
+    settings = getattr(estimator, "SETTINGS", None)
+    if not isinstance(settings, dict):
+        return tuned, []  # yield_estimator.py is named for that already; the file is judged once SETTINGS is a dict
+    return tuned, _tuned_problems(tuned, settings, where)
+
+
+def _replaced(settings: Mapping[Any, Any], tuned: Mapping[str, Any]) -> dict[Any, Any]:
+    merged = copy.deepcopy(dict(settings))
+    for key, value in tuned.items():
+        merged[key] = _replaced(merged[key], value) if isinstance(value, dict) else copy.deepcopy(value)
+    return merged
+
+
 @dataclass(frozen=True)
 class EpisodeFolder:
-    """One loaded Episode folder: its name, where it is, and its parts by name."""
+    """One loaded Episode folder: its name, where it is, its parts by name, and its tuned settings.
+
+    ``tuned`` is what the folder's settings file holds, ``{}`` when it holds none.
+    """
 
     name: str
     path: Path
     parts: Mapping[str, ModuleType]
+    tuned: Mapping[str, Any] = field(default_factory=dict)
+
+    @property
+    def settings(self) -> dict[Any, Any]:
+        """What ``fit`` and ``should_stop`` are given: ``SETTINGS`` with the tuned keys replaced, a fresh copy."""
+        settings = self.parts["yield_estimator"].SETTINGS
+        if not self.tuned:
+            return copy.deepcopy(settings)
+        return _replaced(settings, self.tuned)
 
 
 _PACKAGE_PREFIX = "_episode_folder_"
@@ -377,11 +473,13 @@ def _load(path: str | Path) -> tuple[EpisodeFolder | None, list[str]]:
                 found.append(
                     f"{name}/messages/read_from_parent.py: REQUIRED names '{piece}', which ACCEPTS does not list."
                 )
+    tuned, wrong = _read_tuned(folder, parts.get("yield_estimator"))
+    found.extend(wrong)
     if found:
         # Nobody receives a folder that did not load, so nobody else could release it.
         _release_package(package)
         return None, found
-    return EpisodeFolder(name=name, path=folder, parts=parts), []
+    return EpisodeFolder(name=name, path=folder, parts=parts, tuned=tuned), []
 
 
 def _release_package(package: str) -> None:
@@ -451,7 +549,8 @@ def content_hash(path: str | Path) -> str:
     """A hash of the Episode folder's own files as they are now, hex.
 
     Every file under the folder counts, by its path inside the folder and its
-    bytes, except those of the child Episode folders directly inside it (each
+    bytes (the settings file too, so a run under tuned settings is told apart
+    from one under others), except those of the child Episode folders directly inside it (each
     of those is an Episode of its own) and Python's bytecode caches. Two folders
     holding the same files hash the same wherever they are; a change to any one
     file, its name included, changes the hash.
