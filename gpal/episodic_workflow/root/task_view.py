@@ -4,23 +4,29 @@ Every message passes along all that is useful to steering and nothing that is no
 to itself. However much the model could take, the root is shown, always whole: the task statement; its measures, its
 limits with what is left, and its truths; each measure's sheet in compact form (each column's pieces, knowing, latest
 piece and what one more piece would add; the measure's knowing, moving, counts, moving_counted, gap, and where it
-stands beside its without_work and target, and each forecast its trial has answered), and beside the measures the
-subject and the conditions; its situation, each item with what it is, how it is used and how many times it was, what
-it can show for each measure, covers and leaves out, and for one seen in what a command printed, that go, its
-command and the file keeping its whole output; its credit, and how many goes and seconds since it last rose;
-its work by hand with how many goes, how many added credit, what they added and what one more is expected to add,
-and what a way never tried still holds; each way of learning with its uses, what they added, what one more use is
-expected to add and would cost, its uses left and whether it is open, with the time left, the "design" line marked
-"estimate_only" while it holds the root's own estimate and no Episode has been designed, and the "refine" line
-naming the Episode that stands to gain most from one; the sheet of what the Episodes built are worth; and its last
-go's outcome
-(each long text cut to the longest the model takes in one piece, as everywhere). Recent: the latest KEPT_WHOLE
-carried-out commands with what they printed, a long output cut where the cut says which file holds it whole and
-that a command over it prints any part. Everything older is one line each: a go (its number, its choice, the start
-of its command, its exit code, what it spent, which measures were entered from it, the file its output is kept in
-with its size, and for a run of a built Episode the Episode as it was sent with, for each asked piece, the found thing
-or the one word for how it came out; then the credit that go added to the root's, "credit +0" for a go that gained
-nothing), a task score (its measure, value, range, test, way and go), and a built Episode (what it was built
+stands beside its without_work and target, each forecast its trial has answered, and, once a task score the run
+worked out reads them, each requirement named with what shows it met, its word, or why it is not shown, never cut; how far it is established with
+the parts it is made of, what the stop reads for it in one line, and whether it is fulfilled, and how, or lacking,
+with what it lacks (and where showing its best score's requirements would bring it), a line when it is near the stop
+and, when the task names a time, the time left and how many more uses of the way that last moved
+it fit in it), and beside the measures the subject and the conditions; its situation, each item with what it is, how
+it is used and how many times it was, what it can show for each measure, covers and leaves out, and for one seen in
+what a command printed, that go, its command and the file keeping its whole output; its credit, and how many goes and
+seconds since it last rose; its work by hand and each way of learning, each with its goes, how many added credit,
+what they added to the credit and to each measure's established, and what one more is expected to add and would
+cost with its uses left, or that it has not been tried, or that it is closed and why, with the time left; the sheet
+of what the Episodes built are worth; and its last go's outcome
+(each long text cut to the longest the model takes in one piece, as everywhere). What it has tried, worked out by
+task_tried.py: one line for each distinct thing, the latest tried last, with how many times, at which goes, what came
+of the latest (for a command, its exit code when it failed, what it asked and spent, how much it printed and the file
+that keeps it, the task scores entered from it and the files it wrote; for a run of a built Episode the Episode as
+it was sent with, for each asked piece, the found thing or the one word for how it came out) and what its goes
+added to the credit; one line for each kind of step with its goes and what they added; and, under "carried_out",
+what its commands printed, each whole while they fit a size together (the latest of each distinct command, so the
+parts of a file read stay), only the latest cut when it alone does not fit, where the cut says how much it leaves
+out, which file holds it whole and that a command over it prints any part; they are put back after every text is
+cut so that none is cut twice. Then one line each: a task score (its measure, value, range, test,
+way and go), and a built Episode (what it was built
 around, its needs, how many times it ran, how many of its design's checks passed of how many with why each other
 did not, for each element how many principles are followed and violations found, each question answered against the
 folder with what is wrong and never a quoted line, the share of each level of its design's tests (static, scripted,
@@ -30,8 +36,13 @@ added to the root's; how that run ended, by its own stop or the time given, with
 of them after its credit last rose, the two figures a choice of the root turns on; once refined, the weights the root gave, the settings
 changed, where its rule stopped and now stops, the credit kept and the time saved, the refining Episode's credit
 and what it found relevant about the Episode; and what its design and its refines are worth to the credit). The
-folder of those files stands once, under "saved_in". So an older go costs one
-line of the view, whatever it carried, and the root reads more of it with a command when it needs it.
+folder of those files stands once, under "saved_in". So a thing tried again costs no line of the view, whatever it
+carried, and the root reads more of it with a command when it needs it.
+
+Last, just before the ask, when the yield estimator reads a way or work by hand as having stopped paying: for each,
+its goes in a row that added nothing and not to choose it on this go, then what to choose from. The numbers the root
+was shown beside its ways steered nothing in real runs; a plain, firm, truthful last line with the way's own count
+did. It is written by code from the estimates and refuses nothing: every choice stays admitted as it is.
 
 Behind that stand what was built for a request refused: what is left out after something in front of the model
 service refused a request for what it carried, and, when even this view is longer than the size it is to be brought
@@ -53,43 +64,59 @@ from typing import Any, Callable
 
 from gpal.episodic_workflow.episode_support import library_entries
 from gpal.episodic_workflow.episode_support.model_asking import RefusedByFirewall, RequestRefused
-from gpal.episodic_workflow.episode_support.report_reading import CONDITIONS, MEASURES, SITUATION, SUBJECT
 from method_loop.episode_folder import EpisodeFolderError, loaded
 
 from . import credit as root_credit
 from . import yield_estimator
-from .messages.internal_summary import LEFT_OUT_GOES, OWN_STOP, PARTS_ADDED, REFUSED, REFUSED_GOES, TIME_GIVEN, limits_left
+from .messages.internal_summary import (
+    LEFT_OUT_GOES,
+    OWN_STOP,
+    READINGS_MADE,
+    READINGS_SHOWN,
+    REFUSED,
+    REFUSED_GOES,
+    REQUIREMENTS_HELD,
+    TIME_GIVEN,
+    limits_left,
+)
 from .messages.msg_to_child import BUILT_AROUND, DESIGN_CHILD, NEEDS, OWN_CHILDREN, REFINE_CHILD, SEEN_IN
-from .task_shorter import applied, in_a_line, pieces_said, said_shorter, shortenings
 from .task_saved import SAVED
-from .task_words import KEPT_WHOLE, NOT_SHOWN, ROOT, RUN_COMMAND
+from .task_shorter import applied, said_shorter, shortenings
+from .task_tried import credit_added, not_shown, tried
+from .task_words import NOT_SHOWN, ROOT, RUN_COMMAND
 
 # Where an outcome holds the size the next go's view is brought under, once a refusal of the model service has made
 # it smaller than the setting.
 VIEW_CHARS = "view_chars"
 # The share of what was sent that the view is brought under from the go after the service refused it as too long.
 SMALLER = 0.5
-# The parts of an outcome that are code's bookkeeping, left out of "last" where the model is shown it.
-BOOKKEEPING = ("started", VIEW_CHARS)
-# How long a text of an older thing is kept, where it is kept short; and the start of a command in a go's line.
-SHORT, COMMAND_START = 300, 120
-# The pieces code adds to every run's message, the same at each run of an Episode: they are no part of how the root
-# sent it this time.
-CODE_GIVES = (NEEDS, SITUATION, MEASURES, SUBJECT, CONDITIONS)
+# The parts of an outcome that are code's bookkeeping, left out of "last" where the model is shown it: the readings
+# of the task read again and what a taking left are shown as what the root holds, beside it (READ_AGAIN_SHOWN), and in
+# plain words.
+BOOKKEEPING = ("started", VIEW_CHARS, READINGS_MADE, READINGS_SHOWN, REQUIREMENTS_HELD)
+# Where the view shows the readings of the task read again, beside the subject and conditions the root holds.
+READ_AGAIN_SHOWN = "task_read_again"
+# How long a text of an older thing is kept, where it is kept short.
+SHORT = 300
 # What the root is shown of each column of a measure's sheet, of the sheet itself, of an item of its situation, and of
 # what one more use of a way is expected to add.
 COLUMN_SHOWN = ("pieces", "knowing", "latest", "a_new_piece_adds")
 SHEET_SHOWN = ("told_by", "left_out", "knowing", "moving", "counts", "moving_counted", "gap", "stands_at", "without_work", "target")
+REQUIREMENTS = "requirements"
 ITEM_SHOWN = ("name", "kind", "what", "how", "mark", "spends", "uses")
 # What the root is shown, beside an item, of what it can show for each measure, what it covers and what it leaves out.
 ITEM_PARTS_SHOWN = (root_credit.CAN_SHOW, root_credit.COVERS, root_credit.LEAVES_OUT)
 # What the root is shown of an item's "seen_in", when code kept the command with it: the go, the command and the file
 # that keeps its whole output with its size, so the root goes back to the same place; the words it copied, it wrote.
 SEEN_SHOWN = ("go", "command", "file", "chars")
-ONE_MORE = ("expected_gain", "upper", "cost", "uses_left", "open", "seconds_per_use")
-# Where the "design" line says, while no Episode has been designed, that what it expects is the root's own estimate.
-ESTIMATE_ONLY = "estimate_only"
-ESTIMATE_SAID = "your own estimate from when you named your measures ({how_hard}); no Episode has been designed yet"
+ONE_MORE = ("expected_gain", "cost", "uses_left", "seconds_per_use")
+# What a way never tried says beside what one more use of it is expected to add: that number is its starting value
+# alone, the same for every way, and nothing of its own has moved it yet. Kept short: it stands beside every way not
+# tried, in the part of the view that is never shown shorter, and the instructions say the rest.
+NOT_TRIED = "not tried yet: this is the starting value, which its own goes will move"
+# What a way that cannot be chosen yet says in place of an expectation.
+NO_EPISODE_BUILT = "no Episode is built yet, so there is none to run: having one built comes first"
+NO_EPISODE_HAS_RUN = "no Episode built has run yet, so there is none to refine"
 # What the root is shown of where a built Episode's last run stopped: what a choice of its own turns on.
 ENDED_SHOWN = ("seconds", "after_last_gain")
 # How a built Episode's last run ended, in the root's words, by the system's.
@@ -242,71 +269,146 @@ def as_of_now(record: list[dict[str, Any]], at: float) -> list[dict[str, Any]]:
     return [*record, {"go": len(record) + 1, "credit_before": standing, "credit_after": standing, "outcome": {"at": at}}]
 
 
-def _forecast(context: _GoContext) -> dict[str, Any]:
-    """Each way of learning with its uses, what they added and the seconds they took, and what one more use of it is
-    forecast to add and to cost, its uses left and whether it is open; and the time left: the estimator's own fit of
-    the stop rule's record as of now."""
+def timed_record(summary: dict[str, Any], at: float, seconds: dict[int, float]) -> list[dict[str, Any]]:
+    """The stop rule's record as of now (``as_of_now``), each go's entry with the seconds the run's record holds for
+    it (``seconds``, by go number), as the runner hands them to the stop rule."""
 
-    record = as_of_now(context.summary["record"], context.at)
-    fitted = yield_estimator.fit(copy.deepcopy(record), copy.deepcopy(yield_estimator.SETTINGS))
+    record = as_of_now(summary["record"], at)
+    return [{**entry, "seconds": seconds[entry["go"]]} if entry["go"] in seconds else entry for entry in record]
+
+
+def _way_shown(way: dict[str, Any]) -> dict[str, Any]:
+    """One way's own record as the root is shown it: its goes, how many added credit, what they added to the credit
+    and to each measure's established, and what one more is expected to add and would cost; for a way not yet
+    tried, that this is its starting value alone; or that it is closed and why, with no expectation."""
+
+    shown = {
+        "goes": way["uses"],
+        "goes_that_added_credit": way["added_credit"],
+        "added": way["credit_added"],
+        "added_to_established": way["established_added"],
+    }
+    if not way["open"]:
+        return {**shown, "closed": way["closed_because"]}
+    one_more = {part: way[part] for part in ONE_MORE if part in way}
+    if not way["uses"]:
+        one_more = {"not_tried": NOT_TRIED, **one_more}
+    return {**shown, "one_more": one_more}
+
+
+def _forecast(context: _GoContext, seconds: dict[int, float]) -> dict[str, Any]:
+    """The estimator's own fit of the stop rule's record as of now, with the seconds the run's record holds for each
+    go: what the stop reads for each measure, and each way's own record with what one more is expected to add and
+    would cost, and the time left."""
+
+    record = timed_record(context.summary, context.at, seconds)
+    cannot_yet = _cannot_yet(context)
+    fitted = yield_estimator.fit(copy.deepcopy(record), copy.deepcopy(yield_estimator.SETTINGS), cannot_yet=frozenset(cannot_yet))
     took = yield_estimator.seconds_taken([entry["outcome"] for entry in record])
     ways = {}
-    for way, so_far in context.summary["ways"].items():
-        one_more = fitted["ways"].get(way)
-        ways[way] = {
-            "uses": so_far["uses"],
-            "added": so_far["credit_added"],
-            "seconds": math.fsum(took[way]),
-            "one_more": None if one_more is None else {part: one_more[part] for part in ONE_MORE},
-        }
-        # The refine line names the built Episode that stands to gain most from one.
-        if one_more is not None and one_more.get("episode"):
-            ways[way]["one_more"]["episode"] = one_more["episode"]
-    # Until an Episode has been designed, what the "design" line expects is only the root's own estimate, and it is
-    # told so.
-    design = ways[yield_estimator.DESIGN]
-    if not design["uses"] and design["one_more"]["expected_gain"] is not None:
-        design["one_more"][ESTIMATE_ONLY] = ESTIMATE_SAID.format(how_hard=context.summary[yield_estimator.HOW_HARD])
-    hand = fitted[yield_estimator.BY_HAND]
-    by_hand = {
-        "goes": hand["uses"],
-        "goes_that_added_credit": hand["added_credit"],
-        "added": hand["credit_added"],
-        "expected_gain": hand["expected_gain"],
-        "upper": hand["upper"],
-    }
+    for way, line in fitted["ways"].items():
+        shown = _way_shown(line)
+        if way in cannot_yet and "one_more" in shown:
+            shown = {**{part: value for part, value in shown.items() if part != "one_more"}, "cannot_yet": cannot_yet[way]}
+        ways[way] = {**shown, "seconds": math.fsum(took[way])}
     return {
         "credit": record[-1]["credit_after"],
         "since_credit_rose": yield_estimator.since_credit_rose(record),
-        "by_hand": by_hand,
-        # What an open way never tried is still taken to hold: worn down by end goes and by attempts of other ways
-        # that added nothing, never by work by hand.
-        "untried_holds": fitted.get("untried_upper"),
+        "by_hand": _way_shown(fitted[yield_estimator.BY_HAND]),
         "ways": ways,
         "time_left": fitted["time_left"],
+        "measure_lines": fitted["measures"],
+        "way_lines": fitted["ways"],
+        "last_lines": stopped_paying_said(fitted, cannot_yet, _left_to_hand_in(context.summary)),
     }
+
+
+def _cannot_yet(context: _GoContext) -> dict[str, str]:
+    """The ways that cannot be chosen yet, each with why: nothing is to be run before an Episode is built, and nothing
+    to refine before one has run."""
+
+    cannot_yet = {}
+    if not context.built:
+        cannot_yet[yield_estimator.CHILD] = NO_EPISODE_BUILT
+    if not any(_has_run(context.summary, name) for name in context.built):
+        cannot_yet[yield_estimator.REFINE] = NO_EPISODE_HAS_RUN
+    return cannot_yet
+
+
+def _left_to_hand_in(summary: dict[str, Any]) -> bool:
+    """Whether something the task says must be handed in is named and no entry shows it handed in."""
+
+    shown = {
+        name
+        for row in summary["rows"]
+        for name, reading in (row.get(root_credit.MEETS) or {}).items()
+        if isinstance(reading, dict) and "shown_by" in reading
+    }
+    return any(entry["name"] not in shown for entry in summary[root_credit.HANDED_IN])
+
+
+# -- what the last lines say of a way that has stopped paying -------------------------------------------------------
+
+# For each way, and work by hand, what the last lines say once it has stopped paying: its goes in a row that added
+# nothing, as one go or as N (the count goes in {n}), and not to choose it on this go.
+_ENTERED = ("Your last {n} entries by {way} added nothing.", "Your last entry by {way} added nothing.", "Do not enter another score that way on this go.")
+STOPPED_PAYING_SAID = {
+    yield_estimator.BY_HAND: (
+        "Your last {n} goes by hand added nothing.",
+        "Your last go by hand added nothing.",
+        "Do not carry out another command like those on this go.",
+    ),
+    yield_estimator.DESIGN: ("Your last {n} designs added nothing.", "Your last design added nothing.", "Do not have another Episode built on this go."),
+    yield_estimator.CHILD: (
+        "Your last {n} runs of built Episodes added nothing.",
+        "Your last run of a built Episode added nothing.",
+        "Do not run one again on this go.",
+    ),
+    yield_estimator.SITUATION: (
+        "Your last {n} goes of sussing out added nothing.",
+        "Your last go of sussing out added nothing.",
+        "Do not note another item on this go.",
+    ),
+    **{way: _ENTERED for way in (yield_estimator.OBSERVED, yield_estimator.CALCULATED, yield_estimator.SIMULATED)},
+    yield_estimator.REFINE: ("Your last {n} refines added nothing.", "Your last refine added nothing.", "Do not have another made on this go."),
+}
+# What to choose from, in plain words, each with the ways it stands for, in the order they are said. Handing in stands
+# for no way: it is said while something to hand in is named and not shown handed in.
+HAND_IN_SAID = "handing in the answer your evidence supports"
+CHOICES_SAID = (
+    ((yield_estimator.OBSERVED, yield_estimator.CALCULATED, yield_estimator.SIMULATED), "entering a score from what you have"),
+    ((yield_estimator.DESIGN,), "having an Episode built (design)"),
+    ((yield_estimator.CHILD,), "running an Episode you built"),
+    ((yield_estimator.REFINE,), "having one refined"),
+    ((yield_estimator.SITUATION,), "noting what the task provides"),
+    ((yield_estimator.BY_HAND,), "carrying out a command"),
+)
+
+
+def stopped_paying_said(fitted: dict[str, Any], cannot_yet: Any, to_hand_in: bool) -> str | None:
+    """The last lines of what the root is shown, from its yield estimator's reading of each way: for each way, and
+    work by hand, that has stopped paying, its goes in a row that added nothing and not to choose it on this go; then
+    what to choose from, every choice still open that has not stopped paying, a way that cannot be chosen yet never
+    among them. None when no way has stopped paying or nothing is left to choose from. Nothing is refused by it."""
+
+    lines = {yield_estimator.BY_HAND: fitted[yield_estimator.BY_HAND], **fitted["ways"]}
+    stopped = [way for way, line in lines.items() if line["stopped_paying"]]
+    still = {way for way, line in lines.items() if line["open"] and way not in cannot_yet and not line["stopped_paying"]}
+    choose = [HAND_IN_SAID] if to_hand_in else []
+    choose += [said for ways, said in CHOICES_SAID if still.intersection(ways)]
+    if not stopped or not choose:
+        return None
+    said = []
+    for way in stopped:
+        many, one, do_not = STOPPED_PAYING_SAID[way]
+        count = lines[way]["added_nothing_in_a_row"]
+        said.append(f"{(one if count == 1 else many).format(n=count, way=way)} {do_not}")
+    return "\n".join((*said, f"Choose one of: {', '.join(choose)}."))
 
 
 # -- leaving out what a refused request carried ---------------------------------
 
-HAVE_IT_AGAIN = "carry out a command that prints it again; what you wrote yourself, say in other words"
 SEE_DESIGN_AGAIN = "a design revising it is checked, graded and shown whole"
-
-
-def not_shown(go: int, again: str = HAVE_IT_AGAIN) -> str:
-    """The line that stands in place of what ``go`` added."""
-
-    return (
-        f"what go {go} added is not shown here: the model service refused a request that carried it. What go {go} "
-        f"did still happened and is whole in the record. To have what is needed of it again, {again}."
-    )
-
-
-def _step_left_out(step: dict[str, Any]) -> dict[str, Any]:
-    """A carried-out step without its command and output: what it asked, spent and exited with stay."""
-
-    kept = {part: step[part] for part in ("go", "exit_code", "truth", "spends", "spent") if part in step}
-    return {**kept, NOT_SHOWN: not_shown(step["go"])}
 
 
 def _facts_left_out(facts: dict[str, Any], go: int) -> dict[str, Any]:
@@ -374,12 +476,116 @@ def _short(text: Any, longest: int = SHORT) -> str:
     return said if len(said) <= longest else f"{said[:longest]}[... {len(said) - longest} more characters]"
 
 
-def _sheet_shown(sheet: dict[str, Any]) -> dict[str, Any]:
+# How a measure its estimator says stop is fulfilled, in the root's words.
+FULFILLED_SAID = {
+    yield_estimator.AT_TARGET: "fulfilled: it stands at its target",
+    yield_estimator.STOPPED_MOVING: "fulfilled: it has stopped moving for long enough that more is unlikely",
+}
+ESTABLISHED_SHOWN = ("value", "score", "progress", "weight", "certainty", "requirements_shown", "not_shown")
+
+
+def _stop_said(line: dict[str, Any]) -> str:
+    """What the stop reads for a measure, in one plain line."""
+
+    if not line["known"]:
+        return f"what the next go would add to it is not known yet ({line['why_not_known']}), and that is never a stop"
+    return (
+        f"the next go is expected to add {line['expected_next_gain']:.3g} to how far it is established, at most "
+        f"{line['upper']:.3g}, against {line['continuation_cost']:g}, the least worth another go"
+    )
+
+
+def _lacks(sheet: dict[str, Any], handed_in: frozenset[str] = frozenset()) -> list[str]:
+    """What a lacking measure lacks, from the parts its established is made of: a better score, more certainty for
+    the one it has, evidence that it meets each requirement not shown met, and, for each entry of what must be handed
+    in (``handed_in``, by name) not shown met, the result shown handed in; each a different thing to do next."""
+
+    best = sheet["established"]
+    if best["score"] is None:
+        return ["a task score: none moves it yet"]
+    lacks = []
+    if best["progress"] < 1.0:
+        lacks.append(
+            f"a better score: its best, {best['score']:.6g}, is {best['progress']:.3g} of the way from "
+            f"{sheet['without_work']:g} to the target {sheet['target']:g}"
+        )
+    if best["certainty"] < 1.0:
+        lacks.append(f"more certainty: its test gives that score certainty {best['certainty']:.3g}; repeat it or test it")
+    for name in best["not_shown"]:
+        if name in handed_in:
+            lacks.append(f"the result shown handed in: its entry does not show it, so it is not shown handed in as {name} asks")
+        else:
+            lacks.append(f"evidence that it meets {name}: its entry does not show it")
+    if "with_all_shown" in best:
+        lacks.append(
+            f"shown to meet all it names, this would stand at {best['with_all_shown']:.3g} in place of {best['value']:.3g}"
+        )
+    return lacks
+
+
+# How near the stop a lacking measure is said to be: when the most the next go is expected to add to it is at or under
+# this many times the least worth another go, a few more goes that add nothing make it read as no longer moving (in a
+# made-up record the line first showed six goes before the stop). Two
+# so the root hears it while one go can still change it; to be tuned.
+NEAR_THE_STOP = 2.0
+NEAR_THE_STOP_SAID = (
+    "after a few more goes that add nothing, this measure will count as no longer moving; when every measure does, "
+    "the run ends, and what is handed in then is what is judged"
+)
+
+
+def _near_the_stop(line: dict[str, Any]) -> dict[str, Any]:
+    """For a lacking measure whose next go is expected to add at most NEAR_THE_STOP times the least worth another go,
+    the plain line that says so; {} otherwise."""
+
+    if line["known"] and line["upper"] <= NEAR_THE_STOP * line["continuation_cost"]:
+        return {"near_the_stop": NEAR_THE_STOP_SAID}
+    return {}
+
+
+def _time_said(line: dict[str, Any], ways: dict[str, Any], time_left: float | None) -> dict[str, Any]:
+    """For a lacking measure, when the task names a time: the time left and how many more uses of the way that last
+    moved the measure fit in it, from that way's own seconds a use; {} when no time is named."""
+
+    if time_left is None:
+        return {}
+    said: dict[str, Any] = {"time_left": time_left}
+    way = line["moved_last_by"]
+    if way is None:
+        return said
+    took = ways[way]["seconds_per_use"]
+    if not took:
+        said["uses_that_fit"] = f"how long a use of {way} takes is not known yet"
+    elif time_left < took:
+        said["uses_that_fit"] = f"no further use of {way} fits in the time left: one has taken {took:.0f} seconds"
+    else:
+        said["uses_that_fit"] = f"{math.floor(time_left / took)} more uses of {way} fit in the time left, at {took:.0f} seconds a use"
+    return said
+
+
+def _sheet_shown(
+    sheet: dict[str, Any],
+    line: dict[str, Any] | None = None,
+    ways: dict[str, Any] | None = None,
+    time_left: float | None = None,
+    handed_in: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
     """A measure's sheet with what steering needs of it: each column's pieces, knowing, latest piece and what one more
-    piece would add, and the measure's knowing, moving, counts, moving_counted, gap and where it stands."""
+    piece would add, and the measure's knowing, moving, counts, moving_counted, gap and where it stands; how far it is
+    established with its parts; and, with ``line``, what the stop reads for it and whether it is fulfilled or lacking,
+    with what it lacks and what the time left allows."""
 
     columns = {way: {part: column[part] for part in COLUMN_SHOWN} for way, column in sheet["columns"].items()}
-    return {"columns": columns, **{part: sheet[part] for part in SHEET_SHOWN}}
+    # Each requirement named, with what shows it met or its word, once a task score the run worked out reads it.
+    required = {REQUIREMENTS: sheet[REQUIREMENTS]} if sheet[REQUIREMENTS] else {}
+    established = {part: sheet["established"][part] for part in ESTABLISHED_SHOWN if part in sheet["established"]}
+    shown = {"columns": columns, **{part: sheet[part] for part in SHEET_SHOWN}, **required, "established": established}
+    if line is None:
+        return shown
+    shown["stop_reads"] = _stop_said(line)
+    if line["fulfilled"] is not None:
+        return {**shown, "fulfilled": FULFILLED_SAID[line["fulfilled"]]}
+    return {**shown, "lacking": _lacks(sheet, handed_in), **_near_the_stop(line), **_time_said(line, ways or {}, time_left)}
 
 
 def _item_shown(item: dict[str, Any]) -> dict[str, Any]:
@@ -402,138 +608,10 @@ def _row_line(row: dict[str, Any]) -> str:
     truth = f", from {row['truth']}" if row.get("truth") else ""
     certain = f", certainty {row['certainty']:.3g}" if isinstance(row.get("certainty"), (int, float)) else ""
     graded = f", graded by {row['graded_by']}" if row.get("graded_by") else ""
-    return f"{row['measure']} {value}{ranged}, {row.get('test')}{certain}{graded}, {row.get('way')}{truth}, go {row.get('go')}{came}"
-
-
-def _command_start(command: str) -> str:
-    said = " ".join(command.split())
-    return repr(said if len(said) <= COMMAND_START else f"{said[:COMMAND_START]}...")
-
-
-def _carried_line(outcome: dict[str, Any], entered: list[str], left: bool) -> str:
-    if "held_back" in outcome:
-        return "carry_out held back, since it may already have run in a go that was cut off"
-    command = "" if left else f" {_command_start(outcome['command'])}"
-    asked = f", asked {outcome['truth']}" if outcome.get("truth") else ""
-    spent = f", spent {outcome['spent']} of {outcome['spends']['limit']}" if outcome.get("spent") else ""
-    first = f", first use of {', '.join(outcome['first_use_of'])}" if outcome.get("first_use_of") else ""
-    measures = f"; entered for {', '.join(dict.fromkeys(entered))}" if entered else ""
-    return f"carry_out{command} exited {outcome.get('exit_code')}{asked}{spent}{first}{measures}{_output_at(outcome)}"
-
-
-def _output_at(outcome: dict[str, Any]) -> str:
-    """Where a carried-out command's whole output is kept, by its file in the folder shown under "saved_in", and its size."""
-
-    saved = outcome.get(SAVED)
-    return f"; output {saved['chars']} characters in {Path(saved['path']).name}" if isinstance(saved, dict) else ""
-
-
-def _enter_line(outcome: dict[str, Any]) -> str:
-    measures = ", ".join(dict.fromkeys(row["measure"] for row in outcome.get("rows", ())))
-    written = f", {len(outcome['written'])} written" if outcome.get("written") else ""
-    return f"enter from go {outcome.get('from_go')}, {outcome.get('way')}: {len(outcome.get('rows', ()))} rows{' for ' + measures if measures else ''}{written}"
-
-
-def _design_line(outcome: dict[str, Any]) -> str:
-    entries = outcome.get("commissioned", ())
-    request = entries[0]["request"] if entries else {}
-    around = f", built around {', '.join(request[BUILT_AROUND])}" if request.get(BUILT_AROUND) else ""
-    revise = f", revising {request['revise']}" if request.get("revise") else ""
-    failed = ", its design failed" if any("failed" in entry for entry in entries) else ""
-    return f"design {outcome.get('episode')}{revise}{around}{failed}"
-
-
-def _sent_said(request: Any) -> str:
-    """With what a built Episode was sent, in a few words: each piece the root gave it, as it stands when it fits one
-    line (a text with spaces in quotes), by its name when it does not."""
-
-    given = request.get("given") if isinstance(request, dict) else None
-    if not isinstance(given, dict) or not given:
-        return ""
-    said = []
-    for name, value in given.items():
-        if name in CODE_GIVES:
-            continue
-        line = in_a_line(value)
-        said.append(name if line is None else json.dumps(line) if isinstance(value, str) and " " in line else line)
-    return f" ({', '.join(said)})" if said else ""
-
-
-def _ran_said(entry: dict[str, Any]) -> str:
-    """One run of a built Episode: the Episode as it was sent and, for each asked piece, the found thing or the word
-    for how it came out, each piece by its name when it brought more than one; or that it failed."""
-
-    sent = f"{entry['child']}{_sent_said(entry.get('request'))}"
-    if "failed" in entry:
-        return f"{sent} failed"
-    return f"{sent}: {pieces_said(entry['taken'].get('found'), entry['taken'].get('not_settled'))}"
-
-
-def _run_line(outcome: dict[str, Any]) -> str:
-    return f"run {' | '.join(_ran_said(entry) for entry in outcome.get('commissioned', ()))}"
-
-
-def _refine_line(outcome: dict[str, Any]) -> str:
-    weights = ", ".join(f"{name} {weight}" for name, weight in (outcome.get("refine_for") or {}).items())
-    failed = ", it failed" if any("failed" in entry for entry in outcome.get("commissioned", ())) else ""
-    return f"refine {outcome.get('episode')} for {weights}{failed}"
-
-
-def _note_line(outcome: dict[str, Any]) -> str:
-    noted = ", ".join(item["name"] for item in outcome.get("noted", ()))
-    added = ", ".join(each["name"] for each in outcome.get(PARTS_ADDED, ()))
-    refused = ", ".join(each["name"] for each in outcome.get("not_noted", ()))
-    return f"note: sussed out {noted}" + (f"; parts added to {added}" if added else "") + (f"; not taken {refused}" if refused else "")
-
-
-# How a go of each choice is shown as one line, from its outcome and the measures entered from it.
-LINE_OF: dict[str, Callable[[dict[str, Any], list[str], bool], str]] = {
-    "name_measures": lambda outcome, entered, left: "name_measures" + (" (already fixed)" if outcome.get("already_fixed") else ""),
-    "note": lambda outcome, entered, left: _note_line(outcome),
-    "read_task": lambda outcome, entered, left: "read_task",
-    "design": lambda outcome, entered, left: _design_line(outcome),
-    "run": lambda outcome, entered, left: _run_line(outcome),
-    "refine": lambda outcome, entered, left: _refine_line(outcome),
-    "carry_out": _carried_line,
-    "enter": lambda outcome, entered, left: _enter_line(outcome),
-    "end": lambda outcome, entered, left: "end",
-}
-
-
-def _go_line(number: int, outcome: dict[str, Any], entered: list[str], left: bool) -> str:
-    """One go as one line: its number and choice, and for a step its command's start, exit code, what it asked and
-    spent and the measures entered from it; a go whose content is left out says so in place of its text."""
-
-    choice = outcome.get("choice")
-    if choice in LINE_OF:
-        line = f"go {number}: {LINE_OF[choice](outcome, entered, left)}"
-    else:
-        why = next((part for part in ("rejected", "too_long", REFUSED) if part in outcome), None)
-        line = f"go {number}: nothing done" + (f" ({why})" if why else "")
-    return f"{line}; {not_shown(number)}" if left else line
-
-
-def _credit_added(summary: dict[str, Any], number: int) -> float:
-    """What go ``number`` (the first is 1) added to the root's credit, by the record its stop rule reads; a go that
-    gained nothing added 0."""
-
-    entry = summary["record"][number - 1]
-    return round(entry["credit_after"] - entry["credit_before"], 6) + 0.0
-
-
-def _go_lines(summary: dict[str, Any], left: set[int]) -> list[str]:
-    """Every go before the last as one line, oldest first: what was tried, what it yielded, and the credit it added
-    to the root's, "credit +0" for a go that gained nothing."""
-
-    outcomes = summary["outcomes"]
-    entered: dict[int, list[str]] = {}
-    for outcome in outcomes:
-        if outcome.get("choice") == "enter":
-            entered.setdefault(outcome.get("from_go"), []).extend(row["measure"] for row in outcome.get("rows", ()))
-    return [
-        f"{_go_line(number, outcome, entered.get(number, []), number in left)}; credit {_credit_added(summary, number):+g}"
-        for number, outcome in enumerate(outcomes[:-1], start=1)
-    ]
+    readings = row.get(root_credit.MEETS) or {}
+    shown = sum(1 for reading in readings.values() if "shown_by" in reading)
+    met = f", requirements shown met {shown} of {len(readings)}" if readings else ""
+    return f"{row['measure']} {value}{ranged}, {row.get('test')}{certain}{graded}, {row.get('way')}{truth}, go {row.get('go')}{came}{met}"
 
 
 LEVEL_NOT_MADE = "not made"
@@ -597,6 +675,33 @@ def _reports_whole(shown: dict[str, Any], standing: dict[str, Any]) -> dict[str,
     return {**shown, "episodes": episodes}
 
 
+def _reasons_whole(shown: dict[str, Any], standing: dict[str, Any]) -> dict[str, Any]:
+    """``shown``, the standing with its long texts cut, with each requirement's reason on a measure's sheet as it
+    stands in ``standing``: what repeated trouble showing it might mean is said at its end, and is never cut."""
+
+    sheets = dict(shown["sheets"])
+    for name, sheet in standing["sheets"].items():
+        if REQUIREMENTS in sheet:
+            required = dict(sheets[name][REQUIREMENTS])
+            for requirement, reading in sheet[REQUIREMENTS].items():
+                if "not_shown" in reading:
+                    required[requirement] = {**required[requirement], "not_shown": reading["not_shown"]}
+            sheets[name] = {**sheets[name], REQUIREMENTS: required}
+    return {**shown, "sheets": sheets}
+
+
+def _outputs_whole(shown: dict[str, Any], standing: dict[str, Any]) -> dict[str, Any]:
+    """``shown``, the standing with its long texts cut, with each output under "carried_out" as it stands in
+    ``standing``: an output already cut where its own words say how much is left out and which file keeps it, or shown
+    shorter, is not cut again, which would leave out those words and say a wrong count."""
+
+    printed = list(shown["carried_out"])
+    for place, step in enumerate(standing["carried_out"]):
+        if isinstance(step, dict) and SAVED in step and "output" in step:
+            printed[place] = {**printed[place], "output": step["output"]}
+    return {**shown, "carried_out": printed}
+
+
 def _ended_shown(last: dict[str, Any]) -> dict[str, Any] | None:
     """How a built Episode's last run ended, as two choices of the root turn on it: by its own stop or the time
     given; the seconds it took, which another run of it is weighed against the time left by; and the share of those
@@ -654,7 +759,7 @@ def _episodes_shown(summary: dict[str, Any], left: set[int], saved_in: Path) -> 
                 entry["last_run"] = {NOT_SHOWN: not_shown(by["last_run"])}
             else:
                 rows = [_row_line(row) for row in summary["rows"] if row.get("episode") == name and row.get("run") == episode["runs"]]
-                entry["last_run"] = _report_shown(last, rows, _credit_added(summary, by["last_run"]))
+                entry["last_run"] = _report_shown(last, rows, credit_added(summary, by["last_run"]))
             ended = _ended_shown(last)
             if ended is not None:
                 entry["last_run_ended"] = ended
@@ -747,51 +852,45 @@ def library_facts(summary: dict[str, Any]) -> dict[str, Any]:
     return {"last_enter_singles": singles, "last_report_unused": unused, "share_measures": shares, "used": used}
 
 
-# What a long output of a command the root carried out says where it is cut.
-OUTPUT_CUT = (
-    "[... {left} characters left out here; the whole output, {chars} characters, is in {path}: a command over that "
-    "file, such as grep -n 'word' or sed -n '120,180p', prints any part of it ...]"
-)
-
-
-def _output_cut(step: dict[str, Any], longest: int | None) -> dict[str, Any]:
-    """A carried-out step with its output cut to ``longest``, its first and last parts kept, the cut saying where the
-    whole output is kept and how a command prints any part of it."""
-
-    output, saved = step.get("output"), step.get(SAVED)
-    if longest is None or not isinstance(output, str) or len(output) <= longest or not isinstance(saved, dict):
-        return step
-    first, last = longest // 2, longest - longest // 2
-    said = OUTPUT_CUT.format(left=len(output) - first - last, chars=saved["chars"], path=saved["path"])
-    return {**step, "output": output[:first] + said + output[len(output) - last :]}
-
-
-def _standing(context: _GoContext, longest: int | None, saved_in: Path) -> dict[str, Any]:
-    """Where the root stands, as it is shown: what its next choice needs, and no more."""
+def _standing(
+    context: _GoContext, longest: int | None, saved_in: Path, seconds: dict[int, float], working: Path | None
+) -> tuple[dict[str, Any], str | None]:
+    """Where the root stands, as it is shown: what its next choice needs, and no more, with what it has tried worked
+    out against the working folder ``working`` (``task_tried.tried``); and the last lines, what the yield estimator
+    reads as no longer paying (``stopped_paying_said``), or None."""
 
     summary = context.summary
     left = set(summary[LEFT_OUT_GOES])
+    done = tried(summary, saved_in, working, longest)
+    forecast = _forecast(context, seconds)
+    lines, way_lines, last_lines = forecast.pop("measure_lines"), forecast.pop("way_lines"), forecast.pop("last_lines")
+    handed_in = frozenset(entry["name"] for entry in summary[root_credit.HANDED_IN])
+    sheets = {
+        name: _sheet_shown(sheet, lines.get(name), way_lines, forecast["time_left"], handed_in)
+        for name, sheet in summary["sheets"].items()
+    }
     standing: dict[str, Any] = {
         "measures": summary["measures"],
         "subject": summary["subject"],
         "conditions": summary["conditions"],
+        **({root_credit.HANDED_IN: summary[root_credit.HANDED_IN]} if summary[root_credit.HANDED_IN] else {}),
         **({root_credit.PARTS_FOUND: summary[root_credit.PARTS_FOUND]} if summary[root_credit.PARTS_FOUND] else {}),
+        **({READ_AGAIN_SHOWN: summary[READINGS_SHOWN]} if summary[READINGS_SHOWN] is not None else {}),
         "situation": [_item_shown(item) for item in summary["situation"]],
         "situation_sheet": summary["situation_sheet"],
         "episodes_sheet": summary["episodes_sheet"],
         "limits": limits_left(summary["limits"], summary["carried_out"], context.at),
         "truths": summary["truths"],
-        "sheets": {name: _sheet_shown(sheet) for name, sheet in summary["sheets"].items()},
+        "sheets": sheets,
         "measures_held": summary["measures_held"],
         "held": summary["held"],
         "most": summary["most"],
         "elapsed": context.at,
-        **_forecast(context),
+        **forecast,
         "saved_in": str(saved_in),
-        "carried_out": [
-            _step_left_out(step) if step["go"] in left else _output_cut(step, longest) for step in summary["carried_out"][-KEPT_WHOLE:]
-        ],
-        "goes": _go_lines(summary, left),
+        "tried": done.lines,
+        "kinds": done.kinds,
+        "carried_out": done.printed,
         "task_scores": [_row_line(row) for row in summary["rows"]],
         "episodes": _episodes_shown(summary, left, saved_in),
     }
@@ -804,7 +903,7 @@ def _standing(context: _GoContext, longest: int | None, saved_in: Path) -> dict[
     if cut_off:
         standing["cut_off"] = cut_off
     standing["last"] = _last_shown(summary, left)
-    return standing
+    return standing, last_lines
 
 
 class View:
@@ -813,15 +912,25 @@ class View:
 
     ``under(size)`` is the view brought under ``size`` characters, or as near as it comes when every shortening
     leaves it longer; ``shortest`` is how long it is with every shortening made. Each text is first cut to the
-    longest the model takes in one piece.
+    longest the model takes in one piece. The last lines, what the yield estimator reads as no longer paying
+    (``stopped_paying_said``), stand just before "Make your next choice." and are never shortened or left out.
     """
 
-    def __init__(self, context: _GoContext, longest_text: int | None, saved_in: Path) -> None:
+    def __init__(
+        self,
+        context: _GoContext,
+        longest_text: int | None,
+        saved_in: Path,
+        seconds: dict[int, float] | None = None,
+        working: Path | None = None,
+    ) -> None:
         folder = Path(context.children.folder)
         # Longest first, so a path that holds the other is taken out whole.
         hidden = tuple(sorted({str(folder.absolute()), str(folder.resolve())}, key=len, reverse=True))
         self._task = context.summary["task"]
-        self._standing = _unseen(_standing(context, longest_text, saved_in), hidden)
+        standing, last_lines = _standing(context, longest_text, saved_in, seconds or {}, working)
+        self._standing = _unseen(standing, hidden)
+        self._last_lines = () if last_lines is None else (last_lines,)
         self._episodes = json.dumps(_within_reach(_unseen(_built_shown(context), hidden), longest_text), indent=1)
         self._longest = longest_text
         self._shortenings = shortenings(self._standing)
@@ -833,9 +942,10 @@ class View:
         return "\n\n".join(
             (
                 f"THE TASK STATEMENT\n{self._task}",
-                f"WHERE YOU STAND\n{json.dumps(_reports_whole(_within_reach(standing, self._longest), standing), indent=1)}",
+                f"WHERE YOU STAND\n{json.dumps(_outputs_whole(_reasons_whole(_reports_whole(_within_reach(standing, self._longest), standing), standing), standing), indent=1)}",
                 "THE EPISODES YOU HAVE BUILT, AS THEIR FOLDERS SAY THEY CAN BE COMMISSIONED\n" + self._episodes,
                 *said,
+                *self._last_lines,
                 "Make your next choice.",
             )
         )
@@ -864,11 +974,21 @@ class View:
         return len(self._text(len(self._shortenings), size))
 
 
-def view(summary: dict[str, Any], children: Any, at: float, longest_text: int | None, saved_in: Path) -> View:
+def view(
+    summary: dict[str, Any],
+    children: Any,
+    at: float,
+    longest_text: int | None,
+    saved_in: Path,
+    seconds: dict[int, float] | None = None,
+    working: Path | None = None,
+) -> View:
     """What the root's model is shown at a go that begins ``at`` seconds into the run, with ``children`` as the go is
-    handed them, its outputs and reports kept in ``saved_in``."""
+    handed them, its outputs and reports kept in ``saved_in``, ``seconds``, by go number, the seconds the run's
+    record holds for each go made (none when left out), and ``working``, the run's working folder when it is on this
+    machine (None: no file a command names can be told, and every command is its own thing)."""
 
-    return View(_GoContext(summary, {}, children, _built(summary, children), at), longest_text, saved_in)
+    return View(_GoContext(summary, {}, children, _built(summary, children), at), longest_text, saved_in, seconds, working)
 
 
 # A refusal that says the request was too long: the service's status 413, carried in the words of the failure, or

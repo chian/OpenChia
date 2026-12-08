@@ -1650,7 +1650,7 @@ SLEEPS = """
 """
 
 
-def test_each_go_records_the_seconds_it_took_its_childrens_runs_included_and_neither_outcome_nor_fit_sees_them(
+def test_each_go_records_the_seconds_it_took_its_childrens_runs_included_and_fit_sees_them_beside_the_outcome_not_in_it(
     tmp_path,
 ):
     sleep = 0.05
@@ -1668,7 +1668,7 @@ def test_each_go_records_the_seconds_it_took_its_childrens_runs_included_and_nei
 
             def fit(record, settings):
                 last = record[-1]["credit_after"] - record[-1]["credit_before"]
-                seen = sorted({key for entry in record for key in entry} | {key for entry in record for key in entry["outcome"]})
+                seen = {"entry": [entry.get("seconds") for entry in record], "outcome": sorted({key for entry in record for key in entry["outcome"]})}
                 return {"fitted": True, "expected_next_gain": last, "upper": record[-1]["credit_after"] + last, "seen": seen}
 
             def should_stop(fit_result, settings):
@@ -1701,7 +1701,10 @@ def test_each_go_records_the_seconds_it_took_its_childrens_runs_included_and_nei
     assert parent_goes[0]["seconds"] >= sum(entry["seconds"] for entry in child_goes)
     for entry in parent_goes + child_goes:
         assert "seconds" not in entry["outcome"]
-    assert all("seconds" not in entry["fit"]["seen"] for entry in _of(events, "fit", "timed"))
+    # Each entry fit is handed holds its go's seconds, the go just made included; its outcome does not.
+    for count, entry in enumerate(_of(events, "fit", "timed"), start=1):
+        assert entry["fit"]["seen"]["entry"] == [go["seconds"] for go in parent_goes[:count]]
+        assert "seconds" not in entry["fit"]["seen"]["outcome"]
 
 
 def test_a_childs_last_run_is_given_whole_with_its_message_folder_and_settings_and_none_before_it_has_ended(tmp_path):

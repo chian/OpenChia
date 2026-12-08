@@ -1,4 +1,5 @@
-"""Admitting what the model answered: each choice of the root, and the reply to read_task's question.
+"""Admitting what the model answered: each choice of the root, and the replies to read_task's and read_requirements's questions;
+and what the readings of the task read again are, and what taking one makes the root hold.
 
 Each check turns an answer that cannot be used as it stands into a ``Rejection`` that says where and why, so the go
 does nothing and shows the model what it gave and why it was not taken. It decides what a go may carry out, and is
@@ -14,23 +15,22 @@ import sys
 from typing import Any, Callable
 
 from gpal.episodic_workflow.episode_support.model_asking import Rejection
+from gpal.episodic_workflow.episode_support.outcome_words import COULD_NOT_LOOK, NOT_LOOKED, NOTHING_THERE
 from gpal.episodic_workflow.episode_support.report_reading import NEED_PARTS, admitted_needs, need_problems
 from gpal.episodic_workflow.episode_support.settings_replay import EVEN, balance
 from gpal.episodic_workflow.episode_support.statistical_tests import TESTS
 
 from . import credit as root_credit
-from .credit import CAN_SHOW, CONDITIONS, COVERS, LEAVES_OUT, PARTS_FOUND, SUBJECT
-from .messages.internal_summary import PARTS_ADDED
+from .credit import CAN_SHOW, CONDITIONS, COVERS, HANDED_IN, LEAVES_OUT, PARTS_FOUND, SUBJECT
+from .messages.internal_summary import NAMED_FIRST, PARTS_ADDED, READ_AT, READINGS_MADE, READINGS_SHOWN, REQUIREMENTS_HELD
 from .messages.msg_to_child import BUILT_AROUND, NEEDS, SCORES_FOR
 from .task_saved import SAVED
-from .task_view import _GoContext, _has_run
+from .task_view import READ_AGAIN_SHOWN, _GoContext, _has_run
 from .task_words import (
     CALCULATED,
     CAN_SHOW_FORM,
     CONDITION_FORM,
     HIGHER,
-    HOW_HARD,
-    HOW_HARD_LEVELS,
     ITEM_FORM,
     ITEM_KINDS,
     LIMIT_FORM,
@@ -40,7 +40,10 @@ from .task_words import (
     OBSERVED,
     ONE_MEASUREMENT,
     READ_PARTS,
+    READ_REQUIREMENTS_FORM,
     READ_TASK_FORM,
+    READING_FORM,
+    READINGS,
     REFINE_FOR,
     REFINE_FOR_FORM,
     SECONDS,
@@ -141,34 +144,46 @@ def _subject(value: dict[str, Any]) -> list[Any]:
     return subject
 
 
-def _conditions(value: dict[str, Any]) -> list[dict[str, Any]]:
-    """Each condition the statement puts on what counts, named once, with its words as given."""
+def _conditions(value: dict[str, Any], part: str = CONDITIONS) -> list[dict[str, Any]]:
+    """Each condition the statement puts on what counts, or with ``part`` HANDED_IN each entry of what it says must be
+    handed in, named once, with its words as given: the two are read alike."""
 
-    named = value.get(CONDITIONS)
+    named = value.get(part)
     if named is None:
         return []
     if not isinstance(named, list):
-        raise Rejection("malformed_part", CONDITIONS, f'"{CONDITIONS}" is a list, [] when the statement puts none: {CONDITION_FORM}')
+        raise Rejection("malformed_part", part, f'"{part}" is a list, [] when the statement names none: {CONDITION_FORM}')
     conditions = []
     for index, condition in enumerate(named):
-        at = f"{CONDITIONS}[{index}]"
+        at = f"{part}[{index}]"
         if not isinstance(condition, dict):
-            raise Rejection("malformed_part", at, f"a condition is {CONDITION_FORM}")
+            raise Rejection("malformed_part", at, f"an entry of {part} is {CONDITION_FORM}")
         conditions.append({"name": _text(condition, "name", f"{at}.name"), "quoted_from_task": condition.get("quoted_from_task")})
-    _names_differ(conditions, CONDITIONS)
+    _names_differ(conditions, part)
     return conditions
 
 
+def _requirements_differ(conditions: list[dict[str, Any]], handed_in: list[dict[str, Any]]) -> None:
+    """Every requirement is named by its own name in an entry's "meets": no entry of handed_in shares a condition's
+    name, and none is called "subject"."""
+
+    names = [entry["name"] for entry in conditions]
+    shared = [entry["name"] for entry in handed_in if entry["name"] in names or entry["name"] == SUBJECT]
+    if shared:
+        raise Rejection("malformed_part", HANDED_IN, f'each entry of {HANDED_IN} has a name of its own, no condition\'s and not "{SUBJECT}"; these are not: {shared}')
+
+
 def _subject_and_conditions_found(
-    subject: list[Any], conditions: list[dict[str, Any]], statement: str
+    subject: list[Any], conditions: list[dict[str, Any]], statement: str, handed_in: list[dict[str, Any]] = ()
 ) -> tuple[list[str], list[dict[str, str]]]:
-    """The entries of the subject and the conditions whose words stand in the task statement, each as
-    "<part>[<index>]"; and each other entry, with why."""
+    """The entries of the subject, the conditions and what must be handed in whose words stand in the task statement,
+    each as "<part>[<index>]"; and each other entry, with why."""
 
     sources = [("the task statement", statement, "")]
     found, not_found = [], []
     words = [(f"{SUBJECT}[{index}]", entry) for index, entry in enumerate(subject)]
     words += [(f"{CONDITIONS}[{index}]", condition["quoted_from_task"]) for index, condition in enumerate(conditions)]
+    words += [(f"{HANDED_IN}[{index}]", entry["quoted_from_task"]) for index, entry in enumerate(handed_in)]
     for part, quote in words:
         why = _found_in(quote, sources)
         if why is None:
@@ -267,16 +282,6 @@ def _names_differ(entries: list[dict[str, Any]], part: str) -> None:
         raise Rejection("malformed_part", part, f"within {part} every name differs; these are given: {names}")
 
 
-def _how_hard(value: dict[str, Any]) -> str:
-    """How hard the root judges the task to be: one of HOW_HARD_LEVELS."""
-
-    how_hard = value.get(HOW_HARD)
-    if how_hard not in HOW_HARD_LEVELS:
-        levels = ", ".join(f'"{level}"' for level in HOW_HARD_LEVELS)
-        raise Rejection("missing_part" if how_hard is None else "malformed_part", HOW_HARD, f'"{HOW_HARD}" is one of {levels}: how hard you judge this task to be')
-    return how_hard
-
-
 def _admit_name_measures(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     summary = context.summary
     if summary["measures"]:
@@ -284,10 +289,10 @@ def _admit_name_measures(value: dict[str, Any], context: _GoContext) -> dict[str
             "measures": list(summary["measures"]),
             SUBJECT: list(summary[SUBJECT]),
             CONDITIONS: list(summary[CONDITIONS]),
+            HANDED_IN: list(summary[HANDED_IN]),
             **({PARTS_FOUND: list(summary[PARTS_FOUND])} if summary[PARTS_FOUND] else {}),
             "limits": [{part: limit[part] for part in LIMIT_PARTS} for limit in summary.get("limits", [])],
             "truths": [{part: truth[part] for part in TRUTH_PARTS} for truth in summary.get("truths", [])],
-            HOW_HARD: summary.get(HOW_HARD),
             "already_fixed": True,
         }
     statement = summary["task"]
@@ -298,8 +303,9 @@ def _admit_name_measures(value: dict[str, Any], context: _GoContext) -> dict[str
     _names_differ(measures, "measures")
     subject = _subject(value)
     conditions = _conditions(value)
-    found, not_found = _subject_and_conditions_found(subject, conditions, statement)
-    how_hard = _how_hard(value)
+    handed_in = _conditions(value, HANDED_IN)
+    _requirements_differ(conditions, handed_in)
+    found, not_found = _subject_and_conditions_found(subject, conditions, statement, handed_in)
     limits = [_limit(entry, f"limits[{index}]", statement) for index, entry in enumerate(_listed(value, "limits"))]
     _names_differ(limits, "limits")
     timed = [limit["name"] for limit in limits if limit["unit"] == SECONDS]
@@ -312,9 +318,9 @@ def _admit_name_measures(value: dict[str, Any], context: _GoContext) -> dict[str
         "measures": measures,
         SUBJECT: subject,
         CONDITIONS: conditions,
+        HANDED_IN: handed_in,
         "limits": limits,
         "truths": truths,
-        HOW_HARD: how_hard,
         **({PARTS_FOUND: found} if found else {}),
         **({PARTS_NOT_FOUND: not_found} if not_found else {}),
     }
@@ -322,6 +328,41 @@ def _admit_name_measures(value: dict[str, Any], context: _GoContext) -> dict[str
 
 def _admit_nothing(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     return {}
+
+
+def _admit_read_requirements(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
+    """Nothing to take: refused, saying why, before the measures are named (there is nothing yet to correct) and once
+    the task has been read again, which is done once in a run: its readings stand, and the root moves among them."""
+
+    if not context.summary["measures"]:
+        raise Rejection(
+            "nothing_named", "choice", "the task is read again to correct the subject and conditions you named with your measures; name your measures first"
+        )
+    read_at = context.summary[READ_AT]
+    if read_at is not None:
+        raise Rejection(
+            "read_already", "choice", f'the task was read again at go {read_at}, and its readings stand: they are chosen between with "take_reading"'
+        )
+    return {}
+
+
+def _admit_take_reading(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
+    """The number of a reading of the task read again, or 0 for what the root named at its first go: refused, saying
+    why, while no reading has been made and when the number names none."""
+
+    read_at, readings = context.summary[READ_AT], context.summary[READINGS_MADE]
+    if read_at is None:
+        raise Rejection(
+            "not_read", "choice", 'the task has not been read again, so there is no reading to take: having it read again ("read_requirements") comes first'
+        )
+    number = value.get("reading")
+    if isinstance(number, bool) or not isinstance(number, int) or not 0 <= number <= len(readings):
+        raise Rejection(
+            "unknown_reading",
+            "reading",
+            f'"reading" is the number of a reading of the task read again at go {read_at}, 1 to {len(readings)}, or 0 for what you named at your first go',
+        )
+    return {"reading": number}
 
 
 def _admit_design(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
@@ -441,8 +482,9 @@ def _item_problem(value: Any, context: _GoContext, taken: set[str]) -> str | Non
     return None
 
 
-def _seen_problem(seen: Any, context: _GoContext) -> str | None:
-    """Why a "seen_in" does not show the item was printed, in one sentence that ends with what would count."""
+def _printed_problem(seen: Any, context: _GoContext) -> str | None:
+    """Why a "seen_in" does not name words a command the root carried out printed, in one sentence that ends with what
+    would count; None when it does."""
 
     carried = {step["go"]: step for step in context.summary["carried_out"]}
     if not isinstance(seen, dict) or set(seen) != {"go", "text"} or not isinstance(seen["text"], str) or not seen["text"].strip():
@@ -450,10 +492,19 @@ def _seen_problem(seen: Any, context: _GoContext) -> str | None:
     step = carried.get(seen["go"]) if isinstance(seen["go"], int) and not isinstance(seen["go"], bool) else None
     if step is None:
         return f'"seen_in.go" is the go of a command you carried out: {sorted(carried)}'
-    text = _spaced(seen["text"])
-    if text not in _spaced(step["output"]):
+    if _spaced(seen["text"]) not in _spaced(step["output"]):
         return f'the command of go {seen["go"]} did not print these words; copy words it printed, exactly'
-    if text in _spaced(step["command"]):
+    return None
+
+
+def _seen_problem(seen: Any, context: _GoContext) -> str | None:
+    """Why a "seen_in" does not show the item was printed, in one sentence that ends with what would count."""
+
+    printed = _printed_problem(seen, context)
+    if printed is not None:
+        return printed
+    step = next(step for step in context.summary["carried_out"] if step["go"] == seen["go"])
+    if _spaced(seen["text"]) in _spaced(step["command"]):
         return (
             f'these words stand in the command of go {seen["go"]} itself, so it printed what it was given; copy words '
             "it printed that its own text does not hold, such as a whole line of what it listed"
@@ -710,9 +761,206 @@ def _measurement(value: Any) -> bool:
     return not isinstance(value, bool) and isinstance(value, (int, float)) and not (isinstance(value, float) and not math.isfinite(value))
 
 
-def _entry(entry: Any, where: str, measures: list[str]) -> dict[str, Any]:
+# The words an entry's "meets" may give for a requirement in place of where its evidence shows it met.
+MEETS_WORDS = (NOTHING_THERE, NOT_LOOKED, COULD_NOT_LOOK)
+# Where an entry keeps what code read of its "meets", and what the model gave there, as given.
+MEETS, MEETS_SAID = "meets", "meets_said"
+MEETS_FORM = (
+    '{"subject": <where it is shown met>, "<a condition\'s or a handed_in entry\'s name>": <where it is shown met>, ...}, each either '
+    '{"go": <the go of a command you carried out>, "text": "<words it printed, copied exactly>"} or one of '
+    + ", ".join(f'"{word}"' for word in MEETS_WORDS)
+)
+
+
+def requirements(summary: dict[str, Any]) -> list[str]:
+    """The names of what the root named a task score must meet: "subject" when a subject is named, each condition by
+    its name, and each entry of what must be handed in by its name."""
+
+    return root_credit.requirement_names(summary)
+
+
+NOTHING_THERE_MEANS = f'if nothing found says so, the word to give is "{NOTHING_THERE}", which means this evidence does not meet what was asked'
+# What shows a requirement met, by its kind: for the subject and a condition, what the run found; for what is handed in,
+# the thing itself printed back.
+WOULD_COUNT = {
+    SUBJECT: (
+        "what shows this requirement met is a line that a search, a paper or a measurement of the run returned, saying "
+        "the evidence is drawn from what the subject names ({words}); " + NOTHING_THERE_MEANS
+    ),
+    CONDITIONS: (
+        "what shows this requirement met is a line that a search, a paper or a measurement of the run returned, saying "
+        "the evidence keeps to the condition ({words}); " + NOTHING_THERE_MEANS
+    ),
+    HANDED_IN: "what shows this requirement met is a line of a command's output that prints the thing handed in, such as the file's content read back",
+}
+
+
+# What trouble showing the subject or a condition again and again might mean, said after the reason it is refused
+# from the second time on: the evidence may not bear on it (TROUBLE_SAID), or the requirement was named wrongly at the
+# first go (NAMED_WRONGLY), which the task read again for the different ways it can be read lets the root correct.
+TROUBLE_SAID = {
+    SUBJECT: (
+        'This is the {nth} time "{name}" was not shown. Trouble showing it again and again means one of two things. '
+        f'Your evidence may not be about it: then look for evidence that is, or give "{NOTHING_THERE}". '
+    ),
+    CONDITIONS: (
+        'This is the {nth} time "{name}" was not shown. Trouble showing it again and again means one of two things. '
+        f'Your evidence may not meet it: then look for evidence that does, or give "{NOTHING_THERE}". '
+    ),
+}
+READ_AGAIN_SAID = (
+    'have the task read again for the different ways it can be read ("read_requirements"), which can be done once, '
+    "and choose between them."
+)
+NAMED_WRONGLY = {
+    SUBJECT: (
+        "Or it may have been named wrongly at your first go: a subject is the particular thing the task restricts your "
+        f"result to, and a title or a label is not one. If that is so, no line will show it: {READ_AGAIN_SAID}"
+    ),
+    CONDITIONS: (
+        "Or it may have been named wrongly at your first go: a condition restricts what the result is drawn from or "
+        "which cases count, and the answer's form or where it goes is not one. If that is so, no line will show it: "
+        f"{READ_AGAIN_SAID}"
+    ),
+}
+# Once the task was read again at go {go}: when some reading does not hold the requirement, it may be read wrongly,
+# and {which} says by code which readings hold it; when every reading holds it, it is the evidence.
+READ_WRONGLY = (
+    'Or it may be read wrongly: the task was read again at go {go}, and {which}. Choose between them ("take_reading"), '
+    "or look for evidence that meets it."
+)
+EVERY_READING_SAID = (
+    'This is the {nth} time "{name}" was not shown. The task was read again at go {go} and every one of its readings '
+    f'holds this requirement, so it is your evidence that does not meet it: look for evidence that does, or give "{NOTHING_THERE}".'
+)
+ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
+
+
+def _ordinal(count: int) -> str:
+    if count <= len(ORDINALS):
+        return ORDINALS[count - 1]
+    ending = "th" if count % 100 in (11, 12, 13) else {1: "st", 2: "nd", 3: "rd"}.get(count % 10, "th")
+    return f"{count}{ending}"
+
+
+def _refused(refused: dict[str, int], readings: dict[str, dict[str, Any]]) -> None:
+    """Takes one more entry's readings into ``refused``: a requirement it shows met starts again from none, and one it
+    gave something for that was not taken as shown is refused once more."""
+
+    for name, reading in readings.items():
+        if "shown_by" in reading:
+            refused[name] = 0
+        elif "said" in reading:
+            refused[name] = refused.get(name, 0) + 1
+
+
+def _refused_so_far(summary: dict[str, Any]) -> dict[str, int]:
+    """For each requirement, how many of the run's entries since the latest that showed it met gave something for it
+    that was not taken as shown, read from the rows and written entries of every enter go."""
+
+    refused: dict[str, int] = {}
+    for outcome in summary["outcomes"]:
+        if outcome.get("choice") == "enter":
+            for entry in (*outcome["rows"], *outcome["written"]):
+                _refused(refused, entry.get(MEETS) or {})
+    return refused
+
+
+def _kind(name: str, summary: dict[str, Any]) -> tuple[str, str]:
+    """The kind of the requirement named ``name`` (SUBJECT, CONDITIONS or HANDED_IN) and the task's words for it."""
+
+    if name == SUBJECT:
+        return SUBJECT, " and ".join(f'"{words}"' for words in summary.get(SUBJECT) or ())
+    for kind in (CONDITIONS, HANDED_IN):
+        entry = next((entry for entry in summary.get(kind) or () if entry["name"] == name), None)
+        if entry is not None:
+            return kind, f'"{entry.get("quoted_from_task") or name}"'
+    raise KeyError(name)
+
+
+def _planted(seen: dict[str, Any], context: _GoContext) -> str | None:
+    """Why the words a "seen_in" names show nothing of the evidence because the root put them there: they stand in the
+    text of a command it carried out, or they are words of the task statement; None when neither."""
+
+    text = _spaced(seen["text"]).casefold()
+    typed = [step["go"] for step in context.summary["carried_out"] if text in _spaced(step["command"]).casefold()]
+    if typed:
+        return (
+            f"these are words you typed yourself: they stand in the text of the command of go {typed[0]}, so a command "
+            "printing them shows nothing of the evidence"
+        )
+    if text in _spaced(context.summary["task"]).casefold():
+        return "these are the task's own words, so a command printing them shows nothing of the evidence"
+    return None
+
+
+def _met(said: Any, name: str, context: _GoContext, refused_before: int) -> dict[str, Any]:
+    """What code reads of what one entry said for the requirement ``name``: "shown_by", the go, the words, the command
+    and the file of a "seen_in" whose words code found in what that command printed; "word", one of MEETS_WORDS as
+    said; or, for anything else, what was said with why it shows nothing and what would.
+
+    For the subject and a condition the words must be what the run found: words that stand in a command the root
+    carried out, or in the task statement, it put there itself. For what is handed in, the thing printed back is what
+    shows it, so words the named go printed count even when its own command holds them. When the subject or a
+    condition was refused ``refused_before`` times already since it was last shown, the reason goes on with what that
+    trouble might mean (``_trouble``)."""
+
+    kind, words = _kind(name, context.summary)
+    would = WOULD_COUNT[kind].format(words=words)
+    if isinstance(said, str) and said in MEETS_WORDS:
+        return {"word": said}
+    if not isinstance(said, dict):
+        why = f'it is {{"go": <the go of a command you carried out>, "text": "<words it printed>"}}, or one of {", ".join(MEETS_WORDS)}'
+    else:
+        why = _printed_problem(said, context)
+        if why is None and kind != HANDED_IN:
+            why = _planted(said, context)
+        if why is None:
+            return {"shown_by": _seen_with_its_go(said, context)}
+    trouble = f". {_trouble(kind, name, refused_before + 1, context.summary)}" if refused_before and kind in TROUBLE_SAID else ""
+    return {"said": said, "why": f"{why}; {would}{trouble}"}
+
+
+def _trouble(kind: str, name: str, count: int, summary: dict[str, Any]) -> str:
+    """What the ``count``-th refusal in a row of the subject or the condition ``name`` might mean: before the task is
+    read again, the evidence or a requirement named wrongly, which the readings correct; after, the evidence when every
+    reading holds the requirement, and otherwise the evidence or a reading held wrongly, with which readings hold it."""
+
+    nth, read_at = _ordinal(count), summary[READ_AT]
+    if read_at is None:
+        return TROUBLE_SAID[kind].format(nth=nth, name=name) + NAMED_WRONGLY[kind]
+    readings = summary[READINGS_MADE]
+    holding = _holding(name, readings, summary)
+    if len(holding) == len(readings):
+        return EVERY_READING_SAID.format(nth=nth, name=name, go=read_at)
+    return TROUBLE_SAID[kind].format(nth=nth, name=name) + READ_WRONGLY.format(go=read_at, which=_which_hold(holding, len(readings)))
+
+
+def _which_hold(holding: list[int], count: int) -> str:
+    """Which of ``count`` readings hold a requirement, ``holding`` being those that do and some reading not."""
+
+    left = [number for number in range(1, count + 1) if number not in holding]
+    if not holding:
+        return "no reading of it holds this requirement"
+    lacks = f"{_numbered(left)} {'does' if len(left) == 1 else 'do'} not hold this requirement"
+    return f"{lacks} while {_numbered(holding)} {'does' if len(holding) == 1 else 'do'}"
+
+
+def _meets(meets: dict[str, Any], context: _GoContext, refused: dict[str, int]) -> dict[str, dict[str, Any]]:
+    """Each requirement the root named with what code reads of what the entry said for it, ``refused`` holding how
+    many times each was refused before since it was last shown; one it left out is "not_looked", written by code."""
+
+    return {
+        name: _met(meets[name], name, context, refused.get(name, 0)) if name in meets else {"word": NOT_LOOKED, "left_out": True}
+        for name in requirements(context.summary)
+    }
+
+
+def _entry(entry: Any, where: str, measures: list[str], context: _GoContext, refused: dict[str, int]) -> dict[str, Any]:
     """One entry of an enter choice: its measure, its test, and each of that test's measurements, a finite number or a
-    non-empty list of them. Whether the test's grader can take them is the grader's to say."""
+    non-empty list of them, with what code reads of its "meets" for each requirement named, and that "meets" as given.
+    Whether the test's grader can take the measurements is the grader's to say; nothing said under "meets" refuses
+    the entry."""
 
     if not isinstance(entry, dict):
         raise Rejection("malformed_part", where, 'each entry is {"measure": <measure name>, "test": <a test>, <its measurements>}')
@@ -727,6 +975,12 @@ def _entry(entry: Any, where: str, measures: list[str]) -> dict[str, Any]:
         if not (_measurement(measured) or (isinstance(measured, list) and measured and all(map(_measurement, measured)))):
             raise Rejection("malformed_part", f"{where}.{name}", f'the test "{test}" takes "{name}", a finite number or a list of them')
         admitted[name] = measured
+    meets = entry.get(MEETS)
+    if meets is not None and not isinstance(meets, dict):
+        raise Rejection("malformed_part", f"{where}.{MEETS}", f'"{MEETS}" is left out or {MEETS_FORM}')
+    admitted[MEETS] = _meets(meets or {}, context, refused)
+    if meets:
+        admitted[MEETS_SAID] = dict(meets)
     return admitted
 
 
@@ -780,41 +1034,46 @@ def _admit_enter(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     carried = {step["go"]: step for step in context.summary["carried_out"]}
     from_go = value.get("from_go")
     if isinstance(from_go, bool) or not isinstance(from_go, int) or from_go not in carried:
-        raise Rejection("not_carried_out", "from_go", f'"from_go" is the go number of a command you carried out: {list(carried)}')
+        raise Rejection("not_carried_out", "from_go", f'"from_go" is the go of a command you carried out, any go "tried" names: {list(carried)}')
     way, truth = _way_and_truth(value, carried[from_go], context.summary)
     entries = value.get("entries")
     if not isinstance(entries, list) or not entries:
         raise Rejection("missing_part", "entries", '"entries" is a list of at least one {"measure", "test", <its measurements>}')
     measures = [measure["name"] for measure in context.summary["measures"]]
-    return {
-        "from_go": from_go,
-        "way": way,
-        "truth": truth,
-        "entries": [_entry(entry, f"entries[{index}]", measures) for index, entry in enumerate(entries)],
-    }
+    # An entry earlier in this enter counts as an earlier entry of the run.
+    refused, admitted = _refused_so_far(context.summary), []
+    for index, entry in enumerate(entries):
+        admitted.append(_entry(entry, f"entries[{index}]", measures, context, refused))
+        _refused(refused, admitted[-1][MEETS])
+    return {"from_go": from_go, "way": way, "truth": truth, "entries": admitted}
 
 
 ADMIT: dict[str, Callable[[dict[str, Any], _GoContext], dict[str, Any]]] = {
     "name_measures": _admit_name_measures,
     "note": _admit_note,
     "read_task": _admit_nothing,
+    "read_requirements": _admit_read_requirements,
+    "take_reading": _admit_take_reading,
     "design": _admit_design,
     "run": _admit_run,
     "refine": _admit_refine,
     "carry_out": _admit_carry_out,
     "enter": _admit_enter,
-    "end": _admit_nothing,
 }
 
 # -- the form of a choice -----------------------------------------------------
 
 # The form of each kind of piece, as the JSON schema gives it, stating what the admitter requires of its shape.
-_TEXT = {"type": "string", "minLength": 1}  # as _text reads it: text that is not empty
+# One thing the admitter requires is left unsaid: that a text is not empty. Sent "minLength", the model service let
+# no double quote into that text: asked to copy asta-tool snippet_search '{"query": "x", "limit": 1}' it gave
+# asta-tool snippet_search '{ ONLY?}, and the same form without the keyword gave the command whole. In five runs
+# the root made 40 to 67 goes each without one command that held a JSON argument.
+_TEXT = {"type": "string"}  # as _text reads it: text that is not empty, which the admitter alone says
 _ANY_TEXT = {"type": "string"}
 _TEXT_OR_NULL = {"type": ["string", "null"]}
 # The name of something the run holds (an Episode built, a measure, a truth, a limit, an item): none is empty.
 _NAME = _TEXT
-_NAME_OR_NULL = {"type": ["string", "null"], "minLength": 1}
+_NAME_OR_NULL = {"type": ["string", "null"]}
 _NAMES = {"type": "array", "items": _NAME}
 _TEXTS = {"type": "array", "items": _ANY_TEXT}
 _NUMBER = {"type": "number"}
@@ -858,7 +1117,7 @@ _TRUTH_SCHEMA = _object_schema(
         "name": _TEXT,
         "what": _TEXT,
         # One measure's name, or a list of at least one.
-        "measure": {"type": ["string", "array"], "minLength": 1, "minItems": 1, "items": _NAME},
+        "measure": {"type": ["string", "array"], "minItems": 1, "items": _NAME},
         "limit": _NAME_OR_NULL,
         "quoted_from_task": _TEXT,
     },
@@ -895,11 +1154,25 @@ _MEASUREMENTS = {
     name: {"type": ["number", "array"], "minItems": 1, "items": _NUMBER}
     for name in dict.fromkeys(name for test in TESTS.values() for name in test.measures)
 }
+# What an entry says each requirement named (the subject, each condition by its name) is shown met by: where the words
+# stand in what a command printed, or one word. The names are the run's own, so they are no piece the form can name.
+_MET_SCHEMA = {
+    "anyOf": [
+        _object_schema({"go": {"type": "integer"}, "text": _TEXT}),
+        {"type": "string", "enum": list(MEETS_WORDS)},
+    ]
+}
 _ENTRY_SCHEMA = _object_schema(
-    {"measure": _NAME, "test": {"type": "string", "enum": list(TESTS)}, **_MEASUREMENTS}, optional=("test", *_MEASUREMENTS)
+    {
+        "measure": _NAME,
+        "test": {"type": "string", "enum": list(TESTS)},
+        **_MEASUREMENTS,
+        MEETS: {"type": "object", "additionalProperties": _MET_SCHEMA},
+    },
+    optional=("test", *_MEASUREMENTS, MEETS),
 )
 
-# What each choice holds beyond "choice" and "why", in the order the words show it: each piece with its form, and
+# What each choice holds beyond "choice", in the order the words show it: each piece with its form, and
 # the pieces its admitter does without.
 CHOICE_PIECES: dict[str, tuple[dict[str, Any], tuple[str, ...]]] = {
     "name_measures": (
@@ -907,14 +1180,16 @@ CHOICE_PIECES: dict[str, tuple[dict[str, Any], tuple[str, ...]]] = {
             "measures": _list_schema(_MEASURE_SCHEMA, fewest=1),
             SUBJECT: _TEXTS,
             CONDITIONS: _list_schema(_CONDITION_SCHEMA),
+            HANDED_IN: _list_schema(_CONDITION_SCHEMA),
             "limits": _list_schema(_LIMIT_SCHEMA),
             "truths": _list_schema(_TRUTH_SCHEMA),
-            HOW_HARD: {"type": "string", "enum": list(HOW_HARD_LEVELS)},
         },
-        (SUBJECT, CONDITIONS, "limits", "truths"),
+        (SUBJECT, CONDITIONS, HANDED_IN, "limits", "truths"),
     ),
     "note": ({"items": _list_schema(_ITEM_SCHEMA, fewest=1)}, ()),
     "read_task": ({}, ()),
+    "read_requirements": ({}, ()),
+    "take_reading": ({"reading": {"type": "integer"}}, ()),
     "design": (
         {
             "name": _TEXT,
@@ -950,7 +1225,6 @@ CHOICE_PIECES: dict[str, tuple[dict[str, Any], tuple[str, ...]]] = {
         },
         ("way", "truth"),
     ),
-    "end": ({}, ()),
 }
 
 
@@ -965,22 +1239,22 @@ def _branch(choice: str) -> dict[str, Any]:
 # The form of a choice as a JSON schema, which goes to the model service with each ask. Asked only for a JSON
 # object, a model that opens every reply with a sentence about what it will do next gave that sentence as the
 # object, and no choice; asked the same questions with a form like this one, it gave a choice every time. The
-# names are ADMIT's own, so the form names exactly the choices the admitter takes. Every choice opens with "choice"
-# and "why"; what else a choice holds is said by the branch of "anyOf" it falls in, one branch a choice, which
+# names are ADMIT's own, so the form names exactly the choices the admitter takes. Every choice opens with "choice";
+# what else a choice holds is said by the branch of "anyOf" it falls in, one branch a choice, which
 # states what that choice's admitter requires of an answer's shape: the pieces it cannot do without, text that is
 # not empty, the fewest entries of a list, what an entry holds, the words a piece is one of. A form that left that
 # to the admitter let the service answer a run with no "runs", which the admitter refused for what the form never
 # said. Further keys are not forbidden.
 # What only the run can tell stays the admitter's: whether a quote is in the statement, an Episode built, a go
-# carried out. So does what the keywords the form is written in cannot say: text that is more than spaces, a
+# carried out, a reading made. So does what the keywords the form is written in cannot say: text that is more than spaces, a
 # number above 0, a name in its pattern or its own within a list, an object with no key but those named, and what
 # one piece requires of another (a measure's target of its without_work, a truth's measure and limit of those named
 # with it, a need's measure of "scores_for", an entry's measurements of its test, an item's "mark" of its "how",
 # and its "quoted_from_task" or "seen_in", one of which it gives).
 CHOICE_SCHEMA = {
     "type": "object",
-    "properties": {"choice": {"type": "string", "enum": list(ADMIT)}, "why": {"type": "string"}},
-    "required": ["choice", "why"],
+    "properties": {"choice": {"type": "string", "enum": list(ADMIT)}},
+    "required": ["choice"],
     "anyOf": [_branch(choice) for choice in ADMIT],
 }
 
@@ -989,9 +1263,7 @@ def _admitter(context: _GoContext) -> Callable[[Any], dict[str, Any]]:
     def admit(value: Any) -> dict[str, Any]:
         if not isinstance(value, dict) or value.get("choice") not in ADMIT:
             raise Rejection("unknown_choice", "choice", f'"choice" is one of: {", ".join(ADMIT)}')
-        why = value.get("why")
-        chosen = ADMIT[value["choice"]](value, context)
-        return {"choice": value["choice"], "why": why.strip() if isinstance(why, str) else "", **chosen}
+        return {"choice": value["choice"], **ADMIT[value["choice"]](value, context)}
 
     return admit
 
@@ -1054,3 +1326,266 @@ def marked(entries: list[dict[str, Any]], statement: str) -> list[dict[str, Any]
 
     said = _spaced(statement)
     return [{**entry, "quoted_sentence_found": _spaced(entry["sentence"]) in said} for entry in entries]
+
+
+# -- the task read again for the ways it can be read --------------------------
+
+# What a reading restricts: the subject and the conditions. What is handed in is no reading's: it stays as named.
+READING_PARTS = (SUBJECT, CONDITIONS)
+# What the root is told on the go the task was read again, and of the entries it made before it took a reading.
+READ_SAID = (
+    f'nothing you hold has changed: the readings stand under "{READ_AGAIN_SHOWN}", beside your subject and conditions, '
+    'and you hold one from the go you take it ("take_reading")'
+)
+# A reading is offered whole or not at all; a reply that leaves none is a go that did nothing, and the run's one
+# reading is still to be made.
+LEFT_OUT_SAID = 'quoted words that are not in the task statement, and such a reading is not offered: what it quoted is under "not_taken"'
+NO_READING_OFFERED = (
+    "every reading given quoted words that are not in the task statement, so none is offered and the task is still to "
+    "be read again: this did not use up its one reading"
+)
+ENTRIES_NOW_WEIGHED = (
+    "the task scores you already entered are weighed against these from now on: one left out no longer counts for or "
+    'against them, and one added stands on them as "not_looked" until an entry shows it'
+)
+# What the view says the root holds while it holds what it named itself.
+NAMED_HELD = "what you named at your first go (0)"
+
+
+def read_requirements_reply(value: Any) -> list[dict[str, list[Any]]]:
+    """The readings of the reply to read_requirements's question, in the order given, each with its subject and
+    conditions in the forms name_measures gives them, one it leaves out []. Refused only for its shape, which the
+    service does not hold a model to: a reply that is no object with a list of at least one reading, or a reading
+    that is no object or holds a part in no such form. Whether its words stand in the statement is readings_made's."""
+
+    readings = value.get(READINGS) if isinstance(value, dict) else None
+    if not isinstance(readings, list) or not readings:
+        raise Rejection("malformed_part", "reply", f"the reply is {READ_REQUIREMENTS_FORM}")
+    return [_reading_read(reading, f"{READINGS}[{index}]") for index, reading in enumerate(readings)]
+
+
+def _reading_read(reading: Any, where: str) -> dict[str, list[Any]]:
+    if not isinstance(reading, dict):
+        raise Rejection("malformed_part", where, f"a reading is {READING_FORM}")
+    try:
+        return {SUBJECT: _subject(reading), CONDITIONS: _conditions(reading)}
+    except Rejection as rejection:
+        raise Rejection(rejection.code, f"{where}.{rejection.where}", rejection.detail) from None
+
+
+def _words(entry: Any) -> Any:
+    """The quoted words of a requirement: a subject entry is its words, a condition quotes them."""
+
+    return entry.get("quoted_from_task") if isinstance(entry, dict) else entry
+
+
+def _spans(words: Any, statement: str) -> list[tuple[int, int]]:
+    """Each place ``words`` stand in the statement, from its first character to the one after its last, a run of
+    spaces and line breaks counting as one space and letter case ignored in both; [] when they stand nowhere."""
+
+    if not isinstance(words, str) or not words.strip():
+        return []
+    said, looked = _spaced(statement).casefold(), _spaced(words).casefold()
+    spans, at = [], said.find(looked)
+    while at != -1:
+        spans.append((at, at + len(looked)))
+        at = said.find(looked, at + 1)
+    return spans
+
+
+def _overlap(one: Any, other: Any, statement: str) -> bool:
+    """Whether two runs of words of the statement share a stretch of it, by the places code finds them at."""
+
+    return any(start < other_end and other_start < end for start, end in _spans(one, statement) for other_start, other_end in _spans(other, statement))
+
+
+def _holds(entries: list[Any], entry: Any, statement: str) -> bool:
+    """Whether one of ``entries`` shares a stretch of the statement with ``entry``."""
+
+    return any(_overlap(_words(each), _words(entry), statement) for each in entries)
+
+
+def _same(one: dict[str, list[Any]], other: dict[str, list[Any]], statement: str) -> bool:
+    """Whether two readings restrict the same: in each kind, every entry of either shares a stretch of the statement
+    with an entry of the other."""
+
+    return all(
+        all(_holds(other[part], entry, statement) for entry in one[part]) and all(_holds(one[part], entry, statement) for entry in other[part])
+        for part in READING_PARTS
+    )
+
+
+def readings_made(read: list[dict[str, list[Any]]], statement: str) -> tuple[list[dict[str, list[Any]]], list[dict[str, Any]], int, int]:
+    """The readings offered, in the order given: each reading every entry of which code finds in the statement; each
+    entry it does not find, kept apart with why; how many readings restricted the same as an earlier one, each of which
+    is shown once; and how many were left out for holding such an entry. A reading is offered whole or not at all: with
+    its unfound entry dropped it would restrict less than the reader said, and on real statements that turned a
+    reading whose subject was paraphrased into one with no subject."""
+
+    made: list[dict[str, list[Any]]] = []
+    not_taken: list[dict[str, Any]] = []
+    same = left_out = 0
+    for index, reading in enumerate(read, start=1):
+        unfound = [
+            {"part": f"reading {index} as given, {part}[{place}]", "gave": entry, "why": why}
+            for part in READING_PARTS
+            for place, entry in enumerate(reading[part])
+            if (why := _found_in(_words(entry), [("the task statement", statement, "")])) is not None
+        ]
+        if unfound:
+            not_taken += unfound
+            left_out += 1
+        elif any(_same(reading, earlier, statement) for earlier in made):
+            same += 1
+        else:
+            made.append({part: list(reading[part]) for part in READING_PARTS})
+    return made, not_taken, same, left_out
+
+
+def _distinct(name: str, taken: set[str]) -> str:
+    count = 2
+    distinct = name
+    while distinct in taken:
+        distinct, count = f"{name}_{count}", count + 1
+    return distinct
+
+
+def _applied(held: dict[str, list[Any]], reading: dict[str, list[Any]], statement: str, taken: set[str]) -> dict[str, dict[str, list[Any]]]:
+    """What holding ``reading`` makes of the subject and conditions ``held``, in each kind: "kept", each held entry
+    an entry of the reading shares a stretch of the statement with, under its own name and words, so nothing an entry
+    showed for it is lost; "left_out", each other held entry; and "added", each entry of the reading that shares none,
+    a condition under its own name made distinct from the names ``taken``."""
+
+    kept = {part: [entry for entry in held[part] if _holds(reading[part], entry, statement)] for part in READING_PARTS}
+    names = set(taken)
+    added: dict[str, list[Any]] = {part: [] for part in READING_PARTS}
+    for part in READING_PARTS:
+        for found in reading[part]:
+            if _holds(held[part], found, statement) or any(_words(found) == _words(each) for each in added[part]):
+                continue
+            if part == CONDITIONS:
+                found = {"name": _distinct(found["name"], names), "quoted_from_task": found["quoted_from_task"]}
+                names.add(found["name"])
+            added[part].append(found)
+    left_out = {part: [entry for entry in held[part] if entry not in kept[part]] for part in READING_PARTS}
+    return {"kept": kept, "left_out": left_out, "added": added}
+
+
+def _joined(said: list[str]) -> str:
+    return said[0] if len(said) == 1 else f"{', '.join(said[:-1])} and {said[-1]}"
+
+
+def _numbered(numbers: list[int]) -> str:
+    return f"reading {numbers[0]}" if len(numbers) == 1 else f"readings {_joined([str(number) for number in numbers])}"
+
+
+def _called(part: str, entry: Any) -> str:
+    """A requirement as a line names it: the subject by its words, a condition by its name."""
+
+    return f'the subject "{entry}"' if part == SUBJECT else entry["name"]
+
+
+def _described(part: str, entry: Any) -> str:
+    """A requirement in plain words, with the words of the statement it quotes."""
+
+    named = "the subject" if part == SUBJECT else f'the condition "{entry["name"]}"'
+    return f'{named}, quoted "{_words(entry)}"'
+
+
+def _reading_line(number: int, reading: dict[str, list[Any]], held: dict[str, list[Any]], statement: str) -> str:
+    """One reading in one line: its subject and conditions in their quoted words, and against what the root holds,
+    what it keeps, leaves out and adds, or that it is what the root holds."""
+
+    subject = "subject " + ", ".join(f'"{words}"' for words in reading[SUBJECT]) if reading[SUBJECT] else "no subject"
+    conditions = (
+        "conditions " + ", ".join(f'{entry["name"]} "{entry["quoted_from_task"]}"' for entry in reading[CONDITIONS])
+        if reading[CONDITIONS]
+        else "no conditions"
+    )
+    against = _applied(held, reading, statement, set())
+    said = [
+        f"{verb} {_joined([_called(part, entry) for part in READING_PARTS for entry in against[kind][part]])}"
+        for kind, verb in (("kept", "keeps"), ("left_out", "leaves out"), ("added", "adds"))
+        if any(against[kind].values())
+    ]
+    if not any(against["left_out"].values()) and not any(against["added"].values()):
+        return f"{number}: {subject}; {conditions}. This is what you hold."
+    return f"{number}: {subject}; {conditions}. It {'; '.join(said)}."
+
+
+def _which_said(numbers: list[int], count: int) -> str:
+    if not numbers:
+        return "no reading"
+    return "every reading" if len(numbers) == count else _numbered(numbers)
+
+
+def readings_shown(readings: list[dict[str, list[Any]]], held: dict[str, list[Any]], taken: int | None, read_at: int, statement: str) -> dict[str, Any]:
+    """What the root's view shows of the readings of the task read again at go ``read_at`` while it holds ``held``,
+    having taken reading ``taken`` (None while it has taken none): which it holds, each reading in one line, and for
+    each subject entry and condition it holds, which readings hold it. All of it is worked out by code."""
+
+    return {
+        "read_at_go": read_at,
+        "holding": NAMED_HELD if not taken else f"reading {taken}",
+        "readings": [_reading_line(number, reading, held, statement) for number, reading in enumerate(readings, start=1)],
+        "held_by": {
+            _called(part, entry): _which_said(
+                [number for number, reading in enumerate(readings, start=1) if _holds(reading[part], entry, statement)], len(readings)
+            )
+            for part in READING_PARTS
+            for entry in held[part]
+        },
+    }
+
+
+def _holding(name: str, readings: list[dict[str, list[Any]]], summary: dict[str, Any]) -> list[int]:
+    """The numbers of the readings that hold the requirement ``name`` the root holds: the subject, held when a
+    reading's subject shares a stretch of the statement with one of its entries, or the condition of that name."""
+
+    part = SUBJECT if name == SUBJECT else CONDITIONS
+    held = summary[SUBJECT] if part == SUBJECT else [entry for entry in summary[CONDITIONS] if entry["name"] == name]
+    return [number for number, reading in enumerate(readings, start=1) if any(_holds(reading[part], entry, summary["task"]) for entry in held)]
+
+
+def read_again(summary: dict[str, Any], read: list[dict[str, list[Any]]]) -> dict[str, Any]:
+    """What the task read again for the ways it can be read leaves, by code: nothing the root holds changes. The
+    outcome holds the readings as they stand (READINGS_MADE), what the view shows of them (READINGS_SHOWN), how many
+    were shown once for restricting the same as an earlier one, and each entry not taken, with why."""
+
+    statement = summary["task"]
+    made, not_taken, same, left_out = readings_made(read, statement)
+    if not made:
+        return {"nothing_done": True, "rejected": {"gave": read, "why": NO_READING_OFFERED}, "not_taken": not_taken}
+    held = {part: summary[part] for part in READING_PARTS}
+    return {
+        "said": READ_SAID,
+        **({"shown_once": f"{same} of the readings given restricted the same as an earlier one, and each is shown once"} if same else {}),
+        **({"left_out": f"{left_out} of the readings given {LEFT_OUT_SAID}", "not_taken": not_taken} if not_taken else {}),
+        READINGS_MADE: made,
+        READINGS_SHOWN: readings_shown(made, held, None, len(summary["outcomes"]) + 1, statement),
+    }
+
+
+def take_reading(summary: dict[str, Any], number: int) -> dict[str, Any]:
+    """What taking reading ``number`` (0, what the root named at its first go) makes the root hold, by code and always
+    against what it named at its first go, so that moving among the readings holds each time what taking that one
+    first would: a requirement it named that the reading holds is kept, one the reading does not hold is left out, and
+    one the reading adds is added under the reading's name made distinct from every name the root named. What is
+    handed in stays as named. The outcome says each in plain words, holds under REQUIREMENTS_HELD what the root holds
+    from then on, with the entries whose words code found (PARTS_FOUND), and what the view shows of the readings now."""
+
+    statement, named, readings = summary["task"], summary[NAMED_FIRST], summary[READINGS_MADE]
+    reading = named if number == 0 else readings[number - 1]
+    taken = {SUBJECT, *(entry["name"] for part in (CONDITIONS, HANDED_IN) for entry in named[part])}
+    applied = _applied(named, reading, statement, taken)
+    now = {part: applied["kept"][part] + applied["added"][part] for part in READING_PARTS}
+    handed_in = list(named[HANDED_IN])
+    found, _ = _subject_and_conditions_found(now[SUBJECT], now[CONDITIONS], statement, handed_in)
+    return {
+        "now_held": [_described(part, entry) for part in READING_PARTS for entry in now[part]] or "no subject and no conditions",
+        "left_out": [_described(part, entry) for part in READING_PARTS for entry in applied["left_out"][part]],
+        "added": [_described(part, entry) for part in READING_PARTS for entry in applied["added"][part]],
+        "entries": ENTRIES_NOW_WEIGHED,
+        REQUIREMENTS_HELD: {**now, HANDED_IN: handed_in, PARTS_FOUND: found},
+        READINGS_SHOWN: readings_shown(readings, now, number, summary[READ_AT], statement),
+    }

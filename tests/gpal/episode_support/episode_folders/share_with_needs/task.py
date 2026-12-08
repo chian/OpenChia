@@ -5,13 +5,14 @@ from gpal.episodic_workflow.episode_support.model_asking import Rejection
 INSTRUCTIONS = (
     "Give one command that counts which text files in the working folder hold the word, and prints a line "
     "'files holding the word: N of M', then 'share: S', and a line 'lines in FILE: L' for each file, its lines "
-    "counted as wc -l counts them. Take no step that uses up something finite or cannot be undone."
+    "counted as wc -l counts them. Take no step that uses up something finite or cannot be undone. An answer is one "
+    'JSON object, such as {"command": "grep -c -w -- word *.txt"}.'
 )
 WORDS = "WHAT YOUR PARENT NEEDS SETTLED\n{settle}\n\nWHAT IT WILL DO WITH THE RESULT\n{used}\n\nThe word: {word!r}."
 FORM = {
     "type": "object",
-    "properties": {"command": {"type": "string"}, "why": {"type": "string"}},
-    "required": ["command", "why"],
+    "properties": {"command": {"type": "string"}},
+    "required": ["command"],
 }
 COUNT = re.compile(r"files holding the word: (\d+) of (\d+)")
 SHARE = re.compile(r"share: ([0-9.]+)")

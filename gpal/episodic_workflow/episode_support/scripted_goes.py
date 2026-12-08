@@ -596,6 +596,8 @@ class _Script:
         self.go = 0
         self.calls: list[dict[str, Any]] = []
         self.asks: list[dict[str, Any]] = []
+        # Every ask as the task handed it over, its check included, for a test to read what the model is shown.
+        self.shown: list[dict[str, Any]] = []
         self.made: list[dict[str, Any]] = []
         self.scripted: list[dict[str, Any]] = []
         self.findings: dict[str, list[str]] = {}
@@ -692,6 +694,7 @@ class _Script:
     async def ask(self, role: str, instructions: str, text: str, admit: Callable[[Any], Any], form: Mapping[str, Any]) -> Any:
         if not isinstance(form, Mapping):
             raise TypeError(f"ask_model needs form: a JSON schema, as a dict, that says what one answer looks like. It was given {type(form).__name__}.")
+        self.shown.append({"go": self.go, "role": role, "instructions": instructions, "text": text, "admit": admit, "form": form})
         choice = self._choice(form)
         reader = self.reader(instructions, text)
         answers = [_answer(form, choice, fuller=False, reader=reader)]
@@ -1270,7 +1273,7 @@ async def scripted_goes(
     ``FAILURE_LINE``; ``started`` is the time the scripted clock starts from,
     for two makings to read the same clock.
     Returns ``{"goes", "scripted", "findings", "choices", "ended",
-    "planted_in", "planted_by_tools", "failed_in"}``:
+    "planted_in", "planted_by_tools", "failed_in", "shown"}``:
 
     - ``goes``: one entry per go made, as a parent is handed them: ``{"go",
       "outcome", "calls", "seconds", "credit_before", "credit_after", "fit",
@@ -1288,6 +1291,9 @@ async def scripted_goes(
       back held the planted lines, and on which something came back failed.
     - ``planted_by_tools``: the goes of ``planted_in`` on which a tool
       returned the planted lines; on the others only a child's report did.
+    - ``shown``: every ask of the model as the task handed it over, ``{"go",
+      "role", "instructions", "text", "admit", "form"}``, the check itself
+      among them, so it is no JSON.
     """
     script = _Script(folder, planted, goes, first_half, in_bulk, empty, failing, started)
     try:
@@ -1303,4 +1309,5 @@ async def scripted_goes(
         "planted_in": script.planted_in,
         "planted_by_tools": script.planted_by_tools,
         "failed_in": script.failed_in,
+        "shown": script.shown,
     }

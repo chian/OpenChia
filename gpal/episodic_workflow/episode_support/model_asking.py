@@ -132,10 +132,10 @@ async def ask_model(role: str, instructions: str, text: str, admit: Callable[[An
     ``form`` and ``admit`` together with ``form_and_check``. Raises ``Rejection`` (``rejected``, the text the model
     gave) when the answer is not JSON or ``admit`` refuses it, never asking again; ``ModelUnavailable`` when the
     model cannot be reached; ``RequestRefused`` when the service refuses the request itself, ``RefusedByFirewall``
-    when something in front of it does; ``TypeError`` when ``form`` is not a dict. For example, with ``FORM, admit = form_and_check({"requires": {"why":
-    "text"}, "choices": {"measure": {"requires": {"command": "text"}}, "end": {}}})``,
+    when something in front of it does; ``TypeError`` when ``form`` is not a dict. For example, with ``FORM, admit = form_and_check({"choices":
+    {"measure": {"requires": {"command": "text"}}, "end": {}}})``,
     ``await tools["ask_model"]("chooses the next step", INSTRUCTIONS, shown, admit, FORM)`` gives
-    ``{"choice": "measure", "why": "count the rows", "command": "wc -l data.csv"}``.
+    ``{"choice": "measure", "command": "wc -l data.csv"}``.
 
     The model is asked through the supplied ``model_transport``. Told only to
     answer in JSON, a model that opens its replies with a sentence about what
@@ -158,8 +158,8 @@ async def ask_model(role: str, instructions: str, text: str, admit: Callable[[An
     if not isinstance(form, Mapping):
         raise TypeError(
             "ask_model needs form: a JSON schema, as a dict, that says what one answer looks like, for example "
-            '{"type": "object", "properties": {"choice": {"type": "string", "enum": ["look", "end"]}, '
-            '"why": {"type": "string"}}, "required": ["choice", "why"]}. It was given '
+            '{"type": "object", "properties": {"choice": {"type": "string", "enum": ["look", "write"]}, '
+            '"path": {"type": "string"}}, "required": ["choice"]}. It was given '
             f"{type(form).__name__}."
         )
     caught: list[Rejection] = []
@@ -289,9 +289,9 @@ def form_and_check(
     "nothing_there", "not_looked", "could_not_look"]). ``admit(value)`` returns the choice and the pieces
     named for it (others left out), or raises ``Rejection``; ``then``, when given, is called with that and returns it
     or raises ``Rejection``. A description that cannot be read raises ``ValueError``. For example
-    ``FORM, admit = form_and_check({"requires": {"why": "text"}, "choices": {"measure": {"requires": {"command":
-    "text"}}, "end": {}}})``: ``admit({"choice": "measure", "why": "count the rows", "command": "wc -l data.csv"})``
-    gives that answer back, and ``admit({"choice": "measure", "why": "count the rows"})`` raises ``Rejection``.
+    ``FORM, admit = form_and_check({"choices": {"measure": {"requires": {"command": "text"}}, "end": {}}})``:
+    ``admit({"choice": "measure", "command": "wc -l data.csv"})`` gives that answer back, and
+    ``admit({"choice": "measure"})`` raises ``Rejection``.
 
     Written apart, a form and its check drifted: in every Episode folder built
     and tried ahead of time, the task's check refused an answer its form

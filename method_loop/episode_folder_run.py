@@ -42,8 +42,12 @@ in order: ``{"go", "outcome", "calls", "seconds", "credit_before",
 "credit_after", "fit", "stop"}``, each call ``{"call", "tool", "library",
 "arguments"}`` with ``"returned"`` or ``"raised"``; goes and calls are counted
 from 1. ``seconds`` is how long the go took, the runs of the children it
-commissioned included; it is kept out of the outcome and of the record entries
-``fit`` is given. ``library`` is the bound function's ``module.qualname`` only when the
+commissioned included, with no pause of a run that was cut off and continued in it
+(a go made again is timed from the start of the attempt that made it); it is kept
+out of the outcome, and each record entry ``fit`` and ``should_stop`` are given
+holds it too, as ``"seconds"`` beside ``"go"``, ``"credit_before"``,
+``"credit_after"`` and ``"outcome"`` (None for a go whose record lacks it), so
+an estimator can read real time with no pause in it. ``library`` is the bound function's ``module.qualname`` only when the
 bound function is the very object that name looks up, and None otherwise: a
 function the Episode's own folder defines, or one that only carries a library
 function's name, is not the library's.
@@ -822,10 +826,16 @@ class _Run:
                 before = entries[-1]["credit_after"] if entries else self._credit([])
                 after = self._credit(outcomes[:count])
                 entries.append({"go": count, "credit_before": before, "credit_after": after, "outcome": outcomes[count - 1]})
-            return entries
+            return [{**entry, "seconds": self.made[entry["go"] - 1].get("seconds")} for entry in entries]
         credits = [self._credit(outcomes[:count]) for count in range(len(outcomes) + 1)]
         return [
-            {"go": index + 1, "credit_before": credits[index], "credit_after": credits[index + 1], "outcome": outcome}
+            {
+                "go": index + 1,
+                "credit_before": credits[index],
+                "credit_after": credits[index + 1],
+                "outcome": outcome,
+                "seconds": self.made[index].get("seconds"),
+            }
             for index, outcome in enumerate(outcomes)
         ]
 
@@ -1017,7 +1027,7 @@ class _Run:
     def _enter_record(self, number: int, outcome: dict[str, Any]) -> dict[str, Any]:
         before = self.record[-1]["credit_after"] if self.record else self._credit([])
         after = self._credit(self.outcomes)
-        entry = {"go": number, "credit_before": before, "credit_after": after, "outcome": outcome}
+        entry = {"go": number, "credit_before": before, "credit_after": after, "outcome": outcome, "seconds": self.made[number - 1].get("seconds")}
         self.record.append(entry)
         self.made[number - 1].update(credit_before=before, credit_after=after)
         self.emit("credit", go=number, credit_before=before, credit_after=after)

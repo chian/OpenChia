@@ -7,12 +7,13 @@ from gpal.episodic_workflow.episode_support.model_asking import Rejection
 ERROR = re.compile(r"error (\d+\.\d+)")
 FORM = {
     "type": "object",
-    "properties": {"command": {"type": "string"}, "why": {"type": "string"}},
-    "required": ["command", "why"],
+    "properties": {"command": {"type": "string"}},
+    "required": ["command"],
 }
 INSTRUCTIONS = (
     "Give one command that changes one setting and runs python3 measure.py, which prints \"error\" and the held-out "
-    "error. You take no step that uses up something finite or cannot be undone."
+    "error. You take no step that uses up something finite or cannot be undone. An answer is one JSON object, such "
+    'as {"command": "sed -i s/^rate=.*/rate=0.05/ settings.txt && python3 measure.py"}.'
 )
 WORDS = """\
 WHAT YOUR PARENT NEEDS SETTLED

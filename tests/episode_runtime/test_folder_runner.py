@@ -935,3 +935,64 @@ def test_a_child_ended_by_the_time_given_is_never_run_further_when_its_tree_is_c
     assert sum(event["seconds"] for event in goes_again[:-1]) < given
     (entry,) = continued["report"]["found"]["commissioned"]
     assert entry["ended_by"] == "time_given" and entry["taken"]["done"] == len(goes_again)
+
+
+# An estimator that gives back, in what it fitted, the seconds of every entry of the record it was handed: the fit
+# event then says what each fit was handed, and an entry without them makes the fit raise.
+_SECONDS_HANDED = _LAST_GAIN.replace(
+    '"upper": record[-1]["credit_after"] + last}',
+    '"upper": record[-1]["credit_after"] + last, "seconds_handed": [entry["seconds"] for entry in record]}',
+)
+_PAUSE = 2.5
+
+
+def _fits_of(events: list[dict], episode: str) -> list[dict]:
+    return [event for event in events if event["episode"] == episode and event["event"] == "fit"]
+
+
+def _go_seconds(events: list[dict], episode: str) -> list[float]:
+    """The seconds of each go of the Episode's run, as its go events recorded them, in order of the goes."""
+    goes = {event["go"]: event["seconds"] for event in events if event["episode"] == episode and event["event"] == "go"}
+    return [goes[number] for number in sorted(goes)]
+
+
+def test_each_entry_a_fit_is_handed_holds_its_goes_seconds_the_latest_included_and_a_commissioning_go_the_childs_run(tmp_path):
+    root = _tree(tmp_path, [{"child": "slow", "request": {"steps": 2}}], {"slow": _SLOW})
+    _write(root, {"yield_estimator.py": _SECONDS_HANDED})
+
+    asyncio.run(run_tree(root, _ASK, record_dir=tmp_path / "record", supplies=_supplies(tmp_path / "marks")))
+
+    events = _events(tmp_path / "record")
+    fits = _fits_of(events, "parent")
+    seconds = _go_seconds(events, "parent")
+    # Each fit is handed every go so far with the seconds its go event recorded, the go just made among them.
+    for count, fit in enumerate(fits, start=1):
+        assert fit["fit"]["seconds_handed"] == seconds[:count]
+    # The go that commissioned the child took at least the child's whole run, which slept in each of its goes.
+    child = _go_seconds(events, "parent/slow")
+    assert fits[0]["fit"]["seconds_handed"][0] >= sum(child) >= 2 * _SLEEP
+
+
+def test_the_entries_a_continued_run_hands_its_fit_hold_no_pause(tmp_path):
+    import time
+
+    root = _tree(tmp_path, [{"child": "first", "request": {"steps": 2}}], {"first": _STEPPING})
+    _write(root, {"yield_estimator.py": _SECONDS_HANDED})
+    _, lines, _ = _whole(root, _ASK, tmp_path)
+    whole_events = [json.loads(line) for line in lines]
+    # Cut after the parent's first go was recorded and before its credit was read, and after its first stop.
+    made = _first(whole_events, "go", "parent") + 1
+    stopped = _first(whole_events, "stop", "parent") + 1
+
+    for cut in (made, stopped):
+        record_dir = tmp_path / f"cut_{cut}"
+        _cut(lines, record_dir, cut)
+        time.sleep(_PAUSE)
+
+        asyncio.run(continue_tree(root, record_dir=record_dir, supplies=_supplies(tmp_path / f"marks_{cut}")))
+
+        events = _events(record_dir)
+        last = _fits_of(events, "parent")[-1]["fit"]["seconds_handed"]
+        assert last == _go_seconds(events, "parent"), cut
+        # The pause between the cut and the continuing is in no go's seconds.
+        assert sum(last) < _PAUSE, cut

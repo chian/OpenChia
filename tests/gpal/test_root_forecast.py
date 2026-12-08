@@ -11,17 +11,19 @@ large the forecast and long the time, and with no time limit the best free way's
 left; where nothing is scarce every cost is
 0; a free use costs something only when it would take time the remaining
 scarce uses need; the root is never stopped while a scarce use that can still
-be made is left, and is stopped when no open way's hopeful end reaches the
-smallest gain worth having; a go on which nothing could happen is still no
-observation; and with no limits, no truths and only calculated attempts the
-fit is the single fit the estimator made before it fitted each way apart, with
-the most the credit holds as its limit, every go with a choice counted as
-registered.
+be made is left, and is stopped once its measure has stopped moving with nothing
+scarce left to use, or once its time is used up; a go on which nothing could
+happen is still no observation; what a way is expected to add is the library's
+accumulation estimator on that way's own goes, with what was left to earn before
+each, the most the credit holds as its limit; a way never tried is expected to
+add the starting share of what is left to earn, which a first go raises when it
+adds more than that and lowers otherwise; and a way never tried holds nothing
+open: a root whose only tried way has closed is stopped by its measures alone,
+however many ways it has not tried, each still expecting its starting value.
 """
 
 from __future__ import annotations
 
-import math
 import random
 
 import pytest
@@ -59,26 +61,26 @@ def _named(submissions=None, seconds=None, asking_spends=True):
         limits.append({"name": "submissions", "what": "submissions", "unit": "uses", "amount": submissions, "quoted_from_task": "3 submissions"})
     if seconds is not None:
         limits.append({"name": "time", "what": "the time allowed", "unit": "seconds", "amount": seconds, "quoted_from_task": "10 hours"})
-    return {"choice": "name_measures", "why": "the task says so", "measures": [MEASURE], "limits": limits, "truths": truths}
+    return {"choice": "name_measures", "measures": [MEASURE], "limits": limits, "truths": truths}
 
 
 def _enter(way):
-    return {"choice": "enter", "why": "it printed it", "from_go": 1, "rows": [], "written": [], "way": way}
+    return {"choice": "enter", "from_go": 1, "rows": [], "written": [], "way": way}
 
 
-RUN = {"choice": "run", "why": "settle which model", "runs": [], "commissioned": []}
-END = {"choice": "end", "why": "nothing further", "nothing_done": True}
-LOOK = {"choice": "read_task", "why": "what the statement says", "found": []}
-SUBMIT = {"choice": "carry_out", "why": "submit", "command": "python submit.py", "exit_code": 0, "output": "0.7\n", "truth": "scorer"}
+RUN = {"choice": "run", "runs": [], "commissioned": []}
+LOOK = {"choice": "read_task", "found": []}
+SUBMIT = {"choice": "carry_out", "command": "python submit.py", "exit_code": 0, "output": "0.7\n", "truth": "scorer"}
 FAILED_SUBMIT = {**SUBMIT, "exit_code": 1}
 
 
 def _record(goes):
-    """A record of goes, each (outcome, gain, seconds it took); each outcome holds "at", the seconds before it began."""
+    """A record of goes, each (outcome, gain, seconds it took); each outcome holds "at", the seconds before it began,
+    and each entry the seconds its go took, as the runner hands them."""
 
     record, credit, at = [], 0.0, 0.0
     for number, (outcome, gain, took) in enumerate(goes, start=1):
-        record.append({"go": number, "credit_before": credit, "credit_after": credit + gain, "outcome": {**outcome, "at": at}})
+        record.append({"go": number, "credit_before": credit, "credit_after": credit + gain, "outcome": {**outcome, "at": at}, "seconds": took})
         credit += gain
         at += took
     return record
@@ -118,7 +120,7 @@ def test_the_work_record_has_the_times_it_was_built_with():
 
 
 def test_each_way_is_forecast_only_from_its_own_attempts():
-    alone = [(_named(), 0.0, 0.0), (_enter("calculated"), 0.3, 0.0), (_enter("calculated"), 0.1, 0.0), (END, 0.0, 0.0), (_enter("calculated"), 0.05, 0.0)]
+    alone = [(_named(), 0.0, 0.0), (_enter("calculated"), 0.3, 0.0), (_enter("calculated"), 0.1, 0.0), (LOOK, 0.0, 0.0), (_enter("calculated"), 0.05, 0.0)]
     others = [(_enter("simulated"), 0.0, 0.0), (RUN, 0.0, 0.0), (_enter("observed"), 0.0, 0.0)]
     for position in range(1, len(alone) + 1):
         mixed = alone[:position] + others + alone[position:]
@@ -129,16 +131,32 @@ def test_each_way_is_forecast_only_from_its_own_attempts():
     assert ways["calculated"]["expected_gain"] > ways["simulated"]["expected_gain"]
 
 
-def test_a_way_not_yet_tried_forecasts_nothing():
-    ways = _ways()
-    assert ways["simulated"]["uses"] == 0 and ways["simulated"]["expected_gain"] is None
-    assert ways["calculated"]["expected_gain"] is not None
+def test_a_way_not_yet_tried_is_expected_to_add_its_starting_share_of_what_is_left_to_earn():
+    fitted = _fit(_work(_named()))
+    ways = fitted["ways"]
+    start = SETTINGS["first_share"] * fitted["left_to_earn"]
+    assert fitted["left_to_earn"] > 0
+    for way in ("simulated", "child", "design", "refine", "situation"):
+        assert ways[way]["uses"] == 0 and ways[way]["open"] and ways[way]["expected_gain"] == pytest.approx(start), way
+    assert ways["calculated"]["expected_gain"] != pytest.approx(start)
+
+
+def test_a_first_go_that_adds_more_than_the_starting_value_raises_its_way_above_it_and_one_that_adds_less_lowers_it():
+    left = root_credit.most([MEASURE])
+    start = SETTINGS["first_share"]
+
+    def share_after(gain):
+        fitted = _fit([(_named(), 0.0, 1.0), (_enter("simulated"), gain, 1.0)])
+        return fitted["ways"]["simulated"]["expected_gain"] / fitted["left_to_earn"]
+
+    shares = [share_after(fraction * start * left) for fraction in (0.0, 0.5, 1.5)]
+    assert shares[0] < shares[1] < start < shares[2]
 
 
 def test_a_way_with_no_uses_left_is_not_open_and_forecasts_nothing():
     spent = _ways(submissions=1)["observed"]
     assert spent["uses_left"] == 0
-    assert not spent["open"] and spent["expected_gain"] is None and spent["upper"] is None
+    assert not spent["open"] and spent["expected_gain"] is None and spent["closed_because"] == "no use of its limit is left"
     # A submission whose command failed spent nothing.
     goes = _work(_named(submissions=1))
     goes[3] = (FAILED_SUBMIT, 0.0, 1700.0)
@@ -149,6 +167,7 @@ def test_a_free_way_with_less_time_left_than_one_use_takes_is_not_open_and_forec
     one_use = _ways(submissions=5)["calculated"]["seconds_per_use"]
     short = _ways(submissions=5, seconds=ELAPSED + one_use - 1.0)
     assert not short["calculated"]["open"] and short["calculated"]["expected_gain"] is None
+    assert "no further use fits" in short["calculated"]["closed_because"]
     enough = _ways(submissions=5, seconds=ELAPSED + one_use + 1.0)
     assert enough["calculated"]["open"] and enough["calculated"]["expected_gain"] is not None
 
@@ -198,7 +217,9 @@ def test_without_a_time_limit_a_scarce_use_costs_the_best_free_ways_expected_gai
         (LOOK, 0.0, 10.0),
     ]
     ways = _fit(goes)["ways"]
-    free = [way for way in ways.values() if way["open"] and not way["scarce"] and way["expected_gain"] is not None]
+    # The free ways whose use has a known length: those tried. A way never tried has its starting expectation but no
+    # seconds a use, and the time to spare is one use of the best free way.
+    free = [way for way in ways.values() if way["open"] and not way["scarce"] and way["seconds_per_use"]]
     assert len(free) == 2 and free[0]["expected_gain"] != free[1]["expected_gain"]
     scarce = ways["observed"]
     assert scarce["cost"] == pytest.approx(max(way["expected_gain"] for way in free) / scarce["uses_left"])
@@ -274,9 +295,10 @@ def _stop_points(goes):
 
 
 def _idle(named):
-    """Attempts that add nothing, then a long run of end goes."""
+    """Attempts that add nothing: calculated enters, then a run of runs of built Episodes long enough for the stop
+    to come at any cost of continuing the settings are likely to hold."""
 
-    return [(named, 0.0, 1.0), *[(_enter("calculated"), 0.0, 1.0)] * 10, *[(END, 0.0, 1.0)] * 40]
+    return [(named, 0.0, 1.0), *[(_enter("calculated"), 0.0, 1.0)] * 8, *[(RUN, 0.0, 1.0)] * 72]
 
 
 def test_the_root_is_never_stopped_while_a_scarce_use_that_can_be_made_is_left():
@@ -286,14 +308,18 @@ def test_the_root_is_never_stopped_while_a_scarce_use_that_can_be_made_is_left()
     assert not any(_stop_points(_idle(_named(submissions=3, asking_spends=False))))
 
 
-def test_the_root_is_stopped_when_no_open_way_can_add_a_gain_worth_having():
-    # Nothing scarce; and scarce uses left with no time left to make them.
-    for named in (_named(), _named(submissions=3, seconds=20.0)):
-        points = _stop_points(_idle(named))
-        assert any(points)
-        stopped = _fit(_idle(named)[: points.index(True) + 1])
-        worth = SETTINGS["stop_below_gains"] * min(stopped["smallest_gain"], SETTINGS["coarsest_gain"] * stopped["limit"])
-        assert all(way["upper"] < worth for way in stopped["ways"].values() if way["open"] and way["upper"] is not None)
+def test_the_root_is_stopped_once_its_measure_stops_moving_with_nothing_scarce_left_or_once_its_time_is_used_up():
+    # Nothing scarce: stopped when the measure says stop.
+    points = _stop_points(_idle(_named()))
+    stopped = _fit(_idle(_named())[: points.index(True) + 1])
+    assert all(line["stop"] for line in stopped["measures"].values())
+    # Scarce uses left and the time used up: stopped at the go that used it up, the measure still lacking.
+    timed = _idle(_named(submissions=3, seconds=20.0))
+    points = _stop_points(timed)
+    first = points.index(True)
+    # The go that saw the time used up began when the time allowed had passed; the go before it, before then.
+    assert sum(took for _, _, took in timed[:first]) >= 20.0 > sum(took for _, _, took in timed[: first - 1])
+    assert not _fit(timed[: first + 1])["measures"]["accuracy"]["stop"]
     # Once every submission is spent it stops too.
     spent = _idle(_named(submissions=1))
     spent.insert(1, (SUBMIT, 0.0, 1.0))
@@ -301,171 +327,129 @@ def test_the_root_is_stopped_when_no_open_way_can_add_a_gain_worth_having():
 
 
 def test_a_go_on_which_nothing_could_happen_is_still_no_observation():
-    base = [(_named(submissions=3, seconds=None), 0.0, 0.0), (_enter("calculated"), 0.3, 0.0), (RUN, 0.1, 0.0), (_enter("simulated"), 0.0, 0.0), (END, 0.0, 0.0)]
+    base = [(_named(submissions=3, seconds=None), 0.0, 0.0), (_enter("calculated"), 0.3, 0.0), (RUN, 0.1, 0.0), (_enter("simulated"), 0.0, 0.0), (LOOK, 0.0, 0.0)]
     looking = [({"nothing_done": True, "rejected": {"gave": "?", "why": "x"}}, 0.0, 0.0), ({"nothing_done": True, "too_long": "x", "view_chars": 10}, 0.0, 0.0)]
     for position in range(1, len(base) + 1):
         assert _fit(base[:position] + looking + base[position:]) == _fit(base)
 
 
-# -- the single fit the estimator made before it forecast each way, written out again to compare with --------------
+# -- what a way is expected to add: the library's accumulation estimator on its own goes -----------------------------
 
 
-def _single_fit(record, settings):
-    """Every attempt pooled into one fit, as the estimator fitted before it forecast each way."""
+def _accumulation_written_out(record, settings):
+    """The calculated way's expectation written out from the accumulation formula: the first go is taken to earn
+    first_share of what was left before it, and the rate is that plus what the way's goes held at most, over what was
+    left before its first go and before each of its goes; times what is left now."""
 
-    choice = [entry["outcome"].get("choice") for entry in record]
-    observed = [entry for entry, made in zip(record, choice) if made in ("enter", "run", "end")]
-    registered = sum(1 for made in choice if made is not None)
-    if registered <= 2:
-        return {"fitted": False}
-    measures = next((entry["outcome"]["measures"] for entry, made in zip(record, choice) if made == "name_measures"), [])
-    limit = root_credit.most(measures) if measures else 1.0
-    working = [entry for entry in observed if entry["outcome"]["choice"] != "end"]
-    count = len(working)
-    weights = [settings["rate_memory"] ** (count - 1 - index) for index in range(count)]
-    imagined = settings["imagined_goes"] * settings["rate_memory"] ** count
-    gains = [entry["credit_after"] - entry["credit_before"] for entry in working]
-    lefts = [max(limit - entry["credit_before"], 0.0) for entry in working]
-    squares = imagined * limit * limit + math.fsum(w * left * left for w, left in zip(weights, lefts))
-    share = (imagined * limit * settings["imagined_share"] * limit + math.fsum(w * left * gain for w, left, gain in zip(weights, lefts, gains))) / squares
-    spread = imagined * (settings["imagined_share"] * limit - share * limit) ** 2 + math.fsum(
-        w * (gain - share * left) ** 2 for w, left, gain in zip(weights, lefts, gains)
-    )
-    error = math.sqrt(spread / max(imagined + math.fsum(weights) - 1.0, 1e-9) / squares)
-    total = len(observed)
-    acting_weights = [settings["acting_memory"] ** (total - 1 - index) for index in range(total)]
-    acting_imagined = settings["imagined_goes"] * settings["acting_memory"] ** total
-    acting = (acting_imagined + math.fsum(w for w, entry in zip(acting_weights, observed) if entry["outcome"]["choice"] != "end")) / (
-        acting_imagined + math.fsum(acting_weights)
-    )
-    left_now = max(limit - record[-1]["credit_after"], 0.0)
-    smallest = min(c["weight"] * c["change_that_matters"] / abs(c["target"] - c["without_work"]) for c in measures) if measures else 1.0
-    upper = acting * max(share + settings["error_widths"] * error, 0.0) * left_now
-    return {
-        "fitted": True,
-        "expected_next_gain": acting * max(share, 0.0) * left_now,
-        "upper": upper,
-        "share_earned_per_working_go": share,
-        "share_of_goes_working": acting,
-        "left_to_earn": left_now,
-        "limit": limit,
-        "smallest_gain": smallest,
-        "observed_goes": registered,
-        "stop": upper < settings["stop_below_gains"] * min(smallest, settings["coarsest_gain"] * limit),
-    }
+    limit = root_credit.most([MEASURE])
+    goes = [entry for entry in record if entry["outcome"].get("choice") == "enter"]
+    lefts = [max(limit - entry["credit_before"], 0.0) for entry in goes]
+    running, held = 0.0, 0.0
+    for entry in goes:
+        running += entry["credit_after"] - entry["credit_before"]
+        held = max(held, running)
+    rate = (settings["first_share"] * lefts[0] + held) / (lefts[0] + sum(lefts))
+    return rate * max(limit - record[-1]["credit_after"], 0.0)
 
 
-@pytest.mark.parametrize("seed", range(40))
-def test_with_no_limits_no_truths_and_only_calculated_attempts_the_fit_is_the_single_fit(seed):
+@pytest.mark.parametrize("seed", range(20))
+def test_what_a_way_is_expected_to_add_is_the_accumulation_formula_over_its_own_goes(seed):
     rng = random.Random(seed)
-    named = {"choice": "name_measures", "why": "the task says so", "measures": [MEASURE]}
-    goes = [(named, 0.0)]
-    for _ in range(rng.randrange(1, 30)):
-        kind = rng.choice(("calculated", "unnamed", "end", "look"))
-        gain = rng.choice((0.0, 0.0, rng.uniform(0.0, 0.3))) if kind in ("calculated", "unnamed") else 0.0
-        outcome = {"calculated": _enter("calculated"), "unnamed": {**_enter("calculated"), "way": None}, "end": END, "look": LOOK}[kind]
-        goes.append((outcome, gain))
-    record = _record([(outcome, gain, 0.0) for outcome, gain in goes])
-    single = _single_fit(record, dict(SETTINGS))
+    goes = [({"choice": "name_measures", "measures": [MEASURE]}, 0.0, 1.0)]
+    for _ in range(rng.randrange(1, 12)):
+        kind = rng.choice(("calculated", "look"))
+        gain = rng.choice((0.0, 0.0, rng.uniform(-0.05, 0.3))) if kind == "calculated" else 0.0
+        goes.append((_enter("calculated") if kind == "calculated" else LOOK, gain, 1.0))
+    record = _record(goes)
     fitted = root_estimator.fit(record, dict(SETTINGS))
-    assert fitted["fitted"] == single["fitted"]
-    if single["fitted"]:
-        assert {key: fitted[key] for key in single if key != "stop"} == {key: value for key, value in single.items() if key != "stop"}
-        assert root_estimator.should_stop(fitted, dict(SETTINGS)) == single["stop"]
+    way = fitted["ways"]["calculated"]
+    if way["uses"] == 0:
+        assert way["expected_gain"] == pytest.approx(dict(SETTINGS)["first_share"] * fitted["left_to_earn"])
+    else:
+        assert way["expected_gain"] == pytest.approx(_accumulation_written_out(record, dict(SETTINGS)))
 
 
 def test_what_there_is_to_earn_is_the_most_the_credit_holds():
     measures = [MEASURE, {**MEASURE, "name": "speed", "weight": 2.5}]
-    goes = [({"choice": "name_measures", "why": "x", "measures": measures}, 0.0, 0.0), *[(_enter("calculated"), 0.1, 0.0)] * 3]
+    goes = [({"choice": "name_measures", "measures": measures}, 0.0, 0.0), *[(_enter("calculated"), 0.1, 0.0)] * 3]
     assert _fit(goes)["limit"] == pytest.approx(root_credit.most(measures))
 
 
-# -- before any free way has a forecast --------------------------------------------------------------------------
-# On a real task the root used two of its three scarce uses in its first minutes: nothing was fitted yet, so no free
-# way had a forecast, and a scarce use was priced at 0, as if waiting could add nothing.
+# -- before any free way is timed -------------------------------------------------------------------------------
+# On a real task the root used two of its three scarce uses in its first minutes: no free way had a forecast, and a
+# scarce use was priced at 0, as if waiting could add nothing. Every way now has its starting expectation from the
+# start, but what fits in the time to spare needs the seconds a use takes, known only once a use of it has ended.
 
-LOOKING = {"choice": "carry_out", "why": "look at the data", "command": "ls", "exit_code": 0, "output": "a\n"}
+LOOKING = {"choice": "carry_out", "command": "ls", "exit_code": 0, "output": "a\n"}
 
 
 def _at_a_start(submissions, seconds, elapsed):
-    """The fit of a root that has named its measures and only looked: nothing entered, no way has a forecast."""
+    """The fit of a root that has named its measures and only looked: nothing entered, every way at its starting
+    expectation and none timed."""
 
     fitted = _fit([(_named(submissions=submissions, seconds=seconds), 0.0, elapsed), (LOOKING, 0.0, 1.0)])
     return fitted["ways"][root_estimator.OBSERVED], root_estimator.most([MEASURE])
 
 
-def test_with_all_its_time_ahead_and_no_forecast_yet_a_scarce_use_costs_the_most_it_ever_can():
+def test_with_all_its_time_ahead_and_no_free_way_timed_yet_a_scarce_use_costs_the_most_it_ever_can():
     way, left = _at_a_start(submissions=3, seconds=36000.0, elapsed=0.0)
     assert way["cost"] == pytest.approx(left / 3)
     assert way["cost_parts"]["taken_at_its_most"] is True
+    # Every free way is open with its starting expectation; none has a known time a use takes.
+    free = [line for line in _fit([(_named(3, 36000.0), 0.0, 0.0), (LOOKING, 0.0, 1.0)])["ways"].values() if not line["scarce"]]
+    assert free and all(line["open"] and line["expected_gain"] > 0 and line["seconds_per_use"] is None for line in free)
 
 
-def test_with_no_forecast_yet_a_scarce_use_still_costs_less_as_time_runs_out_and_nothing_at_the_end():
+def test_with_no_free_way_timed_yet_a_scarce_use_still_costs_less_as_time_runs_out_and_nothing_at_the_end():
     costs = [_at_a_start(submissions=3, seconds=36000.0, elapsed=elapsed)[0]["cost"] for elapsed in (0.0, 9000.0, 18000.0, 35999.0)]
     assert costs == sorted(costs, reverse=True) and costs[0] > costs[1] > costs[2] > costs[3]
     assert costs[3] == pytest.approx(0.0, abs=1e-3)
 
 
-def test_with_no_forecast_yet_and_no_time_named_a_scarce_use_costs_what_is_left_over_the_uses_left():
+def test_with_no_free_way_timed_yet_and_no_time_named_a_scarce_use_costs_what_is_left_over_the_uses_left():
     way, left = _at_a_start(submissions=4, seconds=None, elapsed=500.0)
     assert way["cost"] == pytest.approx(left / 4)
 
 
-def test_once_a_free_way_has_a_forecast_the_price_follows_it_and_is_no_longer_taken_at_its_most():
+def test_once_a_free_way_is_timed_the_price_follows_it_and_is_no_longer_taken_at_its_most():
     way = _ways(submissions=3, seconds=36000.0)[root_estimator.OBSERVED]
     assert way["cost_parts"]["taken_at_its_most"] is False
     assert way["cost_parts"]["could_add_from"] is not None
 
 
-# -- a way never tried is not taken to add nothing ------------------------------------------------------------------
-# On a real task the root made its three scarce uses, entered what each returned, and was ended by its stop rule at
-# that moment, nine minutes into eight hours, with nothing calculated, nothing built and its work not handed in: the
-# only way it had tried was closed, and the ways it had not tried had no forecast, so "every open way with a
-# forecast is below the smallest gain" held of no way at all.
+# -- a way never tried holds nothing open ---------------------------------------------------------------------------
+# On a real task the root made its three scarce uses and was ended at that moment, nine minutes into eight hours. The
+# stop now reads the measures alone: how far each is established and whether it is still likely to move.
 
-def _used_up(ends):
-    """Three submissions made and entered, nothing else tried, most of the time left; then `ends` goes that chose to end."""
+
+def _used_up(runs):
+    """Three submissions made and entered, nothing else tried, most of the time left; then `runs` runs of built
+    Episodes, each followed by a look of the root's own, that added nothing."""
 
     goes = [(_named(submissions=3, seconds=36000.0), 0.0, 5.0)]
     for _ in range(3):
         goes += [(SUBMIT, 0.0, 60.0), (_enter(root_estimator.OBSERVED), 0.3, 5.0)]
-    goes += [(END, 0.0, 5.0)] * ends
+    goes += [(RUN, 0.0, 5.0), (LOOKING, 0.0, 5.0)] * runs
     return goes
 
 
-def test_the_root_is_not_stopped_the_moment_its_only_tried_way_closes_while_other_ways_are_untried():
-    fitted = _fit(_used_up(ends=0))
+def test_the_root_is_not_stopped_the_moment_its_only_tried_way_closes():
+    fitted = _fit(_used_up(runs=0))
     assert not fitted["ways"][root_estimator.OBSERVED]["open"] and not fitted["scarce_left"]
-    assert all(not fitted["ways"][way]["uses"] for way in (root_estimator.CALCULATED, root_estimator.SIMULATED, root_estimator.CHILD))
     assert not root_estimator.should_stop(fitted, dict(SETTINGS))
 
 
-def test_goes_that_choose_to_end_wear_down_what_an_untried_way_holds_until_the_root_is_stopped():
-    stops = [root_estimator.should_stop(_fit(_used_up(ends=ends)), dict(SETTINGS)) for ends in range(0, 40)]
+def test_ways_never_tried_keep_their_starting_expectation_and_do_not_hold_off_the_stop_once_the_measure_stops_moving():
+    stops = [root_estimator.should_stop(_fit(_used_up(runs=runs)), dict(SETTINGS)) for runs in range(0, 48)]
     assert not stops[0] and stops[-1]
-    # Once stopped by ends it stays stopped as more follow: the hold only wears down.
     first = stops.index(True)
     assert all(stops[first:])
-
-
-def test_attempts_not_by_hand_that_add_nothing_wear_an_untried_way_down_as_ends_do_and_attempts_that_add_something_do_not():
-    base = _used_up(ends=0)
-    held = _fit(base)["untried_upper"]
-    after_gains = _fit(base + [(_enter(root_estimator.OBSERVED), 0.2, 5.0)] * 6)
-    # A run is an attempt of the way "child"; an enter is work by hand too, and a go by hand that adds nothing says
-    # nothing against a way never tried, so only attempts not by hand wear it down.
-    after_nothing = _fit(base + [(RUN, 0.0, 5.0)] * 6)
-    by_hand_nothing = _fit(base + [(_enter(root_estimator.OBSERVED), 0.0, 5.0)] * 6)
-    after_ends = _fit(base + [(END, 0.0, 5.0)] * 6)
-    # What is held is a share of what is left to earn, so compare it as that share.
-    def share(fitted):
-        return fitted["untried_upper"] / fitted["left_to_earn"]
-
-    assert share(after_gains) == pytest.approx(held / _fit(base)["left_to_earn"])
-    assert share(after_nothing) == pytest.approx(share(after_ends)) and share(after_nothing) < share(after_gains)
-    assert share(by_hand_nothing) == pytest.approx(held / _fit(base)["left_to_earn"])
-
-
-def test_what_an_untried_way_holds_is_what_a_root_with_no_attempt_at_all_is_read_by():
-    looking = _fit([(_named(), 0.0, 5.0), (END, 0.0, 5.0), (END, 0.0, 5.0), (END, 0.0, 5.0)])
-    assert looking["untried_upper"] == pytest.approx(looking["upper"])
+    # Stopped while ways never tried are still open and expected to add their starting share of what is left: the
+    # stop reads the measures alone.
+    fitted = _fit(_used_up(runs=first))
+    assert fitted["left_to_earn"] > 0
+    for way in (root_estimator.CALCULATED, root_estimator.SIMULATED):
+        line = fitted["ways"][way]
+        assert line["uses"] == 0 and line["open"], way
+        assert line["expected_gain"] > 0 and line["expected_gain"] == pytest.approx(SETTINGS["first_share"] * fitted["left_to_earn"]), way
+    assert all(line["stop"] for line in fitted["measures"].values())

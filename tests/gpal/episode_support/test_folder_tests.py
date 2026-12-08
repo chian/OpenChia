@@ -29,6 +29,11 @@ TASK, CREDIT, SUMMARY, ESTIMATOR, REPORT = (
 TASK_TEXT = """\
 from gpal.episodic_workflow.episode_support.model_asking import Rejection
 
+INSTRUCTIONS = (
+    'Answer in JSON, one of: {"choice": "run", "why": "to see the files", "command": "ls"}, '
+    '{"choice": "write", "why": "to keep a note", "command": "none"}, '
+    '{"choice": "read", "why": "to read the note", "command": "none"}.'
+)
 FORM = {
     "type": "object",
     "properties": {
@@ -48,7 +53,7 @@ def admit(value):
 
 async def go(summary, tools, children):
     try:
-        answer = await tools["ask"]("step", "Answer in JSON.", f"done so far: {summary['done']}", admit, FORM)
+        answer = await tools["ask"]("step", INSTRUCTIONS, f"done so far: {summary['done']}", admit, FORM)
     except Rejection as refused:
         return {"refused": refused.detail}
     if answer["choice"] == "run":

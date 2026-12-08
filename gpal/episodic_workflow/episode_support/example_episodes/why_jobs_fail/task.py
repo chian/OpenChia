@@ -1,3 +1,5 @@
+import json
+
 from gpal.episodic_workflow.episode_support.model_asking import Rejection, form_and_check
 
 from .credit import credit_after
@@ -24,6 +26,8 @@ def shown(summary):
     for number, line in enumerate(summary["history"], start=1):
         added = credit_after(summary["folders"], summary["history"][:number]) - credit_after(summary["folders"], summary["history"][: number - 1])
         said.append(f"- the logs of {line['what']}: {line['outcome']}" + (f" ({line['holds']})" if line.get("holds") else "") + f", credit +{added:g}")
+    # The choices are this run's own folders, so the answers are written out here, one for each, as the check takes them.
+    said.append("Your answer is one of: " + ", ".join(json.dumps({"folder": folder}) for folder in summary["folders"]))
     if summary["rejected"]:
         said.append(f"Your last answer could not be used: {summary['rejected']['why']}. It was: {summary['rejected']['gave']}")
     return "\n".join(said)
@@ -32,11 +36,11 @@ def shown(summary):
 async def go(summary, tools, children):
     started = await tools["now"]()
     # The folders are the literal values the answer picks from, so the form is made for this run's own folders.
-    form, admit = form_and_check({"requires": {"why": "text"}, "choice": "folder", "choices": {folder: {} for folder in summary["folders"]}})
+    form, admit = form_and_check({"choice": "folder", "choices": {folder: {} for folder in summary["folders"]}})
     try:
         answer = await tools["ask_model"]("chooses the folder to look in next", INSTRUCTIONS, shown(summary), admit, form)
     except Rejection as rejection:
         rejected = {"gave": rejection.rejected, "why": rejection.detail}
         return {"started": started, "ended": await tools["now"](), "nothing_done": True, "rejected": rejected}
     request = {"folder": answer["folder"], **{piece: held for piece, held in summary["counts_only_if"].items() if held}}
-    return {"started": started, "ended": await tools["now"](), "why": answer["why"], "commission": [{"child": "failure_in_logs", "request": request}]}
+    return {"started": started, "ended": await tools["now"](), "commission": [{"child": "failure_in_logs", "request": request}]}

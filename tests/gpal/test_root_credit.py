@@ -590,10 +590,9 @@ def _commissioned(child, request, taken):
 def _summary_after(*runs):
     """The root's summary after it named its measure, had "built" designed, and commissioned it once for each of ``runs`` (its rows)."""
 
-    named = {"choice": "name_measures", "why": "named", "measures": [MEASURE]}
+    named = {"choice": "name_measures", "measures": [MEASURE]}
     designed = {
         "choice": "design",
-        "why": "built",
         "commissioned": [
             _commissioned("design_child", {"name": "built"}, {"found": {"episode": "built", "checks": {}}, "not_settled": {}, "needs": []})
         ],
@@ -601,7 +600,6 @@ def _summary_after(*runs):
     ran = [
         {
             "choice": "run",
-            "why": "ran",
             "commissioned": [
                 _commissioned("built", {}, {"found": {}, "not_settled": {}, "needs": [], "rows": list(rows), "written": []})
             ],
@@ -1064,16 +1062,16 @@ def _design_go(name, share, revise=None):
     found = {"episode": name, "levels": dict.fromkeys(LEVELS, share)}
     request = {"name": name, **({"revise": revise} if revise else {})}
     taken = {"found": found, "not_settled": {}, "needs": []}
-    return {"choice": "design", "why": "built", "episode": name, "commissioned": [{"child": "design_child", "request": request, "taken": taken}]}
+    return {"choice": "design", "episode": name, "commissioned": [{"child": "design_child", "request": request, "taken": taken}]}
 
 
 def _refine_go(name, earned):
     taken = {"found": {}, "not_settled": {}, "needs": [], "credit": earned}
     request = {"episode": name, "refine_for": {"kept": 1, "time_saved": 1}}
-    return {"choice": "refine", "why": "tune", "episode": name, "refine_for": request["refine_for"], "commissioned": [{"child": "refine_child", "request": request, "taken": taken}]}
+    return {"choice": "refine", "episode": name, "refine_for": request["refine_for"], "commissioned": [{"child": "refine_child", "request": request, "taken": taken}]}
 
 
-SUSSED = {"choice": "note", "why": "a tool", "noted": [{"name": "counter", "kind": "tool", "what": "counts", "how": "wc -l", "mark": "wc -l", "quoted_from_task": "x", "seen_in": None, "spends": None}]}
+SUSSED = {"choice": "note", "noted": [{"name": "counter", "kind": "tool", "what": "counts", "how": "wc -l", "mark": "wc -l", "quoted_from_task": "x", "seen_in": None, "spends": None}]}
 
 
 def _credits(outcomes):
@@ -1085,7 +1083,7 @@ def _credits(outcomes):
 
 @pytest.mark.parametrize("named", [False, True], ids=["no_measure_named", "one_measure_named"])
 def test_a_design_go_raises_the_credit_by_what_the_sheet_says_and_a_refine_by_its_credit_and_the_same_again_adds_nothing(named):
-    naming = [{"choice": "name_measures", "why": "named", "measures": [_measure()], "truths": []}] if named else []
+    naming = [{"choice": "name_measures", "measures": [_measure()], "truths": []}] if named else []
     outcomes = [*naming, SUSSED, _design_go("count", 1.0), _refine_go("count", 0.9), _refine_go("count", 0.9), _refine_go("count", 0.5)]
     credits, summaries = _credits(outcomes)
     designed, refined = len(naming) + 2, len(naming) + 3
@@ -1119,7 +1117,7 @@ def test_a_revision_adds_only_what_it_improved_and_nothing_held_falls_when_anoth
 
 
 def test_a_design_that_failed_or_reported_no_levels_is_worth_nothing_and_its_share_is_read_from_the_levels_it_reports():
-    failed = {"choice": "design", "why": "b", "episode": "x", "commissioned": [{"child": "design_child", "request": {"name": "x"}, "failed": "broke"}]}
+    failed = {"choice": "design", "episode": "x", "commissioned": [{"child": "design_child", "request": {"name": "x"}, "failed": "broke"}]}
     no_levels = {**_design_go("y", 0.0), "commissioned": [{"child": "design_child", "request": {"name": "y"}, "taken": {"found": {"episode": "y"}, "not_settled": {}, "needs": []}}]}
     credits, _ = _credits([SUSSED, failed, no_levels])
     assert credits[1] == credits[2] == credits[3]

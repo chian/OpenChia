@@ -24,6 +24,16 @@ marginal credit is at or below the cost of continuing.
 What is here is the estimator and its stop rule. The controller that wraps them
 in gene_annotation_episode also weighs an estimate ledger kept across runs; that
 ledger is not part of this library, so the controller was not brought.
+
+One thing is added to what was brought: the unit real time is read in is a
+choice (``YieldParameters.time_unit``). The default, ``FIRST_SPAN``, is the
+source's own: the span from the Episode's start to its first receipt. That
+suits an Episode whose goes are all about as long as its first. An Episode
+whose first go is a few seconds and whose later goes include a child's run of an
+hour was stopped after the second flat hour when its first go took 10 seconds
+and not after the fifth when it took 600; ``MEAN_SPAN`` reads time in the mean
+span of one observation, which is the same unit when observations are of equal
+length and does not rest on the first.
 """
 
 from dataclasses import dataclass, replace
@@ -41,6 +51,13 @@ PROGRESS_TIME_VERSION = "episode_progress_time"
 ESTIMATOR_VERSION = "real_time_signed_credit_mark_yield"
 SOURCE_REVISION = "60a167f9eeda0c9ea2ca294724174948947baf3f"
 DEFAULT_ALPHA = 0.05
+# The unit real time is read in. FIRST_SPAN, the default: the span from the Episode's start to its first receipt.
+# MEAN_SPAN: the mean real time of one observation over the history, the span from the Episode's start to its latest
+# receipt divided by the number of receipts; with observations of equal length it is the first span, so it means the
+# same, "per span of one observation", without resting on the first one.
+FIRST_SPAN = "first_receipt_span"
+MEAN_SPAN = "mean_receipt_span"
+TIME_UNITS = (FIRST_SPAN, MEAN_SPAN)
 
 STATUS_NORMAL = 0
 STATUS_INSUFFICIENT = -1
@@ -343,13 +360,16 @@ def _signed(value: object, name: str = "marginal credit") -> float:
 @dataclass(frozen=True)
 class YieldParameters:
     uncertainty_alpha: float = DEFAULT_ALPHA
+    time_unit: str = FIRST_SPAN
 
     def __post_init__(self):
         if not 0 < _score(self.uncertainty_alpha, "uncertainty_alpha") < 1:
             raise ValueError("uncertainty_alpha must be between zero and one")
+        if self.time_unit not in TIME_UNITS:
+            raise ValueError(f"time_unit must be one of {list(TIME_UNITS)}, got {self.time_unit!r}")
 
     def as_record(self):
-        return {"uncertainty_alpha": self.uncertainty_alpha}
+        return {"uncertainty_alpha": self.uncertainty_alpha, "time_unit": self.time_unit}
 
 
 def _parameters(value):
@@ -358,7 +378,7 @@ def _parameters(value):
     if isinstance(value, YieldParameters):
         return value
     if isinstance(value, Mapping):
-        unknown = set(value) - {"uncertainty_alpha"}
+        unknown = set(value) - {"uncertainty_alpha", "time_unit"}
         if unknown:
             raise ValueError(f"Unknown yield settings: {sorted(unknown)}")
         return YieldParameters(**value)
@@ -473,7 +493,7 @@ def _time_point(value):
     return value, None
 
 
-def _time_operands(turns, contexts, evaluation_time):
+def _time_operands(turns, contexts, evaluation_time, time_unit=FIRST_SPAN):
     contexts = (None,) * turns if contexts is None else tuple(contexts)
     if len(contexts) != turns:
         raise ValueError("real_time_yield_requires_aligned_contexts")
@@ -508,6 +528,8 @@ def _time_operands(turns, contexts, evaluation_time):
     if target["observed_monotonic_ns"] < previous:
         return (), 0., {"unavailable_reason": "forecast_precedes_observed_progress"}
     scale = target["reference_elapsed_seconds"]
+    if time_unit == MEAN_SPAN and points:
+        scale = (points[-1]["observed_monotonic_ns"] - points[-1]["origin_monotonic_ns"]) / 1e9 / len(points)
     reference = target["reference_observation_monotonic_ns"]
     coordinates = tuple((point["observed_monotonic_ns"] - reference) / 1e9 / scale for point in points)
     coordinate = (target["observed_monotonic_ns"] - reference) / 1e9 / scale
@@ -519,7 +541,9 @@ def _time_operands(turns, contexts, evaluation_time):
         "forecast_elapsed_seconds": target["elapsed_seconds"],
         "forecast_coordinate": coordinate,
         "forecast_point_kind": target.get("point_kind"),
-        "time_scale_source": "first_measured_episode_start_to_progress_receipt_span",
+        "time_scale_source": ("first_measured_episode_start_to_progress_receipt_span" if time_unit == FIRST_SPAN or not points
+                              else "mean_episode_start_to_latest_progress_receipt_span_per_receipt"),
+        "time_unit": time_unit if points else FIRST_SPAN,
         "log_decay_prior_mean": math.log(.05), "log_decay_prior_variance": 4.,
         "decay_unit": "per_recorded_reference_span_not_per_action",
         "forecast_quantity": "conditional_acquisition_credit_at_recorded_current_time"}
@@ -534,7 +558,7 @@ def estimate_nonnegative_yield(scores: Sequence[Real], parameters=None, *, conte
                    "fitting_scope": "full_history" if turns else "prior_only",
                    "initialization": "cold_template_prior",
                    "minimum_history": None, "credit_units": "unchanged_iterator_credit"}
-    coordinates, target, timing = _time_operands(turns, contexts, evaluation_time)
+    coordinates, target, timing = _time_operands(turns, contexts, evaluation_time, parameters.time_unit)
     diagnostics.update(timing)
     if "unavailable_reason" in timing:
         return YieldEstimate(turns, NumericBand.coded(STATUS_INSUFFICIENT), parameters, diagnostics)
@@ -565,7 +589,7 @@ def estimate_score_yield(scores: Sequence[Real], parameters=None, *, contexts=No
     # observed action's other sign, never an invented failure/action observation.
     gains = tuple(max(value, 0.0) for value in history)
     losses = tuple(max(-value, 0.0) for value in history)
-    component_parameters = YieldParameters(parameters.uncertainty_alpha / 2.0)
+    component_parameters = YieldParameters(parameters.uncertainty_alpha / 2.0, parameters.time_unit)
     contexts = None if contexts is None else tuple(contexts)
     gain = estimate_nonnegative_yield(gains, component_parameters, contexts=contexts, evaluation_time=evaluation_time)
     loss = estimate_nonnegative_yield(losses, component_parameters, contexts=contexts, evaluation_time=evaluation_time)

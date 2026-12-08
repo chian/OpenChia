@@ -26,7 +26,7 @@ from tests.gpal.test_design_child import ALL_MET, DESIGN_CHILD_FOLDER, READ, TIN
 
 LIKE = _card("errors_of_tokenizers", title="Error of each tokenizer", subject="held-out error", use_when="measuring an error")
 OTHER = _card("lines_with_word", title="Lines that hold a word", use_when="files to count in, on held-out data")
-LOOKUP = {"choice": "lookup", "why": "an Episode that measured errors before", "about": "the error of each tokenizer on held-out files"}
+LOOKUP = {"choice": "lookup", "about": "the error of each tokenizer on held-out files"}
 
 
 @pytest.fixture
@@ -64,11 +64,12 @@ def test_a_lookup_go_makes_one_call_and_the_next_go_is_shown_the_like_example_fi
     assert [example["name"] for example in outcome["found"]["examples"]] == ["errors_of_tokenizers", "lines_with_word"]
     # It changed nothing: no grader was asked and the credit held.
     assert len(designing.service.graded) == graded and designing.record[-2]["credit_after"] == designing.record[-2]["credit_before"]
-    shown = designing.service.chooser_saw[-1].split("WHAT THE LAST STEP RETURNED", 1)[1]
+    shown = designing.service.chooser_saw[-1].split("WHAT YOUR READS, SEARCHES AND LOOKUPS RETURNED", 1)[1]
     assert outcome["found"]["said"] in shown
     assert shown.index("errors_of_tokenizers") < shown.index("lines_with_word")
     assert "errors_of_tokenizers/task.py" in shown and LIKE["shown_by"] in shown
-    assert "lookup 'the error of each tokenizer" in designing.service.chooser_saw[-1].split("EACH GO SO FAR", 1)[1]
+    tried = designing.service.chooser_saw[-1].split("WHAT YOU HAVE TRIED", 1)[1]
+    assert "lookup that brought back errors_of_tokenizers, lines_with_word: once; asked about 'the error of each tokenizer" in tried
 
 
 def test_with_no_example_registered_the_lookup_says_so_and_does_not_fail(designing, examples):
@@ -84,8 +85,8 @@ def test_with_no_example_registered_the_lookup_says_so_and_does_not_fail(designi
 def test_a_read_and_a_search_among_the_examples_take_a_registered_examples_file(designing, examples):
     register(examples, LIKE)
 
-    read = designing.go({"choice": "read", "why": "its task", "file": "errors_of_tokenizers/task.py", "where": "examples"}, ALL_MET)
-    searched = designing.go({"choice": "search", "why": "its summary", "pattern": "its summary", "where": "examples"}, ALL_MET)
+    read = designing.go({"choice": "read", "file": "errors_of_tokenizers/task.py", "where": "examples"}, ALL_MET)
+    searched = designing.go({"choice": "search", "pattern": "its summary", "where": "examples"}, ALL_MET)
 
     assert read["read"]["found"] and "the task of errors_of_tokenizers" in read["read"]["text"]
     assert searched["found"]["count"] == 1
@@ -97,7 +98,7 @@ def test_a_read_among_the_examples_cannot_reach_outside_that_place(designing, ex
     register(examples, LIKE)
     (examples.parent / "outside.txt").write_text("not an example\n", encoding="utf-8")
 
-    outcome = designing.go({"choice": "read", "why": "out", "file": file, "where": "examples"}, ALL_MET)
+    outcome = designing.go({"choice": "read", "file": file, "where": "examples"}, ALL_MET)
 
     assert outcome["did"] == "nothing" and "examples" in outcome["rejected"]["why"]
 
@@ -109,7 +110,7 @@ def test_nothing_is_written_among_the_examples(designing, examples):
     for answer in (
         {**_write("errors_of_tokenizers/task.py", "X = 1\n"), "where": "examples"},
         _write("../examples/errors_of_tokenizers/task.py", "X = 1\n"),
-        {"choice": "patch", "why": "x", "file": "errors_of_tokenizers/task.py", "old": "the task", "new": "X", "where": "examples"},
+        {"choice": "patch", "file": "errors_of_tokenizers/task.py", "old": "the task", "new": "X", "where": "examples"},
     ):
         designing.go(answer, ALL_MET)
 
@@ -120,7 +121,7 @@ def test_the_lookup_branch_of_the_form_requires_what_its_check_requires(monkeypa
     branch = next(each for each in design_task.ANSWER_FORM["anyOf"] if each["properties"]["choice"]["enum"] == ["lookup"])
     assert set(branch["required"]) == set(design_task.REQUIRED_PIECES["lookup"])
     with pytest.raises(Rejection):
-        design_task._admit_choice({"choice": "lookup", "why": "no about"})
+        design_task._admit_choice({"choice": "lookup"})
 
     # Scripted goes of the designing Episode, the model answering from the form alone: the lookup answer is admitted at
     # the first try and its go is carried out with the library's own lookup, finding nothing against the folder.

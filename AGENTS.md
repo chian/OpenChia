@@ -20,9 +20,12 @@ the checks and graders, and both Episodes are described in
 **Organization of `gpal/`:**
 
 - `gpal/episodic_workflow/root/` is the root Episode's folder. Its first
-  `name_measures` choice sets up, from the task statement, its measures, the
-  subject and the conditions on what counts, what is limited (uses, seconds)
-  and the truths the task returns, each quoted and checked, fixed once made. It
+  `name_measures` choice sets up, from the task statement, its measures, each
+  with its value without work and its target (the best the task could ask
+  for), the subject and the conditions on what counts, what must be handed in,
+  what is limited (uses, seconds) and the truths the task returns, each quoted
+  and checked, fixed once made; only the subject and the conditions can move,
+  and only to a reading of the task statement (below). It
   enters task scores through a statistical test, by one of three ways of
   learning (observed, calculated, simulated); it is shown what its yield
   estimator expects of each way and what a scarce use costs, and chooses for
@@ -34,17 +37,48 @@ the checks and graders, and both Episodes are described in
   asks an Episode it had built for what would move its next choice: each piece
   comes back as the found thing itself or as one word (`outcome_words`), a task
   score comes with the command and the printed line that show it, and the root
-  reads no go of a child for it.
+  reads no go of a child for it. A score the root works out itself counts only
+  as far as its entry shows, by words a command of the run printed, that its
+  evidence meets the subject and each condition and that what must be handed in
+  holds it. Trouble showing the subject or a condition again and again is told
+  to it as a hint that its evidence, or its reading of the task, may be wrong,
+  with an outlet: once in a run it may have the statement read again
+  (`read_requirements`) by a reader shown only the statement, which gives three
+  different readings of what the task restricts in one reply (the same model
+  asked the same question once more is no second look), and it chooses between
+  them (`take_reading`), writing none of its own. Of its own past work it is
+  shown no history cut to its latest goes but a list of what it has tried, each
+  thing once with how many times and what came of it, a line for each kind of
+  step with what its goes added, and what its commands printed for as long as
+  that fits, the parts of a file it read among them. No choice ends the root. Its stop rule reads, for each measure, how
+  far the measure is established toward its target: how far its best score has
+  moved from the value without work, times how certain that score is and how
+  far it is shown to meet what was asked. It reads that with the library's
+  completion estimator, one for each measure, so the root is stopped when every
+  measure stands at its target or has stopped moving for long enough that more
+  is unlikely; never while a scarce use can still be made, and always once the
+  task's time is used up. It is shown which measure is fulfilled and which is
+  lacking and what it lacks (a better score, a more certain one, evidence shown
+  to meet what was asked, the result shown handed in), and for each way of
+  working, work by hand among them, the credit that way's own goes added and
+  what one more is expected to add: a way that earns nothing stops being worth
+  choosing, and when its last goes added nothing while another open way is
+  expected to add far more, the last lines it is shown say so plainly and name
+  the ways still open; nothing is closed by code. Every way starts from the same starting value, which its own goes
+  then move; a way never tried is shown at that value and said to be untried.
 - `root/design_child/` is the designing Episode's folder, which writes or revises
   one Episode folder, one step a go: it reads, searches, writes or patches one
   file, looks up example Episodes like the one it is writing, checks the folder, or makes a short real run of it (one real go the
-  first time). After every go that changed the folder, the tests that change
+  first time). What it keeps from go to go is a list of what it has tried, each
+  thing once with how many times and what came of it, and what its latest reads
+  and searches returned; never a history cut to its last goes. After every go that changed the folder, the tests that change
   triggers run by themselves (they are built ahead of time and need nothing
   made up), then the code checks, and the graders judge it. Its credit is the
   scoring sheet's, on which what the folder does counts for more than what its
   files say: a static reading least, goes made with scripted parts more, a real
   run most. Writing a folder is a job with a finite target, so it is stopped by
-  the library's estimator for completions, not the one for an open search. A fixed
+  the library's estimator for completions, read in the mean time an action
+  takes, not the one for an open search. A fixed
   fraction of its credit is kept for the criteria share: the tests of whether
   the folder's report serves what its parent asked. Its own report says the
   folder, whether code finds it ready to run, and the share of each level; the
@@ -65,7 +99,8 @@ the checks and graders, and both Episodes are described in
   (`example_lookup`, with a worked parent and child in `example_episodes/`), the checks of an
   Episode folder, the graders that judge one, and the tests of a folder built
   ahead of time: a static reading, goes made with scripted parts, what each
-  function reads against what it is handed, the reading of a real run, the pairs of scripted runs
+  function reads against what it is handed, whether each choice an ask offers is
+  shown written out as an answer its check admits (`answers_shown`), the reading of a real run, the pairs of scripted runs
   that test whether a report tells apart what its parent must choose between
   (`tells_apart`), and the
   table of which test a change to which file triggers and what each needs in
@@ -131,8 +166,12 @@ back from the record and never makes it twice.
   it; a child works out what the best move is and reports the exact step, prepared,
   with what it expects, and the root decides when and carries it out.
 - Every Episode is stopped only by its own yield estimator and stop rule, never
-  by a model saying "done" and never by a counter. The estimator fits a formula
-  whose parameters can be tuned. It reads credit, go by go. A go on which
+  by a model saying "done" and never by a counter; no Episode has a choice that
+  says it is done. The estimator fits a formula whose parameters can be tuned.
+  It reads credit, go by go (the root's reads how far each of its measures is
+  established), and may read real time: each go's entry in the record it is
+  handed holds the go's seconds, its children's runs included and no pause of
+  a run that was cut off in them. A go on which
   nothing could happen (its request refused, its choice unusable) is no
   observation: the fit leaves it out, never counts it as a zero. Every other go
   is registered with the credit it added, so an Episode whose own work has

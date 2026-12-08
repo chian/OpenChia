@@ -41,7 +41,6 @@ FORM = {
     "type": "object",
     "properties": {
         "choice": {"type": "string", "enum": ["run", "probe", "check", "conclude"]},
-        "why": {"type": "string"},
         "command": {"type": "string"},
         "noted": {
             "type": "array",
@@ -74,7 +73,7 @@ async def go(summary, tools, children):
 '''
 
 
-def _task(required='["choice", "why", "command", "noted"]', shown=None, noted='answer["noted"]', kept=None):
+def _task(required='["choice", "command", "noted"]', shown=None, noted='answer["noted"]', kept=None):
     shown = shown or '''f"the last command returned:\\n{summary['last_output']}\\nfound so far: {summary['things']}"'''
     kept = kept or 'command=ran["command"], exit_code=ran["exit_code"], output=ran["output"]'
     return (
@@ -472,8 +471,8 @@ def test_in_bulk_the_planted_lines_come_back_in_the_opposite_order_with_the_fill
 
 
 def test_a_piece_whose_values_are_the_outcome_words_is_never_taken_for_the_choice_of_step(tmp_path):
-    outcome_first = _task().replace('"required": ["choice", "why", "command", "noted"],', '"required": ["came_out", "choice", "why", "command", "noted"],')
-    outcome_first = outcome_first.replace('"why": {"type": "string"},', f'"why": {{"type": "string"}}, "came_out": {{"type": "string", "enum": {list(OUTCOME_WORDS)!r}}},')
+    outcome_first = _task().replace('"required": ["choice", "command", "noted"],', '"required": ["came_out", "choice", "command", "noted"],')
+    outcome_first = outcome_first.replace('"command": {"type": "string"},', f'"command": {{"type": "string"}}, "came_out": {{"type": "string", "enum": {list(OUTCOME_WORDS)!r}}},')
     with loaded(write_folder(tmp_path, {TASK: outcome_first})) as folder:
         made = asyncio.run(scripted_goes(folder, MESSAGE))
 

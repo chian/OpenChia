@@ -101,6 +101,7 @@ from gpal.episodic_workflow.episode_support.episode_graders_questions import PRI
 from gpal.episodic_workflow.episode_support.statistical_tests import count_out_of
 from gpal.episodic_workflow.root import credit as root_credit
 from gpal.episodic_workflow.root import task as root_task
+from gpal.episodic_workflow.root import task_tried as root_tried
 from gpal.episodic_workflow.root import task_view as root_view
 from gpal.episodic_workflow.root import task_words as root_words
 from gpal.episodic_workflow.root import yield_estimator
@@ -128,7 +129,8 @@ STATEMENT = f"{TASK} {OFFERED}"
 FIXED = Path(__file__).parent / "episode_support" / "episode_folders" / "share_with_needs"
 NAME = FIXED.name  # the folder the root has built
 START = 1000.0
-END = {"choice": "end", "why": "nothing further"}
+# A step that prints nothing: the last goes, which only let time pass.
+NOTHING_PRINTED = {"choice": "carry_out", "command": "true"}
 LOOK_GO, NOTE_GO, NOTED_AGAIN, FIRST_USE, DESIGN_GO, RUN_GO, REFINE_GO, TRUTH_STEP, READ_AGAIN = 3, 4, 5, 6, 7, 8, 9, 12, 14
 # Two things the task provides: one quoted from the statement, one seen in what the listing of go 3 printed.
 COUNTER = {
@@ -163,7 +165,6 @@ NEEDS = [
 ]
 DESIGN = {
     "choice": "design",
-    "why": "the share of the files that hold the word is to be counted",
     "name": NAME,
     "settle": "What share of the text files in the working folder hold the word needle.",
     "needs": NEEDS,
@@ -173,11 +174,10 @@ DESIGN = {
 # The root's model leaves "asked" out, and gives nothing under "given": code adds the needs and the situation.
 RUN = {
     "choice": "run",
-    "why": "the folder is built",
     "runs": [{"episode": NAME, "settle": "what share of the files hold the word", "for": "weighing", "given": {}}],
 }
 # The root has the built Episode's stop rule tuned for its next run, weighing what a run keeps and saves evenly.
-REFINE = {"choice": "refine", "why": "its run went on after its last gain", "episode": NAME, "refine_for": {"kept": 0.5, "time_saved": 0.5}}
+REFINE = {"choice": "refine", "episode": NAME, "refine_for": {"kept": 0.5, "time_saved": 0.5}}
 # The refining Episode's tries, each a setting of the built Episode's stop rule, until its own stop rule ends it.
 REFINE_TRIES = [
     {"choice": "try", "why": "stop sooner after the credit stops coming", "settings": {"worth": worth}}
@@ -193,22 +193,22 @@ def _root_goes(saved: Path) -> list:
 
     return [
         (NAMED, 0.0),  # 1: one measure, the subject, a limit in uses, a limit in seconds, one truth
-        ({"choice": "read_task", "why": "to see what the statement says"}, 10.0),  # 2
-        ({"choice": "carry_out", "why": "where things are", "command": "ls"}, 20.0),  # 3: prints a.txt and b.txt
-        ({"choice": "note", "why": "what the task provides", "items": [COUNTER, TEXTS]}, 30.0),  # 4
-        ({"choice": "note", "why": "once more", "items": [{**COUNTER, "what": "counts lines"}]}, 40.0),  # 5: the same name
-        ({"choice": "carry_out", "why": "try the counter", "command": "cat b.txt | wc -l"}, 50.0),  # 6: its first use
+        ({"choice": "read_task"}, 10.0),  # 2
+        ({"choice": "carry_out", "command": "ls"}, 20.0),  # 3: prints a.txt and b.txt
+        ({"choice": "note", "items": [COUNTER, TEXTS]}, 30.0),  # 4
+        ({"choice": "note", "items": [{**COUNTER, "what": "counts lines"}]}, 40.0),  # 5: the same name
+        ({"choice": "carry_out", "command": "cat b.txt | wc -l"}, 50.0),  # 6: its first use
         (DESIGN, 60.0),  # 7: design_child builds the folder around the counter, for the needs
         (RUN, 70.0),  # 8: the folder runs
         (REFINE, 75.0),  # 9: refine_child tunes the folder's stop rule on that run
-        ({"choice": "carry_out", "why": "scores over splits", "command": PRINTS_SCORES}, 80.0),  # 10: a calculation
-        ({"choice": "enter", "why": "the scores", "from_go": 10, "entries": ENTRIES[:1]}, 90.0),  # 11: calculated
-        ({"choice": "carry_out", "why": "ask the scorer", "command": PRINTS, "truth": SCORER["name"]}, 100.0),  # 12
-        ({"choice": "enter", "why": "the scorer's error", "from_go": 12, "entries": [{"measure": MEASURE["name"], "value": 0.23}]}, 110.0),
+        ({"choice": "carry_out", "command": PRINTS_SCORES}, 80.0),  # 10: a calculation
+        ({"choice": "enter", "from_go": 10, "entries": ENTRIES[:1]}, 90.0),  # 11: calculated
+        ({"choice": "carry_out", "command": PRINTS, "truth": SCORER["name"]}, 100.0),  # 12
+        ({"choice": "enter", "from_go": 12, "entries": [{"measure": MEASURE["name"], "value": 0.23}]}, 110.0),
         # 14: the listing of go 3 is no longer shown; its saved output is read again by a command.
-        ({"choice": "carry_out", "why": "what the listing printed", "command": f"grep -n 'txt' {saved / f'go_{LOOK_GO}_output.txt'}"}, 120.0),
-        (END, 130.0),  # 15
-        (END, TIME["amount"] + 100.0),  # 16: the seconds the task allows are spent, so the stop rule ends the root
+        ({"choice": "carry_out", "command": f"grep -n 'txt' {saved / f'go_{LOOK_GO}_output.txt'}"}, 120.0),
+        (NOTHING_PRINTED, 130.0),  # 15
+        (NOTHING_PRINTED, TIME["amount"] + 100.0),  # 16: the seconds the task allows are spent, so the stop rule ends the root
     ]
 
 
@@ -810,31 +810,33 @@ def test_the_summary_puts_each_entry_in_its_ways_column_and_the_gap_once_both_ex
 
 def test_the_root_is_shown_what_its_yield_estimator_expects_of_each_way_it_has_used(whole):
     shown, fits = whole.shown(), {event["go"]: event["fit"] for event in whole.events("fit", ROOT)}
-    forecast_for_every_used_way, estimated, refine_lines = [], [], {}
+    forecast_for_every_used_way = []
     for go, standing in shown.items():
         if not fits.get(go - 1, {}).get("fitted"):
             continue
-        used = {way for way, so_far in standing["ways"].items() if so_far["uses"]}
-        forecast = {way for way in used if standing["ways"][way]["one_more"]["expected_gain"] is not None}
-        # Every way used that is still open has an expectation; a way not used never has, but for "design", which
-        # holds the root's own estimate from its "how_hard", marked as only that until an Episode is designed, and
-        # "refine", which holds what code works out a built Episode stands to gain.
-        assert forecast == {way for way in used if standing["ways"][way]["one_more"]["open"]}, go
-        assert all(standing["ways"][way]["one_more"] is None or standing["ways"][way]["one_more"]["expected_gain"] is None
-                   for way in standing["ways"] if way not in used | {root_words.DESIGN, root_words.REFINE}), go
-        design = standing["ways"][root_words.DESIGN]["one_more"]
-        assert (design["expected_gain"] is not None) == design["open"], go
-        assert (root_view.ESTIMATE_ONLY in design) == (design["open"] and root_words.DESIGN not in used), go
-        estimated.append(root_view.ESTIMATE_ONLY in design)
-        refine_lines[go] = standing["ways"][root_words.REFINE]["one_more"]
-        forecast_for_every_used_way.append(forecast == used)
+        ways = standing["ways"]
+        used = {way for way, so_far in ways.items() if so_far["goes"]}
+        opened = {way for way, so_far in ways.items() if "one_more" in so_far}
+        cannot = {way for way, so_far in ways.items() if "cannot_yet" in so_far}
+        forecast = {way for way in opened if ways[way]["one_more"]["expected_gain"] is not None}
+        # Every open way has an expectation; one never used says it has not been tried, beside the starting value,
+        # which is the same for every such way; a closed way says why and has none.
+        assert forecast == opened, go
+        start = yield_estimator.SETTINGS["first_share"] * fits[go - 1]["left_to_earn"]
+        for way in opened - used:
+            assert ways[way]["one_more"]["not_tried"] == root_view.NOT_TRIED, (go, way)
+            assert ways[way]["one_more"]["expected_gain"] == pytest.approx(start), (go, way)
+        assert all("not_tried" not in ways[way]["one_more"] for way in opened & used), go
+        assert all(ways[way]["closed"] for way in set(ways) - opened - cannot), go
+        # Running a built Episode cannot be chosen until one is built, nor refining one until a built one has run.
+        assert (root_words.CHILD in cannot) == (go <= DESIGN_GO), go
+        assert (root_words.REFINE in cannot) == (go <= RUN_GO), go
+        assert all("one_more" not in ways[way] for way in cannot), go
+        forecast_for_every_used_way.append(used <= forecast)
     assert any(forecast_for_every_used_way)
-    # The mark is there before the design and gone after it.
-    assert estimated[0] and not estimated[-1]
-    # Between the run and the refine, the refine line holds the starting value for the Episode that ran, by name;
-    # after the refine, with no later run, it holds nothing.
-    assert refine_lines[REFINE_GO]["episode"] == NAME and refine_lines[REFINE_GO]["expected_gain"] > 0
-    assert all(line["expected_gain"] in (None, 0.0) for go, line in refine_lines.items() if go > REFINE_GO)
+    # After the refine, the refine way has one go, and one more is expected to add what its own go shows.
+    after = shown[REFINE_GO + 1]["ways"][root_words.REFINE]
+    assert after["goes"] == 1 and after["one_more"]["expected_gain"] is not None
     # The ways used are noting and first using, the design, the child's run, the refine, the calculation and the truth.
     assert {way for way, so_far in whole.summary()["ways"].items() if so_far["uses"]} == {
         root_words.SITUATION, root_words.DESIGN, root_words.CHILD, root_words.REFINE, root_words.CALCULATED, root_words.OBSERVED,
@@ -852,7 +854,7 @@ def test_the_refine_go_commissions_refine_child_with_where_the_built_episodes_la
     assert given["episode"] == NAME and Path(given["folder"]).name == NAME and (Path(given["folder"]) / "task.py").is_file()
     assert given["message"] == whole.events("message", CHILD_PATH)[0]["message"]
     assert given["run"] == {"record": str((whole.out / folder_runner.RECORD).resolve()), "run": whole.events("message", CHILD_PATH)[0]["run"]}
-    assert given["refine_for"] == REFINE["refine_for"] and given["why"] == REFINE["why"]
+    assert given["refine_for"] == REFINE["refine_for"] and "why" not in given
     assert set(message["asked"]) == {"settings", "about_the_episode"}
     # What is taken is the report as it stands and the credit the refining Episode ended with. The refining Episode
     # read the run from the record itself: nothing in its report says it could not look.
@@ -877,7 +879,7 @@ def test_no_way_ever_costs_more_than_what_is_left_to_earn(whole):
     for go, standing in whole.shown().items():
         left_to_earn = standing["most"] - standing["held"]
         for way, so_far in standing["ways"].items():
-            one_more = so_far["one_more"]
+            one_more = so_far.get("one_more")
             if one_more is not None and one_more["cost"] is not None:
                 costs_shown += 1
                 assert one_more["cost"] <= left_to_earn + 1e-12, (go, way)
@@ -927,39 +929,43 @@ def test_no_number_of_a_child_reaches_the_roots_sheet_as_observed(whole):
 # -- what the root is shown, go by go ----------------------------------------------------------------------------------
 
 
-def test_every_output_is_kept_where_its_outcome_says_a_later_command_reads_it_and_the_last_view_holds_every_older_go_as_one_line(whole):
+def test_every_output_is_kept_where_its_outcome_says_a_later_command_reads_it_and_the_last_view_holds_each_thing_tried_as_one_line(whole):
     shown, views = whole.shown(), whole.views()
     outcomes = whole.outcomes()
     # Every carried-out command's whole output is in the file its outcome names, of the size it gives.
     carried = [outcome for outcome in outcomes if outcome.get("choice") == "carry_out"]
     assert carried and all(Path(each["saved"]["path"]).read_text(encoding="utf-8") == each["output"] for each in carried)
     assert all(each["saved"]["chars"] == len(each["output"]) for each in carried)
-    # The listing of go 3 is no longer shown at go 13, its line naming its file; the command of go 13 read that file.
-    assert all(step["go"] != LOOK_GO for step in shown[READ_AGAIN]["carried_out"])
-    assert f"{Path(outcomes[LOOK_GO - 1]['saved']['path']).name}; credit " in shown[READ_AGAIN]["goes"][LOOK_GO - 1]
+    # At go 14 the line of the listing of go 3 holds what it printed, a short output; the command of go 14 read the
+    # file that keeps it.
+    [listing] = [line for line in shown[READ_AGAIN]["tried"] if line.startswith("- 'ls':")]
+    assert "printed: a.txt" in listing
     assert "a.txt" in outcomes[READ_AGAIN - 1]["output"] and outcomes[READ_AGAIN - 1]["exit_code"] == 0
     # No choice looks back: there is none.
     assert "look_back" not in ADMIT and "look_back" not in root_words.INSTRUCTIONS
     assert not any(outcome.get("choice") == "look_back" for outcome in outcomes)
     # The bound: at its last go the root is shown the parts code works out (fixed by the measures, limits, truths,
-    # items of its situation and ways, not by the number of goes), the latest KEPT_WHOLE carried-out commands whole,
-    # the last go, and every older go as one line. So each go older than the last adds at most one line of LINE
-    # characters, and the rest does not grow with goes: the view grows by at most LINE a go once nothing new but goes
-    # is added.
+    # items of its situation and ways, not by the number of goes), the last go, one line for each distinct thing tried
+    # and for each kind of step, and what the latest try of each thing printed while it fits. So a go that tries
+    # something new adds at most one line of LINE characters with what it printed; every go of this run tried
+    # something different.
     last = max(shown)
     standing = shown[last]
-    assert len(standing["goes"]) == last - 2 and all(len(line) <= LINE for line in standing["goes"])
-    assert [step["go"] for step in standing["carried_out"]] == [step["go"] for step in whole.summary(last - 1)["carried_out"]][-root_words.KEPT_WHOLE :]
-    # The two end goes add nothing but their lines: the view at the last go is the one before it, grown by at most a line.
+    assert len(standing["tried"]) == last - 1
+    assert [line for line in standing["tried"] if len(line) > LINE] == []
+    # The read of go 3's kept output is a thing of its own, by that output, whatever command read it.
+    assert any(line.startswith(f"- read the output of go {LOOK_GO}: once (go {READ_AGAIN})") for line in standing["tried"])
+    printed = [step["go"] for step in standing["carried_out"]]
+    assert printed[-1] == max(step["go"] for step in whole.summary(last - 1)["carried_out"])
     assert len(views[last]) - len(views[last - 1]) <= LINE
     # And it is small beside the record it is worked out from: the whole outcomes of every go, the design's sheets
     # and the child's report among them.
     assert len(views[last]) < len(json.dumps(whole.summary(last - 1)["outcomes"]))
 
 
-# The most one older go takes in the view: its number, choice, the start of its command (120 characters at most)
-# and what it spent and entered.
-LINE = 300
+# The most one thing tried takes in the view: its words, the start of its latest command, what it spent and printed (a
+# short output whole, else its size and the file that keeps it), and what was entered from it.
+LINE = root_tried.COMMAND_START + root_tried.INLINE_PRINTED + 180
 
 
 # -- credit and the stop rule, go by go --------------------------------------------------------------------------------
@@ -972,10 +978,12 @@ def test_the_roots_credit_after_each_go_is_its_credit_of_the_summary_and_each_st
     record = []
     fits = {event["go"]: event["fit"] for event in whole.events("fit", ROOT)}
     stops = {event["go"]: event["stop"] for event in whole.events("stop", ROOT)}
+    seconds = {event["go"]: event["seconds"] for event in whole.events("go", ROOT)}
     for go, event in enumerate(credits, start=1):
         assert event["credit_before"] == root_credit.credit(whole.summary(go - 1))
         assert event["credit_after"] == root_credit.credit(whole.summary(go))
-        record.append({"go": go, "credit_before": event["credit_before"], "credit_after": event["credit_after"], "outcome": outcomes[go - 1]})
+        # Each entry with the seconds its go took, as the runner hands them to the stop rule.
+        record.append({"go": go, "credit_before": event["credit_before"], "credit_after": event["credit_after"], "outcome": outcomes[go - 1], "seconds": seconds[go]})
         fitted = yield_estimator.fit(copy.deepcopy(record), copy.deepcopy(yield_estimator.SETTINGS))
         assert fits[go] == json.loads(json.dumps(fitted)), go
         if fitted["fitted"]:

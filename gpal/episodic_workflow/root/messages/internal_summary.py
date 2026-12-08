@@ -3,17 +3,24 @@
 Nothing is kept between goes but the outcomes themselves, so this is worked
 out again before every go from what the root was given and what each go
 came back with. The measures are the ones its first naming fixed, and so are the
-subject, the conditions, the limits and the truths named with them: the words
+limits and the truths named with them, and so is what is handed in. The subject
+and the conditions are those named too (NAMED_FIRST) until the root takes a
+reading of the task read again (READ_AT, the go it was read again at, or None;
+READINGS_MADE, its readings): from then on they are what its latest taking left
+(REQUIREMENTS_HELD, TAKEN the number it took, 0 for what it named), and each row
+of the root's own is weighed against them: its reading of a requirement no
+longer held is left out, and one newly held stands as not_looked. READINGS_SHOWN is what the view
+shows of the readings, as the latest go that read or took one worked it out.
+The subject and conditions are the words
 of the task statement that name the particular thing the result concerns
-("subject"), the conditions it puts on what counts ("conditions"), with
-"parts_found", the entries of those two whose words code found ("subject[i]",
-"conditions[i]"), what the task allows of something used up
+("subject"), the conditions it puts on what counts ("conditions"), what it says
+must be handed in for the work to be judged ("handed_in", entries in the form a
+condition has), with "parts_found", the entries of those three whose words code
+found ("subject[i]", "conditions[i]", "handed_in[i]"), what the task allows of something used up
 (attempts at the scorer, or seconds), and what the task returns during the run
 that tells about one measure or more, kept as named: a truth's "measure" is one
 name, as every truth recorded before a truth could name several, or a list,
-and the sheets read it only through ``credit.told_about``. So is "how_hard",
-how hard the root judged the task to be (None for a naming that states none),
-which the yield estimator reads. The rows are every row that came back, in the order
+and the sheets read it only through ``credit.told_about``. The rows are every row that came back, in the order
 they came: those a run of a built Episode showed, and those the root's own
 enter goes traced to what its own carry_out goes printed. Every row says its
 run and go counted from 1 and the command that printed it (a row of the root's
@@ -61,7 +68,7 @@ credit worked out on where the root stood after each, less before it), and the
 seconds they took. Which way a go went to and how long it took are read as the
 root's yield estimator reads them (``way_of`` and ``seconds_taken``): a go ends
 when the next one starts, so each attempt's time runs from the end of the
-observed go before it (an enter, run or end go; the run's start for the first)
+attempt before it (the run's start for the first)
 to its own end, the goes leading up to it, a carried-out step among them,
 counted with it, and the last go's time is known one go later. For "observed"
 it also says how many uses are left: the least left of the "uses" limits its
@@ -70,11 +77,13 @@ truths spend, or nothing when none is limited.
 "record" is the record the root's stop rule reads, as far as the goes so far
 make it: one entry a go, {"go", "credit_before", "credit_after", "outcome"},
 the credit worked out on where the root stood before and after the go, and the
-outcome kept to the parts the yield estimator reads, with each measure's
-"counts" after the go under COUNTS ({} while no row stands). So what the root
-is shown its yield estimator expects is the estimator's own fit of the same record. The record
-the stop rule itself reads holds whole outcomes and no COUNTS, so the
-estimator works the same "counts" out of them through ``counts_at``.
+outcome kept to the parts the yield estimator reads, with how far each measure
+is established after the go under ESTABLISHED ({} while no measure is named). So
+what the root is shown its yield estimator expects is the estimator's own fit of
+the same record. The record the stop rule itself reads holds whole outcomes and
+no ESTABLISHED, so the estimator works the same values out of them through
+``established_by_go``. Neither holds the seconds each go took: the runner hands
+the stop rule those, and the view reads them from the run's record file.
 
 Each built Episode is shown by what the checks of its design saw, the items it
 was built around ("built_around", by name, as its design request named them),
@@ -133,16 +142,43 @@ import math
 import sys
 from typing import Any, Mapping, Sequence
 
+from gpal.episodic_workflow.episode_support.outcome_words import NOT_LOOKED
 from gpal.episodic_workflow.episode_support.statistical_tests import TESTS, single_measurement
 
 from .. import credit as root_credit
-from ..credit import CALCULATED, CAN_SHOW, COVERS, LEAVES_OUT, OBSERVED, PARTS_FOUND, certainty_for, credit, designed_share, held, most, sheets, situation
-from ..yield_estimator import COUNTS, HOW_HARD, SECONDS, STOPPED, USES, WAYS, kept, seconds_taken, way_of
+from ..credit import (
+    CALCULATED,
+    CAN_SHOW,
+    CONDITIONS,
+    COVERS,
+    HANDED_IN,
+    LEAVES_OUT,
+    MEETS,
+    OBSERVED,
+    PARTS_FOUND,
+    SUBJECT,
+    certainty_for,
+    credit,
+    designed_share,
+    held,
+    most,
+    requirement_names,
+    sheets,
+    situation,
+)
+from ..yield_estimator import ESTABLISHED, SECONDS, STOPPED, USES, WAYS, kept, seconds_taken, way_of
 from .msg_to_child import BUILT_AROUND, DESIGN_CHILD, NEEDS, OWN_CHILDREN, REFINE_CHILD, SCORES_FOR
 from .read_from_child import design_held
 
 # Where a sussing go's outcome holds the parts it added to items sussed out before.
 PARTS_ADDED = "parts_added"
+# Where the outcome of the task read again holds its readings, each its subject and conditions as code took them, and
+# what the view shows of them; where the outcome of a taking holds what the root holds from then on (the subject,
+# conditions, handed_in and parts_found). Where the summary says the go the task was read again at (None before), its
+# readings ([] before), the number of the reading the root took last (None before), what the view shows of them
+# (None before), and the subject, conditions and handed_in the root named at its first go.
+READINGS_MADE, READINGS_SHOWN, REQUIREMENTS_HELD = "task_readings", "readings_shown", "requirements_held"
+READ_AT, TAKEN, NAMED_FIRST = "requirements_read_at", "reading_taken", "named_at_first_go"
 
 # How a run ended, in the system's words: by its own stop, or by the time it was given.
 OWN_STOP, TIME_GIVEN = "yield_stop", "time_given"
@@ -173,10 +209,35 @@ def _kept(row: Mapping[str, Any]) -> bool:
 
 
 def _naming(outcomes: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
-    """The go that first named the measures, with the subject, conditions, limits, truths and how_hard named with them;
-    once named they are fixed."""
+    """The go that first named the measures, with the subject, conditions, limits and truths named with them; once
+    named they are fixed."""
 
     return next((outcome for outcome in outcomes if outcome.get("choice") == "name_measures" and outcome.get("measures")), {})
+
+
+def _readings(outcomes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The go the task was read again at and its readings, the number of the reading the root took last and what it
+    holds from that taking, and what the view shows of the readings as the latest go that read or took one left it."""
+
+    found: dict[str, Any] = {READ_AT: None, READINGS_MADE: [], TAKEN: None, REQUIREMENTS_HELD: {}, READINGS_SHOWN: None}
+    for number, outcome in enumerate(outcomes, start=1):
+        if READINGS_MADE in outcome:
+            found[READ_AT], found[READINGS_MADE] = number, outcome[READINGS_MADE]
+        if REQUIREMENTS_HELD in outcome:
+            found[TAKEN], found[REQUIREMENTS_HELD] = outcome["reading"], outcome[REQUIREMENTS_HELD]
+        if READINGS_SHOWN in outcome:
+            found[READINGS_SHOWN] = outcome[READINGS_SHOWN]
+    return found
+
+
+def _weighed_against(row: dict[str, Any], names: list[str]) -> dict[str, Any]:
+    """A row of the root's own with its readings of the requirements ``names``: one it holds as read, one it has
+    none of not_looked, and one of a requirement no longer held left out. A row that holds no readings stays as it is."""
+
+    if MEETS not in row:
+        return row
+    readings = row[MEETS]
+    return {**row, MEETS: {name: readings.get(name, {"word": NOT_LOOKED, "left_out": True}) for name in names}}
 
 
 def _at(outcome: Mapping[str, Any]) -> float:
@@ -268,14 +329,23 @@ def _standing(outcomes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     the rows too large to weigh apart, and the go that brought each row of either list."""
 
     naming = _naming(outcomes)
+    readings = _readings(outcomes)
+    # What the latest taking of a reading left stands in place of what was named with the measures.
+    required = readings[REQUIREMENTS_HELD] or naming
     measures = list(naming.get("measures", ()))
     traced = [(number, _with_certainty(row, measures)) for number, row in _brought(outcomes)]
+    if readings[TAKEN] is not None:
+        names = requirement_names(required)
+        traced = [(number, _weighed_against(row, names)) for number, row in traced]
     truths = list(naming.get("truths", ()))
     return {
         "measures": measures,
-        "subject": list(naming.get("subject", ())),
-        "conditions": list(naming.get("conditions", ())),
-        PARTS_FOUND: list(naming.get(PARTS_FOUND, ())),
+        SUBJECT: list(required.get(SUBJECT, ())),
+        CONDITIONS: list(required.get(CONDITIONS, ())),
+        HANDED_IN: list(required.get(HANDED_IN, ())),
+        PARTS_FOUND: list(required.get(PARTS_FOUND, ())),
+        **{key: readings[key] for key in (READ_AT, READINGS_MADE, TAKEN, READINGS_SHOWN)},
+        NAMED_FIRST: {part: list(naming.get(part, ())) for part in (SUBJECT, CONDITIONS, HANDED_IN)},
         "truths": truths,
         "built": _built(outcomes),
         "situation": _noted(outcomes, _carried_out(outcomes, truths)),
@@ -390,37 +460,39 @@ def limits_left(limits: Sequence[Mapping[str, Any]], carried: Sequence[Mapping[s
     return shown
 
 
-def _counts(standing: Mapping[str, Any]) -> dict[str, float]:
-    """Each measure's "counts" by name, from its sheet where the root stands; {} while no row stands at all."""
+def _established(standing: Mapping[str, Any]) -> dict[str, float]:
+    """How far each measure is established toward its target, by name, from its sheet where the root stands; {} while
+    no measure is named."""
 
-    if not standing["rows"]:
-        return {}
-    return {name: sheet["counts"] for name, sheet in sheets(standing["measures"], standing["rows"], standing["truths"]).items()}
+    shown = sheets(standing["measures"], standing["rows"], standing["truths"])
+    return {name: sheet["established"]["value"] for name, sheet in shown.items()}
 
 
-def counts_at(outcomes: Sequence[Mapping[str, Any]]) -> dict[str, float]:
-    """Each measure's "counts" by name after these goes, the one reading of it for the root's yield estimator."""
+def established_by_go(outcomes: Sequence[Mapping[str, Any]]) -> list[dict[str, float]]:
+    """How far each measure is established after each go, by name, the first go first: the one reading of it for the
+    root's yield estimator."""
 
-    return _counts(_standing(outcomes))
+    return [_established(_standing(outcomes[:count])) for count in range(1, len(outcomes) + 1)]
 
 
 def _by_go(outcomes: Sequence[Mapping[str, Any]]) -> tuple[list[float], list[dict[str, float]]]:
-    """The credit, and each measure's "counts", where the root stood after each count of goes, from none to all of them."""
+    """The credit, and how far each measure is established, where the root stood after each count of goes, from none
+    to all of them."""
 
     standings = [_standing(outcomes[:count]) for count in range(len(outcomes) + 1)]
-    return [credit(standing) for standing in standings], [_counts(standing) for standing in standings]
+    return [credit(standing) for standing in standings], [_established(standing) for standing in standings]
 
 
-def _record(outcomes: Sequence[Mapping[str, Any]], credits: Sequence[float], counts: Sequence[dict[str, float]]) -> list[dict[str, Any]]:
-    """The record the stop rule reads, each outcome kept to the parts the yield estimator reads, with each measure's
-    "counts" after that go under COUNTS."""
+def _record(outcomes: Sequence[Mapping[str, Any]], credits: Sequence[float], established: Sequence[dict[str, float]]) -> list[dict[str, Any]]:
+    """The record the stop rule reads, each outcome kept to the parts the yield estimator reads, with how far each
+    measure is established after that go under ESTABLISHED."""
 
     return [
         {
             "go": number,
             "credit_before": credits[number - 1],
             "credit_after": credits[number],
-            "outcome": {**kept(outcome), COUNTS: counts[number]},
+            "outcome": {**kept(outcome), ESTABLISHED: established[number]},
         }
         for number, outcome in enumerate(outcomes, start=1)
     ]
@@ -491,21 +563,22 @@ def internal_summary(given: Mapping[str, Any], outcomes: Sequence[Mapping[str, A
     elapsed = _at(outcomes[-1]) if outcomes else 0.0
     carried = _carried_out(outcomes, truths)
     limits = limits_left(_naming(outcomes).get("limits", ()), carried, elapsed)
-    credits, counts = _by_go(outcomes)
+    credits, established = _by_go(outcomes)
     episodes, episodes_brought_by = _episodes(outcomes)
     return {
         "task": given["task"],
         "measures": measures,
         "subject": standing["subject"],
         "conditions": standing["conditions"],
+        HANDED_IN: standing[HANDED_IN],
         PARTS_FOUND: standing[PARTS_FOUND],
+        **{key: standing[key] for key in (READ_AT, READINGS_MADE, TAKEN, READINGS_SHOWN, NAMED_FIRST)},
         "situation": standing["situation"],
         "situation_sheet": situation_sheet,
         "built": standing["built"],
         "episodes_sheet": episodes_sheet,
         "limits": limits,
         "truths": truths,
-        HOW_HARD: _naming(outcomes).get(HOW_HARD),
         "elapsed": elapsed,
         "rows": rows,
         "not_weighed": standing["not_weighed"],
@@ -514,7 +587,7 @@ def internal_summary(given: Mapping[str, Any], outcomes: Sequence[Mapping[str, A
         "held": credit(standing),
         "most": most(measures),
         "ways": _ways(outcomes, credits, truths, limits),
-        "record": _record(outcomes, credits, counts),
+        "record": _record(outcomes, credits, established),
         "episodes": episodes,
         "carried_out": carried,
         "held_back": _held_back(outcomes),

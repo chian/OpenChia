@@ -60,12 +60,12 @@ BLOCK_PAGE = (
 OWN_403 = '{"error": {"message": "this token is not allowed to use the model", "type": "forbidden"}}'
 NOTES = "notes.py"
 SHOWS_NOTES = f"cat {NOTES}"
-END = {"choice": "end", "why": "nothing further"}
+# A go that passes and adds nothing the firewall reads: the measures named again, which stay as first named.
+AGAIN = {"choice": "name_measures", "measures": [MEASURE]}
 ROOT, DESIGN_PATH = ROOT_FOLDER.name, f"{ROOT_FOLDER.name}/{DESIGN_CHILD}"
 NAME = "Counter"
 DESIGN = {
     "choice": "design",
-    "why": "the lines are to be counted",
     "name": NAME,
     "settle": "How many lines the files in the working folder hold.",
     "needs": [{"name": "lines", "what": "the number of lines", "for": "to weigh it"}],
@@ -220,11 +220,11 @@ def test_a_file_the_designing_episode_wrote_that_holds_the_line_no_longer_ends_t
 
 
 def _carried(command):
-    return {"choice": "carry_out", "why": "a look", "command": command}
+    return {"choice": "carry_out", "command": command}
 
 
 def test_a_root_go_whose_ask_is_refused_does_nothing_and_the_next_ask_leaves_out_what_the_go_before_added(world):
-    service = world.cut(Service(root=[NAMING, _carried(SHOWS_NOTES), END]))
+    service = world.cut(Service(root=[NAMING, _carried(SHOWS_NOTES), AGAIN]))
     outcomes = world.outcomes()
     refused, after = outcomes[2], outcomes[3]
     shown = _standing(service.views()[2])
@@ -234,7 +234,7 @@ def test_a_root_go_whose_ask_is_refused_does_nothing_and_the_next_ask_leaves_out
     # No observation: no way of learning counts it.
     assert internal_summary({"task": TASK}, outcomes[:3])["ways"] == internal_summary({"task": TASK}, outcomes[:2])["ways"]
     # The next ask holds nothing of go 2's command or output, says so in its place, and passes.
-    assert MARKER not in service.views()[2] and after["choice"] == "end"
+    assert MARKER not in service.views()[2] and after["choice"] == "name_measures"
     step = shown["carried_out"][0]
     assert step["go"] == 2 and step["exit_code"] == 0 and "output" not in step and step[root_words.NOT_SHOWN] == root_view.not_shown(2)
     assert len(service.refused) == 1
@@ -244,19 +244,19 @@ def test_a_root_go_whose_ask_is_refused_does_nothing_and_the_next_ask_leaves_out
 
 def test_each_refusal_in_a_row_leaves_out_one_go_further_back(world):
     # Go 2 shows the line and go 3 shows something else; the firewall refuses the line only from the fourth ask.
-    service = world.cut(Service(root=[NAMING, _carried(SHOWS_NOTES), _carried("echo other"), END], refusing_after=3))
+    service = world.cut(Service(root=[NAMING, _carried(SHOWS_NOTES), _carried("echo other"), AGAIN], refusing_after=3))
     outcomes = world.outcomes()
 
     assert [outcome.get(LEFT_OUT_GOES) for outcome in outcomes[3:5]] == [[3], [2, 3]]
     assert all("choice" not in outcome for outcome in outcomes[3:5])
-    assert outcomes[5]["choice"] == "end" and len(service.refused) == 2
+    assert outcomes[5]["choice"] == "name_measures" and len(service.refused) == 2
     assert MARKER not in service.views()[3]
 
 
 def test_with_no_go_left_to_leave_out_the_run_fails_saying_so(world):
     # The measure's own words hold the line, and the measures are shown whatever is left out.
     naming = {**NAMING, "measures": [{**MEASURE, "meaning": f"the error, counted as in {MARKER}"}]}
-    service = Service(root=[naming, END])
+    service = Service(root=[naming, AGAIN])
 
     with pytest.raises(RefusedByFirewall, match="nothing left to leave out") as failed:
         world.run(service)
@@ -270,22 +270,22 @@ def test_a_run_continued_after_a_refusal_shows_the_same_view_and_does_not_make_t
     cut = world.cut(Service(root=[NAMING, _carried(SHOWS_NOTES)]))
     assert world.outcomes()[2][LEFT_OUT_GOES] == [2]
 
-    again = world.cut(Service(root=[END]), continued=True)
+    again = world.cut(Service(root=[AGAIN]), continued=True)
 
     assert again.views()[0] == cut.views()[-1] and MARKER not in again.views()[0]
     assert again.refused == [] and len(cut.refused) == 1
-    assert world.outcomes()[3]["choice"] == "end"
+    assert world.outcomes()[3]["choice"] == "name_measures"
 
 
 def test_a_child_whose_every_ask_is_refused_fails_and_its_parent_is_told_why_without_the_refused_text(world):
     design = {**DESIGN, "known": f"the files are in the working folder; one holds the line {MARKER}"}
-    service = world.cut(Service(root=[NAMING, design, END]))
+    service = world.cut(Service(root=[NAMING, design, AGAIN]))
     outcomes = world.outcomes()
     failed = outcomes[1]["commissioned"][0]["failed"]
 
     assert "nothing left to leave out" in failed and MARKER not in failed
     # The root's next ask carried the design go's message in "last", so that go is left out, and the ask after passes.
-    assert outcomes[2][LEFT_OUT_GOES] == [2] and outcomes[3]["choice"] == "end"
+    assert outcomes[2][LEFT_OUT_GOES] == [2] and outcomes[3]["choice"] == "name_measures"
     shown = _standing(service.views()[2])
     assert MARKER not in service.views()[2]
     assert shown["episodes"][NAME]["design"] == {"failed": True, root_words.NOT_SHOWN: root_view.not_shown(2, root_view.SEE_DESIGN_AGAIN)}

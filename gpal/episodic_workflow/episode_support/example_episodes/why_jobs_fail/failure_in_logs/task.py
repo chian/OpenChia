@@ -11,7 +11,10 @@ INSTRUCTIONS = (
     'Killed or timed out), and code runs that search. You also say, as "lines_shown", how the lines shown to you '
     "came out: found when one of them says why such a job failed and counts, with that line copied as it "
     'stands as "line"; nothing_there when none of them does; not_looked when no lines are shown. What was tried '
-    "is listed with how it came out; give a pattern that is not in that list."
+    "is listed with how it came out; give a pattern that is not in that list. An answer is one JSON object, such as "
+    '{"pattern": "Traceback", "lines_shown": "not_looked"} when no lines are shown, or {"pattern": "Killed", '
+    '"lines_shown": "found", "line": "jobs/run2.log:15:ImportError: no module named feeds"} when that line is one of '
+    "those shown and says why."
 )
 
 
@@ -25,7 +28,7 @@ def _line_with_found(answer):
 # One description of an answer makes the form the model is sent and the check of what it gives, so they agree. The
 # kind of "lines_shown" is the list of words it is one of, for how the lines shown to the model came out by its
 # reading: the form sends the model those words as the literal values it picks from, and the check takes no other.
-FORM, admit = form_and_check({"requires": {"why": "text", "pattern": "text", "lines_shown": [FOUND, NOTHING_THERE, NOT_LOOKED]}, "may": {"line": "text"}}, then=_line_with_found)
+FORM, admit = form_and_check({"requires": {"pattern": "text", "lines_shown": [FOUND, NOTHING_THERE, NOT_LOOKED]}, "may": {"line": "text"}}, then=_line_with_found)
 
 
 def shown(summary):

@@ -31,6 +31,15 @@ A credit that falls (a grader whose answer could not be used leaves its column
 out, a regraded folder may be judged lower) is observed as the fall it is: it
 reopens the distance left.
 
+Time is read in the mean span of one action (``MEAN_SPAN``), not in the span of
+the first one, which is the estimator's own default. A design's first action is
+often a read or a lookup of a second or two, and its writes take a minute each,
+with their tests and graders. Read in units of that first second, eleven goes
+looked like seven hundred units with a gain only every seventy: three designs
+were stopped on the very go of their largest gain, with required files not yet
+written. Replayed in the mean span the same records are not stopped while they
+gain, and a design that has gone flat still is.
+
 The forecast is not known when the record holds no usable times (an old record)
 or the fit cannot be made: that is not a zero, the run asks no stop of it, and
 only reaching the target ends such a design.
@@ -44,6 +53,7 @@ from typing import Any
 
 from gpal.episodic_workflow.episode_support.episode_graders import ELEMENTS, MEASURED_COLUMNS, scoring_sheet
 from numeric_control_library.completion import (
+    MEAN_SPAN,
     PROGRESS_TIME_VERSION,
     STATUS_NORMAL,
     CompletionYieldEstimator,
@@ -190,7 +200,7 @@ def fit(record: list[dict[str, Any]], settings: dict[str, Any]) -> dict[str, Any
     top = most()
     done = actions(record)
     initial = progress(record[0]["credit_before"], top)
-    estimator = CompletionYieldEstimator(initial, TARGET, {"uncertainty_alpha": settings["uncertainty_alpha"]})
+    estimator = CompletionYieldEstimator(initial, TARGET, {"uncertainty_alpha": settings["uncertainty_alpha"], "time_unit": MEAN_SPAN})
     receipts = _receipts(record, done) or [None] * len(done)
     for mark, receipt in zip(_marks(initial, done, top), receipts):
         estimator.observe(mark, context=None if receipt is None else {"progress_time": receipt})

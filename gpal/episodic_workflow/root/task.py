@@ -5,12 +5,9 @@ measures the task is judged on, note what the task provides, read the task
 statement, commission design_child to write a new Episode folder or a
 revision of one under a new name, run built Episodes, commission refine_child
 to tune the numbers of a built Episode's stop rule, carry out one exact
-command, enter measurements that a carried-out command printed, or end. Choosing end is a go that did nothing; it does not end the
-Episode, only the yield estimator and stop rule do. When uses of something
-limited could still be made, as the estimator's own fit as of now reads them
-("scarce_left"), the end go's outcome lists each under "still_left", since the
-stop rule will not end the root while one is left. An answer of the model that
-cannot be used as it stands is a go that did nothing too: its outcome holds
+command, or enter measurements that a carried-out command printed. No choice
+ends the Episode: only the yield estimator and stop rule do. An answer of the
+model that cannot be used as it stands is a go that did nothing too: its outcome holds
 what the model gave and why it could not be used, so the next go shows both.
 
 The root sets up its own reading of the task once, in the choice that names its
@@ -21,10 +18,18 @@ that answers a submission, say), each telling about one measure or several (its
 "measure" is one name or a list, read only through
 ``credit.told_about``) and each asking spending one use of a limit or nothing. Every one is
 quoted from the task statement, checked by code against it, and fixed once
-made; the run's credit and the cost of a scarce use follow from them. With
-them it states how hard it judges the task to be ("how_hard": easy, medium or
-hard), fixed with them, which sets where what its yield estimator expects of an
-Episode starts.
+made; the run's credit, the stop and the cost of a scarce use follow from them.
+The one exception is the subject and the conditions. The choice
+read_requirements, made once in a run, has the statement read again by a
+separate ask, shown only the statement and one fixed question, for up to three
+different readings of its subject and conditions; code keeps of each the entries
+whose words stand in the statement, shows a reading that restricts the same as
+an earlier one once (``task_admit.read_again``), and changes nothing the root
+holds. The choice take_reading, at any later go and as often as the root
+chooses, makes it hold one reading, or with 0 what it named itself, applied by
+code always to what it named at its first go (``task_admit.take_reading``): from
+then on its task scores are weighed against what it holds. What is handed in is
+no reading's, and stays as named.
 
 Each go starts by reading the clock through ``tools["now"]``, so the reading is
 a recorded call that a go made again after a cut is answered with. Every
@@ -35,9 +40,8 @@ start of the first go, which the next go reads from "last".
 Each ask of the model goes with the form of its answer as a JSON schema, which
 is sent to the model service with the question. For a choice it is
 CHOICE_SCHEMA: "choice", one of the names in ADMIT, the table the admitter
-reads, and "why", and in the branch of "anyOf" each choice falls in, that
-choice's own pieces, each with the form the admitter requires of it (for
-name_measures "how_hard" with its three values among them). For read_task's
+reads, and in the branch of "anyOf" each choice falls in, that
+choice's own pieces, each with the form the admitter requires of it. For read_task's
 question it is READ_TASK_SCHEMA: an object whose three parts are the lists of
 what the statement says the result is judged on, what it limits, and what
 truths it returns. Every form is an object at its top, which every Responses
@@ -88,28 +92,39 @@ counts when ``printed_in`` finds that step's command printed it worked out, not
 written in the command's own text; when every measurement of an entry counts,
 the test's own grader fills its sheet and the entry becomes a row holding the
 sheet; any other entry is listed under "written" with why and what would count.
+An entry may say under "meets", for the subject and each condition named, where
+the output of a carried-out command shows it met (a "seen_in", whose words code
+looks for there, as for an item) or one of the outcome words; the admitter reads
+each, writes "not_looked" for one left out, and the row keeps that reading
+beside what was said. Nothing said there refuses the entry: the credit counts a
+row the run worked out itself by the share shown met.
 
-The root is shown where it stands with what its yield estimator expects of
-each way of learning and of its work by hand, and what one more use of each
-would cost, with how many goes and seconds have passed since its credit last
-rose. That is worked out by calling the estimator's own ``fit`` on the record its stop rule
-read after the last go, which the summary holds under "record", with this go
-added as begun: its "at", and nothing done yet. A go begun names no choice and
-is no observation, so the fit is the stop rule's own but for the time: what was
-left, and how long the last go took, are read as of now. The elapsed time and
-what is left of the seconds the task allows are shown as of now too. The stop
-rule could not read the time a go ended, since a commissioned child runs after
-the go returns; the next go is the first to know it.
+The root is shown where it stands with what its yield estimator reads of each
+measure (how far it is established, whether it is fulfilled or lacking and what
+it lacks) and expects of each way of learning and of its work by hand, and what
+one more use of each would cost, with how many goes and seconds have passed
+since its credit last rose. That is worked out by calling the estimator's own
+``fit`` on the record its stop rule read after the last go, which the summary
+holds under "record", each go with the seconds the run's record holds for it
+(``task_saved.go_seconds``), and with this go added as begun: its "at", and
+nothing done yet. A go begun names no choice and is no observation, so the fit
+is the stop rule's own but for what is read as of now: the time left, and how
+long the last attempt of a way took. The elapsed time and what is left of the
+seconds the task allows are shown as of now too.
 
 The root is shown what its next choice needs and no more, however much the
 model could take (task_view.py): the task statement, its measures, subject,
 conditions, limits, truths, sheets, situation and ways with what is expected of them, and its last
-go whole; its latest KEPT_WHOLE carried-out commands with what they printed, a
-long output cut where the cut says which file holds it whole; and every older
-go, task score and built Episode as one line each. The whole output of every
-command it carries out is kept as a file (task_saved.py); every older go's
-line names its file and size, so a command of the root reads any part of it
-again. A built Episode's report is not kept as a file: its asked pieces stand
+go whole; what it has tried, one line for each distinct thing with how many
+times, at which goes and what came of the latest, and one line for each kind of
+step with what its goes added (task_tried.py); what the latest try of each thing
+printed while those outputs fit a size, a long one cut where the cut says how
+much it leaves out and which file holds it whole; and every task score and built
+Episode as one line each. The whole output of every command it carries out is
+kept as a file (task_saved.py), named in the line of what it tried, so a
+command of the root reads any part of it again. An enter may name any go on
+which a command was carried out: what it names is checked against that
+command's whole output, as the outcome of its go holds it. A built Episode's report is not kept as a file: its asked pieces stand
 whole in the view. Only when even that is longer than the run's
 setting "whole_view_chars" (a property of the model like "shown_text_chars",
 which cuts each text alone) is it shown shorter still (task_shorter.py), each
@@ -200,7 +215,6 @@ task_view.py), so it can be tuned with the root and with nothing else.
 
 from __future__ import annotations
 
-import copy
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
@@ -209,11 +223,10 @@ from gpal.episodic_workflow.episode_support.printed_numbers import printed_in
 from gpal.episodic_workflow.episode_support.statistical_tests import TESTS
 from method_loop.episode_folder_run import supplied
 
-from . import yield_estimator
 from .credit import certainty_for
-from .messages.internal_summary import NOT_WEIGHED, limits_left, weighable
+from .messages.internal_summary import NOT_WEIGHED, weighable
 from .messages.msg_to_child import DESIGN_CHILD, DESIGN_PIECES, REFINE_CHILD, TIME, msg_to_child
-from .task_admit import CHOICE_SCHEMA, _admitter, _read, marked, refused
+from .task_admit import CHOICE_SCHEMA, MEETS, MEETS_SAID, _admitter, _read, marked, read_again, read_requirements_reply, refused, take_reading
 from .task_view import (
     VIEW_CHARS,
     View,
@@ -224,11 +237,23 @@ from .task_view import (
     _refused_as_too_long,
     _refused_in_front,
     _view_size,
-    as_of_now,
     too_long,
 )
-from .task_saved import SAVED, record_place, save_output, saved_folder
-from .task_words import CLOCK, INSTRUCTIONS, READ_TASK_INSTRUCTIONS, READ_TASK_ROLE, READ_TASK_SCHEMA, REFINE_FOR, ROOT, RUN_COMMAND, SECONDS
+from .task_saved import SAVED, go_seconds, record_place, save_output, saved_folder
+from .task_words import (
+    CLOCK,
+    INSTRUCTIONS,
+    READ_REQUIREMENTS_INSTRUCTIONS,
+    READ_REQUIREMENTS_ROLE,
+    READ_REQUIREMENTS_SCHEMA,
+    READ_TASK_INSTRUCTIONS,
+    READ_TASK_ROLE,
+    READ_TASK_SCHEMA,
+    REFINE_FOR,
+    ROOT,
+    RUN_COMMAND,
+    SECONDS,
+)
 from .yield_estimator import FIRST_USE_OF
 
 ROLE = "chooses the root Episode's next go"
@@ -256,6 +281,27 @@ async def _read_task(chosen: dict[str, Any], context: _GoContext) -> dict[str, A
     return {**chosen, "found": {part: marked(entries, statement) for part, entries in read.items()}}
 
 
+async def _read_requirements(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
+    # The reader is shown the statement and its one fixed question, and nothing of the run: what the root named, its
+    # scores, commands and entries stay out, so the reading cannot be fitted to the evidence the run happens to have.
+    statement = context.summary["task"]
+    try:
+        read = await context.tools["ask_model"](
+            READ_REQUIREMENTS_ROLE,
+            READ_REQUIREMENTS_INSTRUCTIONS,
+            f"THE STATEMENT OF THE TASK\n\n{statement}",
+            read_requirements_reply,
+            READ_REQUIREMENTS_SCHEMA,
+        )
+    except Rejection as rejection:
+        return {**chosen, "nothing_done": True, "rejected": refused(rejection)}
+    return {**chosen, **read_again(context.summary, read)}
+
+
+async def _take_reading(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
+    return {**chosen, **take_reading(context.summary, chosen["reading"])}
+
+
 async def _design(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     # msg_to_child shapes this into the message to design_child; "revise" stays the name of a built Episode.
     # The directory is added here, by code, and never comes from or goes to the model.
@@ -267,7 +313,6 @@ async def _design(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]
     }
     return {
         "choice": "design",
-        "why": chosen["why"],
         "episode": chosen["name"],
         "commission": [{"child": DESIGN_CHILD, "request": request}],
     }
@@ -289,11 +334,9 @@ async def _refine(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]
         # Where its last run is kept, never the run: the refining Episode reads the goes from the record itself.
         **({"run": {"record": str(record_place()), "run": last["run"]}} if last is not None else {}),
         REFINE_FOR: chosen[REFINE_FOR],
-        "why": chosen["why"],
     }
     return {
         "choice": "refine",
-        "why": chosen["why"],
         "episode": name,
         REFINE_FOR: chosen[REFINE_FOR],
         "commission": [{"child": REFINE_CHILD, "request": request}],
@@ -310,7 +353,6 @@ async def _carry_out(chosen: dict[str, Any], context: _GoContext) -> dict[str, A
     if any(entry["command"] == chosen["command"] for entry in _cut_off(context.summary)):
         return {
             "choice": "carry_out",
-            "why": chosen["why"],
             "command": chosen["command"],
             "nothing_done": True,
             "held_back": HELD_BACK,
@@ -322,7 +364,6 @@ async def _carry_out(chosen: dict[str, Any], context: _GoContext) -> dict[str, A
     return {
         **({FIRST_USE_OF: first_use} if first_use else {}),
         "choice": "carry_out",
-        "why": chosen["why"],
         "command": printed["command"],
         "truth": chosen["truth"],
         "spends": spends,
@@ -358,8 +399,9 @@ def entered(
     its measurements was printed worked out by the command, not written in its own text, and its test's grader fills
     its sheet with a value; the row holds that sheet and the certainty its test reads it as for the measure among
     ``measures`` (the summary gives a row of a measure not among them its certainty), names the step's go, its one command
-    (1) and its exit code, and the truth. Any other entry is written, with why: one sentence for each measurement
-    that does not count.
+    (1) and its exit code, and the truth, with what the admitter read of the entry's "meets" for each requirement
+    named and that "meets" as given. Any other entry is written, with why: one sentence for each measurement that
+    does not count.
     """
 
     rows: list[dict[str, Any]] = []
@@ -397,6 +439,8 @@ def entered(
             "command": 1,
             "exit_code": step["exit_code"],
             "printed_by": step["command"],
+            # What code read of what the entry said shows each requirement named met, and what it said, as given.
+            **{part: entry[part] for part in (MEETS, MEETS_SAID) if part in entry},
         }
         if row not in rows:
             rows.append(row)
@@ -408,7 +452,6 @@ async def _enter(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     run = next(count for count, step in enumerate(carried, start=1) if step["go"] == chosen["from_go"])
     return {
         "choice": "enter",
-        "why": chosen["why"],
         "from_go": chosen["from_go"],
         "way": chosen["way"],
         "truth": chosen["truth"],
@@ -416,36 +459,26 @@ async def _enter(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     }
 
 
-def _still_left(context: _GoContext) -> list[dict[str, Any]]:
-    """Each limit of uses with uses the root could still make, as of now: the limits the estimator's own fit names
-    under "scarce_left", with what is limited, how many are left and the seconds left when known."""
-
-    fitted = yield_estimator.fit(as_of_now(context.summary["record"], context.at), copy.deepcopy(yield_estimator.SETTINGS))
-    seconds = {} if fitted["time_left"] is None else {"seconds_left": fitted["time_left"]}
-    return [
-        {"name": limit["name"], "what": limit["what"], "left": limit["left"], **seconds}
-        for limit in limits_left(context.summary["limits"], context.summary["carried_out"], context.at)
-        if limit["name"] in fitted["scarce_left"]
-    ]
-
-
-async def _end(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
-    ended = {"choice": "end", "why": chosen["why"], "nothing_done": True}
-    still_left = _still_left(context)
-    return {**ended, "still_left": still_left} if still_left else ended
-
-
 CARRY: dict[str, Callable[[dict[str, Any], _GoContext], Awaitable[dict[str, Any]]]] = {
     "name_measures": _name_measures,
     "note": _note,
     "read_task": _read_task,
+    "read_requirements": _read_requirements,
+    "take_reading": _take_reading,
     "design": _design,
     "run": _run,
     "refine": _refine,
     "carry_out": _carry_out,
     "enter": _enter,
-    "end": _end,
 }
+
+
+def working_folder() -> Path | None:
+    """The run's working folder, where the view looks for the files the root's commands name, when its commands run on
+    this machine; None when they run elsewhere (a container), where code cannot look."""
+
+    terminal = supplied("terminal")
+    return Path(terminal["cwd"]) if terminal.get("backend", "local") == "local" else None
 
 
 async def go(summary: dict[str, Any], tools: dict[str, Callable[..., Any]], children: Any) -> dict[str, Any]:
@@ -470,7 +503,7 @@ async def go(summary: dict[str, Any], tools: dict[str, Callable[..., Any]], chil
     setting = settings.get("whole_view_chars")
     size = _view_size(summary, setting)
     folder = saved_folder()
-    shown = View(context, settings.get("shown_text_chars"), folder)
+    shown = View(context, settings.get("shown_text_chars"), folder, go_seconds(), working_folder())
     text = shown.under(size)
     try:
         chosen = await tools["ask_model"](ROLE, INSTRUCTIONS, text, _admitter(context), CHOICE_SCHEMA)

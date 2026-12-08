@@ -1,10 +1,10 @@
 """Where the root keeps, whole, what its view shows only in part: every carried-out command's output.
 
-The root is shown the latest outputs, each long one cut, and every older go as
-one line. What it may want again later is not shown again: it is kept as a
-file, and the root's own commands read any part of it (grep, sed -n, tail). So
-history in the view is positions, where each thing is and how long it is, and
-only what the next choice needs.
+The root is shown what the latest try of each thing it tried printed, while
+those outputs fit a size, each long one cut, and one line for each thing tried.
+What it may want again later and is no longer shown is kept as a file, named in
+that line, and the root's own commands read any part of it (grep, sed -n,
+tail).
 
 The files are in the run's state folder (the run's "state_dir", under the
 directory the run's record is kept in), in SAVED: the output of the command of
@@ -14,6 +14,12 @@ in, so a command there reads these files by the path the view gives. A go made
 again after a cut writes the same file with the same text. Nothing is kept
 anywhere else. A built Episode's report is not kept here: its asked pieces are
 shown whole in the view, and the root has no need to search one.
+
+The seconds each of the root's goes took, as the runner measured them (the runs
+of the children it commissioned included, no pause of a run cut off and
+continued), are read back from the run's record by ``go_seconds``: the runner
+hands them to the stop rule, and the view reads them so that what it shows of
+the stop is the stop rule's own fit.
 """
 
 from __future__ import annotations
@@ -21,7 +27,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from episode_runtime.folder_runner import RECORD
+from episode_runtime.folder_runner import RECORD, recorded_runs
 from method_loop.episode_folder_run import supplied
 
 SAVED = "saved"
@@ -50,3 +56,16 @@ def save_output(folder: Path, go: int, output: str) -> dict[str, Any]:
     place.parent.mkdir(parents=True, exist_ok=True)
     place.write_text(output, encoding="utf-8")
     return {"path": str(place), "chars": len(output)}
+
+
+def go_seconds() -> dict[int, float]:
+    """The seconds each go of the root's run took, by go number (the first go is 1), as the run's record holds them;
+    {} when there is no record yet. The root's run is the one of the record with no parent."""
+
+    place = record_place()
+    if not place.is_file():
+        return {}
+    root = next((run for run in recorded_runs(place) if run.parent_run is None), None)
+    if root is None:
+        return {}
+    return {go["go"]: go["seconds"] for go in root.goes if go.get("seconds") is not None}

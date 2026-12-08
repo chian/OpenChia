@@ -4,10 +4,11 @@ PROMPT = (
     "Does the file {file}, in the working folder, hold the word {word!r}? Give one command that looks, and whose "
     "last line printed is only yes or no."
 )
+INSTRUCTIONS = 'Answer in JSON, such as {"command": "grep -q -w -- cat notes.txt && echo yes || echo no"}.'
 FORM = {
     "type": "object",
-    "properties": {"command": {"type": "string"}, "why": {"type": "string"}},
-    "required": ["command", "why"],
+    "properties": {"command": {"type": "string"}},
+    "required": ["command"],
 }
 
 
@@ -22,7 +23,7 @@ async def go(summary, tools, children):
         return {"nothing_done": True}
     file = summary["left"][0]
     try:
-        chosen = await tools["ask_model"]("files_with_word", "Answer in JSON.", PROMPT.format(file=file, word=summary["word"]), admit, FORM)
+        chosen = await tools["ask_model"]("files_with_word", INSTRUCTIONS, PROMPT.format(file=file, word=summary["word"]), admit, FORM)
     except Rejection as refused:
         return {"nothing_done": True, "remark": f"the answer was refused: {refused.detail}"}
     ran = await tools["run_command"](chosen["command"])

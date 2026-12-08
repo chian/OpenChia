@@ -1,258 +1,176 @@
-"""The root Episode's yield estimator and stop rule: what each way of learning is expected to add, and what a use costs.
+"""The root Episode's yield estimator and stop rule: how far each measure is established, and what each way adds.
 
-The estimator reads credit, go by go. Every go of the root is registered with
-the credit it added (credit after less credit before), so a root whose own work
-has stopped paying is shown that, and for how long. Only a go on which nothing
-could happen is no observation, never a zero: its request was refused before it
-reached the model, its choice could not be used, or its view was too long to
-send. Such a go names no choice; it is left out of the fit, does not count
-among the goes held, and only its time and what it spent are read. A go whose
-credit fell (a truth that showed a confident forecast wrong lowers the
-credit) is registered with that gain below 0: the fit of its way reads it as it
-is, what a way is expected to add is never below 0, and for what an untried way
-holds and for how long credit has not risen it counts as a go that added
-nothing.
+The stop reads one number for each measure the root named: how far it is
+established toward its target, from 0 to 1, as the measure's sheet says it
+(``credit._established``): the best, over the task scores that move the
+measure, of how far the score's value has moved from the value without work
+toward the target, times the weight the sheet gives its row (its certainty as
+its test stated it, times the share of the requirements named its entry shows
+met). The record the root is shown holds it after each go under ESTABLISHED;
+the record the stop rule reads holds whole outcomes, and it is worked out of
+them through ``internal_summary.established_by_go``.
 
-Some goes are attempts of a way of learning: an enter by the way it names
-(observed, when the step it enters asked the task's own truth or its command
-read what a truth that was asked had returned; calculated, worked out from what
-the run already has, such as a model scored on a hold-out part of the data the
-run has; simulated, from running a model the run built of what the task would
-return), a run by "child", sussing out an item or the first use of one by
-"situation", a design by "design" and a refine by "refine": what the designing
-and the refining Episode earn is part of the root's credit, so those goes add
-to it. A go whose choice was end is an idle go: it says the root had nothing
-further to try. Other registered goes (reading the task, naming measures)
-are attempts of no way. Each way is fitted from its own
-attempts alone, with one formula: how much of what is left one of its attempts
-earns, fitted from what each gained against what was left before it, times how
-often the way's attempts and the end goes are attempts of it. The fit starts
-from imagined attempts, each of which gained ``imagined_share`` of the most the
-credit can hold, so a way's record takes over from them as their weight fades.
-A way not yet tried has no record and nothing is expected of it, but for two.
-"design": in its name_measures choice the root states how hard it judges the
-task to be ("how_hard": easy, medium or hard), and each imagined design gained
-the starting value the setting ``episode_starts_at`` gives for that, in the
-units of the credit. So from the go after the measures are named the "design"
-line holds the root's own estimate, the starting value times what is left to
-earn over the most the credit can hold, times the share of goes working,
-whether or not the fit has goes enough to be fitted; once designs are made,
-they are fitted in with those imagined designs as any way's attempts are. A
-record whose naming states no "how_hard" leaves "design" as any way. "refine":
-each imagined refine gained ``refine_starts_at``, and what the fit expects is
-taken times how much of that a built Episode still stands to gain, worked out
-by code from the record (``refine_need``): all of it for an Episode whose run
-reported and that was never refined; for one refined, the share of the time of
-its latest run after that run's last gain, when that run came after the
-refine, and nothing otherwise. The largest over the Episodes built is taken,
-and the line names its Episode. So the "refine" line holds that starting value
-while a built Episode that has run stands unrefined, before any fit, falls to
-nothing once each has been refined, rises again when a later run of one spent
-time after its last gain, and, once refines are made, reads what they added as
-any way's attempts are read. "child", running a built Episode, is as any way.
-A use of a way
-also takes time: its seconds per use are the mean, over its attempts, of the
-time from the end of the attempt or end go before it to the end of the attempt,
-the goes leading up to it included (a carried-out command is counted in the
-enter of its numbers). An attempt's end is the start of the next go, so the
-last go's time is known one go later.
+Each measure has its own estimator: the library's completion estimator
+(``numeric_control_library.completion``), bound as the designing Episode binds
+it, on the measure's established, from 0, with target 1. Every registered go
+is an observation of the signed change in established it made, a zero
+included, at the real time it ended. That time is read from the seconds the
+runner hands with each entry of the record: the run starts at 0, and each
+registered go's receipt stands at the sum of the seconds of the registered goes
+through it. So a pause of a run that was cut off and continued never counts, a
+child's run counts as the time it took, and the latest go's end is known. A go
+on which nothing could happen (its request refused before it reached the
+model, a choice that could not be used, a view too long to send) names no
+choice: it is no observation and is left out of everything, its seconds too,
+so the fit is exactly what it would be without it. The estimator reads time in
+the mean real time of one observation over the history, never in the length of
+the first go. A forecast that is not known (a record whose goes hold no
+seconds, a fit that cannot be made) is never a stop.
 
-The root's work by its own hand, the commands it carries out and the entering
-of their task scores, is fitted the same way over its own goes and the end
-goes: how many goes, how many added credit, what they added in all and what one
-more is expected to add, which falls as goes that add nothing pile up. Its
-seconds per use are each such go's own time. A go by hand that added nothing
-says nothing against a way never tried: it does not wear down what an untried
-way is taken to hold. So a root whose commands never pay sees its work by hand
-fall below what an untried way still holds, and below what the root's own
-estimate of an Episode starts from, which a go by hand never wears down.
+A measure says stop when the upper bound of what the next go is expected to
+add to its established is at or below ``continuation_cost``: it is fulfilled,
+either because it stands at its target (the forecast is then exactly 0) or
+because it has stopped moving for long enough that more is unlikely. Otherwise
+it is lacking. The root is stopped when every measure it named says stop, and
+never before a measure is named. Two things are kept from before: the root is
+never stopped while a use of something scarce can still be made, and it is
+stopped once the time the task allows is used up, when every way has closed.
+No choice of the root's model stops it, and nothing counts goes.
+
+Each way the root works by (observed, calculated, simulated, child, situation,
+design, refine, and its work by hand, the commands it carries out and the
+entering of their task scores) has its own record, for steering only: its
+goes, how many added credit, what they added to the credit (credit after less
+before, a zero included), what they added to each measure's established, and
+what one more is expected to add, from the library's accumulation estimator
+(``numeric_control_library.accumulation``) on that record with what was left
+to earn before each of its goes. A way that keeps earning nothing loses what it
+is expected to add. Every way starts from the same starting value, ``first_share``
+of what is left to earn, which its own goes then move: a way never tried is
+expected to add that starting value alone and is shown as not yet tried. A way
+that has closed (its scarce uses spent, or less time left than one use of it has
+taken) has no expectation and is shown closed, with why. A way, and work by hand, has stopped paying when it is
+open and can be chosen, has had a go, its last go added nothing, and what one more go of it is expected to add is
+under ``stopped_paying_share`` of what one more go of the best other open way that can be chosen is expected to add:
+a reading of the expectations alone, never a count of goes, and its record says how many of its goes in a row at its
+end added nothing. Which way
+a go went to, and how long an attempt of it took, are read by ``way_of`` and
+``seconds_taken``, which the summary and the view read too: an enter is of the
+way it names, a run "child", a design "design", a refine "refine", and
+sussing out an item or the first use of one "situation".
 
 From the task statement the root named what is limited: uses of something
 (submissions to a scorer, say) and the seconds the task allows. A way is
 scarce when it uses up a limit of uses: "observed", when a truth it asks
-spends one; every other way is free, "situation" among them (a first use that
-spends something spends it as any carried-out step does, and is read here only
-as an attempt of the situation). Uses left are the limit less what the
-carried-out steps spent. A free way is open unless the time left is known and
-less than one use of it takes. The scarce way is open while it has uses left
-and any time is left, however long a use has taken: a use left unused at the
-end is worth nothing, so the last ones are worth trying even when they may not
-finish. A way that is not open has nothing expected of it.
+spends one. Uses left are the limit less what the carried-out steps spent. A
+free way is open unless the time left is known and less than one use of it
+takes. The scarce way is open while it has uses left and any time is left,
+however long a use has taken: a use left unused at the end is worth nothing.
 
 The cost of a use is what waiting could still add, in credit. For the scarce
 way, the time to spare is the time left less the time its remaining uses need
 (never below 0). Each open free way with an expectation and a known time a use
 takes is expected to earn, with each use, the same share of what is left to
-earn (its expected gain over what is left now), so its uses earn less and
-less: the uses of it that fit in the time to spare could add what is left
-times 1 - (1 - share) ** uses, never more than what is left. The best free way is the one that could add the
-most, and one scarce use costs that divided by the uses left: plenty of time
-and few uses make it costly now, but never more than what is left to earn
-divided by the uses left; no time to spare makes it free; many uses left and
-little time make each cheap. With no time limit named, the time to spare is
-one more use of the best free way, so one scarce use costs what that way is
-expected to add divided by the uses left. While no free way has an expectation
-yet (at a run's start, or while none has been tried), nothing has shown that
-waiting adds less than everything, so what waiting could add is taken at its
-most: what is left to earn, in the share of the time allowed that is still to
-spare, and all of it when no time is named. So a run's first scarce uses, with
-all its time ahead, are its dearest, and are not free for want of an
-expectation. A free use costs nothing unless there is no time to spare, when it
-takes time the remaining scarce uses need and costs that share of what one
-scarce use is expected to add, a share never above the uses left. Where
-nothing is scarce every cost is 0. Cost weighs the ways against each other: it
-decides what is worth doing next and never whether to go on.
+earn, so the uses of it that fit in the time to spare could add what is left
+times 1 - (1 - share) ** uses, never more than what is left. The best free way
+is the one that could add the most, and one scarce use costs that divided by
+the uses left. With no time limit named, the time to spare is one more use of
+the best free way. Every free way has an expectation from the start, but no
+seconds a use until a use of it has ended; while no open free way has both,
+what waiting could add is taken at its most: what is left to earn, in the share of the time
+allowed that is still to spare, and all of it when no time is named. A free
+use costs nothing unless there is no time to spare, when it costs the share of
+what one scarce use is expected to add that its time would have gone to. Where
+nothing is scarce every cost is 0. Cost weighs the ways against each other and
+never enters the stop.
 
-The expectation reported is that of the open way whose expected gain less its
-cost is highest, "design" and "refine" among them while they hold a value of
-their own. The
-stop rule reads only expectations: stop when the hopeful upper end of every
-open way, and of work by hand while it is open, is below the smallest gain
-worth having, where an open way with no expectation (one not yet tried) holds
-what every way starts from (the share the imagined attempts earn), so that a
-way is never taken to add nothing merely for not having been tried. That is worn
-down by goes that chose to end and by attempts of a way, not by hand, that added
-nothing, and not by attempts that added something: a root busy with what works
-has said nothing against what it has not come to yet. The "design" line that
-holds the root's estimate stands for itself: while no Episode has been
-designed, the root is not stopped while that estimate reaches the smallest gain
-worth having, and only goes that chose to end wear it down. So does the
-"refine" line: while a built Episode that has run stands unrefined, the root
-is not stopped while what a refine of it is expected to add reaches the
-smallest gain worth having, and goes by hand never wear that down, while goes
-that chose to end do. The smallest gain worth
-having is what one change that matters really pays on the measure where that is
-least, but never more than a coarse share of the whole limit. And the root is
-never stopped while a scarce use that can still be made is left: a limit of
-uses with a known amount and uses left, while any time is left (a limit no
-truth spends among them, since a carried-out step can still spend it). A root
-that has attempted no way is read by the formula with its imagined goes alone.
+A worked example of the cost, each number worked out by this code. A task
+allows 10 hours and 3 submissions. The credit can hold 3 and holds 1, so 2 is
+left to earn. The calculated way is expected to earn 0.06 a use, a share 0.03
+of what is left, and takes 600 seconds a use. A submission takes 1800 seconds.
+With 2 submissions left and 9000 seconds left, the time to spare is 5400, in
+which 9 calculated uses fit; they could add 2 * (1 - 0.97 ** 9) = 0.48, so one
+submission costs 0.24. With 3600 seconds left there is no time to spare, a
+submission costs nothing, and a calculated use costs 600 / 1800 of what a
+submission is expected to add. With no time limit named, one submission of the
+2 costs 0.06 / 2 = 0.03.
 
-A change that matters pays its measure's share of the way in full when a truth
-names the measure, and only as far as the measure is known when the run's own
-numbers move it: times the measure's "counts" on its sheet. The estimator reads
-each measure's "counts" from the latest go of the record that holds them (the
-record the root is shown holds them under COUNTS), and works them out of the
-record's outcomes through the summary's ``counts_at`` when none holds them, as
-in the record the stop rule reads. A measure with no task score yet would have
-"counts" 0, and a smallest gain of 0 would never let a root that enters
-nothing stop; so "counts" is taken at no less than what one first single
-measurement of the run's own would give that measure (``credit.least_counts``,
-0.061 with the settings as they stand). A record whose goes hold no task score
-at all has no "counts", and reads 1 for every measure.
-
-What there is to earn is the most the credit can hold, as the credit's own
-``most`` says it (1 while no measure is named).
-
-``way_of``, ``by_hand``, ``registered`` and ``seconds_taken`` are the one
-reading of which way a go went to, whether it was work by hand, whether it is
-registered, and how long each attempt took; the summary and the view the root
-is shown read them too, so what they say is what this estimator fits.
-``kept`` is the one reading of which parts of an outcome it reads: the summary
-keeps its record to them.
-``since_credit_rose`` gives, from a record, the registered goes and the seconds
-since the credit last rose.
-
-A worked example, with the settings as they stand, each number worked out by
-this code. A task allows 10 hours (36000 seconds) and 3 submissions to a
-scorer, which returns accuracy. The credit can hold 3 and holds 1, so 2 is
-left to earn. The calculated way, a model scored on a hold-out part of the
-data, is expected to earn 0.06 a use, a share 0.06 / 2 = 0.03 of what is
-left, and takes 600 seconds a use. A submission takes 1800 seconds and is
-expected to earn 0.3. With 2 submissions left and 9000 seconds left, the time
-to spare is 9000 - 2 * 1800 = 5400, in which 9 calculated uses fit; they
-could add 2 * (1 - 0.97 ** 9) = 0.48, so one submission costs 0.48 / 2 =
-0.24 and by expected gain less cost stands at 0.3 - 0.24 = 0.06, as the
-calculated way does. With 7200 seconds left the time to spare is 3600, 6
-uses fit and could add 0.33, and a submission costs 0.17 and stands above
-it (0.13). With 3600 seconds left there is no time to spare and it costs
-nothing, and a calculated use now costs 600 / 1800 * 0.3 = 0.1, more than
-the 0.06 it is expected to earn. With 30000 seconds left 44 uses fit in the
-26400 to spare and could add 1.48 of the 2 left: a submission costs 0.74
-(stretched in a straight line, 0.0001 a second for 26400 seconds over 2
-uses, it would have been 1.32), and however long the time it never costs
-more than 2 / 2 = 1. With no time
-limit named, one submission of the 2 costs 0.06 / 2 = 0.03.
+``kept`` is the one reading of which parts of an outcome the estimator reads:
+the summary keeps its record to them. ``since_credit_rose`` gives, from a
+record, the registered goes and the seconds since the credit last rose.
 """
 
 from __future__ import annotations
 
 import math
-from typing import Any, Mapping, Sequence
+import sys
+from fractions import Fraction
+from typing import Any, Collection, Mapping, Sequence
 
-from .credit import least_counts, most
-
-FORMULA = (
-    "Every go with a choice is registered with the credit it added; a go on which nothing could happen (its request "
-    "refused, its choice unusable, its view too long) names no choice and is no observation, only its time and what "
-    "it spent read. An attempt is an enter (its way is the one it names: observed, calculated or simulated), a run "
-    "(its way is child), a design (design), a refine (refine), or sussing out an item or a carried-out command whose "
-    "outcome names under first_use_of an item no command had used before (its way is situation); a go whose choice "
-    "was end is an idle go. Work by hand is "
-    "every carry_out and enter go. It is fitted once more than 2 goes are registered. limit is the most the credit "
-    "can hold, credit.most of the measures named (1 while none is named), and left_to_earn is limit minus the credit "
-    "now. For each way, and for work by hand, from its own goes only: share_earned_per_use is fitted by least squares "
-    "through the origin, gain(go) = share_earned_per_use * (what was left before it), each go weighing rate_memory "
-    "times the one after it, starting from imagined_goes imagined goes that each gained imagined_share of the limit, "
-    "for the way design, when the name_measures outcome holds how_hard, episode_starts_at[how_hard] each, and for the "
-    "way refine refine_starts_at each; "
-    "share_of_goes_working is the mean of 1 for a go of it and 0 for an idle go over those goes, each weighing "
-    "acting_memory times the one after it, starting from imagined_goes imagined goes; expected_gain = "
-    "share_of_goes_working * max(share_earned_per_use, 0) * left_to_earn and upper = share_of_goes_working * "
-    "max(share_earned_per_use + error_widths * its standard error, 0) * left_to_earn. For refine both are then "
-    "multiplied by need, the largest over the built Episodes whose run reported of: 1 for one never refined (a refine "
-    "whose refining Episode failed refines nothing); for one refined, the after_last_gain its latest run's "
-    "where_it_stopped holds (the share of that run's seconds, or of its goes where a go holds no time, after its "
-    "last go that gained, settings_replay.last_gain, all of it when none gained) when that run came after its "
-    "latest refine, and 0 otherwise; the line names that Episode. A way with no attempts has no expected_gain, but "
-    "for design when how_hard is named, at every go after the measures are named, and for refine while need is above "
-    "0, each from its imagined goes and its attempts, fitted or not. seconds_per_use is the mean over the way's "
-    "attempts of (start of the go after the attempt) - "
-    "(start of the go after the attempt or idle go before it, or 0 for the first), from the outcomes' at; for work by "
-    "hand, each go's own time. A way is scarce when it spends a limit of uses (observed, when a truth it asks has "
-    "one); uses_left is the least over those limits of amount minus what the carried-out steps spent. time_left is "
-    "the seconds limit minus the latest at. A free way, and work by hand, is open unless time_left is known and below "
-    "its seconds_per_use (or 0); the scarce way is open unless uses_left is 0 or time_left is known and 0; a way that "
-    "is not open has no expected_gain. For the scarce way: time_to_spare = max(time_left - uses_left * its "
-    "seconds_per_use, 0). For each open free way with an expected_gain and a seconds_per_use above 0: share = "
-    "min(expected_gain / left_to_earn, 1) (0 when left_to_earn is 0), uses_that_fit = time_to_spare / seconds_per_use "
-    "(1 with no seconds limit), and could_add = left_to_earn * (1 - (1 - share) ** uses_that_fit); the best free way is the "
-    "one with the highest could_add, and with no seconds limit time_to_spare is its "
-    "seconds_per_use; while no free way has an expected_gain, could_add is taken at its most, left_to_earn * "
-    "(time_to_spare / the seconds the task allows), or left_to_earn with no seconds limit. The scarce way's cost = "
-    "could_add / uses_left. For a free way: cost = "
-    "min(its seconds_per_use / the scarce way's seconds_per_use, uses_left) * the scarce way's expected_gain when "
-    "time_left is known and time_to_spare is 0, and 0 otherwise. expected_next_gain and upper are those of the open way with the highest "
-    "expected_gain - cost (with no way holding an expected_gain and no attempt yet, the formula over the idle goes with the imagined attempts "
-    "alone). smallest_gain is weight * change_that_matters / |target - without_work| * counts on the measure where it "
-    "is smallest (1 while no measure is named), counts being the measure's \"counts\" at the latest go whose outcome "
-    "holds them under counts, else worked out from the record's outcomes by internal_summary.counts_at; counts is "
-    "taken at no less than credit.least_counts(measure), what one first single measurement of the run's own gives it, "
-    "and is 1 for a measure the record holds none for. untried_upper is what the imagined attempts alone earn, "
-    "imagined_share * left_to_earn, times the weighted share of goes working taken over the idle goes and the "
-    "attempts not by hand that added nothing (all counted as not working); it stands for every open way with no "
-    "expected_gain. Stop when every open way has upper (untried_upper for one with no expected_gain), and work by hand while "
-    "open has upper, < stop_below_gains * min(smallest_gain, coarsest_gain * limit), and never while a limit of uses "
-    "with a known amount has uses left and time_left is unknown or above 0. Cost never enters the stop."
+from numeric_control_library.accumulation import accumulation_curve, accumulation_yield
+from numeric_control_library.completion import (
+    MEAN_SPAN,
+    PROGRESS_TIME_VERSION,
+    STATUS_NORMAL,
+    YieldParameters,
+    estimate_bounded_credit_yield,
+    predicted_gain_upper_bound,
 )
 
-SETTINGS = {
-    "rate_memory": 0.7,
-    "acting_memory": 0.5,
-    "imagined_goes": 2.0,
-    "imagined_share": 0.25,
-    "error_widths": 2.0,
-    "stop_below_gains": 0.5,
-    "coarsest_gain": 0.1,
-    # Where what the root expects of designing an Episode starts, by how hard it named the task: what each imagined
-    # design gained, in the units of the credit.
-    "episode_starts_at": {"easy": 0.1, "medium": 0.2, "hard": 0.3},
-    # What each imagined refine gained, in the units of the credit: what refining an Episode that has run and was
-    # never refined is expected to add; the share of it a later run spent after its last gain, for one refined.
-    "refine_starts_at": 0.1,
-}
+from .credit import most
 
-FITTED_PARAMETERS = 2
+FORMULA = (
+    "For each measure named, established e after each go is read from its sheet: the highest, over the task scores "
+    "that move the measure (observed ones for a measure a truth names, otherwise calculated ones), of progress * "
+    "weight, where progress = (value - without_work) / (target - without_work), held between 0 and 1, and weight is "
+    "the row's certainty as its test stated it times the share of the requirements named its entry shows met. Every "
+    "go whose outcome names a choice is registered; one that names none (its request refused, its choice unusable, "
+    "its view too long) is left out of everything, its seconds too. For each measure the fit is the library's "
+    "completion estimate (numeric_control_library.completion.estimate_bounded_credit_yield) with initial credit 0, "
+    "target 1 and time_unit mean_receipt_span; each registered go is observed with its signed change in e, and with a "
+    "receipt at the sum of the seconds the record's entries hold for the registered goes through it, the run starting "
+    "at 0 (receipts not known when any registered go holds no seconds). The estimator forecasts the next go's change "
+    "in e as a band (expected_next_gain, upper) at the certainty uncertainty_alpha sets, limited by 1 - e and exactly "
+    "0 at e = 1. A measure says stop when its band is known and upper <= continuation_cost: fulfilled at its target "
+    "when 1 - e is 0, else fulfilled because it stopped moving; otherwise it is lacking. Stop when every measure says "
+    "stop; never before a measure is named, and never while a limit of uses with a known amount has uses left and "
+    "time_left is unknown or above 0; stop once time_left is known and 0. fitted is whether a measure is named and a go "
+    "is registered; expected_next_gain and upper are the largest over the measures whose band is known, 0 when none is. "
+    "For steering only, each way (observed, calculated, simulated, child, situation, design, refine, and by_hand, "
+    "every carry_out and enter go) is read from its own registered goes: gains g_i = credit_after - credit_before, "
+    "L_i what was left to earn before each (credit.most of the measures, 1 while none is named, less credit_before, "
+    "never below 0) and L_now what is left now; expected_gain is the library's accumulation_yield over the curve of "
+    "the most the running sum of the g_i has held, from 0, with outstanding_history L_1 ... L_n, L_now and "
+    "initial_expectation first_share * L_1: (first_share * L_1 + gained) / (L_1 + L_1 + ... + L_n) * L_now. A way "
+    "with no goes has expected_gain first_share * L_now; a way that is not open has none. A free way, and work by hand, is open unless "
+    "time_left is known and below its seconds_per_use (or 0); the scarce way (observed, when a truth it asks spends a "
+    "limit of uses) is open unless uses_left is 0 or time_left is known and 0. The cost of a use is as before and "
+    "never enters the stop. A way, or by_hand, has stopped_paying when it is open and can be chosen, has a go, its last "
+    "go added nothing, and its expected_gain < stopped_paying_share * the largest expected_gain of the other open ways "
+    "that can be chosen (child before an Episode is built, refine before one has run, cannot); it never enters the stop."
+)
+
+SETTINGS: dict[str, Any] = {
+    # The least the next go must be expected to add at most to a measure's established, from 0 to 1, for the measure
+    # to want another go: a measure whose upper bound is at or below it is fulfilled. It sets how long the root goes
+    # on without gain: with goes of equal length, about 35 from nothing established and 25 from 0.8. The designing
+    # Episode's 0.02 gives 13 and 19, which suits an Episode whose every go can add; most of the root's goes look,
+    # and only an entry moves a measure (roots working by hand took 20 to 24 goes to their first entry). To be tuned.
+    "continuation_cost": 0.005,
+    # The certainty of each measure's band: its 1 - uncertainty_alpha band. As the designing Episode starts it; to be
+    # tuned.
+    "uncertainty_alpha": 0.05,
+    # Steering only, never the stop: the share of what was left to earn the first go of a way is taken to earn before
+    # any of its goes is seen; each go of the way then moves it. To be tuned.
+    "first_share": 0.25,
+    # Steering only, never the stop: a way that is open, has had a go and whose last go added nothing is read as having
+    # stopped paying once what one more go of it is expected to add is under this share of what one more go of the
+    # best other open way is expected to add. A root went on by hand for 41 goes that added nothing, shown all the
+    # while that hand work was expected to add 0.02 and a design 0.73. With a twentieth, hand work that never gained
+    # is read as stopped paying after about 20 goes while a way never tried still stands at its starting value. To be
+    # tuned.
+    "stopped_paying_share": 0.05,
+}
 
 # The ways of learning. OBSERVED is the task's own truth; CHILD is a run of built Episodes; SITUATION is sussing out
 # what the task provides and the first use of an item; DESIGN is having an Episode built, and REFINE having the
@@ -266,21 +184,22 @@ STOPPED = "where_it_stopped"
 COMMISSIONED = "commissioned"
 # Where a carried-out command's outcome names the items of the situation it was the first use of.
 FIRST_USE_OF = "first_use_of"
-# The root's work by its own hand: the commands it carries out and the entering of their task scores. It is fitted
-# as a way is, over its own goes, beside the ways.
+# The root's work by its own hand: the commands it carries out and the entering of their task scores, read as a way
+# is, over its own goes, beside the ways.
 BY_HAND = "by_hand"
 HAND_CHOICES = ("carry_out", "enter")
 USES, SECONDS = "uses", "seconds"
-IDLE = "end"
-# Where the name_measures outcome holds how hard the root judges the task to be, one of the keys of episode_starts_at.
-HOW_HARD = "how_hard"
+# Where an outcome of the record the root is shown holds how far each measure is established after that go.
+ESTABLISHED = "established"
 # The parts of a go's outcome this estimator reads; every other part of an outcome leaves the fit as it is.
-# Where an entry's outcome holds each measure's "counts" after that go, in the record the root is shown.
-COUNTS = "counts"
 READS = (
-    "choice", "way", "at", "measures", "limits", "truths", HOW_HARD, "truth", "spends", "exit_code", FIRST_USE_OF, COUNTS,
+    "choice", "way", "at", "measures", "limits", "truths", "truth", "spends", "exit_code", FIRST_USE_OF, ESTABLISHED,
     "episode", COMMISSIONED,
 )
+# How a measure the estimator says stop is fulfilled: it stands at its target, or it has stopped moving.
+AT_TARGET, STOPPED_MOVING = "at_target", "stopped_moving"
+# The accumulation report's own stop is never read here, so the resolution it is given is the least it takes.
+_UNREAD_RESOLUTION = sys.float_info.min
 
 
 def kept(outcome: Mapping[str, Any]) -> dict[str, Any]:
@@ -300,39 +219,7 @@ def kept(outcome: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def refine_need(outcomes: Sequence[Mapping[str, Any]]) -> tuple[float, str | None]:
-    """How much of the starting value of a refine the built Episode that most needs one stands to gain, and its name.
-
-    For each built Episode whose run reported: 1 when it has never been refined; when it has, the share of the time
-    of its latest run that came after that run's last gain, if that run came after its latest refine, and 0 if not.
-    The largest, with the Episode it is of (the first such in the order they ran, on a tie); (0, None) when none
-    stands to gain.
-    """
-
-    ran: dict[str, tuple[int, Mapping[str, Any] | None]] = {}
-    refined: dict[str, int] = {}
-    for number, outcome in enumerate(outcomes, start=1):
-        for entry in outcome.get(COMMISSIONED, ()):
-            if "taken" not in entry:
-                continue
-            if outcome.get("choice") == "run":
-                ran[entry["child"]] = (number, entry["taken"].get(STOPPED))
-            elif outcome.get("choice") == REFINE:
-                refined[outcome["episode"]] = number
-    best: tuple[float, str | None] = (0.0, None)
-    for name, (go, stopped) in ran.items():
-        if name not in refined:
-            need = 1.0
-        elif go > refined[name] and stopped is not None:
-            need = float(stopped["after_last_gain"])
-        else:
-            need = 0.0
-        if need > best[0]:
-            best = (need, name)
-    return best
-
-
-def _named(record: list[dict[str, Any]]) -> dict[str, Any]:
+def _named(record: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
     """The outcome that first named the measures: the measures, limits and truths are fixed with it."""
 
     return next(
@@ -359,9 +246,9 @@ def way_of(outcome: Mapping[str, Any]) -> str | None:
 
 
 def registered(outcome: Mapping[str, Any]) -> bool:
-    """Whether the go is registered, an observation of how credit comes: every go on which something could happen.
-    A go on which nothing could (its request refused before it reached the model, a choice that could not be used, a
-    view too long to send) names no choice, and is left out of the fit, never a zero."""
+    """Whether the go is registered, an observation: every go on which something could happen. A go on which nothing
+    could (its request refused before it reached the model, a choice that could not be used, a view too long to
+    send) names no choice, and is left out of everything, never a zero."""
 
     return outcome.get("choice") is not None
 
@@ -372,164 +259,159 @@ def by_hand(outcome: Mapping[str, Any]) -> bool:
     return outcome.get("choice") in HAND_CHOICES
 
 
-def _attempt_or_end(outcome: Mapping[str, Any]) -> bool:
-    """Whether the go is an attempt of a way, or an end: the goes whose times bound an attempt's seconds."""
-
-    return way_of(outcome) is not None or outcome.get("choice") == IDLE
-
-
-def _at(entry: dict[str, Any]) -> float | None:
+def _at(entry: Mapping[str, Any]) -> float | None:
     at = entry["outcome"].get("at")
     return None if at is None else float(at)
 
 
-def _credit_limit(measures: list[dict[str, Any]]) -> float:
-    return most(measures) if measures else 1.0
+# -- how far each measure is established, go by go -------------------------------------------------------------------
 
 
-def _counts(record: list[dict[str, Any]]) -> dict[str, float]:
-    """Each measure's "counts" as of the latest go that holds them, else worked out of the record's whole outcomes."""
+def _established(record: Sequence[Mapping[str, Any]]) -> list[dict[str, float]]:
+    """How far each measure is established after each go of the record: as the outcomes hold it under ESTABLISHED,
+    where every registered go's does, else worked out of the whole outcomes."""
 
-    for entry in reversed(record):
-        if COUNTS in entry["outcome"]:
-            return entry["outcome"][COUNTS]
+    if all(ESTABLISHED in entry["outcome"] for entry in record if registered(entry["outcome"])):
+        values: list[dict[str, float]] = []
+        for entry in record:
+            values.append(dict(entry["outcome"].get(ESTABLISHED, values[-1] if values else {})))
+        return values
     # Imported here: the summary reads this module's names when it is loaded.
-    from .messages.internal_summary import counts_at
+    from .messages.internal_summary import established_by_go
 
-    return counts_at([entry["outcome"] for entry in record])
+    return established_by_go([entry["outcome"] for entry in record])
 
 
-def _smallest_gain(measures: list[dict[str, Any]], counts: Mapping[str, float]) -> float:
-    """What one change that matters on a measure really pays of held, where it is least: the measure's share of the way
-    times its "counts", taken at no less than ``least_counts``; 1 for a measure ``counts`` does not name."""
+def _marks(values: Sequence[float]) -> list[float]:
+    """Each go's signed change in a measure's established, from 0, kept so that the running sum stays where the
+    estimator can take it: never below 0, never above 1, and exactly 1 where the value is 1."""
 
-    if not measures:
-        return 1.0
-    return min(
-        float(measure["weight"])
-        * float(measure["change_that_matters"])
-        / abs(float(measure["target"]) - float(measure["without_work"]))
-        * (max(float(counts[measure["name"]]), least_counts(measure)) if measure["name"] in counts else 1.0)
-        for measure in measures
+    marks: list[float] = []
+    exact = Fraction(0)
+    for value in values:
+        mark = float(Fraction(value) - exact)
+        total = math.fsum((*marks, mark))
+        if total > 1.0 or (value == 1.0 and total != 1.0):
+            mark = float(Fraction(1) - exact)
+            if math.fsum((*marks, mark)) > 1.0:
+                mark = math.nextafter(mark, -math.inf)
+        elif total < 0.0:
+            mark = float(-exact)
+            if math.fsum((*marks, mark)) < 0.0:
+                mark = math.nextafter(mark, math.inf)
+        marks.append(mark)
+        exact += Fraction(mark)
+    return marks
+
+
+def _seconds(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+
+
+def _receipts(entries: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]] | None:
+    """The progress-time receipt of each registered go, as the estimator reads them, or None when any of their
+    seconds is missing: the run starts at 0 and each receipt stands at the sum of the seconds through its go, in
+    whole nanoseconds, at least 1 and never before the one before it."""
+
+    seconds = [entry.get("seconds") for entry in entries]
+    if not entries or not all(_seconds(value) for value in seconds):
+        return None
+    observed, previous, total = [], 1, 0.0
+    for value in seconds:
+        total += float(value)
+        previous = max(previous, round(total * 1e9))
+        observed.append(previous)
+    reference = observed[0]
+    return [
+        {
+            "version": PROGRESS_TIME_VERSION,
+            "status": "available",
+            "point_kind": "progress_receipt",
+            "run_id": "root_record",
+            "episode_id": "root_record",
+            "boot_id": "root_record",
+            "origin_monotonic_ns": 0,
+            "observed_monotonic_ns": nanoseconds,
+            "reference_observation_monotonic_ns": reference,
+            "reference_elapsed_seconds": reference / 1e9,
+            "elapsed_seconds": nanoseconds / 1e9,
+        }
+        for nanoseconds in observed
+    ]
+
+
+def _why_not_known(diagnostics: Mapping[str, Any]) -> str | None:
+    """The estimator's reason for a forecast that is not known: its own, or that of its gain or loss part."""
+
+    for part in (diagnostics, *(diagnostics.get(name, {}).get("diagnostics", {}) for name in ("gain_component", "loss_component"))):
+        reason = part.get("unavailable_reason") or part.get("fit_status")
+        if reason:
+            return reason
+    return None
+
+
+def _measure_line(values: Sequence[float], receipts: list[dict[str, Any]] | None, ways: Sequence[str | None], settings: Mapping[str, Any]) -> dict[str, Any]:
+    """What the stop reads for one measure: its established now, what the next go is expected to add to it and at
+    most, whether that is known, what is left to its target, whether it says stop and, if so, how it is fulfilled;
+    and the way of the latest go that raised it."""
+
+    # One estimate over the whole history. The library's CompletionYieldEstimator makes one at every observation it is
+    # handed, each over all before it, and gives this same estimate last: fed 150 goes one by one it took 13 seconds
+    # for one measure, and this takes a fifth of a second.
+    marks = _marks(values)
+    state = estimate_bounded_credit_yield(
+        marks,
+        YieldParameters(settings["uncertainty_alpha"], MEAN_SPAN),
+        contexts=[None if receipt is None else {"progress_time": receipt} for receipt in receipts or [None] * len(marks)],
+        initial_credit=0.0,
+        maximum_credit=1.0,
     )
-
-
-def _starts_at(way: str | None, named: Mapping[str, Any], settings: dict[str, Any]) -> float | None:
-    """What each imagined go of a way that starts from a value of its own gained: for "design", the root's own
-    estimate for how hard it named the task (None for a naming that states none); for "refine", refine_starts_at;
-    None for any other way."""
-
-    if way == DESIGN:
-        return settings["episode_starts_at"].get(named.get(HOW_HARD))
-    return settings["refine_starts_at"] if way == REFINE else None
-
-
-def _imagined_gain(way: str | None, named: Mapping[str, Any], limit: float, settings: dict[str, Any]) -> float:
-    """What each imagined go of a way gained: its own starting value when it has one, else imagined_share of the
-    limit."""
-
-    start = _starts_at(way, named, settings)
-    return settings["imagined_share"] * limit if start is None else float(start)
-
-
-def _estimated(way: str, named: Mapping[str, Any], need: float, settings: dict[str, Any]) -> bool:
-    """Whether the way holds an expectation before any fit: "design" from the go after the measures are named with a
-    "how_hard", and "refine" while a built Episode stands to gain from one."""
-
-    if way == REFINE:
-        return need > 0.0
-    return way == DESIGN and _starts_at(way, named, settings) is not None
-
-
-def _share_earned(working: list[dict[str, Any]], limit: float, imagined_gain: float, settings: dict[str, Any]) -> tuple[float, float]:
-    """The share of what is left that an attempt earns, and its standard error, starting from imagined goes that
-    each gained ``imagined_gain``."""
-
-    gains = [float(entry["credit_after"]) - float(entry["credit_before"]) for entry in working]
-    left_before = [max(limit - float(entry["credit_before"]), 0.0) for entry in working]
-    count = len(working)
-    weights = [settings["rate_memory"] ** (count - 1 - index) for index in range(count)]
-    imagined_weight = settings["imagined_goes"] * settings["rate_memory"] ** count
-    squares = imagined_weight * limit * limit + math.fsum(w * left * left for w, left in zip(weights, left_before))
-    products = imagined_weight * limit * imagined_gain + math.fsum(
-        w * left * gain for w, left, gain in zip(weights, left_before, gains)
-    )
-    share = products / squares
-    spread = imagined_weight * (imagined_gain - share * limit) ** 2 + math.fsum(
-        w * (gain - share * left) ** 2 for w, left, gain in zip(weights, left_before, gains)
-    )
-    # The imagined goes count as observations, so the fit has some freedom even before any go is working.
-    freedom = max(imagined_weight + math.fsum(weights) - 1.0, 1e-9)
-    return share, math.sqrt(spread / freedom / squares)
-
-
-def _share_working(goes: list[bool], settings: dict[str, Any]) -> float:
-    """The weighted mean of 1 for an attempt and 0 for an idle go, recent goes weighing most."""
-
-    total = len(goes)
-    weights = [settings["acting_memory"] ** (total - 1 - index) for index in range(total)]
-    imagined = settings["imagined_goes"] * settings["acting_memory"] ** total
-    working = math.fsum(w for w, attempt in zip(weights, goes) if attempt)
-    return (imagined + working) / (imagined + math.fsum(weights))
-
-
-def _expected(
-    observed: list[dict[str, Any]], way: str | None, limit: float, left_now: float, imagined_gain: float, settings: dict[str, Any]
-) -> dict[str, Any]:
-    """The formula over one way's attempts and the idle goes, from imagined attempts that each gained
-    ``imagined_gain``; way None reads the idle goes with the imagined attempts alone."""
-
-    # An idle go names no way, and with way None it is no attempt of anything: it is then read as the docstring
-    # says, the idle goes with the imagined attempts alone, and not as an attempt that gained nothing. Work by hand
-    # is fitted over its own goes as a way is over its attempts.
-    def attempt(entry: dict[str, Any]) -> bool:
-        if way == BY_HAND:
-            return by_hand(entry["outcome"])
-        return way is not None and way_of(entry["outcome"]) == way
-
-    goes = [entry for entry in observed if entry["outcome"].get("choice") == IDLE or attempt(entry)]
-    attempts = [entry for entry in goes if attempt(entry)]
-    share, share_error = _share_earned(attempts, limit, imagined_gain, settings)
-    acting = _share_working([attempt(entry) for entry in goes], settings)
+    band = state.expected_next_gain
+    known = band.status_code == STATUS_NORMAL
+    remaining = 1.0 - math.fsum(marks)
+    stop = known and predicted_gain_upper_bound(band, settings["continuation_cost"]).stop
+    raised = [way for way, mark in zip(ways, marks) if mark > 0.0]
     return {
-        "expected_gain": acting * max(share, 0.0) * left_now,
-        "upper": acting * max(share + settings["error_widths"] * share_error, 0.0) * left_now,
-        "share_earned_per_use": share,
-        "share_of_goes_working": acting,
+        "established": values[-1] if values else 0.0,
+        "expected_next_gain": band.value if known else None,
+        "upper": band.upper if known else None,
+        "known": known,
+        "why_not_known": None if known else _why_not_known(state.diagnostics),
+        "left_to_target": remaining,
+        "continuation_cost": settings["continuation_cost"],
+        "stop": stop,
+        "fulfilled": (AT_TARGET if remaining == 0.0 else STOPPED_MOVING) if stop else None,
+        "moved_last_by": raised[-1] if raised else None,
     }
 
 
-def _untried(observed: list[dict[str, Any]], limit: float, left_now: float, settings: dict[str, Any]) -> float:
-    """What an open way with no attempts is still taken to hold: what every way starts from, worn down.
+def _measures(record: Sequence[Mapping[str, Any]], observed: Sequence[int], settings: Mapping[str, Any]) -> tuple[dict[str, dict[str, Any]], list[dict[str, float]]]:
+    """Each measure named, by name, with what the stop reads for it; and each registered go's signed change in each
+    measure's established, in the order of the registered goes."""
 
-    Nothing has shown that such a way adds nothing, so it holds the share the imagined attempts earn. What wears
-    that down is what shows that the root has nothing left that works: a go that chose to end, and an attempt of a
-    way, not by hand, that added nothing. An attempt that added something wears nothing down: a root busy with what works has
-    said nothing against what it has not come to yet.
-    """
+    names = [measure["name"] for measure in _named(record).get("measures", [])]
+    if not names:
+        return {}, [{} for _ in observed]
+    after = _established(record)
+    receipts = _receipts([record[index] for index in observed])
+    ways = [way_of(record[index]["outcome"]) or (BY_HAND if by_hand(record[index]["outcome"]) else None) for index in observed]
+    lines, changes = {}, [dict() for _ in observed]
+    for name in names:
+        values = [float(after[index].get(name, 0.0)) for index in observed]
+        lines[name] = _measure_line(values, receipts, ways, settings)
+        for place, (value, before) in enumerate(zip(values, [0.0, *values[:-1]])):
+            changes[place][name] = value - before
+    return lines, changes
 
-    # A go by hand that added nothing says nothing against a way never tried: the root's own commands not paying is
-    # nothing that shows a child, say, would not.
-    spent = [
-        entry
-        for entry in observed
-        if entry["outcome"].get("choice") == IDLE
-        or (
-            way_of(entry["outcome"]) is not None
-            and not by_hand(entry["outcome"])
-            and float(entry["credit_after"]) <= float(entry["credit_before"])
-        )
-    ]
-    share, share_error = _share_earned([], limit, settings["imagined_share"] * limit, settings)
-    acting = _share_working([False] * len(spent), settings)
-    return acting * max(share + settings["error_widths"] * share_error, 0.0) * left_now
+
+# -- the ways, for steering -----------------------------------------------------------------------------------------
 
 
 def seconds_taken(outcomes: Sequence[Mapping[str, Any]]) -> dict[str, list[float]]:
     """For each way, the seconds each of its attempts took with the goes leading up to it, where both ends are known.
 
-    A go ends when the next one starts, so an attempt's time runs from the start of the go after the observed go
-    before it (the start of the run for the first) to the start of the go after it: a carried-out command is counted
+    A go ends when the next one starts, so an attempt's time runs from the start of the go after the attempt before
+    it (the start of the run for the first) to the start of the go after it: a carried-out command is counted
     in the enter of its numbers, and a run's children in the run. The last go's end is known one go later.
     """
 
@@ -545,16 +427,17 @@ def seconds_taken(outcomes: Sequence[Mapping[str, Any]]) -> dict[str, list[float
     took: dict[str, list[float]] = {way: [] for way in WAYS}
     previous = -1
     for index, outcome in enumerate(outcomes):
-        if not _attempt_or_end(outcome):
+        way = way_of(outcome)
+        if way is None:
             continue
-        way, start, finish = way_of(outcome), end(previous), end(index)
-        if way is not None and start is not None and finish is not None:
+        start, finish = end(previous), end(index)
+        if start is not None and finish is not None:
             took[way].append(finish - start)
         previous = index
     return took
 
 
-def _hand_seconds(record: list[dict[str, Any]]) -> list[float]:
+def _hand_seconds(record: Sequence[Mapping[str, Any]]) -> list[float]:
     """The seconds each go by hand took, from its start to the start of the go after it, where both are known."""
 
     took = []
@@ -563,32 +446,6 @@ def _hand_seconds(record: list[dict[str, Any]]) -> list[float]:
         if by_hand(entry["outcome"]) and start is not None and end is not None:
             took.append(end - start)
     return took
-
-
-def _by_hand(record: list[dict[str, Any]], observed: list[dict[str, Any]], fitted: bool, settings: dict[str, Any], time_left: float | None) -> dict[str, Any]:
-    """The root's work by its own hand: how many goes, how many added credit and what they added in all, and what the
-    estimator expects one more to add, fitted as a way is, over its own goes and the end goes."""
-
-    goes = [entry for entry in observed if by_hand(entry["outcome"])]
-    gains = [float(entry["credit_after"]) - float(entry["credit_before"]) for entry in goes]
-    took = _hand_seconds(record)
-    seconds_per_use = math.fsum(took) / len(took) if took else None
-    hand = {
-        "uses": len(goes),
-        "added_credit": sum(1 for gain in gains if gain > 0),
-        "credit_added": math.fsum(gains),
-        "seconds_per_use": seconds_per_use,
-        "open": _open(None, seconds_per_use, time_left),
-        "expected_gain": None,
-        "upper": None,
-    }
-    if fitted and goes and hand["open"]:
-        named = _named(record)
-        limit = _credit_limit(list(named.get("measures", [])))
-        left_now = max(limit - float(record[-1]["credit_after"]), 0.0)
-        expected = _expected(observed, BY_HAND, limit, left_now, _imagined_gain(BY_HAND, named, limit, settings), settings)
-        hand.update(expected_gain=expected["expected_gain"], upper=expected["upper"])
-    return hand
 
 
 def since_credit_rose(record: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -604,7 +461,7 @@ def since_credit_rose(record: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return {"goes": sum(1 for entry in after if registered(entry["outcome"])), "seconds": seconds}
 
 
-def _uses_left(record: list[dict[str, Any]], limits: list[dict[str, Any]], truths: list[dict[str, Any]]) -> dict[str, float | None]:
+def _uses_left(record: Sequence[Mapping[str, Any]], limits: list[dict[str, Any]], truths: list[dict[str, Any]]) -> dict[str, float | None]:
     """Each limit of uses by name: its amount less what the carried-out steps spent, never below 0; None when it has no amount.
 
     A step spends what its "spends" names, or 1 of the limit of the truth it asks when it names none, and spends
@@ -626,7 +483,7 @@ def _uses_left(record: list[dict[str, Any]], limits: list[dict[str, Any]], truth
     return {name: None if amounts[name] is None else max(float(amounts[name]) - spent[name], 0.0) for name in spent}
 
 
-def _time_left(record: list[dict[str, Any]], limits: list[dict[str, Any]]) -> float | None:
+def _time_left(record: Sequence[Mapping[str, Any]], limits: list[dict[str, Any]]) -> float | None:
     allowed = next((limit.get("amount") for limit in limits if limit["unit"] == SECONDS), None)
     elapsed = _at(record[-1]) if record else None
     if allowed is None or elapsed is None:
@@ -642,7 +499,70 @@ def _open(uses_left: float | None, seconds_per_use: float | None, time_left: flo
     return True
 
 
-def _could_add(way: dict[str, Any], seconds: float | None, left_now: float) -> tuple[float, float]:
+def _closed_because(uses_left: float | None, seconds_per_use: float | None, time_left: float | None) -> str:
+    """Why a way is closed, in plain words."""
+
+    if uses_left is not None and uses_left <= 0:
+        return "no use of its limit is left"
+    if time_left is not None and time_left <= 0:
+        return "no time is left"
+    return f"one use of it has taken {seconds_per_use:.0f} seconds and {time_left:.0f} are left, so no further use fits"
+
+
+def _expected(gains: Sequence[float], left_before: Sequence[float], left_now: float, settings: Mapping[str, Any]) -> float:
+    """What one more go of a way is expected to add: the library's accumulation estimator on the way's own goes,
+    with what was left to earn before each and what is left now. Every way starts from the same starting value,
+    ``first_share`` of what was left before its first go, and each of its goes moves that. A way with no go yet is
+    expected to add what the starting value alone gives, ``first_share`` of what is left now: left with no number,
+    there was nothing for a way that earned nothing to be worse than, and a root went on by hand for 35 goes that
+    added nothing while every other way read as not tried."""
+
+    start = left_before[0] if left_before else left_now
+    if start <= 0.0:
+        return 0.0
+    running = [0.0]
+    for gain in gains:
+        running.append(running[-1] + gain)
+    report = accumulation_yield(
+        accumulation_curve(running),
+        initial_expectation=settings["first_share"] * start,
+        score_resolution=_UNREAD_RESOLUTION,
+        outstanding_history=[*left_before, left_now],
+    )
+    return report.yield_expectation
+
+
+def _way_record(
+    record: Sequence[Mapping[str, Any]],
+    goes: Sequence[int],
+    changes: Mapping[int, Mapping[str, float]],
+    limit: float,
+    left_now: float,
+    is_open: bool,
+    settings: Mapping[str, Any],
+) -> dict[str, Any]:
+    """One way's own record: its goes, how many added credit, how many in a row at its end added nothing, what they
+    added to the credit and to each measure's established, and what one more is expected to add (what its starting
+    value alone gives for a way never tried; None for a way that is closed)."""
+
+    gains = [float(record[index]["credit_after"]) - float(record[index]["credit_before"]) for index in goes]
+    added: dict[str, float] = {}
+    for index in goes:
+        for name, change in changes.get(index, {}).items():
+            added[name] = added.get(name, 0.0) + change
+    left_before = [max(limit - float(record[index]["credit_before"]), 0.0) for index in goes]
+    in_a_row = next((place for place, gain in enumerate(reversed(gains)) if gain > 0), len(gains))
+    return {
+        "uses": len(goes),
+        "added_credit": sum(1 for gain in gains if gain > 0),
+        "added_nothing_in_a_row": in_a_row,
+        "credit_added": math.fsum(gains),
+        "established_added": added,
+        "expected_gain": _expected(gains, left_before, left_now, settings) if is_open else None,
+    }
+
+
+def _could_add(way: Mapping[str, Any], seconds: float | None, left_now: float) -> tuple[float, float]:
     """What a free way could still add in ``seconds``, and how many of its uses fit in them (one with no seconds named).
 
     Each use is expected to earn the same share of what is left as the next one, so its uses earn less and less and
@@ -657,10 +577,11 @@ def _could_add(way: dict[str, Any], seconds: float | None, left_now: float) -> t
 def _costs(ways: dict[str, dict[str, Any]], time_left: float | None, left_now: float, time_allowed: float | None) -> None:
     """Fill each way's cost, in credit, of one more use, with its parts.
 
-    While no free way has an expectation, nothing has yet shown that waiting adds less than everything, so what waiting
-    could add is taken at its most: what is left to earn, in the share of the time allowed that is still to spare
-    (all of it when no time is named). A run's first scarce uses, with all its time ahead, are then its dearest,
-    and not free for want of an expectation.
+    A free way counts only with the seconds a use of it takes, known once a use of it has ended: its starting
+    expectation alone says nothing of what fits in the time to spare. While no open free way has been timed, nothing
+    has yet shown that waiting adds less than everything, so what waiting could add is taken at its most: what is left
+    to earn, in the share of the time allowed that is still to spare (all of it when no time is named). A run's first
+    scarce uses, with all its time ahead, are then its dearest, and not free for want of a timed way.
     """
 
     free = {
@@ -707,120 +628,118 @@ def _costs(ways: dict[str, dict[str, Any]], time_left: float | None, left_now: f
             way["cost_parts"]["scarce_expected_gain"] = scarce["expected_gain"]
 
 
-def _ways(record: list[dict[str, Any]], observed: list[dict[str, Any]], fitted: bool, settings: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], float | None, list[str]]:
-    """Each way of learning with what it is expected to add and its cost, the time left, and the limits of uses that can still be spent."""
+def _stopped_paying(lines: Mapping[str, dict[str, Any]], cannot_yet: Collection[str], share: float) -> None:
+    """Fill each line's reading of whether it has stopped paying: it is open and can be chosen, has had a go, its
+    last go added nothing, and what one more go of it is expected to add is under ``share`` of what one more go of
+    the best other open way that can be chosen is expected to add. It reads the expectations only."""
+
+    choosable = {name: line for name, line in lines.items() if line["open"] and name not in cannot_yet and line["expected_gain"] is not None}
+    for name, line in lines.items():
+        best_other = max((other["expected_gain"] for other_name, other in choosable.items() if other_name != name), default=None)
+        line["stopped_paying"] = (
+            name in choosable
+            and line["uses"] > 0
+            and line["added_nothing_in_a_row"] > 0
+            and best_other is not None
+            and line["expected_gain"] < share * best_other
+        )
+
+
+def _ways(
+    record: Sequence[Mapping[str, Any]],
+    observed: Sequence[int],
+    changes: Mapping[int, Mapping[str, float]],
+    settings: Mapping[str, Any],
+    cannot_yet: Collection[str] = (),
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any], float | None, list[str], float, float]:
+    """Each way of learning, and work by hand, with its own record, what one more is expected to add and its cost;
+    the time left; the limits of uses that can still be spent; what is left to earn and the most the credit holds."""
 
     named = _named(record)
     measures, limits, truths = list(named.get("measures", [])), list(named.get("limits") or []), list(named.get("truths") or [])
-    limit = _credit_limit(measures)
+    limit = most(measures) if measures else 1.0
     left_now = max(limit - float(record[-1]["credit_after"]), 0.0) if record else limit
     left = _uses_left(record, limits, truths)
     time_left = _time_left(record, limits)
     took = seconds_taken([entry["outcome"] for entry in record])
     spent_by_asking = sorted({truth["limit"] for truth in truths if truth.get("limit") in left})
-    need, needs_it = refine_need([entry["outcome"] for entry in record])
-    present = [way for way in WAYS if way != OBSERVED or truths or any(way_of(entry["outcome"]) == OBSERVED for entry in observed)]
+    present = [way for way in WAYS if way != OBSERVED or truths or any(way_of(record[index]["outcome"]) == OBSERVED for index in observed)]
     ways: dict[str, dict[str, Any]] = {}
     for name in present:
         scarce = name == OBSERVED and bool(spent_by_asking)
         known = [left[limit_name] for limit_name in spent_by_asking if left[limit_name] is not None] if scarce else []
         uses_left = min(known) if known else None
         seconds_per_use = math.fsum(took[name]) / len(took[name]) if took[name] else None
-        uses = sum(way_of(entry["outcome"]) == name for entry in observed)
         # A scarce use left unused is worth nothing, so the scarce way stays open as long as any time is left.
         is_open = _open(uses_left, None if scarce else seconds_per_use, time_left)
-        way: dict[str, Any] = {
-            "uses": uses,
+        goes = [index for index in observed if way_of(record[index]["outcome"]) == name]
+        ways[name] = {
+            **_way_record(record, goes, changes, limit, left_now, is_open, settings),
             "scarce": scarce,
             "uses_left": uses_left,
             "seconds_per_use": seconds_per_use,
             "open": is_open,
-            "expected_gain": None,
-            "upper": None,
-            "share_earned_per_use": None,
-            "share_of_goes_working": None,
+            "closed_because": None if is_open else _closed_because(uses_left, None if scarce else seconds_per_use, time_left),
             "cost": None,
             "cost_parts": None,
         }
-        # The root's own estimate of a design, and what code works out a refine stands to gain, need no fit.
-        if is_open and ((fitted and uses) or _estimated(name, named, need, settings)):
-            way.update(_expected(observed, name, limit, left_now, _imagined_gain(name, named, limit, settings), settings))
-            if name == REFINE:
-                # What refines have earned, fitted from their own goes, times how much of it a built Episode still
-                # stands to gain: nothing once each has been refined and has not run long past its last gain since.
-                way.update(expected_gain=way["expected_gain"] * need, upper=way["upper"] * need, need=need, episode=needs_it)
-        ways[name] = way
     time_allowed = next((float(limit["amount"]) for limit in limits if limit["unit"] == SECONDS and limit.get("amount")), None)
     _costs(ways, time_left, left_now, time_allowed)
+    hand_took = _hand_seconds(record)
+    hand_seconds = math.fsum(hand_took) / len(hand_took) if hand_took else None
+    hand_open = _open(None, hand_seconds, time_left)
+    hand_goes = [index for index in observed if by_hand(record[index]["outcome"])]
+    hand = {
+        **_way_record(record, hand_goes, changes, limit, left_now, hand_open, settings),
+        "seconds_per_use": hand_seconds,
+        "open": hand_open,
+        "closed_because": None if hand_open else _closed_because(None, hand_seconds, time_left),
+    }
+    _stopped_paying({**ways, BY_HAND: hand}, cannot_yet, settings["stopped_paying_share"])
     can_spend = [
         limit_name
         for limit_name, uses_left in left.items()
         if uses_left is not None and uses_left > 0 and (time_left is None or time_left > 0)
     ]
-    return ways, time_left, can_spend
+    return ways, hand, time_left, can_spend, left_now, limit
 
 
-def fit(record: list[dict[str, Any]], settings: dict[str, Any]) -> dict[str, Any]:
-    """Fit FORMULA to the registered goes of the root's record, each way and work by hand from its own goes, with the
-    cost of a use of each."""
+def fit(record: list[dict[str, Any]], settings: dict[str, Any], *, cannot_yet: Collection[str] = ()) -> dict[str, Any]:
+    """Each measure's completion estimator on its established, and each way's own record and what one more of it is
+    expected to add, with the cost of a use of each and whether it has stopped paying. ``cannot_yet`` names the ways
+    that cannot be chosen yet, as the view knows them from the folders built (a run before an Episode is built, a
+    refine before one has run); they are never read as the best other way. It is a keyword, so the contract's call,
+    with the record and the settings alone, stays as it is: the stop rule never reads whether a way has stopped
+    paying."""
 
-    observed = [entry for entry in record if registered(entry["outcome"])]
-    fitted = len(observed) > FITTED_PARAMETERS
-    ways, time_left, can_spend = _ways(record, observed, fitted, settings)
-    shown = {
+    observed = [index for index, entry in enumerate(record) if registered(entry["outcome"])]
+    lines, by_go = _measures(record, observed, settings)
+    changes = dict(zip(observed, by_go))
+    ways, hand, time_left, can_spend, left_now, limit = _ways(record, observed, changes, settings, cannot_yet)
+    known = [line for line in lines.values() if line["known"]]
+    return {
+        "fitted": bool(lines) and bool(observed),
+        "expected_next_gain": max((line["expected_next_gain"] for line in known), default=0.0) if lines and observed else None,
+        "upper": max((line["upper"] for line in known), default=0.0) if lines and observed else None,
+        "measures": lines,
         "ways": ways,
-        BY_HAND: _by_hand(record, observed, fitted, settings, time_left),
+        BY_HAND: hand,
         "time_left": time_left,
         "scarce_left": can_spend,
         "observed_goes": len(observed),
-    }
-    if not fitted:
-        return {"fitted": False, "expected_next_gain": None, "upper": None, **shown}
-    named = _named(record)
-    measures = list(named.get("measures", []))
-    limit = _credit_limit(measures)
-    left_now = max(limit - float(record[-1]["credit_after"]), 0.0)
-    standing = [(way["expected_gain"] - (way["cost"] or 0.0), name) for name, way in ways.items() if way["expected_gain"] is not None]
-    best = max(standing, key=lambda pair: pair[0])[1] if standing else None
-    if best is not None:
-        chosen = ways[best]
-    elif not any(way["uses"] for way in ways.values()):
-        chosen = _expected(observed, None, limit, left_now, _imagined_gain(None, named, limit, settings), settings)
-    else:
-        chosen = {"expected_gain": 0.0, "upper": 0.0, "share_earned_per_use": None, "share_of_goes_working": None}
-    return {
-        "fitted": True,
-        "expected_next_gain": chosen["expected_gain"],
-        "upper": chosen["upper"],
-        "best_way": best,
-        "share_earned_per_working_go": chosen["share_earned_per_use"],
-        "share_of_goes_working": chosen["share_of_goes_working"],
         "left_to_earn": left_now,
         "limit": limit,
-        "smallest_gain": _smallest_gain(measures, _counts(record)),
-        "untried_upper": _untried(observed, limit, left_now, settings),
-        **shown,
     }
 
 
 def should_stop(fit_result: dict[str, Any], settings: dict[str, Any]) -> bool:
-    """Stop when no open way's hopeful end, nor that of work by hand while it is open, reaches the smallest gain worth
-    having; never while a scarce use can still be made. A built Episode that has run and stands unrefined keeps the
-    "refine" line's hopeful end up until goes that chose to end wear it down."""
+    """Stop when every measure named says stop: each is fulfilled, at its target or no longer moving. Never before a
+    measure is named, never while a scarce use can still be made; and once the time the task allows is used up."""
 
+    if not fit_result["measures"]:
+        return False
+    if fit_result["time_left"] is not None and fit_result["time_left"] <= 0:
+        return True
     if fit_result["scarce_left"]:
         return False
-    worth_having = settings["stop_below_gains"] * min(fit_result["smallest_gain"], settings["coarsest_gain"] * fit_result["limit"])
-    open_ways = [way for way in fit_result["ways"].values() if way["open"]]
-    # An open way never tried has no expectation, and that does not show that it would add nothing: on a real task
-    # the root was ended the moment its last scarce use was made, with every other way untried and its work
-    # unfinished. Such a way holds what every way starts from, worn down by goes that chose to end and by attempts
-    # that added nothing (``_untried``). "design" while it holds the root's own estimate, and "refine" while a built
-    # Episode stands to gain from one, have an expectation of their own, and their uppers stand for them below.
-    if any(way["expected_gain"] is None for way in open_ways) and not fit_result["untried_upper"] < worth_having:
-        return False
-    # Work by hand is weighed as one more open way: while what it is expected to add reaches the gain worth having,
-    # the root is not stopped.
-    hand = fit_result[BY_HAND]
-    uppers = [way["upper"] for way in open_ways] + ([hand["upper"]] if hand["open"] else [])
-    return all(upper < worth_having for upper in uppers if upper is not None)
+    return all(line["stop"] for line in fit_result["measures"].values())

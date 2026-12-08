@@ -85,6 +85,30 @@ def test_a_search_names_the_lines_that_hold_the_pattern_in_the_files_whose_names
     assert none["count"] == 0 and none["matches"] == []
 
 
+def test_a_search_that_finds_many_lines_brings_every_one_back_with_its_count(working_folder):
+    # The wrapped tool answers five lines or more in a dense text in place of its list; a search once came back from
+    # it as "50 lines hold ..." with no line at all.
+    (working_folder / "errors.txt").write_text("".join(f"bpe error 0.1{number}\n" for number in range(7)))
+    (working_folder / "notes.md").write_text("no number here\nchar error 0.17\n")
+
+    found = do(search_files("error"))
+
+    assert found["error"] is None and found["count"] == len(found["matches"]) == 8
+    by_file = {}
+    for match in found["matches"]:
+        by_file.setdefault(match["path"].rsplit("/", 1)[-1], []).append((match["line"], match["text"]))
+    assert by_file == {"errors.txt": [(number + 1, f"bpe error 0.1{number}") for number in range(7)], "notes.md": [(2, "char error 0.17")]}
+
+
+def test_a_search_finding_more_lines_than_it_brings_back_says_how_many_hold_the_pattern(working_folder):
+    (working_folder / "errors.txt").write_text("".join(f"error {number}\n" for number in range(12)))
+
+    found = do(search_files("error", most=5))
+
+    assert len(found["matches"]) == 5 and found["count"] == 12
+    assert [match["text"] for match in found["matches"]] == [f"error {number}" for number in range(5)]
+
+
 def test_a_write_that_fails_says_why_and_reports_nothing_written(working_folder):
     (working_folder / "taken").write_text("a file, not a folder\n")
 

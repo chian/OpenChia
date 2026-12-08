@@ -36,7 +36,6 @@ ACCEPTS = {
         'Optional: what the tuning weighs, {"kept": weight, "time_saved": weight}: the credit a run keeps against the '
         "time it saves. Even weights when left out."
     ),
-    "why": "Optional: the parent's own words on why it is to be tuned.",
 }
 
 REQUIRED = ("episode", "folder", "message")
@@ -101,7 +100,5 @@ def read_from_parent(message):
                 read["run"] = {"settings": recorded["settings"], "goes": [kept_go(go) for go in recorded["goes"]]}
     weights = given.get("refine_for") or {}
     read["refine_for"] = {name: float(weights.get(name, even)) for name, even in EVEN.items()}
-    if str(given.get("why") or "").strip():
-        read["why"] = str(given["why"]).strip()
     read["child"] = tuned_estimator(Path(read["folder"]))
     return read

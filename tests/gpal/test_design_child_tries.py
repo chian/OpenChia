@@ -41,7 +41,7 @@ from tests.gpal.test_design_child_steps import TAKES_THE_ROOTS_MESSAGE
 
 # TINY taking the message the root's own code builds, so its scripted goes and its real run are made of it.
 SOUND = {**TINY, "messages/read_from_parent.py": TAKES_THE_ROOTS_MESSAGE}
-TRY = {"choice": "try", "why": "see what one real go does"}
+TRY = {"choice": "try"}
 ASK, RUN = (f"{tool.__module__}.{tool.__qualname__}" for tool in (ask_model, run_command))
 
 
@@ -186,7 +186,7 @@ def test_the_real_share_stays_after_later_changes_and_the_model_is_shown_what_th
     go = len(designing.outcomes)
     real = designing.summary()["levels"]["real"]
     designing.go(_write("goal.py", SOUND["goal.py"] + "# again\n"), ALL_MET)
-    designing.go({"choice": "read", "why": "look", "file": "task.py"}, ALL_MET)
+    designing.go({"choice": "read", "file": "task.py"}, ALL_MET)
 
     summary = designing.summary()
     assert summary["levels"]["real"] == real and summary["scoring"]["columns"]["real"] == real

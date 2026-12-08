@@ -63,11 +63,11 @@ SCORER = {
 
 
 def _named(limits=(SUBMISSIONS, HOUR), truths=(SCORER,), at=0.0):
-    return {"choice": "name_measures", "why": "named", "measures": [MEASURE], "limits": list(limits), "truths": list(truths), "at": at}
+    return {"choice": "name_measures", "measures": [MEASURE], "limits": list(limits), "truths": list(truths), "at": at}
 
 
 def _carry_out(command, exit_code=0, output="", truth=None, spends=None, at=0.0):
-    outcome = {"choice": "carry_out", "why": "a step", "command": command, "exit_code": exit_code, "output": output, "at": at}
+    outcome = {"choice": "carry_out", "command": command, "exit_code": exit_code, "output": output, "at": at}
     if truth is not None:
         outcome["truth"] = truth
     if spends is not None:
@@ -98,7 +98,7 @@ def _row(value, way, go, run, truth=None):
 
 
 def _enter(way, rows, at):
-    return {"choice": "enter", "why": "entered", "from_go": rows[0]["go"] if rows else 1, "way": way, "rows": rows, "written": [], "at": at}
+    return {"choice": "enter", "from_go": rows[0]["go"] if rows else 1, "way": way, "rows": rows, "written": [], "at": at}
 
 
 def _child_row(value, way, run=1):
@@ -119,16 +119,16 @@ def _child_row(value, way, run=1):
 
 def _designed(at):
     taken = {"found": {"episode": "built", "checks": {}}, "not_settled": {}, "needs": []}
-    return {"choice": "design", "why": "built", "episode": "built", "commissioned": [{"child": "design_child", "request": {"name": "built"}, "taken": taken}], "at": at}
+    return {"choice": "design", "episode": "built", "commissioned": [{"child": "design_child", "request": {"name": "built"}, "taken": taken}], "at": at}
 
 
 def _ran(rows, at):
     taken = {"found": {}, "not_settled": {}, "needs": [], "rows": rows, "written": []}
-    return {"choice": "run", "why": "ran", "commissioned": [{"child": "built", "request": {}, "taken": taken}], "at": at}
+    return {"choice": "run", "commissioned": [{"child": "built", "request": {}, "taken": taken}], "at": at}
 
 
 def _looked(at):
-    return {"choice": "read_task", "why": "what the statement says", "found": [], "at": at}
+    return {"choice": "read_task", "found": [], "at": at}
 
 
 def _summary(outcomes):
@@ -190,11 +190,11 @@ def test_what_is_left_of_the_seconds_limit_is_its_amount_less_the_latest_at(late
 
 
 def _run_of_every_way():
-    """Goes of every way, an end among them, with looking goes between, each with its "at"."""
+    """Goes of every way, with looking goes between, each with its "at"."""
 
     return [
         _named(at=0.0),
-        {"choice": "read_task", "why": "look", "found": [], "at": 4.0},
+        {"choice": "read_task", "found": [], "at": 4.0},
         _carry_out("python split_score.py", output="accuracy 0.71\n", at=9.0),
         _enter("calculated", [_row(0.71, "calculated", go=3, run=1)], at=31.0),
         _designed(at=40.0),
@@ -202,7 +202,7 @@ def _run_of_every_way():
         _looked(at=230.0),
         _carry_out("python submit.py", output="accuracy 0.74\n", truth="scorer", at=236.0),
         _enter("observed", [_row(0.74, "observed", go=8, run=2, truth="scorer")], at=251.0),
-        {"choice": "end", "why": "nothing further", "nothing_done": True, "at": 260.0},
+        {"choice": "read_task", "found": [], "at": 260.0},
         _looked(at=270.0),
         _enter("simulated", [_row(0.70, "simulated", go=3, run=1)], at=290.0),
         _ran([_child_row(0.72, "calculated", run=2)], at=300.0),
@@ -237,7 +237,7 @@ def test_each_way_is_given_its_goes_the_credit_they_added_and_the_seconds_from_t
             expected[way]["credit_added"] += credits[count] - credits[count - 1]
             if _end(outcomes, count - 1) is not None:
                 expected[way]["seconds"] += _end(outcomes, count - 1) - _end(outcomes, before)
-        if way is not None or outcome.get("choice") == "end":
+        if way is not None:
             before = count - 1
     for way, shown in summary["ways"].items():
         assert shown["uses"] == expected[way]["uses"], way
@@ -355,10 +355,10 @@ def _recorded_before():
     child_row = {"measure": "accuracy", "value": 0.72, "episode": "built", "run": 1, "go": 1, "command": 1, "exit_code": 0, "printed_by": "python e.py"}
     taken = {"found": {}, "not_settled": {}, "needs": [], "rows": [child_row], "written": []}
     return [
-        {"choice": "name_measures", "why": "named", "measures": [MEASURE]},
-        {"choice": "carry_out", "why": "measure", "command": "python m.py", "exit_code": 0, "output": "0.7\n"},
-        {"choice": "enter", "why": "entered", "from_go": 2, "rows": [old_row], "written": []},
-        {"choice": "run", "why": "ran", "commissioned": [{"child": "built", "request": {}, "taken": taken}]},
+        {"choice": "name_measures", "measures": [MEASURE]},
+        {"choice": "carry_out", "command": "python m.py", "exit_code": 0, "output": "0.7\n"},
+        {"choice": "enter", "from_go": 2, "rows": [old_row], "written": []},
+        {"choice": "run", "commissioned": [{"child": "built", "request": {}, "taken": taken}]},
     ]
 
 
@@ -408,13 +408,13 @@ CASES = {**COUNTER, "name": "cases", "kind": "data", "what": "the cases", "how":
 
 
 def _noted(*items):
-    return {"choice": "note", "why": "provided", "noted": list(items), "not_noted": [], "at": 1.0}
+    return {"choice": "note", "noted": list(items), "not_noted": [], "at": 1.0}
 
 
 def _designed_around(names, found=None):
     request = {"name": "built", "built_around": list(names), "time": {"allowed": 3600, "elapsed": 2.0}}
     taken = {"found": found or {"episode": "built", "checks": {"loads": {"passed": True, "reason": "it loads"}}, "never_run": True}, "not_settled": {}, "needs": []}
-    return {"choice": "design", "why": "built", "episode": "built", "commissioned": [{"child": "design_child", "request": request, "taken": taken}], "at": 3.0}
+    return {"choice": "design", "episode": "built", "commissioned": [{"child": "design_child", "request": request, "taken": taken}], "at": 3.0}
 
 
 def test_an_item_is_tried_by_each_carried_out_command_that_held_its_mark_and_exited_0():

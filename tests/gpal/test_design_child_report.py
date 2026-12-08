@@ -1,4 +1,4 @@
-"""The designing Episode's own messages: its report to the root, and its line for each go it made.
+"""The designing Episode's own messages: its report to the root, and its entry for each thing it tried.
 
 The root runs the folder, has it revised, or does the work itself. So a ready
 folder and one that is not make different reports, the one that is not names
@@ -9,6 +9,8 @@ took.
 from __future__ import annotations
 
 import copy
+
+import pytest
 
 from gpal.episodic_workflow.episode_support import folder_tests
 from gpal.episodic_workflow.episode_support.outcome_words import COULD_NOT_LOOK, NOT_LOOKED, NOTHING_THERE
@@ -95,30 +97,39 @@ def test_the_report_is_the_same_however_many_goes_the_design_took():
     assert _reported(few) == _reported(many)
 
 
-# -- from go to go: one line for each step, with what its tests newly show and the credit it added ---------------------
+# -- from go to go: one entry for each thing tried, with what its latest tests newly show and the credit it added ------
 
 
-def _write(results, scripted):
+def _write(results, scripted, file="task.py"):
     """A write's outcome cut to what the summary reads of it: the tests it triggered and the levels they give."""
 
     tests = {"results": results, "levels": {"static": 1.0, "scripted": scripted, "criteria": 0.0}, "by_file": {}}
-    return {"did": "write", "file": "task.py", "error": None, "wrote": {"task.py": "x = 1\n"}, "loads": {}, "tests": tests}
+    return {"did": "write", "file": file, "error": None, "wrote": {file: "x = 1\n"}, "loads": {}, "tests": tests}
 
 
-READ = {"did": "read", "file": "task.py", "where": "folder", "read": {"found": True, "text": "x = 1"}}
+READ = {"did": "read", "file": "task.py", "where": "folder", "read": {"found": True, "text": "x = 1", "first_line": 1}}
 
 
-def test_each_go_line_says_what_its_tests_newly_show_and_the_credit_it_added_and_a_step_that_added_none_says_so():
+def test_each_thing_tried_says_what_its_latest_tests_newly_show_and_the_credit_its_goes_added():
     first = _write({"carries": _entry(1.0), "reports": _entry(0.0, "messages/final_to_parent.py", "drops it")}, 0.5)
-    fixed = _write({"carries": _entry(1.0), "reports": _entry(1.0)}, 1.0)
+    fixed = _write({"carries": _entry(1.0), "reports": _entry(1.0)}, 1.0, file="credit.py")
     broke = _write({"carries": _entry(0.0, "task.py", "lost"), "reports": _entry(1.0)}, 0.5)
+    outcomes = [first, READ, fixed, broke]
 
-    lines = internal_summary({}, [first, READ, fixed, broke])["goes"]
+    summary = internal_summary({}, outcomes)
+    tried = {entry["tried"]: entry for entry in summary["tried"]}
 
-    # The first time, how many tests are met and which fail; a step that raised the credit says by how much.
-    assert "tests met 1 of 2, failing: reports" in lines[0] and "credit +" in lines[0]
-    # A step that changed nothing the credit reads says so.
-    assert lines[1].startswith("go 2: read task.py") and lines[1].endswith("added no credit")
-    # After that, only what the tests show that they did not before, by name.
-    assert "newly met: reports" in lines[2] and "newly failing" not in lines[2] and "credit +" in lines[2]
-    assert "newly failing: carries" in lines[3] and "newly met" not in lines[3] and "credit -" in lines[3]
+    # One entry for each thing, the one tried latest last; two writes of task.py are one entry tried twice.
+    assert list(tried) == ["read task.py in the folder", "write credit.py", "write task.py"]
+    assert tried["write task.py"]["times"] == 2 and tried["write credit.py"]["times"] == 1
+    # Of the latest try, only what its tests show that they did not before, by name, and what still fails.
+    assert "newly met: reports" in tried["write credit.py"]["came"] and "newly failing" not in tried["write credit.py"]["came"]
+    assert "newly failing: carries" in tried["write task.py"]["came"] and "newly met" not in tried["write task.py"]["came"]
+    # A read of a file of the folder, which is shown whole, adds nothing and keeps no copy.
+    assert tried["read task.py in the folder"]["added"] == 0 and tried["read task.py in the folder"]["returned"] is None
+    # What the entries added is all the credit moved, and each kind of step adds what its entries added.
+    moved = summary["scoring"]["credit"] - internal_summary({}, [])["scoring"]["credit"]
+    assert sum(entry["added"] for entry in summary["tried"]) == pytest.approx(moved)
+    kinds = {kind["kind"]: kind for kind in summary["kinds"]}
+    assert kinds["write"]["goes"] == 3 and kinds["read"]["goes"] == 1
+    assert kinds["write"]["added"] == pytest.approx(tried["write task.py"]["added"] + tried["write credit.py"]["added"])

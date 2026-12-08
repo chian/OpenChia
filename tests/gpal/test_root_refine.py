@@ -61,11 +61,10 @@ MEASURE = {
     "quoted_from_task": "The result is judged on the share of files holding it.",
 }
 TIME = {"name": "time", "what": "the time allowed", "unit": "seconds", "amount": 7200, "quoted_from_task": "You have 2 hours."}
-NAMED = {"choice": "name_measures", "why": "named", "measures": [MEASURE], "limits": [TIME], "truths": [], "how_hard": "medium", "at": 0.0, "started": 0.0}
+NAMED = {"choice": "name_measures", "measures": [MEASURE], "limits": [TIME], "truths": [], "at": 0.0, "started": 0.0}
 NEEDS = [{"name": "share", "what": "the share", "for": "to weigh it", "measure": "share"}]
 DESIGNED = {
     "choice": "design",
-    "why": "a counter",
     "episode": NAME,
     "commissioned": [
         {
@@ -84,7 +83,7 @@ GOES = [
     for go, seconds, before, after in ((1, 10.0, 0.0, 1.0), (2, 10.0, 1.0, 2.0), (3, 30.0, 2.0, 2.0), (4, 50.0, 2.0, 2.0))
 ]
 WEIGHTS = {"kept": 0.4, "time_saved": 0.6}
-REFINE = {"choice": "refine", "why": "its run went on long after its last gain", "episode": NAME, "refine_for": WEIGHTS}
+REFINE = {"choice": "refine", "episode": NAME, "refine_for": WEIGHTS}
 
 
 class Children:
@@ -111,7 +110,7 @@ def _ran(message):
     """A run go of the built Episode, as the root records it after the system ran it with ``message``."""
 
     taken = read_from_child(NAME, {"found": {}, "not_settled": {"share": "not counted"}, "needs": []}, _summary([NAMED, DESIGNED]), GOES)
-    return {"choice": "run", "why": "count", "runs": [RUN_ENTRY], "commissioned": [{"child": NAME, "request": message, "taken": taken}], "at": 20.0, "started": 0.0}
+    return {"choice": "run", "runs": [RUN_ENTRY], "commissioned": [{"child": NAME, "request": message, "taken": taken}], "at": 20.0, "started": 0.0}
 
 
 def _summary(outcomes):
@@ -129,7 +128,7 @@ def _context(tmp_path, outcomes, last=None):
 def _run_message(context):
     """The message a run choice of RUN_ENTRY sends the built Episode, made by the root's own admitter and msg_to_child."""
 
-    chosen = _admitter(context)({"choice": "run", "why": "count", "runs": [RUN_ENTRY]})
+    chosen = _admitter(context)({"choice": "run", "runs": [RUN_ENTRY]})
     return msg_to_child(NAME, context.summary, chosen["commission"][0]["request"])
 
 
@@ -155,7 +154,6 @@ def test_a_refine_of_an_episode_that_ran_commissions_refine_child_with_where_its
         "message": message,
         "run": {"record": str(tmp_path / "record.jsonl"), "run": "abc"},
         "refine_for": WEIGHTS,
-        "why": REFINE["why"],
     }
     # The message says where the run is kept and never holds its goes.
     assert "goes" not in request["run"] and "credit_after" not in json.dumps(request)
@@ -224,7 +222,7 @@ REFINE_GOES = [{"go": 1, "credit_before": 0.0, "credit_after": 0.7}, {"go": 2, "
 
 def _refined(message, report=REPORT):
     taken = read_from_child(REFINE_CHILD, report, _summary([NAMED, DESIGNED]), REFINE_GOES)
-    entry = {"child": REFINE_CHILD, "request": {"episode": NAME, "message": message, "refine_for": WEIGHTS, "why": REFINE["why"]}, "taken": taken}
+    entry = {"child": REFINE_CHILD, "request": {"episode": NAME, "message": message, "refine_for": WEIGHTS}, "taken": taken}
     return {**REFINE, "commissioned": [entry], "at": 40.0, "started": 0.0}
 
 
@@ -254,15 +252,20 @@ def test_the_root_is_shown_how_each_built_episodes_last_run_ended_and_what_its_r
         assert entry["worth"]["designed"] == pytest.approx(0.5)
         refine_line = standing["ways"][yield_estimator.REFINE]["one_more"]
         if not refined:
+            # Never refined, but its Episode has run: the refine way can be chosen, has not been tried, and is
+            # expected to add the starting share of what is left to earn.
             assert "refined" not in entry and entry["worth"]["refined"] == 0.0
-            assert refine_line["episode"] == NAME and refine_line["expected_gain"] > 0
+            fitted = yield_estimator.fit(root_view.as_of_now(context.summary["record"], 50.0), dict(yield_estimator.SETTINGS))
+            assert refine_line["not_tried"] == root_view.NOT_TRIED
+            assert refine_line["expected_gain"] == pytest.approx(yield_estimator.SETTINGS["first_share"] * fitted["left_to_earn"])
             continue
         # What came of the tuning is shown whole, as its report said it: what changed and what that does to the run.
         assert entry["refined"] == {"go": 4, "refine_for": WEIGHTS, "settings": REPORT["found"]["settings"], "credit": 0.85}
         assert entry["worth"]["refined"] == 0.85
-        # Refined, and not run since: one more refine is expected to add nothing.
-        assert refine_line["expected_gain"] in (None, 0.0)
-        assert standing["goes"][-1].startswith("go 3: run count_files (needle): ") and standing["goes"][-1].endswith("; credit +0")
+        # Refined once, and that refine added credit: one more is expected to add something, from its own go.
+        assert standing["ways"][yield_estimator.REFINE]["goes"] == 1 and refine_line["expected_gain"] > 0
+        [ran] = [line for line in standing["tried"] if line.startswith("- run count_files:")]
+        assert "once (go 3); count_files (needle): " in ran and ran.endswith("; added nothing")
         assert standing["last"]["commissioned"][0] == {
             "child": REFINE_CHILD,
             "request": {"episode": NAME, "refine_for": WEIGHTS},

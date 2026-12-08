@@ -11,8 +11,8 @@ The contracts: the measures, limits and truths the root names are refused unless
 every quote is in the statement, every name is its own within its list, a
 truth names a measure or a list of measures named with it, none twice, and a limit
 of uses named with it, and at most one limit is in seconds, and once named they
-stay as first named, "how_hard" with them, one of its three values or refused, and the form sent with the ask
-requires it of name_measures alone; an observed row entered with a truth that names two measures
+stay as first named, and the form sent with the ask has a branch for each choice, which requires that choice's own
+pieces; an observed row entered with a truth that names two measures
 lands in the observed column of either and moves it; every outcome's "at" is
 the clock tool's reading less the first go's, and a go made again after a cut
 reads the clock as the cut attempt did; a step spends what it names, or 1 of its
@@ -23,12 +23,13 @@ moves a measure and spends nothing, is calculated when it names none, and is
 refused when it names a truth not named at the start or not asked with exit
 code 0 by then, or says observed and names none; an enter counts a small count a
 long script worked out and printed, and every reason a measurement does not
-count ends with what would; an end go with uses of a limit it could still make lists them
-under "still_left" and the run goes on, and one with none to make lists
-nothing; an entry becomes a row holding its test's sheet only when every
+count ends with what would; no choice ends the root, and goes that add nothing
+do not stop it while a use of a limit it could still make is left, nor, with no
+use left, while its measure has only just been named; an entry becomes a row holding its test's sheet only when every
 measurement was printed; the forecast the root is shown is its estimator's fit
 of the record its stop rule read, with this go added as begun, so only the time
-differs from what the stop rule read; in a whole run evidence stands in its
+differs from what the stop rule read, and what each measure's sheet says the stop
+reads is what the stop rule read; in a whole run evidence stands in its
 way's column, the gap is there once an observed and a calculated value are, a
 scarce use costs less as time runs out with nothing else changing and nothing
 when there is no time to spare, a free use then costs something, and the root
@@ -90,16 +91,14 @@ SCORER = {
 }
 
 
-def _naming(measures=(MEASURE,), limits=(SUBMISSIONS, TIME), truths=(SCORER,), how_hard="hard"):
+def _naming(measures=(MEASURE,), limits=(SUBMISSIONS, TIME), truths=(SCORER,)):
     return {
         "choice": "name_measures",
-        "why": "from the statement",
         "measures": list(measures),
         "subject": ["the held-out files"],
         "conditions": [],
         "limits": list(limits),
         "truths": list(truths),
-        "how_hard": how_hard,
     }
 
 
@@ -110,11 +109,11 @@ PRINTS_AND_FAILS = "python3 -c 'print(23/100); raise SystemExit(3)'"
 
 
 def _carry_out(command, **parts):
-    return {"choice": "carry_out", "why": "the step", "command": command, **parts}
+    return {"choice": "carry_out", "command": command, **parts}
 
 
 def _enter(from_go, entries, **parts):
-    return {"choice": "enter", "why": "the numbers", "from_go": from_go, "entries": entries, **parts}
+    return {"choice": "enter", "from_go": from_go, "entries": entries, **parts}
 
 
 class Cut(BaseException):
@@ -170,7 +169,7 @@ def root(tmp_path, monkeypatch):
     def outcomes():
         return [event["outcome"] for event in events("go")]
 
-    return SimpleNamespace(run=run, events=events, outcomes=outcomes)
+    return SimpleNamespace(run=run, events=events, outcomes=outcomes, working=working)
 
 
 def _summary(outcomes):
@@ -216,38 +215,19 @@ def test_the_planner_is_refused_where_its_lists_break_the_statement_and_fixed_on
     assert [limit["amount"] for limit in summary["limits"]] == [3, 7200]
 
 
-def test_how_hard_is_carried_into_the_outcome_and_fixed_with_the_measures_and_a_missing_or_unknown_one_is_refused(root):
-    missing = {key: value for key, value in NAMED.items() if key != "how_hard"}
-    root.run([missing, _naming(how_hard="very hard"), _naming(how_hard="medium"), _naming(how_hard="easy")])
-    outcomes = root.outcomes()
-
-    for refused in outcomes[:2]:
-        assert refused["nothing_done"] and refused["rejected"]["why"].startswith("at how_hard:")
-        assert all(f'"{level}"' in refused["rejected"]["why"] for level in root_words.HOW_HARD_LEVELS)
-    made, again = outcomes[2], outcomes[3]
-    assert made["how_hard"] == "medium" and again["already_fixed"] and again["how_hard"] == "medium"
-    assert _summary(outcomes)["how_hard"] == "medium"
-
-
-def test_the_form_sent_with_the_ask_requires_how_hard_of_name_measures_alone():
+def test_the_form_sent_with_the_ask_takes_a_naming_and_requires_of_it_its_measures():
     form = root_admit.CHOICE_SCHEMA
     jsonschema.validate(NAMED, form)
-    for level in root_words.HOW_HARD_LEVELS:
-        jsonschema.validate(_naming(how_hard=level), form)
-    for wrong in ({key: value for key, value in NAMED.items() if key != "how_hard"}, _naming(how_hard="very hard")):
-        with pytest.raises(jsonschema.ValidationError):
-            jsonschema.validate(wrong, form)
-    # Every other choice has a branch of its own, which requires that choice's own pieces and never "how_hard"; a
-    # choice whose branch requires nothing is taken with the two parts every choice opens with.
-    asking = [branch["properties"]["choice"]["enum"] for branch in form["anyOf"] if "how_hard" in branch.get("required", ())]
-    assert asking == [["name_measures"]]
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({key: value for key, value in NAMED.items() if key != "measures"}, form)
+    # A choice whose branch requires nothing is taken with the two parts every choice opens with.
     for branch in form["anyOf"]:
         if not branch.get("required"):
-            jsonschema.validate({"choice": branch["properties"]["choice"]["enum"][0], "why": "one sentence"}, form)
+            jsonschema.validate({"choice": branch["properties"]["choice"]["enum"][0]}, form)
 
 
 def test_lists_the_planner_leaves_out_are_empty(root):
-    root.run([{"choice": "name_measures", "why": "nothing is limited", "measures": [MEASURE], "how_hard": "easy"}])
+    root.run([{"choice": "name_measures", "measures": [MEASURE]}])
 
     named = root.outcomes()[0]
     assert (named["limits"], named["truths"]) == ([], [])
@@ -261,7 +241,7 @@ def test_at_is_read_through_the_clock_tool_and_a_go_made_again_reads_it_as_the_c
     root.run([NAMED, NAMED], clock_readings=[first, second, cut_attempt])
     assert len(root.outcomes()) == 2
 
-    root.run([{"choice": "end", "why": "nothing further"}], clock_readings=[9000.0, 9100.0], continued=True)
+    root.run([NAMED], clock_readings=[9000.0, 9100.0], continued=True)
 
     assert [outcome["at"] for outcome in root.outcomes()] == [0.0, second - first, cut_attempt - first]
     reads = [event for event in root.events("tool_call") if event["tool"] == root_words.CLOCK]
@@ -297,43 +277,32 @@ def test_a_step_spends_only_when_its_exit_code_is_0(root):
     assert submissions["spent"] == sum(step["spent"] for step in steps)
 
 
-# -- an end with uses left ----------------------------------------------------------
+# -- no choice ends the root -----------------------------------------------------------
 
-END_GO = {"choice": "end", "why": "nothing further"}
+NOTHING_PRINTED = _carry_out("true")
 
 
-def test_an_end_with_uses_left_says_what_is_left_and_the_run_goes_on(root):
+def test_goes_that_add_nothing_do_not_stop_a_root_with_a_use_left(root):
     readings = [1000.0, 1010.0, 1020.0, 1030.0, 1040.0]
-    model = root.run([NAMED, _carry_out(PRINTS, truth="scorer"), END_GO, END_GO, END_GO], clock_readings=readings)
+    model = root.run([NAMED, _carry_out(PRINTS, truth="scorer"), NOTHING_PRINTED, NOTHING_PRINTED, NOTHING_PRINTED], clock_readings=readings)
     outcomes = root.outcomes()
 
-    for go in (3, 4, 5):
-        at = outcomes[go - 1]["at"]
-        assert outcomes[go - 1]["still_left"] == [
-            {"name": SUBMISSIONS["name"], "what": SUBMISSIONS["what"], "left": SUBMISSIONS["amount"] - 1, "seconds_left": TIME["amount"] - at}
-        ]
-        # The go still did nothing.
-        assert outcomes[go - 1]["nothing_done"] and outcomes[go - 1]["choice"] == "end"
-    # The root was asked again after every end: its stop rule, which read the last of them, did not end it.
+    assert all(outcome["choice"] == "carry_out" for outcome in outcomes[1:]) and "end" not in root_admit.ADMIT
+    # The root was asked again after every go: its stop rule, which read the last of them, did not end it.
     assert len(model.asked) == len(outcomes) + 1
     stops = {event["go"]: event["stop"] for event in root.events("stop")}
     assert stops[len(outcomes)] is False and not any(stops.values())
 
 
-@pytest.mark.parametrize(
-    "before_end, readings",
-    [
-        ([_carry_out(PRINTS, spends={"limit": "submissions", "amount": 3})], [1000.0, 1010.0, 1020.0]),
-        ([], [1000.0, 1000.0 + TIME["amount"] + 1.0]),
-    ],
-    ids=["no_uses_left", "time_used_up"],
-)
-def test_an_end_with_no_use_left_to_make_says_nothing_is_left(root, before_end, readings):
-    root.run([NAMED, *before_end, END_GO], clock_readings=readings)
-    ended = root.outcomes()[-1]
+def test_with_no_use_left_goes_that_add_nothing_do_not_stop_a_root_whose_measure_was_only_just_named(root):
+    spends_all = _carry_out(PRINTS, spends={"limit": "submissions", "amount": 3})
+    model = root.run([NAMED, spends_all, NOTHING_PRINTED, NOTHING_PRINTED], clock_readings=[1000.0, 1010.0, 1020.0, 1030.0])
+    outcomes = root.outcomes()
+    fits = {event["go"]: event["fit"] for event in root.events("fit")}
 
-    assert ended["choice"] == "end" and ended["nothing_done"]
-    assert "still_left" not in ended
+    assert not fits[len(outcomes)]["scarce_left"] and not any(line["stop"] for line in fits[len(outcomes)]["measures"].values())
+    assert len(model.asked) == len(outcomes) + 1
+    assert not any(event["stop"] for event in root.events("stop"))
 
 
 # -- the way of learning -----------------------------------------------------------
@@ -519,7 +488,7 @@ PRINTS_FOLDS = "python3 -c 'for fold, score in enumerate([21, 18, 24, 20, 23], 1
 def test_the_library_is_shown_from_what_the_root_holds_and_never_from_what_a_command_printed(root):
     single = {"measure": "error_on_heldout", "value": 0.21}
     again = {"measure": "error_on_heldout", "value": 0.18}
-    model = root.run([NAMED, _carry_out(PRINTS_FOLDS), _enter(2, [single]), _enter(2, [again]), _carry_out("ls -la /"), END, END])
+    model = root.run([NAMED, _carry_out(PRINTS_FOLDS), _enter(2, [single]), _enter(2, [again]), _carry_out("ls -la /"), NAMED, NAMED])
     outcomes = root.outcomes()
     facts = [root_view.library_facts(_summary(outcomes[:count])) for count in range(1, 7)]
 
@@ -537,9 +506,9 @@ def test_the_library_is_shown_from_what_the_root_holds_and_never_from_what_a_com
 
 def test_a_report_whose_numbers_standing_together_were_not_taken_is_a_fact_of_the_go_after_its_run():
     written = [{"where": f"folds[{index}]", "value": 0.2 + index / 100, "why": "only written"} for index in range(4)]
-    run = {"choice": "run", "why": "w", "commissioned": [{"child": "Counting", "request": {}, "taken": {"found": {}, "not_settled": {}, "needs": [], "rows": [], "written": written}}]}
+    run = {"choice": "run", "commissioned": [{"child": "Counting", "request": {}, "taken": {"found": {}, "not_settled": {}, "needs": [], "rows": [], "written": written}}]}
     assert root_view.library_facts(_summary([NAMED, run]))["last_report_unused"] == [{"episode": "Counting", "numbers": 4}]
-    assert root_view.library_facts(_summary([NAMED, run, END]))["last_report_unused"] == []
+    assert root_view.library_facts(_summary([NAMED, run, {"choice": "read_task", "found": {}}]))["last_report_unused"] == []
 
 
 def test_the_words_hold_no_list_of_the_librarys_tests():
@@ -574,8 +543,8 @@ def test_the_forecast_shown_is_the_estimators_fit_of_the_stop_rules_record_as_of
             _carry_out(PRINTS_SCORES),
             _enter(2, ENTRIES[:1]),
             _enter(2, ENTRIES[2:3], way="simulated"),
-            {"choice": "end", "why": "nothing further"},
-            {"choice": "end", "why": "nothing further"},
+            NOTHING_PRINTED,
+            NOTHING_PRINTED,
         ],
         clock_readings=[1000.0, 1010.0, 1600.0, 1700.0, 2500.0, 2600.0],
     )
@@ -585,15 +554,20 @@ def test_the_forecast_shown_is_the_estimators_fit_of_the_stop_rules_record_as_of
         shown, at = _standing(model.asked[go - 1]), record[go - 1]["outcome"]["at"]
         fitted = yield_estimator.fit(root_view.as_of_now(record[: go - 1], at), dict(yield_estimator.SETTINGS))
         assert shown["elapsed"] == at and shown["time_left"] == fitted["time_left"] == TIME["amount"] - at
+        # Each way is the estimator's own line; with no Episode built, running one and refining one cannot be chosen
+        # yet, and say so in place of an expectation.
         for way, standing in shown["ways"].items():
-            forecast = fitted["ways"].get(way)
-            one_more = {part: value for part, value in standing["one_more"].items() if part != root_view.ESTIMATE_ONLY}
-            assert one_more == {part: forecast[part] for part in root_view.ONE_MORE}
-        # No Episode is designed here, so the "design" line, and it alone, is marked as the root's own estimate.
-        assert [way for way, standing in shown["ways"].items() if root_view.ESTIMATE_ONLY in standing["one_more"]] == ["design"]
-        # Only the time differs from what the stop rule read after the last go: the ways' forecasts of gain do not.
+            line = root_view._way_shown(fitted["ways"][way])
+            if way in (yield_estimator.CHILD, yield_estimator.REFINE):
+                line = {**{part: value for part, value in line.items() if part != "one_more"}, "cannot_yet": standing["cannot_yet"]}
+                assert standing["cannot_yet"] in (root_view.NO_EPISODE_BUILT, root_view.NO_EPISODE_HAS_RUN), way
+            assert standing == {**line, "seconds": standing["seconds"]}, way
+        # Only the time differs from what the stop rule read after the last go: the ways' forecasts of gain do not,
+        # and what each measure's sheet says the stop reads is what the stop rule read, its seconds included.
         for way, forecast in fits[go - 1]["ways"].items():
-            assert shown["ways"][way]["one_more"]["expected_gain"] == forecast["expected_gain"]
+            assert fitted["ways"][way]["expected_gain"] == forecast["expected_gain"]
+        for name, line in fits[go - 1]["measures"].items():
+            assert line["known"] and shown["sheets"][name]["stop_reads"] == root_view._stop_said(line)
     assert fits[len(model.asked) - 1]["fitted"]
 
 
@@ -602,7 +576,6 @@ def test_the_forecast_shown_is_the_estimators_fit_of_the_stop_rules_record_as_of
 START = 1000.0
 SCORES = [0.21, 0.18, 0.24, 0.2, 0.23]
 MORE_SCORES = [0.19, 0.17, 0.2, 0.18, 0.21]
-END = {"choice": "end", "why": "nothing further"}
 # Each go of the run with the seconds from the start of the first go to its start. A calculation is entered through
 # scores_over_splits, a truth step is entered (observed), a simulation is entered, time passes with steps that ask
 # nothing, and the last truth step is taken with little time left.
@@ -622,11 +595,11 @@ WHOLE_RUN = [
     (_carry_out("true"), 6000.0),
     (_carry_out("python3 -c 'print(2/10)'", truth="scorer"), 6100.0),
     (_enter(14, [{"measure": "error_on_heldout", "value": 0.2}]), 6200.0),
-    (END, 6300.0),
-    (END, 6400.0),
-    (END, 6500.0),
+    (NOTHING_PRINTED, 6300.0),
+    (NOTHING_PRINTED, 6400.0),
+    (NOTHING_PRINTED, 6500.0),
 ]
-# The goes where only time passes: nothing in them is an enter, a run or an end.
+# The goes where only time passes: nothing in them is an enter or a run.
 ONLY_TIME = range(10, 15)
 
 
@@ -656,7 +629,7 @@ def test_a_whole_run_puts_evidence_in_its_column_and_prices_a_scarce_use_by_the_
     assert sheets[-1]["columns"]["calculated"]["latest"]["value"] == pytest.approx(sum(MORE_SCORES) / len(MORE_SCORES))
 
     shown = {go: _standing(request) for go, request in enumerate(model.asked, start=1)}
-    scarce = {go: standing["ways"]["observed"]["one_more"] for go, standing in shown.items()}
+    scarce = {go: shown[go]["ways"]["observed"]["one_more"] for go in ONLY_TIME}
     costs = [scarce[go]["cost"] for go in ONLY_TIME]
     for go in ONLY_TIME:
         spare = shown[go]["time_left"] - scarce[go]["uses_left"] * scarce[go]["seconds_per_use"]
@@ -743,11 +716,17 @@ def test_the_words_name_every_part_of_every_form():
         "a_new_piece_adds",
         "told_by",
         "stands_at",
-        "open",
-        "still_left",
-        "seconds_left",
-        "how_hard",
-        "estimate_only",
+        "established",
+        "fulfilled",
+        "lacking",
+        "stop_reads",
+        "uses_that_fit",
+        "not_tried",
+        "closed",
+        "added_to_established",
+        "meets",
+        "requirements",
+        *root_admit.MEETS_WORDS,
     }
     for part in parts:
         assert f'"{part}"' in root_words.INSTRUCTIONS, part
@@ -796,7 +775,7 @@ BROKEN_ITEMS = [
 
 
 def _note(*items):
-    return {"choice": "note", "why": "what the task provides", "items": list(items)}
+    return {"choice": "note", "items": list(items)}
 
 
 def _as_given(item):
@@ -835,7 +814,7 @@ def test_an_item_whose_words_from_the_statement_are_found_is_taken_on_them_and_a
 
 
 def test_a_design_whose_needs_cannot_be_used_does_nothing_and_says_why(root):
-    base = {"choice": "design", "why": "w", "name": "Counting", "settle": "s", "known": "k"}
+    base = {"choice": "design", "name": "Counting", "settle": "s", "known": "k"}
     wrong = [
         ([], "at least one need"),
         ([{"name": "x", "what": "w", "for": "f", "measure": "speed"}], "one of the measures"),
@@ -864,7 +843,6 @@ def test_a_note_and_a_first_use_are_attempts_of_the_situation_and_any_other_comm
 def test_a_design_built_around_two_items_hands_both_to_the_designing_episode_with_the_time(root):
     design = {
         "choice": "design",
-        "why": "words are to be counted",
         "name": "Counting",
         "settle": "How many words the files in data/ hold.",
         "needs": [{"name": "count", "what": "the count", "for": "to weigh it"}],
@@ -887,7 +865,6 @@ def test_a_design_built_around_two_items_hands_both_to_the_designing_episode_wit
 def test_an_item_seen_in_a_command_keeps_that_command_and_its_kept_output_and_both_go_with_it_wherever_it_is_handed(root):
     design = {
         "choice": "design",
-        "why": "words are to be counted",
         "name": "Counting",
         "settle": "How many words the files in data/ hold.",
         "needs": [{"name": "count", "what": "the count", "for": "to weigh it"}],
@@ -926,13 +903,13 @@ def test_an_item_seen_in_a_command_keeps_that_command_and_its_kept_output_and_bo
 
     # Every run of the Episode built is handed the same items.
     built = {"found": {"episode": "Counting"}, "not_settled": {}, "needs": []}
-    designed = {"choice": "design", "why": "built", "commissioned": [{"child": DESIGN_CHILD, "request": request, "taken": built}]}
+    designed = {"choice": "design", "commissioned": [{"child": DESIGN_CHILD, "request": request, "taken": built}]}
     run_message = msg_to_child("Counting", internal_summary({"task": TASK}, [*outcomes[:3], designed]), {"settle": "s", "for": "f", "given": {}})
     assert run_message["given"]["situation"] == message["given"]["situation"]
 
 
 def test_a_design_built_around_an_item_that_spends_a_limit_is_refused(root):
-    design = {"choice": "design", "why": "w", "name": "Submitter", "settle": "s", "needs": [{"name": "p", "what": "p", "for": "p"}], "known": "k", "built_around": ["scoring"]}
+    design = {"choice": "design", "name": "Submitter", "settle": "s", "needs": [{"name": "p", "what": "p", "for": "p"}], "known": "k", "built_around": ["scoring"]}
     root.run([NAMED, _note(SCORER_TOOL), design])
     refused = root.outcomes()[2]
 
@@ -944,16 +921,20 @@ def test_a_design_built_around_an_item_that_spends_a_limit_is_refused(root):
 # -- every output is kept whole where a later command reads it -----------------------------------------------------
 
 
-def test_an_older_output_is_one_line_naming_its_file_and_a_later_command_reads_the_file(root):
-    prints = "python3 -c 'for i in range(40): print(\"line\", i * 7)'"
-    model = root.run([NAMED, _carry_out(prints), *[_carry_out("true")] * 4, END_GO])
+def test_an_output_stays_shown_while_other_things_are_done_and_its_line_names_its_file(root):
+    # Long enough not to stand in its entry's own line, as a short output does.
+    prints = "python3 -c 'for i in range(80): print(\"line\", i * 7)'"
+    model = root.run([NAMED, _carry_out(prints), *[_carry_out("true")] * 4, NOTHING_PRINTED])
     outcomes = root.outcomes()
     later = _standing(model.asked[6])
     saved = outcomes[1]["saved"]
 
-    # Go 2 is older than the latest three carried-out commands: one line naming where its whole output is and its size.
-    assert all(step["go"] != 2 for step in later["carried_out"]) and "line 273" not in json.dumps(later)
-    assert f"output {saved['chars']} characters in {Path(saved['path']).name}; credit " in later["goes"][1]
+    # Four commands later, what go 2 printed is still shown, since "true" four times is one other thing tried; its
+    # line names where its whole output is and its size.
+    assert [step["go"] for step in later["carried_out"]] == [2, 6] and "line 553" in json.dumps(later["carried_out"][0])
+    [line] = [line for line in later["tried"] if line.startswith(f"- {prints!r}:")]
+    assert f"printed {saved['chars']} characters, kept whole in {Path(saved['path']).name}" in line
+    assert [line for line in later["tried"] if line.startswith("- 'true':")] == ["- 'true': 4 times (goes 3, 4, 5, 6); printed nothing; added nothing"]
     assert Path(later["saved_in"]) / Path(saved["path"]).name == Path(saved["path"])
     assert Path(saved["path"]).read_text() == outcomes[1]["output"] and saved["chars"] == len(outcomes[1]["output"])
     assert "look_back" not in root_admit.ADMIT and "look_back" not in root_words.INSTRUCTIONS

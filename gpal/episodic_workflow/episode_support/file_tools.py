@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,9 @@ from method_loop.episode_folder_run import supplied
 LINES_AT_ONCE = 400
 # The most matches one search answers with when the call names no number.
 MATCHES_AT_ONCE = 50
+# The most lines one search counts: a search counts the lines that hold its pattern up to this many, so its count
+# says how many it held back; a count of this many means at least this many.
+COUNTED_AT_MOST = 1000
 # The most problems, and the most things not read, a tested edit names; "more" and "more_not_read" say how many
 # there are past them.
 PROBLEMS_AT_ONCE = 5
@@ -114,19 +118,41 @@ async def patch_file(path: str, old: str, new: str) -> dict:
 async def search_files(pattern: str, path: str = ".", name: str | None = None, most: int = MATCHES_AT_ONCE) -> dict:
     """``{"pattern", "matches", "count", "error"}``: the lines that hold ``pattern``, a regular expression, in the
     files under ``path`` whose names fit the glob ``name`` when one is given, at most ``most``, each
-    ``{"path": the file's absolute path, "line": its number, "text"}``; "count", how many came back, so a count of
-    ``most`` may leave more unseen; "error", why the search failed (a pattern that is no regular expression). For
-    example ``await tools["search_files"]("rows above", name="*.py")`` gives ``{"pattern": "rows above",
-    "matches": [{"path": "/.../count.py", "line": 12, "text": "print('rows above 2.0:', n)"}], "count": 1,
-    "error": None}``."""
-    answered = await _call("search_tool", pattern=pattern, path=path, file_glob=name, limit=int(most))
-    matches = [
+    ``{"path": the file's absolute path, "line": its number, "text"}``; "count", how many lines hold it, counted up
+    to ``COUNTED_AT_MOST``, so a count above the matches says the rest were held back for their number; "error", why
+    the search failed (a pattern that is no regular expression). For example
+    ``await tools["search_files"]("rows above", name="*.py")`` gives ``{"pattern": "rows above", "matches":
+    [{"path": "/.../count.py", "line": 12, "text": "print('rows above 2.0:', n)"}], "count": 1, "error": None}``."""
+    # The wrapped tool counts only the lines it hands back, so it is asked for all it can count and the matches are
+    # the first of those.
+    answered = await _call("search_tool", pattern=pattern, path=path, file_glob=name, limit=max(int(most), COUNTED_AT_MOST))
+    found = _matches(answered)
+    count = answered.get("total_count")
+    return {"pattern": pattern, "matches": found[: int(most)], "count": max(count, len(found)) if isinstance(count, int) else len(found), "error": _error(answered)}
+
+
+# A line found, in the wrapped tool's dense form: two spaces, its number, a colon and a space, and its text.
+_DENSE_ROW = re.compile(r"^  (\d+): (.*)$")
+
+
+def _matches(answered: dict) -> list[dict]:
+    """Each line the wrapped search tool found, ``{"path", "line", "text"}``. From five lines up it answers them in a
+    dense text, "matches_text", each file's path on a line of its own and each line found under it as
+    ``  <number>: <text>``, in place of its list "matches"; both are read, so the lines come back however many."""
+
+    listed = [
         {"path": match.get("path"), "line": match.get("line"), "text": match.get("content")}
         for match in answered.get("matches") or []
         if isinstance(match, dict)
     ]
-    count = answered.get("total_count")
-    return {"pattern": pattern, "matches": matches, "count": count if isinstance(count, int) else len(matches), "error": _error(answered)}
+    path, dense = None, []
+    for row in (answered.get("matches_text") or "").splitlines():
+        found = _DENSE_ROW.match(row)
+        if found and path is not None:
+            dense.append({"path": path, "line": int(found.group(1)), "text": found.group(2)})
+        elif not found:
+            path = row
+    return listed + dense
 
 
 async def _call(tool: str, **arguments: Any) -> dict:

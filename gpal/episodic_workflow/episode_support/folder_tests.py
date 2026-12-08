@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from gpal.episodic_workflow.episode_support.answers_shown import answers_shown_written_out
 from gpal.episodic_workflow.episode_support.episode_folder_static import static_reading
 from gpal.episodic_workflow.episode_support.episode_graders import CRITERIA
 from gpal.episodic_workflow.episode_support.functions_repeat import functions_repeat
@@ -93,6 +94,9 @@ CHILD_RUNS = "the runs of its children"
 WORTH = {
     "reads_clean": 1.0,
     "form_asks_what_check_requires": 2.0,
+    # The model service does not hold a model to its form; in a real run a model shown no answer written out answered
+    # with no "choice" 67 times of 74, every go refused, and the run brought back nothing. No scripted test saw it.
+    "answers_are_shown_written_out": 2.0,
     "a_go_can_be_made_of_each_choice": 1.0,
     "summary_carries_what_the_task_returns": 2.0,
     "credit_reads_what_the_summary_holds": 2.0,
@@ -143,6 +147,13 @@ TESTS: dict[str, dict[str, Any]] = {
         "needs": (LOADS,),
         "about": "Whether the task's own check admits, at the first try, an answer made from what its answer form "
         "requires.",
+    },
+    "answers_are_shown_written_out": {
+        "level": "scripted",
+        "reads": (TASK,),
+        "needs": (LOADS,),
+        "about": "Whether what each ask shows the model holds, for each choice of step, one answer written out whole "
+        "as a JSON object that the task's own check admits, and no answer written out that it refuses.",
     },
     "a_go_can_be_made_of_each_choice": {
         "level": "scripted",
@@ -454,6 +465,14 @@ def _form_asks(state: _State) -> tuple:
         if said:
             by_file[TASK] = " ".join(said)
     return share, by_file, {"asks": len(asks), "admitted_at_first_try": first}
+
+
+def _answers_shown(state: _State) -> tuple:
+    run = _scripted(state)
+    if not run["shown"]:
+        raise _Waiting([f"a scripted go that asks the model; {run['ended']}"])
+    read = answers_shown_written_out(run["shown"])
+    return read["share"], ({TASK: read["said"]} if read["said"] else {}), read["numbers"]
 
 
 def _ended_against_the_folder(run: dict) -> bool:
@@ -781,6 +800,7 @@ def _criteria_in_the_real_run(state: _State) -> tuple:
 _MAKERS: dict[str, Callable[[_State], tuple]] = {
     "reads_clean": _reads_clean,
     "form_asks_what_check_requires": _form_asks,
+    "answers_are_shown_written_out": _answers_shown,
     "a_go_can_be_made_of_each_choice": _each_choice,
     "summary_carries_what_the_task_returns": _summary_carries,
     "credit_reads_what_the_summary_holds": _credit_reads,

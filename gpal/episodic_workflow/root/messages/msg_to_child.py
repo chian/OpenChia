@@ -68,8 +68,8 @@ absolute path of the built folder, which the root's model is never shown),
 "message" (what a run of that Episode is sent: its last run's, or one built
 from the choice's "run" the way a run choice's message is built), "run" (its
 last ended run as the system hands it, left out when it has never run),
-"refine_for" (the root's own weights) and "why". It is given them as they
-stand and asked for every piece it offers.
+and "refine_for" (the root's own weights). It is given them as they stand and
+asked for every piece it offers.
 """
 
 from __future__ import annotations
@@ -93,7 +93,7 @@ REFINE_CHILD = "refine_child"
 OWN_CHILDREN = (DESIGN_CHILD, REFINE_CHILD)
 # What the root asks of refine_child: every piece it offers; and the pieces of its request it is given as they stand.
 REFINE_ASKED = ("settings", "about_the_episode")
-REFINE_PIECES = ("episode", "folder", "message", "run", "refine_for", "why")
+REFINE_PIECES = ("episode", "folder", "message", "run", "refine_for")
 # The piece of a design choice naming the measures the new Episode's report is to hold task scores for; left out, all
 # of them.
 SCORES_FOR = "scores_for"

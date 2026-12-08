@@ -119,10 +119,15 @@ is simply a module of that Episode.
 
 `fit(record, settings)` receives one entry per go:
 
-    {"go": int, "credit_before": float, "credit_after": float, "outcome": dict}
+    {"go": int, "credit_before": float, "credit_after": float, "outcome": dict, "seconds": float or None}
 
-It returns a dict with `"fitted"` (a bool), `"expected_next_gain"` and `"upper"`,
-and may add more. Once fitted, the last two are finite numbers; before that they
+`"seconds"` is the real time the go took, the runs of the children it
+commissioned included and no pause of a run that was cut off and continued in
+it; it is `None` for a go whose record lacks it. So an estimator can read real
+time with no pause in it.
+
+`fit` returns a dict with `"fitted"` (a bool), `"expected_next_gain"` and
+`"upper"`, and may add more. Once fitted, the last two are finite numbers; before that they
 may be `None`. `FORMULA` says in words which formula is fitted, and `SETTINGS`
 holds the parameters that can be tuned; the Episode's own `SETTINGS` go to both
 functions. `should_stop(fit_result, settings)` is not consulted until `fit` has
@@ -408,16 +413,15 @@ that carries what the model gave. There is no asking again inside it.
 reply has, in the order a reply opens with them, and a piece that one choice
 needs is required by the `anyOf` branch that choice falls in, so the model
 service is told of it (as the root's own `CHOICE_SCHEMA` does). For a choice
-among "look", "write" and "end", where a write needs its path and its text:
+among "look", "write" and "check", where a write needs its path and its text:
 
     {"type": "object",
-     "properties": {"choice": {"type": "string", "enum": ["look", "write", "end"]},
-                    "why": {"type": "string"}},
-     "required": ["choice", "why"],
+     "properties": {"choice": {"type": "string", "enum": ["look", "write", "check"]}},
+     "required": ["choice"],
      "anyOf": [{"properties": {"choice": {"enum": ["write"]},
                                "path": {"type": "string"}, "text": {"type": "string"}},
                 "required": ["path", "text"]},
-               {"properties": {"choice": {"enum": ["look", "end"]}}}]}
+               {"properties": {"choice": {"enum": ["look", "check"]}}}]}
 
 It goes to the model service with the question. A form that leaves such a piece
 out lets the service answer that choice without it, and `admit` then refuses
@@ -432,9 +436,8 @@ give, each with its kind (`"text"`, `"number"`, `"whole number"`, `"yes or no"`,
 the piece text that is one of them, and the form lists those very words), and `"choices"` names each step with the pieces it
 `"requires"` and `"may"` give (`"choice"` names the piece that holds the step,
 `"choice"` when left out). The form above is
-`form_and_check({"requires": {"why": "text"}, "choices": {"look": {}, "write":
-{"requires": {"path": "text", "text": "text"}}, "end": {}}})`, with one branch
-per step. `admit` returns the step, its pieces and the optional ones given,
+`form_and_check({"choices": {"look": {}, "write": {"requires": {"path": "text",
+"text": "text"}}, "check": {}}})`, with one branch per step. `admit` returns the step, its pieces and the optional ones given,
 leaving out pieces not named for that step, or raises `Rejection` at the first
 thing wrong (not an object, an unknown step, a required piece missing or empty
 text, a piece of the wrong kind). `then`, the Episode's own further check, is
@@ -461,8 +464,9 @@ run.
 An object in a form that does not say whether it may hold further keys is sent
 saying that it may (`"additionalProperties": true`), which is what JSON Schema
 means by saying nothing. A live service read the silence as "no further keys":
-sent the form above, two models ended every reply after `"why"`, without the
-command or the measures the choice needed, eighteen times in eighteen; sent with
+sent a form of this shape, two models ended every reply after its first keys,
+without the command or the measures the choice needed, eighteen times in
+eighteen; sent with
 `"additionalProperties": true`, all eighteen replies were whole.
 
 The form is sent because asking only for "a JSON object" does not say which
@@ -694,7 +698,12 @@ triggers each:
   (`scripted_goes`), needing a folder that loads:
   `form_asks_what_check_requires` (task.py, episode.py, read_from_parent,
   internal_summary: the task's own check admits an answer made from what its
-  form requires); `a_go_can_be_made_of_each_choice` (those and credit.py, the
+  form requires); `answers_are_shown_written_out` (task.py, `answers_shown`: in
+  what each ask shows its model, one whole answer stands written out for each
+  choice, as a JSON object the task's own check admits, and a written-out answer
+  the check refuses counts against it; a model shown its steps only in words
+  leaves the choice out and has most of its goes refused);
+  `a_go_can_be_made_of_each_choice` (those and credit.py, the
   yield estimator and its settings file); `summary_carries_what_the_task_returns`
   (the first four); `credit_reads_what_the_summary_holds` (those and credit.py);
   `report_is_one_a_run_takes` (those and final_to_parent);
@@ -1100,7 +1109,8 @@ reading the report each sends at its end. Its `TOOLS` bind `ask_model`,
 own folder: `task.py` holds `go` and the carrying out of each choice;
 `task_words.py` the instructions (`INSTRUCTIONS`), the forms and their examples
 (`READ_TASK_SCHEMA`); `task_view.py` what it is shown at a go (`as_of_now`, the
-compact view); `task_shorter.py` how that view is shown shorter still when it
+compact view); `task_tried.py` the list of what it has tried and what its
+commands printed; `task_shorter.py` how that view is shown shorter still when it
 is longer than `"whole_view_chars"`; and `task_admit.py` the checks of each
 choice (`ADMIT`, `CHOICE_SCHEMA`).
 
@@ -1108,12 +1118,38 @@ choice (`ADMIT`, `CHOICE_SCHEMA`).
 asks for one choice with `CHOICE_SCHEMA`, whose names are those of `ADMIT`. The
 choices come in no fixed order, and each can be made at any go:
 
-- `name_measures`: name the measures, the subject and the conditions, the limits
-  and truths, and say how hard the task is (below).
+- `name_measures`: name the measures, the subject and the conditions, what must
+  be handed in, the limits and truths (below).
 - `note`: suss out what the task provides, as items of the root's situation (below).
 - `read_task`: one fixed question is put to the task statement, with
   `READ_TASK_SCHEMA`; each entry found is marked with whether the sentence it
   quotes is in the statement.
+- `read_requirements`: the outlet a refusal points to. The task statement is read
+  again, once in a run, by a reader shown only the statement and one fixed
+  question and nothing of the run (so a reading cannot be fitted to the evidence
+  the run happens to have), for three different readings of its subject and
+  conditions in ONE reply (`READ_REQUIREMENTS_SCHEMA`). One reading asked again of
+  the same model is no second look: on real statements it gave a wrongly named
+  subject again in half its readings and dropped a real condition in others,
+  while three readings asked for at once have to differ and a restriction the
+  statement states plainly stood in nearly all of them. Code offers a reading
+  only when every entry of it is found in the statement (case and spacing
+  ignored for where two entries overlap, `task_admit.readings_made`), shows
+  readings that restrict the same once, and changes nothing the root holds. A
+  reply that leaves no reading is a go that did nothing and does not use up the
+  run's reading. From then on the view shows, under `"task_read_again"`, each
+  reading in one line with what it keeps, leaves out and adds of what the root
+  holds, and for each requirement held, which readings hold it. What must be
+  handed in is no reading's: it stays as named.
+- `take_reading`: `"reading"` is a number; the root holds from that go on the
+  subject and conditions of that reading, or with 0 what it named at its first
+  go, always applied to what the first go named: a requirement it named that the
+  reading holds, by overlap of the quoted words in the statement, keeps its name
+  and what entries showed for it; one the reading does not hold is left out; one
+  it adds stands as `not_looked` on entries already made. Rows are weighed
+  against what is held from then on, and a built Episode is handed what is held.
+  It may be chosen again with another number at any later go: the readings are
+  fixed, and the root writes none of its own.
 - `design`: commission the designing Episode (next section) to write a new
   folder under a new name, or a revision of a built one (`"revise"`,
   `"went_wrong"`), for a list of `"needs"`, each `{"name", "what", "for"}` and
@@ -1156,11 +1192,8 @@ choices come in no fixed order, and each can be made at any go:
 - `carry_out`: run one exact command itself with `run_command`, naming the truth
   it asks and what it spends of a limit of uses, when it does.
 - `enter`: name measurements that one carried-out command printed (below).
-- `end`: a go that does nothing. It does not end the root; only its stop rule
-  does. When the estimator's fit as of now names limits under `"scarce_left"`
-  (uses left, and time not up), the outcome lists each under `"still_left"` with
-  its name, what is limited, how many are left and the seconds left when known,
-  since the stop rule will not end the root while one can still be made.
+
+No choice ends the root; only its stop rule does.
 
 An answer that cannot be used is a go that did nothing, holding what was given
 and why. Every outcome holds `"at"`, the seconds from the start of the first go
@@ -1169,50 +1202,59 @@ A command a cut-off go began and never saw come back stands under `"cut_off"`
 until a `carry_out` names it; naming it the first time holds it back, since it
 may already have run.
 
-**What it sets up from the task statement.** `name_measures` names five lists,
+**What it sets up from the task statement.** `name_measures` names six lists,
 every entry quoted from the statement: an entry of the subject is the
 statement's own words, and every other entry holds them in
 `"quoted_from_task"`:
 
 - measures: the quantities the work is judged on, each with `"better"`,
-  `"without_work"`, `"target"`, `"change_that_matters"` and `"weight"`;
+  `"without_work"`, `"target"` (the best result the task could ask for: the
+  threshold the statement states when it states one, otherwise the best value
+  possible, not what the root expects to reach), `"change_that_matters"` and
+  `"weight"`;
 - subject: runs of the statement's words that name the particular thing the
   result concerns (a study, a dataset, a file, a model, an experiment);
 - conditions: each condition the statement puts on what counts, `{"name",
   "quoted_from_task"}`, each once, `[]` when it puts none;
+- handed_in: what the statement says must be handed in for the work to be
+  judged (where, in what form), each entry in the form of a condition,
+  `{"name", "quoted_from_task"}`, `[]` when it names nothing; no entry shares a
+  condition's name or is called `"subject"`;
 - limits: what the task allows only so much of, in `"uses"` or in `"seconds"`,
   at most one in seconds;
 - truths: what the task returns during the work that tells about one measure or
   more, its `"measure"` one measure's name or a list of names, each naming the
   limit of uses one asking spends, or null when asking is free.
 
-Code checks each: within a list the names differ, the conditions too, a
-measure's target is on the better side of `"without_work"`, a truth names
-measures named with it, none of them twice, and a limit in uses named with it,
-and the `"quoted_from_task"` of every measure, limit and truth is in the
-statement (a run of spaces and line breaks counts as one space). The
-`"subject"` and `"conditions"` are kept as the model gave them, `[]` when left
-out; code looks for each entry's words in the statement, the outcome's
-`"parts_found"` names those it found (`"subject[0]"`, `"conditions[1]"`), which
-alone sussing credit pays for, and its `"parts_not_found"` says of each other
-where code looked. Once made, the measures, subject, conditions, limits and
-truths are fixed: naming them again keeps the first. For example, the measure
+Code checks each: within a list the names differ, the conditions and the
+`handed_in` entries too, a measure's target is on the better side of
+`"without_work"`, a truth names measures named with it, none of them twice, and a
+limit in uses named with it, and the `"quoted_from_task"` of every measure,
+limit and truth is in the statement (a run of spaces and line breaks counts as
+one space). The `"subject"`, `"conditions"` and `"handed_in"` are kept as the
+model gave them, `[]` when left out; code looks for each entry's words in the
+statement, the outcome's `"parts_found"` names those it found (`"subject[0]"`,
+`"conditions[1]"`, `"handed_in[0]"`), which alone sussing credit pays for, and
+its `"parts_not_found"` says of each other where code looked. Once made, the
+measures, subject, conditions, `handed_in`, limits and truths are fixed: naming
+them again keeps the first. Only the subject and the conditions can move
+afterwards, and only to a reading of the statement made by `read_requirements`
+(above). The words say outright what a subject is not (`SUBJECT_IS_NOT_A_NAME`):
+the name of the benchmark, competition, quiz or question set, a title, or the
+file the answer goes in; replayed on recorded first goes, a root named its
+task's title as the subject in six of eight without that sentence and in none
+of eight with it. For example, the measure
 `error_on_heldout`, lower better, 1.0 without work and a target of 0.15, with
 the subject "the held-out files" and no conditions; a statement that asks "How
 many otters did the 2015 survey of Mill Brook count, counting only adults?"
 gives the measure `otter_count` with the subject "the 2015 survey of Mill
-Brook" and the condition `adults_only`, "counting only adults"; the
-limit `submissions`, 3 uses, quoted from "You may submit to the scorer at most
-3 times."; and the truth `scorer`, which tells about `error_on_heldout` and
+Brook" and the condition `adults_only`, "counting only adults"; a statement
+that also says "Write the count in answer.txt." gives the `handed_in` entry
+`answer_file`; the limit `submissions`, 3 uses, quoted from "You may submit to
+the scorer at most 3 times."; and the truth `scorer`, which tells about `error_on_heldout` and
 spends one of `submissions`.
 
-With them `name_measures` states `"how_hard"`, one of `"easy"`, `"medium"` or
-`"hard"`: how hard the root judges the task to be. It is required (the form
-sent with the ask, `CHOICE_SCHEMA`, requires it of `name_measures` alone and
-names its three values), recorded in the go's outcome and fixed with the
-measures; a `name_measures` without one, or with another value, is a go that did
-nothing, as one whose measures cannot be used is. It sets where what the yield
-estimator expects of an Episode starts (below).
+A `name_measures` whose measures cannot be used is a go that did nothing.
 
 **What it susses out of its situation.** What the root establishes about what
 the task provides becomes items of its situation, beside its measures for the
@@ -1336,7 +1378,24 @@ measurement of an entry counts, the test's grader fills its sheet and the entry
 becomes a row holding that sheet; any other entry is listed under `"written"`
 with one sentence for each measurement that does not count, ending with what
 would (for example, "the command of go 19 did not print 2; carry out a command
-that works it out and prints it, then enter from that go"). The way of an enter
+that works it out and prints it, then enter from that go"). An entry may also hold `"meets"`, which says, for the
+subject, for each condition and for each `handed_in` entry by its name, either
+`{"go", "text"}`, the go of a carried-out command and words copied exactly from
+what it printed, or one of the words `nothing_there` (looked, and it is not
+met), `not_looked` or `could_not_look`. Code looks for the words in that go's
+output and not in its command's text; where they are found the requirement is
+shown met, with the go, the words, the command and the file that keeps its
+output (`"shown_by"`). A requirement the entry leaves out is `not_looked`,
+written by code, and words that are not found show nothing; neither refuses the
+entry. From the second time in a row that the subject or a condition is not
+shown, the reason said for it ends with what the trouble might mean: the
+evidence may not meet it, or it may have been named or read wrongly, and then
+no line will show it. It points to the outlet: before the task was read again,
+`read_requirements`; after, by what code finds, either that every reading
+holds this requirement, so it is the evidence that does not meet it, or which
+readings do not hold it, to choose between with `take_reading`. The count starts
+again once the requirement is shown. The model's own `"meets"` is kept beside what code read of it, under
+`"meets_said"`. The way of an enter
 is calculated or simulated as it names. When the step asked a truth it is
 observed, whatever the model said. An enter may also name `"truth"`: a truth
 whose returned results the step's command read. Code checks what it can, that
@@ -1357,7 +1416,7 @@ pays for what the root has sussed out of its situation: an item weighs 0.5
 once sussed out and 0.5 more once a command has used it, and each part whose
 words code found weighs 0.25 more (`"part"`, read from `"parts_found"`): of an
 item, its `"can_show"` for each measure, its `"covers"` and its `"leaves_out"`;
-the subject, once, and each condition. The situation's share is `1 - 1/sqrt(1 + held)`, and its
+the subject, once, each condition, and each `handed_in` entry. The situation's share is `1 - 1/sqrt(1 + held)`, and its
 sheet says what one more part adds (`"a_part_adds"`), and under
 `"subject_and_conditions"` the weight and number of those parts. With one
 measure of weight 1 named (scale 3) and nothing else, a subject and two
@@ -1393,7 +1452,27 @@ observed row counts as calculated. The sheet shows `stands_at`, the latest value
 of the task scores that move the measure, beside the measure's `without_work` and
 `target`, so a value entered in another unit than the measure's own (a share for a
 measure that is a count) shows where it is read. A task score is a row's way,
-test, value and certainty, and the same again adds nothing. Each statistical
+test, value and certainty, and the same again adds nothing. A task score weighs
+its certainty times the share of it that counts for what it shows of the
+requirements named, the subject, each condition and each `handed_in` entry. A row
+the run worked out itself (calculated or simulated) by an enter counts by the
+share of those requirements its `"meets"` shows met (`credit.shown_share`),
+each requirement not shown met counting the setting `nothing_shown_counts` (a
+quarter), so a row with nothing shown counts for a quarter of what one with all
+shown does. A row entered as
+observed, which a truth of the task returned, counts whole, and so does a row that
+holds no reading of requirements (none was named, or a built Episode reported
+it). The sheet's `"requirements"` part says, for each requirement named, what
+shows it met in the latest row that shows it (the go and the words), else the
+word the latest row gave, with `"rows_showing_it"`, how many rows show it met of
+how many hold a reading of it. The sheet's `"established"` part says how far the
+measure stands toward its target, from 0 to 1: the highest, over the rows that
+move it, of the row's progress (how far its value has moved from `without_work`
+toward `target`) times the row's weight in its column; it holds that row's
+`score`, `progress`, `weight`, `certainty`, `requirements_shown` (the share
+shown met) and `not_shown` (the requirements it does not show met), `test`,
+`way` and `go`, and is 0 with no score while no row moves the measure. The stop
+rule reads it (below). Each statistical
 test states how certain its sheet is in its own way (`TESTS` names each test's
 interpretation beside its grader, read for the measure's way from
 `"without_work"` to `"target"`): scores over splits and a count out of a number
@@ -1418,7 +1497,8 @@ down to 0.3, with a later truth of 0.344, weighs 1 - 0.028 / 0.8 = 0.965; one of
 credit can fall at the go a truth shows a confident forecast wrong: a
 `scores_over_splits` forecast of 0.877, certainty 0.99, on that measure, answered
 by a truth of 0.0, brings the credit from 0.060 to 0.038. The yield estimator
-registers that go with its gain below 0 (below).
+registers that go with its change in credit below 0, and reads the change in
+how far each measure is established as it is, whether above or below 0 (below).
 
 A column's `knowing` is `1 - 1/sqrt(1 + held)`, `held` being the sum of its
 task scores' weights. The columns combine as an offset product, `(product of (1
@@ -1449,8 +1529,8 @@ for filling that empty column.
 
 For example, with `error_on_heldout` and the scorer above: five hold-out splits
 that scored 0.21, 0.18, 0.24, 0.20 and 0.23, entered through
-`scores_over_splits`, give a calculated task score, what the measures hold 0.08
-and, with nothing sussed out, credit 0.044; a simulated 0.19 brings the credit
+`scores_over_splits` with each entry showing the subject met, give a calculated
+task score, what the measures hold 0.08 and, with nothing sussed out, credit 0.044; a simulated 0.19 brings the credit
 to 0.08; a submission the scorer returned 0.23 for brings what the measures hold
 to 1.18 and the credit to 0.645, with moving (1.0 - 0.23) / 0.85 = 0.91,
 counted in full since the scorer returned it, and a gap of 0.23 - 0.212 =
@@ -1462,73 +1542,93 @@ scores of a run's own model far above the target, on a measure no truth names,
 make it known 0.11 and so count as moving it 0.11 of the way: the measures hold
 0.35 of 3, where counting the whole move had given 1.22.
 
-**Yield estimator and stop: `root/yield_estimator.py`.** The estimator reads
-credit, go by go. Every go is registered with the credit it added; only a go on
-which nothing could happen (its request refused before it reached the model, a
-choice that could not be used, a view too long to send), which names no
-choice, is no observation, and only its time and what it spent are read. A go
-whose credit fell is registered with that gain below 0: its way's fit reads it
-as it is, what a way is expected to add is never below 0, and it is no rise of
-credit and adds nothing to what an untried way holds. An enter is an attempt of
-the way it names, a run an attempt of the way `"child"`, a design of `"design"`
-and a refine of `"refine"` (what the designing and refining Episodes earn is
-part of the credit, so those goes add to it), sussing out an item and a
-carried-out command that was the first use of one (its outcome names it under
-`"first_use_of"`) attempts of the way `"situation"`, which uses nothing up, and
-an end an idle go; other registered goes are attempts of no way. The fit is
-made once more than 2 goes are registered. Each way is fitted from its own
-attempts alone: the share of what is left that one attempt earns (fitted by
-weighted least squares through the origin, starting from imagined attempts),
-times how often the way's attempts and the end goes are attempts of it, times
-what is left to earn. Nothing is expected of a way not yet tried, `"child"`
-among them, but for two. `"design"`: each of its imagined designs gained the
-starting value the setting `episode_starts_at` gives for the `"how_hard"` the
-root named (0.1 for easy, 0.2 for medium, 0.3 for hard, in the units of the
-credit) in place of `imagined_share` of the most the credit can hold. So from
-the go after the measures are named, fitted or not, the `"design"` line holds the
-root's own estimate: that value times what is left to earn over the most, times
-the share of goes working. Once designs are made they are fitted in with those
-imagined designs as any way's attempts are, and the record takes over as the
-imagined weight fades. A naming with no `"how_hard"` (only made-up records have
-one) leaves `"design"` like any way. While no Episode has been designed, the
-root is shown the line marked `"estimate_only"`, saying it is its own estimate
-from when it named its measures. `"refine"`: each imagined refine gained
-`refine_starts_at` (0.1), and the fit is taken times how much of that a built
-Episode stands to gain, worked out by code from the record
-(`yield_estimator.refine_need`): all of it for an Episode whose run reported
-and that was never refined; for one refined, nothing, unless its latest run
-came after the refine and spent a share of its time after its last gain
-(`settings_replay.last_gain` over its goes' `seconds`, each go counting the same
-where a go holds none), then that share. The line shows the largest and names
-its Episode under `"episode"`. On one measure of weight 1 (the credit holds at
-most 3) named hard, before any design the `"design"` line expects 0.3 and
-neither `"child"` nor `"refine"` expects anything; after a design whose share
-was 0.3, `"design"` expects 0.185; after a first run that spent 0.6 of its time
-after its last gain, `"child"` is fitted from that run and `"refine"` expects
-0.096 for that Episode; after a refine, `"refine"` expects 0; and after a later
-run that spent half its time after its last gain, 0.036. Work by hand that has
-added nothing falls below the `"design"` line go by go and never moves it. Each
-way also has the seconds one use takes, the goes leading up to it included.
+**Yield estimator and stop: `root/yield_estimator.py`.** The stop reads, for
+each measure the root named, how far it is established toward its target: the
+sheet's `"established"` (above), from 0 to 1. The record the root is shown holds
+it after each go under `"established"`; the record the stop rule reads holds
+whole outcomes, and it is worked out of them through
+`internal_summary.established_by_go`. Every go that names a choice is
+registered. A go on which nothing could happen (its request refused before it
+reached the model, a choice that could not be used, a view too long to send)
+names no choice and is no observation: it is left out of everything, its
+seconds too, so the fit is what it would be without it.
 
-The root's work by its own hand, the commands it carries out and the entering of
-their task scores (`yield_estimator.by_hand`), is fitted the same way over its
-own goes and the end goes, under `"by_hand"`: how many goes, how many added
-credit, what they added in all, and what one more is expected to add, which
-falls as goes that add nothing pile up. A go by hand that added nothing says
-nothing against a way never tried: it does not wear down what an untried way
-(a child, say) is taken to hold. `since_credit_rose(record)` gives the
-registered goes and the seconds since the credit last rose. On a real record a
-root made 74 goes, 46 of them commands carried out by hand, with its credit at
-0 throughout; registering only enters and runs, it had registered nothing, and
-at its 64th go every way stood untried and nothing was fitted. Rebuilt with
-this code, at that go the root is shown its credit 0.0, 63 goes and 1,816
-seconds since its credit last rose, work by hand of 39 goes of which none added
-credit, expected to add 4e-07 (hopeful end 0.0007), and an untried way (the
-child among them) still holding 0.75.
+Each measure has its own estimator, the library's completion estimator
+(`numeric_control_library/completion.py`, as the designing Episode binds it) on
+that measure's established, from 0, with the target 1. Each registered go is an
+observation of the signed change in established it made, a zero included, at the
+real time it ended. That time is read from the `"seconds"` the runner hands with
+each entry of the record: the run starts at 0, and each registered go's end
+stands at the sum of the seconds of the registered goes through it, so a pause
+of a run that was cut off and continued never counts and a child's run counts as
+the time it took. The estimator reads time in the mean real time of one
+observation over the history, never in the length of the first go. It forecasts
+what the next go adds as a band, `"expected_next_gain"` and `"upper"`, limited by
+what is left to the target and exactly 0 at the target. A forecast that is not
+known (a record whose goes hold no seconds, a fit that cannot be made) is no
+zero and never a stop.
+
+A measure says stop when its band is known and its upper bound is at or below
+`continuation_cost` (0.005): it is fulfilled, either because it stands at its
+target (`"at_target"`, the forecast then exactly 0) or because it has stopped
+moving for long enough that more is unlikely (`"stopped_moving"`). Otherwise it
+is lacking. `uncertainty_alpha` (0.05) sets the certainty of the band, and the
+`SETTINGS` are `continuation_cost`, `uncertainty_alpha`, `first_share` and
+`stopped_paying_share` (both below), each to be tuned. `continuation_cost` sets how long the root goes on without
+gain: with goes of equal length, about 35 from nothing established and 25 from
+0.8.
+
+The root is stopped when every measure it named says stop, and never before a
+measure is named. Two things are kept besides: it is never stopped while a limit
+of uses with a known amount has uses left and the time the task allows is
+unknown or not used up, since a scarce use left unused at the end is worth
+nothing; and it is stopped once the time the task allows is known and used up.
+No choice of the root's model stops it and nothing counts goes. `fit` gives
+`"fitted"` when a measure is named and a go is registered, and its
+`"expected_next_gain"` and `"upper"` are the largest over the measures whose band
+is known, 0 when none is; `"measures"` holds each measure's line (established,
+band, whether it is known and why not, what is left to the target, whether it
+says stop and how it is fulfilled, and the way of the latest go that raised it).
+
+Each way the root works by, `"observed"`, `"calculated"`, `"simulated"`,
+`"child"`, `"situation"`, `"design"` and `"refine"`, and its work by hand, the
+commands it carries out and the entering of their task scores
+(`"by_hand"`), has its own record, for steering only and never the stop. An enter
+is an attempt of the way it names, a run an attempt of `"child"`, a design of
+`"design"` and a refine of `"refine"` (what the designing and refining Episodes
+earn is part of the credit, so those goes add to it), and sussing out an item
+and a carried-out command that was the first use of one (its outcome names it
+under `"first_use_of"`) attempts of `"situation"`, which uses nothing up; other
+registered goes are attempts of no way. The record of a way holds its goes, how
+many added credit, what they added to the credit (credit after less before, a
+zero and a fall included), what they added to each measure's established, and
+what one more is expected to add, `"expected_gain"`. That is the library's
+accumulation estimator (`numeric_control_library/accumulation.py`) on the way's
+own goes, with what was left to earn before each of them and what is left now,
+starting from `first_share` (0.25) of what was left before its first go: a way
+that keeps earning nothing loses what it is expected to add, and one that
+earned lifts it. A way never tried is expected to add what that starting value
+alone gives, `first_share` of what is left now, and is shown as not yet tried;
+a way that is closed has no expectation and is shown closed, with why. Each way
+also has the seconds one use takes, the goes leading up to it included.
+
+A way has stopped paying when it is open, has had a go, its last go added
+nothing, and what one more is expected to add is under `stopped_paying_share`
+(0.05) of what the best other open way is expected to add. The numbers alone
+moved no choice in replays of recorded goes, so the view then ends with two
+plain lines made from them: how many of that way's goes in a row added nothing,
+with "Do not carry out another command like those on this go.", and "Choose one
+of:" with the ways still open. Nothing is closed or refused by code: the choice
+stays the model's.
 
 A way is scarce when it spends a limit of uses: observed, when a truth it asks
-spends one. A scarce use costs what waiting could still add. While no free way
-has an expectation yet, that is taken at its most (what is left to earn, in the
+spends one. Uses left are the limit less what the carried-out steps spent. A free
+way, and work by hand, is open unless the time left is known and less than one
+use of it has taken. The scarce way is open while it has uses left and any time
+is left, however long a use has taken.
+
+A scarce use costs what waiting could still add. While no free way has an
+expectation yet, that is taken at its most (what is left to earn, in the
 share of the time allowed that is still to spare), so a run's first scarce uses
 are its dearest and are not free for want of an expectation. The time to spare
 is the time left less the time the remaining scarce uses need. Each open free
@@ -1546,62 +1646,80 @@ submission taking 600, the time to spare is 7200 - 3 * 600 = 5400 seconds; if
 the best free way is expected to add 0.06 in 600 seconds, `q` is 0.03, 9 of its
 uses fit and could add 2.0 * (1 - 0.97 ** 9) = 0.48, and one submission costs
 0.48 / 3 = 0.16. With 1800 seconds left there is none to spare and a submission
-costs nothing.
+costs nothing. Cost weighs the ways against each other and never enters the
+stop.
 
-The stop rule reads expectations only. It stops when the hopeful upper end of
-every open way, and of work by hand while it is open, is below the smallest gain
-worth having, where an open way with no expectation (one not yet tried) holds what every way starts from,
-worn down by goes that chose to end and by attempts of a way, not by hand, that
-added nothing, and not by attempts that added something (a way is never taken
-to add nothing merely for not having been tried), and never while a limit of
-uses with a known amount has uses left and time is not up: a scarce use left
-unused at the end is worth nothing. So a root whose commands by hand never pay
-is not stopped while a way it never tried still holds a gain worth having, until
-end goes wear that down. The `"design"` line holding the root's estimate stands
-for itself: while no Episode has been designed, the root is not stopped while
-that estimate reaches the gain worth having, and only end goes wear it down. So
-does the `"refine"` line: while a built Episode that has run stands unrefined,
-the root is not stopped while what a refine is expected to add reaches the gain
-worth having, and goes by hand never wear that down. Cost never enters the stop. The smallest gain worth
-having is what one change that matters really pays where that is least: a
-measure's share of the way, `weight * change_that_matters / |target -
-without_work|`, times its `counts`, so in full on a measure a truth names and as
-far as it is known on any other. `counts` is read from the latest go of the
-record that holds it (the summary's record holds it under `counts`), or worked
-out of the whole outcomes the stop rule's own record holds through
-`internal_summary.counts_at`. It is taken at no less than what one first single
-measurement of the run's own would give the measure (`credit.least_counts`, 0.061
-with the settings as they stand), so a measure with no task score yet does not
-make the smallest gain 0; a record whose goes hold no task score at all reads
-`counts` 1 for every measure.
+`since_credit_rose(record)` gives the registered goes and the seconds since the
+credit last rose.
 
 **What the root is shown.** What its next choice needs and no more, however
 much the model could take; the record keeps everything whole, and history is
 positions: where each thing is kept and how long it is. Always whole: the task
-statement; its measures, the subject and the conditions, limits with what is
-left, and truths; each measure's sheet in compact form (each column's task
-scores, knowing, latest and what one more would add; the measure's knowing,
-moving, counts, moving_counted, gap, where it stands beside its target, and each
-forecast its trial has answered); the situation, each item with what it is, how
+statement; its measures, the subject, the conditions and what must be handed in,
+limits with what is left, and truths; each measure's sheet in compact form (each
+column's task scores, knowing, latest and what one more would add; the
+measure's knowing, moving, counts, moving_counted, gap, where it stands beside
+its target, each forecast its trial has answered, and, once a task score the run
+worked out reads them, each requirement named with what shows it met or its
+word; how far the measure is established, with the score, progress, weight,
+certainty and requirements shown met and not shown it is made of; what the stop
+reads for it in one line, `"stop_reads"`, what the next go is expected to add to
+how far it is established and at most, against `continuation_cost`; and either
+`"fulfilled"`, at its target or no longer moving, or `"lacking"`, with a list of
+what it lacks, each a different thing to do next: a task score where none moves
+it yet, a better score, more certainty for the score it has, evidence that it
+meets a requirement not shown met, or the result shown handed in for a `handed_in`
+entry not shown met; and, when the task names a time, the time left and how many
+more uses of the way that last moved the measure fit in it, at that way's
+seconds a use); the situation, each item with what it is, how
 it is used and how many times it was, what it can show for each measure, covers and leaves out, and for one seen in what a command printed, `"seen_in"` with that go, its
-command and the file keeping its whole output with its size; its `"credit"`, `"since_credit_rose"` and `"by_hand"` (above), and
-`"untried_holds"`, what a way never tried still holds; each way with its uses,
-what they added and, under `"one_more"`, what the yield estimator expects of it,
-its cost, uses left and whether it is open (the `"design"` one marked
-`"estimate_only"` while it holds the root's own estimate and no Episode has
-been designed, the `"refine"` one naming its Episode), with `"time_left"`;
+command and the file keeping its whole output with its size; its `"credit"`, `"since_credit_rose"` and `"by_hand"` (above); each way with
+its goes, how many added credit, what they added to the credit and to each
+measure's established, the seconds they took, and, under `"one_more"`, what the
+yield estimator expects of it (`"expected_gain"`), its cost, uses left and the
+seconds a use has taken, with `"not_tried"` beside them for a way never tried,
+whose expectation is its starting value alone; or `"cannot_yet"` with why and no
+expectation for a way that cannot be chosen yet (running a built Episode before
+one is built, refining before one has run); or, for a way that is closed,
+`"closed"` with why; and beside them
+`"time_left"`;
 `"episodes_sheet"`; and the last
 go's outcome, each long text cut as every text is (a carried-out command's
-output stands once, under `"carried_out"`). Recent: the latest three
-carried-out commands with what they printed, an output longer than
-`"shown_text_chars"` cut to its first and last parts where the cut says which
-file holds the whole output and that a command over that file, such as `grep -n`
-or `sed -n '120,180p'`, prints any part of it. Everything older is one line: a
-go (number, choice, the start of its command, exit code, what it spent, the
-measures entered from it, the file its output is kept in with its size, and,
-last, the credit that go added to the root's, `credit +0` for a go that gained
-nothing), a
-task score (measure, value, range, test, certainty, way, go), and a built Episode
+output stands once, under `"carried_out"`). Of its own past work it is shown
+no history of goes: a history cut to the latest few lets a step be made again
+as soon as it drops out of view (in a recorded run of 82 goes the root, shown
+its latest three commands whole and every older go as one line, repeated
+something done at 46 goes, 42 of them re-reading what had dropped out of view
+or been cut). It is shown what it has tried (`task_tried.py`), worked out by
+code from the outcomes on every go: under `"tried"`, one line for each distinct
+thing, the latest tried last, a repeat raising a count and adding no line, with
+how many times and at which goes, what came of the latest try, and what its
+goes added to the credit; under `"kinds"`, one line for each kind of step with
+its goes and what they added, so a kind of effort that has stopped adding is
+seen at a glance. A carried-out command is keyed by what code can tell from it,
+with the working folder as it stands (`RECOGNISERS`): a command that only reads,
+by the files and folders it names that exist, so one file read with sed, then
+cat, then grep is one thing, and a kept output of an earlier go by that go; a
+command that runs a script file, by the script; one that only writes files, by
+those files; any other by its own text, spacing ignored. A file a command wrote
+stays with the list: its line says its size on disk and the go that last wrote
+it. An output of at most `INLINE_PRINTED` (400) characters stands in its line,
+so what a quick question of the machine found is never out of view; a longer
+one is named by its size and the file that keeps it. Under `"carried_out"`
+stands what the commands printed, each whole, while those outputs together fit
+`PRINTED_SHOWN` (24,000 characters, and at most four of `"shown_text_chars"`):
+the latest output of each distinct command, so that a file read in parts keeps
+every part read (a view that kept only the latest part left the root reading
+its script again at 15 of 16 replayed asks, and none of 16 once the parts
+stayed). An output that no longer fits beside the newer ones gives way whole,
+never cut shorter; only the latest command's, always shown, is cut when it
+alone does not fit, where the cut says how many characters it leaves out, which
+file holds the whole output and that a command over that file, such as
+`grep -n` or `sed -n '120,180p'`, prints any part of it. An entry's `"from_go"`
+may name any go on which a command was carried out, shown or not. Then one line
+each: a
+task score (measure, value, range, test, certainty, way, go, and how many of the
+requirements named it shows met), and a built Episode
 (what it was built around, its needs by name, how many times it ran or
 that it never ran, its design as the designing Episode reported it (the share
 of each level of its tests, and `"ready"` with what showed it or `"not_ready"`
@@ -1631,10 +1749,11 @@ reads its file with a command.
 
 **Keeping the view within what the model can take.** Behind that, when even
 the compact view is longer than `"whole_view_chars"`, it is shown shorter,
-oldest first within each kind (`task_shorter.py`): the latest outputs cut to
-their first and last lines, the latest reports of built Episodes to one line,
-those outputs to one line, older built Episodes to one line, and the oldest
-lines of goes and task scores gathered into one line each. Every shortened
+oldest first within each kind (`task_shorter.py`): the outputs of the things
+tried longest ago are no longer shown, each whole, all but the latest
+command's, which stays if only by its first and last lines; the latest reports
+of built Episodes come down to one line; and the oldest lines of what was tried
+and of task scores are gathered into one line each. Every shortened
 place says so and how the whole is had again, and a `SHOWN SHORTER` part lists
 what was cut. When the service still refuses an ask as too long, that go does
 nothing (it is no observation for the estimator), and the next view is brought
@@ -1690,7 +1809,7 @@ its `msg_to_child` and `read_from_child` serve its tries. Every go's outcome, wh
 step had finished; the model is not shown them.
 
 **A go.** The model chooses, with `ANSWER_FORM`, one step. Its form requires
-`choice` and `why` of every answer and, in the `anyOf` branch each choice falls
+`choice` of every answer and, in the `anyOf` branch each choice falls
 in, the pieces that choice's check requires (`REQUIRED_PIECES`: a write's
 `file` and `text`, a patch's `file`, `old` and `new`, a read's `file`, a
 search's `pattern`, a lookup's `about`, a check's six made-up inputs, nothing more for a try); and code carries it
@@ -1749,7 +1868,10 @@ it) and, when the message named what it is built around, `built_around_used`
 always, and the others on the latest made-up inputs once a check go has given
 some, `passes_on_what_matters` among them once it gave `commands`. A read, a
 search or a lookup changes nothing and is not checked again; what it returned is in its
-outcome and shown on the next go only. So the designing Episode's next go is shown,
+outcome and stays shown, for the latest try of each distinct thing, while all of
+them together fit `RETURNED_SHOWN` (30,000 characters; past it the ones tried
+longest ago are no longer shown, whole and never cut). A search returns the
+lines it found with their count, and says so when it holds lines back. So the designing Episode's next go is shown,
 need by need, which need did not come back and why, from the very message and
 reader the root will use. Then the folder is graded as it stands, with the
 sheets of the time before (`grade_all`, called through `tools`, so every ask is
@@ -1802,7 +1924,12 @@ column full, the levels and criteria included, so each column adds its own part;
 runs from 0 to 1, and 1 is the target. Every action (a write, a patch, a check,
 a read, a search or a try) is observed with the signed rise of progress it made, a fall
 included, at its real time: the seconds from the start of the record's first go
-to the end of the action, so a quick read weighs as the short time it took. A
+to the end of the action, so a quick read weighs as the short time it took.
+Time is read in the mean span of an action (`MEAN_SPAN`: the time from the
+start to the latest action, divided by the actions so far), not in the span of
+the first: a design that opened with a read of one second and then made writes
+of a minute each was read as hours without gain, and was stopped on the go of
+its last gain. A
 go that did nothing is left out of everything, so a design whose every answer
 is unusable is never fitted and never stopped by its estimator. The estimator
 forecasts the next action's gain as a band, limited by the progress left and
@@ -1823,9 +1950,9 @@ through the library's run_command and that the root hands the
 child the same list under `"given"` → `"situation"`), the contract of a folder
 from `PARTS`, what each check sees, the library tools described from their own
 signatures and the first paragraph of their docstrings, each element with its
-questions, and the folder's files as the last go left them (a file longer than
-12,000 characters cut at a line, with its size and the line a read of the rest
-starts from). Under WHAT ITS
+questions, and the folder's files as the last go left them, every file whole and
+none cut to a length, since writing one file needs the others in front of it
+and a file shown only in part was read again, go after go. Under WHAT ITS
 PARENT NEEDS BACK, NEED BY NEED it is shown each need with its measure when it
 has one, that the root hands the same list under `"given"` → `"needs"` in every
 run's message and asks for every need by name, that the folder offers one piece
@@ -1858,13 +1985,21 @@ is shown whether it passed and why, and what one that did not pass saw when that
 is short. It is shown how its folder was last graded: for each element the
 questions answered against it first, with the lines quoted and why, then a line
 for each answered its way; and the scoring sheet; what `passes_on_what_matters`
-measured; under WHAT THE TESTS FOUND, sentences only, the sentences by file of
-the latest static and scripted tests, then those of the latest real run with how
+measured; under WHAT THE TESTS FOUND, the sentences by file of
+the latest static and scripted tests, each with the name of the test that said
+it, then those of the latest real run with how
 many goes it made, how it ended and how many changes were made to the folder
 since, and the tests not made yet with what each needs (or why one could not be
-made); each go so far in one line (go, step, file, and the checks passed and
-credit when the folder was checked); and what the last go's step returned (a
-read's lines, a search's matches, a patch's error), on the go after it only. Its
+made); under WHAT YOU HAVE TRIED, a list worked out from its outcomes on every
+go, never a history cut to its last goes: one line for each distinct thing tried
+(a file written or patched, a place read, a search by its place, pattern and
+name filter, a lookup by the examples it returned, the checks, the tries, the
+answers that could not be used), with how many times and what came of the
+latest (the credit its goes added and the tests newly met or still failing; a
+read found or not found; a search's lines), the latest tried last, so a read
+that failed stays there as failed and a repeat raises a count and adds no line;
+then one line for each kind of step with its goes and what they added; and what
+its reads, searches and lookups returned, the latest try of each (above). Its
 words tell how a designed Episode's go is one step: it may ask its model for the
 next step with `ask_model` and carry one step out with `run_command` or a file
 tool, keeping a whole output in a file and, in its summary, where that file is
@@ -1895,7 +2030,7 @@ commission at any go: it settles the numbers of one built Episode's stop rule,
 the `SETTINGS` of its `yield_estimator.py`, so that its next run in this task
 stops soon after its credit stops coming and not before. It accepts `episode`,
 `folder` and `message`, and may be given `run` (where the Episode's last ended
-run is kept, `{"record", "run"}`), `refine_for` and `why`; it offers `settings`
+run is kept, `{"record", "run"}`) and `refine_for`; it offers `settings`
 and `about_the_episode`. It reads that run's goes itself from the record
 (`settings_replay.recorded_run`), replays them under other settings with
 `settings_replay.replay_settings`, may give the Episode short

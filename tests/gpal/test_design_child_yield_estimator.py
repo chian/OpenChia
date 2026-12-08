@@ -157,3 +157,34 @@ def test_a_design_that_is_behind_is_not_stopped_sooner_than_one_that_is_ahead():
     ahead_stop, late_stop = _stop_at(ahead), _stop_at(late)
     assert ahead_stop is not None
     assert late_stop is None or late_stop >= ahead_stop
+
+
+def _record_taking(steps: list[tuple[str, float, float]]) -> list[dict]:
+    """A record from (kind, progress it adds, seconds it took) triples, each go starting where the last ended."""
+
+    record, progress, clock = [], 0.0, 0.0
+    for number, (kind, gain, took) in enumerate(steps, start=1):
+        outcome = {"did": kind, "nothing_done": False, "started": clock, "ended": clock + took}
+        record.append({"go": number, "credit_before": _credit(progress), "credit_after": _credit(progress + gain), "outcome": outcome})
+        progress, clock = progress + gain, clock + took
+    return record
+
+
+@pytest.mark.parametrize("first_took", [1.0, MINUTE, 10 * MINUTE])
+def test_a_design_that_keeps_gaining_is_not_stopped_however_short_its_first_go_was(first_took):
+    # Three real designs opened with a read of a second, made writes of a minute each, and were stopped on the go
+    # of their largest gain: time was read in units of that first second.
+    steps = [("read", 0.0, first_took), *[("write", 0.04, MINUTE)] * 12]
+
+    assert _stop_at(_record_taking(steps)) is None
+
+
+def test_how_long_the_first_go_took_hardly_moves_the_go_a_flat_design_is_stopped_at():
+    def stopped_at(first_took: float) -> int | None:
+        steps = [("read", 0.0, first_took), *[("write", 0.05, MINUTE)] * 4, *[("read", 0.0, MINUTE)] * 60]
+        return _stop_at(_record_taking(steps))
+
+    quick, slow = stopped_at(1.0), stopped_at(MINUTE)
+
+    assert quick is not None and slow is not None
+    assert abs(quick - slow) <= 2

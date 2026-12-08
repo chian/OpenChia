@@ -125,11 +125,11 @@ def last_run(credits=CREDITS, settings=OWN) -> dict:
     return {"run": "earlier", "folder": "hash", "message": CHILD_MESSAGE, "settings": dict(settings), "goes": goes}
 
 
-def _try(why="the credit stopped coming", **settings):
-    return {"choice": "try", "why": why, "settings": settings}
+def _try(**settings):
+    return {"choice": "try", "settings": settings}
 
 
-TEST = {"choice": "test", "why": "there is no record to tune on"}
+TEST = {"choice": "test"}
 
 
 class Scripted:
@@ -221,6 +221,22 @@ def test_a_try_that_improves_raises_the_credit_and_writes_only_the_changed_keys_
     with loaded(child) as tuned:
         assert tuned.settings == {**OWN, "stop_below": 2.5}
     assert all(not outcome["taken"] for outcome in refining.outcomes[1:])
+
+
+def test_an_answer_with_no_sentence_on_why_is_taken_and_one_given_unasked_is_taken_the_same(tmp_path, monkeypatch, child):
+    for each in ("plain", "unasked"):
+        (tmp_path / each).mkdir()
+    plain = Refining(tmp_path / "plain", monkeypatch, child, run=last_run())
+    plain.run([{"choice": "try", "settings": {"stop_below": 2.5}}])
+    written = settings_file(child)
+    (child / SETTINGS_FILE).unlink()
+    unasked = Refining(tmp_path / "unasked", monkeypatch, child, run=last_run())
+    unasked.run([{"choice": "try", "why": "the credit stopped coming", "settings": {"stop_below": 2.5}}])
+
+    assert "why" not in plain.folder.parts["task"].FORM["properties"]
+    assert plain.outcomes[0]["taken"] and written == settings_file(child) == {"stop_below": 2.5}
+    # The piece given unasked is left out: the go is the one an answer without it makes.
+    assert unasked.outcomes[0] == plain.outcomes[0] and unasked.credits[0] == plain.credits[0]
 
 
 def test_a_try_that_stops_while_gaining_one_refused_and_one_no_better_are_not_taken_and_write_nothing(tmp_path, monkeypatch, child):

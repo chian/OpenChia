@@ -4,7 +4,7 @@ Its goes are made as ``test_design_child`` makes them, with the real file tools 
 test's own and a scripted model service. The contracts: a check go that gives made-up commands and answers adds what
 passes_on_what_matters measured to the credit, as a column left out before it; a patch changes the text named and one
 whose text is not there changes nothing and says why on the next go; a read or a search changes nothing, is not
-checked again, and what it returned is shown on the next go only; a path outside the folder is not written.
+checked again, and what it returned is still shown after other goes; a path outside the folder is not written.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from __future__ import annotations
 import pytest
 
 from gpal.episodic_workflow.episode_support.episode_folder_checks_messages import COLUMN
+from gpal.episodic_workflow.root.design_child import task as design_task
 from tests.gpal.test_design_child import ALL_MET, ANSWERS, CHECK, COMMANDS, READ, TINY, _write, built_around, design, designing  # noqa: F401
 
 
@@ -44,24 +45,38 @@ def test_a_check_go_that_gives_commands_and_answers_adds_the_measured_column_to_
 def test_a_patch_changes_the_text_named_and_one_whose_text_is_not_there_changes_nothing_and_says_why(designing):
     designing.write_all(TINY, ALL_MET)
     changed = designing.go(
-        {"choice": "patch", "why": "say what is measured", "file": "credit.py", "old": "How many measuring", "new": "The measuring"}, ALL_MET
+        {"choice": "patch", "file": "credit.py", "old": "How many measuring", "new": "The measuring"}, ALL_MET
     )
     assert changed["did"] == "patch" and changed["error"] is None and list(changed["wrote"]) == ["credit.py"]
     assert "The measuring outputs" in (designing.folder / "credit.py").read_text() and "checks" in changed
 
-    missing = designing.go({"choice": "patch", "why": "no such text", "file": "credit.py", "old": "not in it", "new": "x"}, ALL_MET)
+    missing = designing.go({"choice": "patch", "file": "credit.py", "old": "not in it", "new": "x"}, ALL_MET)
     assert missing["error"] and missing["wrote"] == {} and missing["nothing_done"] is True and "checks" not in missing
     # The credit holds, and the next go is shown why the patch did not go through.
     assert designing.record[-1]["credit_after"] == designing.record[-2]["credit_after"]
     designing.go(READ, ALL_MET)
-    assert missing["error"] in designing.shown().split("EACH GO SO FAR", 1)[1]
+    assert missing["error"] in designing.shown().split("WHAT YOU HAVE TRIED", 1)[1]
 
 
-def test_a_read_or_a_search_changes_nothing_and_what_it_returned_is_shown_on_the_next_go_only(designing):
+def test_an_answer_with_no_sentence_on_why_is_carried_out_and_one_given_unasked_is_carried_out_the_same(designing):
+    designing.write_all(TINY, ALL_MET)
+    plain = designing.go({"choice": "patch", "file": "credit.py", "old": "How many measuring", "new": "The measuring"}, ALL_MET)
+    unasked = designing.go(
+        {"choice": "patch", "why": "say it plainly", "file": "credit.py", "old": "The measuring", "new": "Measuring"}, ALL_MET
+    )
+
+    assert "why" not in design_task.ANSWER_FORM["properties"]
+    assert plain["did"] == unasked["did"] == "patch" and plain["error"] is None and unasked["error"] is None
+    assert "Measuring outputs" in (designing.folder / "credit.py").read_text()
+    # The piece given unasked is left out of what the go keeps.
+    assert "why" not in plain and "why" not in unasked
+
+
+def test_a_read_or_a_search_changes_nothing_and_what_it_returned_is_still_shown_after_other_goes(designing):
     designing.write_all(TINY, ALL_MET)
     graded = len(designing.service.graded)
-    read = designing.go({"choice": "read", "why": "the listing", "file": "notes/listing.txt", "where": "working_folder"}, ALL_MET)
-    searched = designing.go({"choice": "search", "why": "where FORM is", "pattern": "^FORM ="}, ALL_MET)
+    read = designing.go({"choice": "read", "file": "notes/listing.txt", "where": "working_folder"}, ALL_MET)
+    searched = designing.go({"choice": "search", "pattern": "^FORM ="}, ALL_MET)
     graded_after_looks = len(designing.service.graded)
     designing.go(_write("goal.py", TINY["goal.py"] + "# again\n"), ALL_MET)
     after_search = designing.shown()
@@ -73,9 +88,10 @@ def test_a_read_or_a_search_changes_nothing_and_what_it_returned_is_shown_on_the
     assert "checks" not in read and "checks" not in searched
     assert [entry["credit_after"] - entry["credit_before"] for entry in designing.record[-4:-2]] == [0, 0]
     assert graded_after_looks == graded
-    # What the read returned was shown on the go after it, and is gone once another go came between.
-    assert "prints: error N" in designing.service.chooser_saw[-3] and "prints: error N" not in designing.shown()
-    assert "task.py:" in after_search.split("WHAT THE LAST STEP RETURNED", 1)[1]
+    # What the read and the search returned was shown on the go after each, and still is after other goes.
+    assert "prints: error N" in designing.service.chooser_saw[-3] and "prints: error N" in designing.shown()
+    assert "task.py:" in after_search.split("WHAT YOUR READS, SEARCHES AND LOOKUPS RETURNED", 1)[1]
+    assert "task.py:" in designing.shown().split("WHAT YOUR READS, SEARCHES AND LOOKUPS RETURNED", 1)[1]
 
 
 @pytest.mark.parametrize("path", ["../outside.py", "/tmp/outside.py"])

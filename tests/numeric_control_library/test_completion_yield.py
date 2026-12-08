@@ -9,6 +9,8 @@ from __future__ import annotations
 import pytest
 
 from numeric_control_library.completion import (
+    FIRST_SPAN,
+    MEAN_SPAN,
     PROGRESS_TIME_VERSION,
     STATUS_NORMAL,
     CompletionYieldEstimator,
@@ -109,3 +111,56 @@ def test_a_correction_leaves_more_distance_than_before_it():
     assert (
         after.diagnostics["remaining_deliverable_credit"] > before.diagnostics["remaining_deliverable_credit"]
     )
+
+
+def _timed(marks: list[float], ends: list[float], time_unit: str):
+    """The estimator's state after each of ``marks``, observed at the ends in seconds ``ends``, read in ``time_unit``."""
+
+    estimator = CompletionYieldEstimator(0.0, 1.0, {"time_unit": time_unit})
+    return [estimator.observe(mark, context=context) for mark, context in zip(marks, _receipts(ends))]
+
+
+def _first_stop(states) -> int | None:
+    """The count of observations after which the rule first stops, or None."""
+
+    return next((count for count, state in enumerate(states, start=1) if predicted_gain_upper_bound(state.expected_next_gain, COST).stop), None)
+
+
+def test_with_observations_of_equal_length_both_time_units_give_the_same_estimate():
+    marks, ends = [0.0, 0.0, 0.2, 0.1, 0.0], [30.0, 60.0, 90.0, 120.0, 150.0]
+    first, mean = _timed(marks, ends, FIRST_SPAN)[-1], _timed(marks, ends, MEAN_SPAN)[-1]
+
+    assert first.expected_next_gain == mean.expected_next_gain
+    assert (first.diagnostics["time_unit"], mean.diagnostics["time_unit"]) == (FIRST_SPAN, MEAN_SPAN)
+
+
+def test_an_unknown_time_unit_is_refused():
+    with pytest.raises(ValueError):
+        CompletionYieldEstimator(0.0, 1.0, {"time_unit": "per_go"})
+
+
+def _gain_then_flat_hours(first: float, flat: int) -> tuple[list[float], list[float]]:
+    """A first go of ``first`` seconds, a go of 20, one of 1800 that adds nothing, one of 3600 that adds 0.3, then
+    ``flat`` goes of an hour that add nothing."""
+
+    ends = [first, first + 20.0, first + 1820.0, first + 5420.0]
+    return [0.0, 0.0, 0.0, 0.3] + [0.0] * flat, ends + [ends[-1] + 3600.0 * hour for hour in range(1, flat + 1)]
+
+
+def test_in_the_mean_unit_the_stop_after_flat_hours_does_not_rest_on_how_long_the_first_go_took():
+    stops = {first: _first_stop(_timed(*_gain_then_flat_hours(first, 30), MEAN_SPAN)) for first in (10.0, 600.0)}
+    in_first_span = {first: _first_stop(_timed(*_gain_then_flat_hours(first, 30), FIRST_SPAN)) for first in (10.0, 600.0)}
+
+    assert stops[10.0] is not None and stops[10.0] == stops[600.0]
+    # Read in the span of the first go, the same record is stopped far sooner when that go was short.
+    assert in_first_span[10.0] < stops[10.0]
+
+
+def test_in_the_mean_unit_a_measure_rising_a_tenth_an_hour_is_forecast_near_a_tenth_whatever_the_first_go_took():
+    forecasts = []
+    for first in (10.0, 600.0):
+        ends = [first] + [first + 3600.0 * hour for hour in range(1, 5)]
+        forecasts.append(_timed([0.0, 0.1, 0.1, 0.1, 0.1], ends, MEAN_SPAN)[-1].expected_next_gain.value)
+
+    assert all(0.05 < forecast < 0.15 for forecast in forecasts)
+    assert forecasts[0] == pytest.approx(forecasts[1], rel=0.05)

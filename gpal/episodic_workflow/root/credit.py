@@ -14,8 +14,9 @@ SETTINGS["tried"] more once a command the root carried out has used it (its
 mark stood in the command and the command exited 0). Each part whose quoted
 words code found weighs SETTINGS["part"] more: of an item, what it can show
 for each measure (a result for it, which thing is the subject, or neither), what
-it says it covers and what it says it leaves out; the subject, once, and each
-condition the statement puts on what counts. The situation's held is
+it says it covers and what it says it leaves out; the subject, once, each
+condition the statement puts on what counts, and each entry of what it says must
+be handed in. The situation's held is
 the sum of the weights and its share is 1 - 1/sqrt(1 + held), so the same item
 or part again adds nothing and each further one adds less than the one before.
 With one measure of weight 1 named (scale 3) and nothing else, the subject
@@ -47,8 +48,27 @@ measure's sheet:
               would return
 
 Identical rows are one task score: the same way, test, value and certainty
-again adds nothing. A task score weighs its certainty (a row that states none
-is one measurement, of that test's certainty). A column holds the sum of its
+again adds nothing but what one of them weighs more. A task score weighs its
+certainty (a row that states none is one measurement, of that test's
+certainty), times the share of it that counts for what it shows of the
+requirements named.
+
+What a task score must meet. The subject and the conditions the root named
+say what a result may be drawn from and which cases count, and what must be
+handed in ("handed_in") says where and in what form the result must be for the
+work to be judged; each is a requirement named, read alike. A task score the
+run worked out itself (calculated or simulated) by a command the root carried
+out holds, for the subject and each condition, what code read of what its
+entry said shows it met: words of what a command printed, found there by code
+("shown_by"), or a word. It counts by the share of them shown met, each of
+the others counting SETTINGS["nothing_shown_counts"] (a quarter: a task score
+with nothing shown counts in part, and whole once all are shown), in its
+column's held and so in the measure's knowing and "counts", and one that counts
+for nothing does not move the measure. Its sheet's "established" says what it
+would stand at with every requirement of its best task score shown. One entered as observed is what a truth of the task returned and
+counts whole, and so does one that holds no such reading: none was named, or
+a built Episode reported it. The sheet says under "requirements" what shows
+each met. A column holds the sum of its
 weights, and its knowing is 1 - 1/sqrt(1 + held). The columns combine as an
 offset product: an empty column does not erase the others, and task scores in
 several columns together earn more than the same in one. The observed column
@@ -82,6 +102,21 @@ one number of the run's own cannot mark a measure reached. "moving_counted" is
 moving * counts. The measures' part weighs learning more than scoring:
 held = sum over measures of weight * (learning * knowing + scoring * moving_counted),
 at most ``most``, (learning + scoring) times the sum of the weights.
+
+Established is how far a measure is established toward its target, from 0 to
+1, and it is what the root's stop rule reads: the highest, over the task scores
+that move the measure (the observed ones for a measure a truth names, otherwise
+the calculated ones), of that score's progress, how far its value has moved
+from without_work toward the target (the reading moving takes, from 0 to 1),
+times the weight its row has in its column: its certainty as its test stated it,
+times the share of the requirements named its entry shows met. So for a question
+with one answer and a target of 1, it is the certainty of the right answer; for
+a score to be made better, how far the score has moved times how certain it is.
+One measurement counts by the low certainty its test states, so the same value
+repeated over splits is established further; a score not shown to meet what was
+asked adds nothing. The sheet says it under "established" with what it was made
+of: the score, its progress, its weight, its certainty, the share of the
+requirements shown met and the requirements not shown.
 
 What the Episodes built are worth. The root is paid for a better Episode, as
 it is paid for sussing out what the task provides, and this part is made the
@@ -181,10 +216,26 @@ WAYS = (OBSERVED, CALCULATED, SIMULATED)
 # each named once beside the measures, and the parts of an item of the situation that say what it can show for each
 # measure, what it covers and what it leaves out.
 SUBJECT, CONDITIONS = "subject", "conditions"
+# What the task statement says must be handed in for the work to be judged (its file, where it goes, its form): named
+# once beside the conditions, in the form a condition has, and counted and kept as a condition is. A requirement on
+# the answer itself, not on what it is drawn from, so a piece of its own.
+HANDED_IN = "handed_in"
 CAN_SHOW, COVERS, LEAVES_OUT = "can_show", "covers", "leaves_out"
 # Where an item, or the summary for the subject and the conditions, keeps the entries of those parts whose words code
 # found, each as "<part>[<index>]": the parts are kept as the root's model gave them, and only these are paid for.
 PARTS_FOUND = "parts_found"
+# Where a row of the root's own enter holds, for the subject and each condition named, what code read of what the
+# entry said shows it met: "shown_by" (the go and the words of what a command printed, found there by code), or a word.
+MEETS = "meets"
+
+
+def requirement_names(held: Mapping[str, Any]) -> list[str]:
+    """The names of what a task score must meet, as ``held`` (the summary, or what the task read again gives) holds
+    them: "subject" when a subject is named, each condition by its name, and each entry of what must be handed in."""
+
+    named = [*(held.get(CONDITIONS) or ()), *(held.get(HANDED_IN) or ())]
+    return ([SUBJECT] if held.get(SUBJECT) else []) + [entry["name"] for entry in named]
+
 
 SETTINGS = {
     # What an empty column still counts as in the product of columns; K = (1 - epsilon) / epsilon.
@@ -215,6 +266,12 @@ SETTINGS = {
     "design_criteria": 1.0 / 3.0,
     # The power the part of the Episodes built takes in the offset product, as the situation's does.
     "episodes_weight": 0.25,
+    # What a task score the run worked out itself counts for, as a share of its weight, for each requirement named
+    # (the subject, each condition, each thing handed in) that nothing it holds shows met. At 0 a root that entered a
+    # score of 0.684 with none shown saw established stay at 0, its stop drawing near with nothing gained, and was
+    # stopped while trying to show them; at 0.25 an entry is itself a gain (0.085 there), which renews the stop's
+    # patience, and each requirement then shown is a further gain (0.342 with all three). To be tuned.
+    "nothing_shown_counts": 0.25,
 }
 
 MEANING = (
@@ -232,7 +289,9 @@ MEANING = (
     "column's knowing is 1 - 1/sqrt(1 + the sum of its weights), and the columns combine as an offset product with "
     "K = 1, so an empty column erases nothing. The observed column exists only for a measure a truth names. Moving is "
     "the furthest toward the target that observed task scores have shown a measure a truth names, otherwise "
-    "calculated ones; what the task returned counts in full, what you worked out as far as the measure is known. The "
+    "calculated ones; what the task returned counts in full, what you worked out as far as the measure is known. A "
+    "task score you worked out yourself weighs the share of the subject, the conditions and what is handed in that "
+    "its entry shows met in what a command printed, each one not shown counting a quarter. The "
     "measures hold the sum of weight * (2 * knowing + moving_counted), at most 3 times the sum of the weights. Forecast "
     "credit: on a measure a truth names, a calculated or simulated task score is a forecast of what the truth will "
     "return. Until a trial returns the truth after it, it weighs its certainty, how accurate it is expected to be; "
@@ -300,13 +359,31 @@ def _latest(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return {**latest, "graded_by": row["graded_by"]} if row.get("graded_by") else latest
 
 
+def shown_share(row: Mapping[str, Any]) -> float:
+    """The share of its weight a task score counts for by what it shows of the requirements named.
+
+    A task score the run worked out itself (calculated or simulated) counts by the share of the requirements its
+    entry shows met, each of the others counting SETTINGS["nothing_shown_counts"]. One entered as observed is what a
+    truth of the task returned, and one that holds no reading of requirements (none was named, or a built Episode
+    reported it) counts whole."""
+
+    readings = row.get(MEETS)
+    if row.get("way", CALCULATED) == OBSERVED or not readings:
+        return 1.0
+    shown = sum(1 for reading in readings.values() if "shown_by" in reading) / len(readings)
+    return shown + (1.0 - shown) * SETTINGS["nothing_shown_counts"]
+
+
 def _column(measure: Mapping[str, Any], rows: Sequence[Mapping[str, Any]], weights: Sequence[float] | None = None) -> dict[str, Any]:
     """One way's column: its different task scores, the sum of their weights, its knowing and its latest one. One
-    weighs its certainty, or the weight given for its row (a forecast's accuracy once its trial has returned)."""
+    weighs its certainty, or the weight given for its row (a forecast's accuracy once its trial has returned); the
+    same task score again weighs the most any of its rows weighs, so one entered again showing more of what is
+    required counts for that."""
 
     pieces: dict[tuple[Any, ...], float] = {}
     for at, row in enumerate(rows):
-        pieces.setdefault(_piece(row), _certainty(row) if weights is None else weights[at])
+        weight = _certainty(row) if weights is None else weights[at]
+        pieces[_piece(row)] = max(pieces.get(_piece(row), weight), weight)
     held = sum(pieces.values(), 0.0)
     return {"pieces": len(pieces), "held": held, "knowing": _knowing(held), "latest": _latest(rows[-1] if rows else None)}
 
@@ -430,10 +507,12 @@ def _measure_sheet(
         way = row.get("way", CALCULATED)
         way = CALCULATED if way == OBSERVED and not told else way
         by_way[way].append(row)
-        weights[way].append(compared[at]["accuracy"] if at in compared else _certainty(row))
+        # A task score the run worked out counts by the share of the requirements named it shows met.
+        weights[way].append((compared[at]["accuracy"] if at in compared else _certainty(row)) * shown_share(row))
     columns = {way: _column(measure, by_way[way], weights[way]) for way in WAYS}
     counted = WAYS if told else (CALCULATED, SIMULATED)
-    moves = by_way[OBSERVED if told else CALCULATED]
+    # A task score that counts for nothing shows nothing of where the measure stands.
+    moves = [row for row in by_way[OBSERVED if told else CALCULATED] if shown_share(row) > 0.0]
     moving = max((_share(measure, float(row["value"])) for row in moves), default=0.0)
     knowing = _combined([columns[way]["knowing"] for way in counted])
     # What the task returned counts in full; what the run worked out itself, as far as the measure is known.
@@ -444,6 +523,7 @@ def _measure_sheet(
         column["a_new_piece_adds"] = adds
     worked_out = columns[CALCULATED]["latest"] or columns[SIMULATED]["latest"]
     observed = columns[OBSERVED]["latest"]
+    moving_way = OBSERVED if told else CALCULATED
     return {
         "told_by": told_by,
         "columns": columns,
@@ -460,7 +540,66 @@ def _measure_sheet(
         "gap": float(observed["value"]) - float(worked_out["value"]) if observed and worked_out else None,
         "runs": len({(row["episode"], row["run"]) for row in own}),
         "forecasts": list(compared.values()),
+        "requirements": _requirements(own),
+        "established": _established(measure, by_way[moving_way], weights[moving_way]),
     }
+
+
+def _not_shown(row: Mapping[str, Any]) -> list[str]:
+    """The requirements named that a row the run worked out itself does not show met; [] for any other row."""
+
+    if row.get("way", CALCULATED) == OBSERVED:
+        return []
+    return [name for name, reading in (row.get(MEETS) or {}).items() if "shown_by" not in reading]
+
+
+def _established(measure: Mapping[str, Any], rows: Sequence[Mapping[str, Any]], weights: Sequence[float]) -> dict[str, Any]:
+    """How far the measure is established toward its target, with what it was made of: the highest, over the rows
+    that move it (``rows``, with each one's weight in its column), of the row's progress times its weight. The first
+    such row on a tie; 0, with no score, while no row moves the measure."""
+
+    best: dict[str, Any] = {"value": 0.0, "score": None}
+    for row, weight in zip(rows, weights):
+        if shown_share(row) <= 0.0:
+            continue
+        progress = _share(measure, float(row["value"]))
+        if best["score"] is None or progress * weight > best["value"]:
+            # What it would stand at with every requirement of this row shown: the same formula at a share of 1.
+            whole = progress * weight / shown_share(row)
+            best = {
+                "value": progress * weight,
+                **({"with_all_shown": whole} if shown_share(row) < 1.0 else {}),
+                "score": row["value"],
+                "progress": progress,
+                "weight": weight,
+                "certainty": _certainty(row),
+                "requirements_shown": shown_share(row),
+                "not_shown": _not_shown(row),
+                "test": row.get("test", "single_measurement"),
+                "way": row.get("way", CALCULATED),
+                "go": row.get("go"),
+            }
+    return best
+
+
+def _requirements(own: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Each requirement named, as the measure's task scores the run worked out itself read it: what shows it met in
+    the latest of them that shows it, else what the latest of them said for it (its word, or what it gave with why
+    that shows nothing), and how many of them show it met of how many hold a reading of it; {} when none does."""
+
+    worked_out = [row for row in own if row.get("way", CALCULATED) != OBSERVED and row.get(MEETS)]
+    shown: dict[str, dict[str, Any]] = {}
+    for name in dict.fromkeys(name for row in worked_out for name in row[MEETS]):
+        readings = [row[MEETS][name] for row in worked_out if name in row[MEETS]]
+        showing = [reading for reading in readings if "shown_by" in reading]
+        if showing:
+            said = {"shown_by": {part: showing[-1]["shown_by"][part] for part in ("go", "text")}}
+        elif "word" in readings[-1]:
+            said = {"word": readings[-1]["word"]}
+        else:
+            said = {"not_shown": readings[-1]["why"], "said": readings[-1]["said"]}
+        shown[name] = {**said, "rows_showing_it": f"{len(showing)} of {len(readings)}"}
+    return shown
 
 
 def sheets(
@@ -547,10 +686,10 @@ def item_parts(item: Mapping[str, Any]) -> int:
 
 
 def subject_and_conditions_parts(summary: Mapping[str, Any]) -> int:
-    """How many parts of the subject and the conditions code found the quoted words of: the subject, once, and each
-    condition."""
+    """How many parts of the subject and the conditions code found the quoted words of: the subject, once, each
+    condition, and each entry of what must be handed in."""
 
-    return bool(_found(summary, SUBJECT)) + len(_found(summary, CONDITIONS))
+    return bool(_found(summary, SUBJECT)) + len(_found(summary, CONDITIONS)) + len(_found(summary, HANDED_IN))
 
 
 def _situation_held(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:

@@ -21,8 +21,9 @@ no observation; the report to the root holds what the root reads and the
 sheets, and nothing made up for a check; what the Episode is to be built
 around and the time are taken from the message and shown at every go;
 the model is shown every question answered against the folder with its
-quoted lines and why, and what its parent's message said; and every example
-the words show about the library runs as written.
+quoted lines and why, what its parent's message said, and every file of the
+folder whole; and every example the words show about the library runs as
+written.
 """
 
 from __future__ import annotations
@@ -123,17 +124,16 @@ TINY = {
 
 
 def _write(file, text):
-    return {"choice": "write", "why": f"{file} is to be written", "file": file, "text": text}
+    return {"choice": "write", "file": file, "text": text}
 
 
 # A look at the folder: it changes nothing.
-READ = {"choice": "read", "why": "look again", "file": "task.py"}
-REFUSED = {"choice": "neither", "why": "an answer the task cannot use"}
+READ = {"choice": "read", "file": "task.py"}
+REFUSED = {"choice": "neither"}
 GIVEN = {"folder": "tok"}
 SUMMARY_OF_TINY = [{"given": GIVEN, "outputs": []}, {"given": GIVEN, "outputs": ["0.142"]}]
 CHECK = {
     "choice": "check",
-    "why": "try the folder's parts",
     "asked": ["errors"],
     "given": GIVEN,
     "outcomes": [{"output": "0.142", "nothing_done": False}],
@@ -665,18 +665,18 @@ def test_every_excerpt_the_words_show_stands_in_the_worked_examples_own_file_and
         assert all(line in words for line in lines), name
 
 
-def test_the_last_file_worked_on_is_shown_whole_however_long_and_another_by_what_it_defines(designing):
+def test_after_writes_of_several_files_and_a_read_of_one_every_file_of_the_folder_is_shown_whole_however_long(designing):
     designing.write_all(TINY, ALL_MET)
-    last_line = "# the last line of a long file"
-    long_task = TINY["task.py"] + "".join(f"# line {number} of a long file\n" for number in range(900)) + last_line + "\n"
+    long_task = TINY["task.py"] + "".join(f"# line {number} of a long file\n" for number in range(900)) + "# the last line\n"
     designing.go(_write("task.py", long_task), ALL_MET)
-    designing.go(READ, ALL_MET)
+    designing.go({"choice": "read", "file": "goal.py"}, ALL_MET)
+    designing.go({"choice": "search", "pattern": "^GOAL ="}, ALL_MET)
 
-    shown = designing.shown()
+    shown = designing.shown().split("WHERE THE FOLDER STANDS", 1)[1]
 
-    assert len(long_task) > 20_000 and long_task in shown
-    block = design_task._file_block("made", "credit.py", {"text": "MEANING = 'm'\n\n\ndef credit(summary):\n    return {'a': 1}\n", "loads": True}, False)
-    assert "def credit(summary)" in block and "MEANING" in block and "return {'a': 1}" not in block
+    assert len(long_task) > 20_000
+    for file, text in {**TINY, "task.py": long_task}.items():
+        assert text in shown, file
 
 
 def test_the_measuring_command_shown_runs_and_prints_a_count(tmp_path):

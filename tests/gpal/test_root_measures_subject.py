@@ -76,7 +76,7 @@ class Children:
 
 
 def _naming(*measures, **parts):
-    return {"choice": "name_measures", "why": "the statement says so", "measures": list(measures), "how_hard": "medium", **parts}
+    return {"choice": "name_measures", "measures": list(measures), **parts}
 
 
 def _context(outcomes):
@@ -91,12 +91,12 @@ def _admitted(outcomes, choice):
 def _helped():
     """Measures named with the subject and the conditions, then the search tool's help carried out at go 2."""
     named = _admitted([], _naming(MEASURE, subject=SUBJECT, conditions=CONDITIONS))
-    carried = {"choice": "carry_out", "why": "its help", "command": HELP, "truth": None, "spends": None, "exit_code": 0, "output": PRINTED, "at": 1.0}
+    carried = {"choice": "carry_out", "command": HELP, "truth": None, "spends": None, "exit_code": 0, "output": PRINTED, "at": 1.0}
     return [named, carried]
 
 
 def _note(*items):
-    return {"choice": "note", "why": "what the task provides", "items": list(items)}
+    return {"choice": "note", "items": list(items)}
 
 
 # -- the subject and the conditions ----------------------------------------------------------------------------
@@ -208,7 +208,7 @@ NEED = {"name": "count", "what": "the count", "for": "to answer"}
 
 
 def _design(outcomes, **parts):
-    return _admitter(_context(outcomes))({"choice": "design", "why": "w", "name": "Counter", "settle": "s", "needs": [NEED], "known": "k", **parts})
+    return _admitter(_context(outcomes))({"choice": "design", "name": "Counter", "settle": "s", "needs": [NEED], "known": "k", **parts})
 
 
 def test_a_design_carries_the_subject_and_conditions_and_its_needs_as_named():
@@ -224,7 +224,7 @@ def test_a_design_carries_the_subject_and_conditions_and_its_needs_as_named():
 
 def test_a_need_that_carries_a_form_does_not_refuse_the_design_and_the_form_is_not_passed_on():
     chosen = _admitter(_context(_helped()))(
-        {"choice": "design", "why": "w", "name": "Counter", "settle": "s", "known": "k", "needs": [{**NEED, "form": "table"}]}
+        {"choice": "design", "name": "Counter", "settle": "s", "known": "k", "needs": [{**NEED, "form": "table"}]}
     )
     assert chosen["needs"] == [NEED]
 
@@ -233,7 +233,7 @@ def test_every_run_of_an_episode_built_is_given_the_subject_and_conditions():
     goes = _helped()
     chosen = _design(goes)
     request = {**{piece: chosen[piece] for piece in ("name", "settle", "needs", "known")}, "directory": "/tmp/built"}
-    designed = {"choice": "design", "why": "w", "episode": "Counter", "commissioned": [{"child": DESIGN_CHILD, "request": request, "taken": {"found": {}, "not_settled": {}, "needs": []}}], "at": 3.0}
+    designed = {"choice": "design", "episode": "Counter", "commissioned": [{"child": DESIGN_CHILD, "request": request, "taken": {"found": {}, "not_settled": {}, "needs": []}}], "at": 3.0}
     summary = internal_summary({"task": TASK}, [*goes, designed])
 
     message = msg_to_child("Counter", summary, {"settle": "count", "for": "answer", "given": {}})

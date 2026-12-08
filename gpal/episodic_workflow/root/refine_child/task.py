@@ -27,22 +27,19 @@ TEST_SECONDS = 600.0
 
 
 def _settled(answer: dict) -> dict:
-    """What no kind of piece says: a try names at least one setting. The answer comes back with its "why" trimmed."""
+    """What no kind of piece says: a try names at least one setting."""
 
     if answer["choice"] == "try" and not answer["settings"]:
         raise Rejection("missing_part", "settings", '"settings" names at least one setting with its value, {"name": value}')
-    return {**answer, "why": answer["why"].strip()}
+    return answer
 
 
-# The form of an answer and its check, made from one description, so the check admits what the form allows. Every
-# answer gives its "why" and a try its "settings", which the model service is told by the branch of "anyOf" a try
-# falls in; a test falls in the other branch, which asks nothing more. A form that left "settings" optional let a
-# service answer a try with the two required parts alone, which the check then refused every time. Two things the
-# form does not say and the check does: a "why" that is empty text counts as missing, as the library's check counts
-# any empty text, and a try's "settings" names at least one setting, which the form's keywords cannot say.
-FORM, admit = form_and_check(
-    {"requires": {"why": "text"}, "choices": {"try": {"requires": {"settings": "object"}}, "test": {}}}, then=_settled
-)
+# The form of an answer and its check, made from one description, so the check admits what the form allows. A try
+# gives its "settings", which the model service is told by the branch of "anyOf" a try falls in; a test falls in the
+# other branch, which asks nothing more. A form that left "settings" optional let a service answer a try without
+# them, which the check then refused every time. One thing the form does not say and the check does: a try's
+# "settings" names at least one setting, which the form's keywords cannot say.
+FORM, admit = form_and_check({"choices": {"try": {"requires": {"settings": "object"}}, "test": {}}}, then=_settled)
 
 INSTRUCTIONS = f"""\
 You tune the numbers in one Episode's stop rule. An Episode is ended only by its own stop rule: after every go, its \
@@ -58,7 +55,7 @@ last go that gained and where settings end the run; every try so far, one line e
 
 Each go you take one of two steps.
 
-try: replay the record under other settings. Answer {{"choice": "try", "why": "...", "settings": {{"name": value}}}}. \
+try: replay the record under other settings. Answer {{"choice": "try", "settings": {{"name": value}}}}. \
 The settings you name are put over the best taken so far; name only keys its SETTINGS holds, each with a value of the \
 same kind as the one it replaces (a number for a number, an object for an object, key by key). Code walks the record \
 go by go as a run walks it, fitting the formula and asking the rule after each go, and finds where these settings \
@@ -66,7 +63,7 @@ would have ended the run. Past the record's end it looks ahead over goes that ga
 later than the record are seen too. Nothing is run again, so a replay shows only what stopping sooner keeps and saves, \
 never what goes that were not made would have earned.
 
-test: run the Episode for a short test. Answer {{"choice": "test", "why": "..."}}. The Episode, under the best \
+test: run the Episode for a short test. Answer {{"choice": "test"}}. The Episode, under the best \
 settings taken so far, is sent the message it is normally sent and given {TEST_SECONDS:.0f} seconds; if its own rule \
 has not ended it by then, it is ended after the go in progress. Its goes then become the record every later try \
 replays. A test is for when there is no record yet, or the record cannot settle the settings (a run ended before its \
@@ -88,9 +85,8 @@ gained, less that same score.
 
 An example. An Episode earned 6.57 of 8 in its first go, then wobbled around 7. Its rule expects (gained + hoped) / \
 (goes + 1) of the next go and stops below stop_below, with SETTINGS {{"hoped": 1.5, "stop_below": 0.35}}: it would \
-have gone on to go 23. The try {{"choice": "try", "why": "the credit stopped coming after go 2, and by go 3 the rule \
-expects about 2.2, so stopping below 2.5 ends the run there", "settings": {{"stop_below": 2.5}}}} stops it at go 3, \
-keeping 0.993 of the most it held and saving 87% of the time.
+have gone on to go 23. The credit stopped coming after go 2, and by go 3 the rule expects about 2.2 of the next go, \
+so the try {{"choice": "try", "settings": {{"stop_below": 2.5}}}} stops it at go 3, keeping 0.993 of the most it held and saving 87% of the time.
 
 When no setting can make the rule stop in the right place (every try either stops before the last gain or not soon \
 after it), the formula itself needs a revision. You do not attempt that: your report says so, with the replay as the \
@@ -255,7 +251,7 @@ async def _write(tools, given: dict, settings: dict) -> dict:
 
 async def _try(summary: dict, answer: dict, tools) -> dict:
     given, record = summary["given"], summary["record"]
-    outcome = {"did": "try", "why": answer["why"], "settings": answer["settings"]}
+    outcome = {"did": "try", "settings": answer["settings"]}
     if record is None:
         return outcome | {"nothing_done": True, "not_taken": "there is no record to replay yet; a test run makes one"}
     if given["child"]["problems"]:
@@ -297,7 +293,6 @@ def _test(summary: dict, answer: dict, children) -> dict:
         shutil.copytree(source, copy_at, ignore=shutil.ignore_patterns("__pycache__"))
     return {
         "did": "test",
-        "why": answer["why"],
         "ran": _settings_of(copy_at) if copy_at.is_dir() else None,
         "seconds": TEST_SECONDS,
         "commission": [{"child": name, "request": {}, "seconds": TEST_SECONDS}],

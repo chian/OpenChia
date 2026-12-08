@@ -13,11 +13,20 @@ Every change is checked by code and judged by the graders as soon as it is
 made, so the checks and the graders' sheets most recently made are always of
 the folder as the last go left it, and the next go shows them with the scoring
 sheet that combines them. The made-up inputs of the most recent check go are
-kept, because code checks every later change again with them. What the last
-step returned (a read's lines, a search's matches, a lookup's examples, a patch's
-error) is kept for the go after it only. Every go is kept as one line: what it
-did, what its tests show that those before it did not, and the credit it added,
-so the next choice sees which steps paid and does not make the same one again.
+kept, because code checks every later change again with them.
+
+What was tried is kept as a list of things, not of goes: one entry for each
+distinct thing (a step with its target: the file written or patched, the file
+and lines read, the pattern searched for, the examples a lookup brought back),
+with how many times it was tried, the credit those goes added, what came of
+the latest try and, for a read, a search or a lookup, what that latest try
+returned. A thing tried again raises its count and never adds an entry, and a
+read that found nothing stays said to have found nothing for the rest of the
+run. Beside it, for each kind of step, how many goes went to it and what they
+added. A history cut to the last few goes lets a step be made again as soon as
+it drops out of view; this list shows the whole run, and what each kind of
+effort has come to. The order of the goes and the raw outputs stay in the
+record.
 
 The prebuilt tests are made after every change too: what they returned most
 recently is kept whole, since the next change hands its results back so that
@@ -41,6 +50,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from gpal.episodic_workflow.episode_support.file_tools import COUNTED_AT_MOST, LINES_AT_ONCE
 from gpal.episodic_workflow.episode_support.folder_tests import CRITERIA, LEVELS
 from method_loop.episode_folder import PARTS, problems
 
@@ -102,34 +112,133 @@ def _start(given: dict) -> tuple[dict[str, str], dict[str, bool]]:
     return held, part_loads(source, held)
 
 
-# The steps a go may be, each done with one of the library's file tools or its example lookup; a write or a patch
-# changes the folder.
-STEPS = ("write", "patch", "read", "search", "lookup")
+# The kinds of step a go may be, in the order the lines of what each kind added name them; "nothing" is a go whose
+# answer could not be used or whose ask was refused in front of the model service.
+KINDS = ("write", "patch", "read", "search", "lookup", "check", "try", "nothing")
+# The kinds whose goes can move the credit, so each of their entries says what its goes added.
+MOVES_CREDIT = ("write", "patch", "check", "try")
+# Where a read or a search looked, in words.
+PLACES = {"folder": "in the folder", "working_folder": "in the working folder", "examples": "among the examples"}
 
 
-def _last_step(go: int, outcome: dict) -> dict:
-    """What the step of go ``go`` returned, as the go after it is shown it."""
-
-    step = {"go": go, "did": outcome["did"]}
-    if outcome["did"] in ("write", "patch"):
-        return step | {"file": outcome["file"], "changed": sorted(outcome["wrote"]), "error": outcome["error"]}
-    if outcome["did"] == "read":
-        return step | {"file": outcome["file"], "where": outcome["where"], "read": outcome["read"]}
-    if outcome["did"] == "lookup":
-        return step | {"about": outcome["about"], "found": outcome["found"]}
-    return step | {part: outcome[part] for part in ("pattern", "where", "name", "found")}
-
-
-def _tried(outcome: dict) -> str:
+def _try_came(outcome: dict) -> str:
     """What came of a try, in a few words."""
 
     if "not_tried" in outcome:
-        return ", which was not made: the folder does not load (what the tests found says where)"
+        return "not made: the folder does not load (what the tests found says where)"
     came = (outcome.get("commissioned") or [{}])[0]
     if "failed" in came:
-        return f" given {outcome['seconds']:g} seconds; the run failed"
+        return f"given {outcome['seconds']:g} seconds; the run failed"
     taken = came.get("taken") or {}
-    return f" given {outcome['seconds']:g} seconds; the run made {taken.get('goes')} goes and ended {ENDED.get(taken.get('ended_by'), 'as it did')}"
+    return f"given {outcome['seconds']:g} seconds; the run made {taken.get('goes')} goes and ended {ENDED.get(taken.get('ended_by'), 'as it did')}"
+
+
+def _own_file(outcome: dict) -> bool:
+    """Whether a read took a file of the folder being designed, which is shown whole on every go."""
+
+    return outcome["where"] == "folder" and not Path(outcome["file"]).is_absolute()
+
+
+def _read_thing(outcome: dict) -> tuple[tuple, str]:
+    """A read as a thing tried: the place, the file and the lines asked for, and the same in words."""
+
+    file, first, lines = outcome["file"], outcome["read"]["first_line"], outcome.get("lines")
+    place = "" if Path(file).is_absolute() else outcome["where"]
+    part = f", lines {first} to {first + lines - 1}" if lines and (first, lines) != (1, LINES_AT_ONCE) else ""
+    part = part or (f", from line {first}" if first != 1 else "")
+    return ("read", place, file, first, lines), f"read {file}{' ' + PLACES[place] if place else ''}{part}"
+
+
+def _thing(outcome: dict) -> tuple[tuple, str]:
+    """What a go tried, as a key that is the same whenever the same thing is tried again, and in words."""
+
+    did = outcome.get("did", "nothing")
+    if did in ("write", "patch"):
+        return (did, outcome["file"]), f"{did} {outcome['file']}"
+    if did == "read":
+        return _read_thing(outcome)
+    if did == "search":
+        named = f", in files named {outcome['name']}" if outcome.get("name") else ""
+        return (did, outcome["where"], outcome["pattern"], outcome.get("name")), f"search {outcome['pattern']!r} {PLACES[outcome['where']]}{named}"
+    if did == "lookup":
+        names = tuple(example["name"] for example in outcome["found"]["examples"])
+        return (did, names), f"lookup that brought back {', '.join(names) or 'no example'}"
+    if did in ("check", "try"):
+        return (did,), did
+    if REFUSED in outcome:
+        return (did, REFUSED), "asks refused in front of the model service"
+    return (did, "rejected"), "answers that could not be used"
+
+
+def counted(count: int) -> str:
+    """How many lines a search found, in words: a count the search tool stopped counting at is at least that."""
+
+    return f"at least {count} lines" if count >= COUNTED_AT_MOST else lines(count)
+
+
+def lines(count: int) -> str:
+    return "1 line" if count == 1 else f"{count} lines"
+
+
+def _search_came(found: dict) -> str:
+    if found.get("error"):
+        return f"it failed: {found['error']}"
+    if not found["count"]:
+        return "nothing found"
+    matches = found["matches"]
+    files = len({match["path"] for match in matches})
+    if not matches:
+        return f"{counted(found['count'])}, none of them returned"
+    if found["count"] > len(matches):
+        return f"{counted(found['count'])}, the first {len(matches)} of them returned, in {files} files"
+    return f"{lines(found['count'])} in {files} file{'s' * (files != 1)}"
+
+
+def _came(outcome: dict, tests: str) -> str:
+    """What came of one go, in a few words: of a write or a patch, whether it went through and what its tests show;
+    of a read, whether the file was found and how many lines; of a search, how many lines in how many files; of a
+    lookup, what it was asked about; of a check, how many checks passed; of a try, how its run ended."""
+
+    did = outcome.get("did", "nothing")
+    if did in ("write", "patch"):
+        if outcome.get("error"):
+            return f"it did not go through ({outcome['error']})"
+        return "it changed nothing" if not outcome.get("wrote") else tests.removeprefix("; ")
+    if did == "read":
+        read = outcome["read"]
+        if not read["found"]:
+            return f"not found: {read['error']}" if read.get("error") else "not found"
+        of = f" of {read['lines_in_file']}" if read.get("lines_in_file") else ""
+        whole = "; it is shown whole above" if _own_file(outcome) else ""
+        return f"found, {lines(len(read['text'].splitlines()))}{of}{whole}"
+    if did == "search":
+        return _search_came(outcome["found"])
+    if did == "lookup":
+        found = outcome["found"]
+        return f"asked about {outcome['about']!r}" + ("" if found["examples"] else f"; {found['said']}")
+    if did == "check":
+        return (outcome.get("checked") or "").split("\n")[0].rstrip(".")
+    if did == "try":
+        return _try_came(outcome) + tests
+    if REFUSED in outcome:
+        return ""
+    return (outcome.get("rejected") or {}).get("why") or ""
+
+
+def _returned(outcome: dict) -> dict | None:
+    """What a read, a search or a lookup returned that is worth showing again: the lines a read found outside the
+    folder, the lines a search found, the examples a lookup brought back; None when there is nothing to show (a read
+    that failed, a search that found nothing, a lookup that brought nothing back) or when it is shown elsewhere (a
+    file of the folder)."""
+
+    did = outcome.get("did")
+    if did == "read" and outcome["read"]["found"] and not _own_file(outcome):
+        return {"did": did, "read": outcome["read"]}
+    if did == "search" and outcome["found"]["matches"]:
+        return {"did": did, "found": outcome["found"]}
+    if did == "lookup" and outcome["found"]["examples"]:
+        return {"did": did, "about": outcome["about"], "found": outcome["found"]}
+    return None
 
 
 # How a real run of the folder ended, in words.
@@ -157,7 +266,7 @@ def _tests_of(outcome: dict) -> dict[str, bool]:
 
 def _tests_said(now: dict[str, bool], before: dict[str, bool]) -> str:
     """What a go's tests show that those before it did not: the first time, how many are met and which fail; after
-    that, the tests newly met and newly failing, by name."""
+    that, the tests newly met and newly failing, by name, and those that still fail."""
 
     if not now:
         return ""
@@ -166,8 +275,10 @@ def _tests_said(now: dict[str, bool], before: dict[str, bool]) -> str:
         return f"; tests met {len(now) - len(failing)} of {len(now)}" + (f", failing: {', '.join(failing)}" if failing else "")
     met = sorted(name for name, is_met in now.items() if is_met and before.get(name) is not True)
     fell = sorted(name for name, is_met in now.items() if not is_met and before.get(name) is not False)
+    still = sorted(name for name in failing if name not in fell)
     said = [f"newly met: {', '.join(met)}"] * bool(met) + [f"newly failing: {', '.join(fell)}"] * bool(fell)
-    return "; " + ("; ".join(said) if said else "the tests show what they showed")
+    said = said or ["the tests show what they showed"]
+    return "; " + "; ".join(said + [f"still failing: {', '.join(still)}"] * bool(still))
 
 
 def _credits(given: dict, outcomes: list[dict]) -> list[float]:
@@ -196,34 +307,28 @@ def _credits(given: dict, outcomes: list[dict]) -> list[float]:
     return credits
 
 
-def _line(go: int, outcome: dict, tests: str, added: float) -> str:
-    """One go in one line: what it did, on which file, what its tests show that those before it did not, and the
-    credit it added; a go that added nothing says so, and one on which nothing could happen says only that."""
-
-    did = outcome.get("did", "nothing")
-    named = outcome.get("file") or next((repr(outcome[part]) for part in ("pattern", "about") if part in outcome), "")
-    line = f"go {go}: {did}{' ' + named if named else ''}"
-    if did == "nothing":
-        return line + " (" + ("refused in front of the model service" if outcome.get(REFUSED) else "the answer could not be used") + ")"
-    if did == "try":
-        line += _tried(outcome)
-    if outcome.get("error"):
-        line += f", which did not go through ({outcome['error']})"
-    elif did in ("write", "patch") and not outcome.get("wrote"):
-        line += ", which changed nothing"
-    return f"{line}{tests}; credit {added:+.3g}" if added else f"{line}{tests}; added no credit"
-
-
-def _lines(given: dict, outcomes: list[dict]) -> list[str]:
-    """Every go in one line, oldest first."""
+def _tried(given: dict, outcomes: list[dict]) -> tuple[list[dict], list[dict]]:
+    """What was tried: one entry for each distinct thing, the latest tried last, each with its words, its kind, how
+    many times it was tried, what those goes added in all, its latest go, what came of that go and what that go
+    returned worth showing again (None when nothing); and, for each kind of step tried, how many goes went to it and
+    what they added in all."""
 
     credits = _credits(given, outcomes)
-    lines, standing = [], {}
+    things: dict[tuple, dict] = {}
+    kinds = {kind: {"kind": kind, "goes": 0, "added": 0.0} for kind in KINDS}
+    standing: dict[str, bool] = {}
     for number, outcome in enumerate(outcomes, start=1):
         made = _tests_of(outcome)
-        lines.append(_line(number, outcome, _tests_said(made, {name: standing[name] for name in made if name in standing} if standing else {}), credits[number] - credits[number - 1]))
+        tests = _tests_said(made, {name: standing[name] for name in made if name in standing} if standing else {})
         standing |= made
-    return lines
+        added = credits[number] - credits[number - 1]
+        key, words = _thing(outcome)
+        entry = things.pop(key, None) or {"tried": words, "kind": key[0], "times": 0, "added": 0.0}
+        entry |= {"times": entry["times"] + 1, "added": entry["added"] + added, "go": number}
+        things[key] = entry | {"came": _came(outcome, tests), "returned": _returned(outcome)}
+        kinds[key[0]]["goes"] += 1
+        kinds[key[0]]["added"] += added
+    return list(things.values()), [kind for kind in kinds.values() if kind["goes"]]
 
 
 # Where an outcome says a request was refused in front of the model service for what its text held, and the goes
@@ -268,8 +373,8 @@ def internal_summary(given: dict, outcomes: list[dict]) -> dict:
     (each None before any), and the share of each level of them with the criteria share beside them; the scoring
     sheet that combines the sheets, the checks, what was measured, the levels and the criteria share; the made-up
     inputs of the most recent check
-    go, or None before any; what the last go's step returned when the last go was a step (None otherwise); each go
-    in one line; and, when the last go's answer from the model could not be used, what the model gave and why
+    go, or None before any; what was tried, one entry for each distinct thing, and what each kind of step added
+    (see _tried); and, when the last go's answer from the model could not be used, what the model gave and why
     it was refused, so the next choice can see it, or, when the last go's own ask was refused in front of the model
     service, why.
 
@@ -277,7 +382,8 @@ def internal_summary(given: dict, outcomes: list[dict]) -> dict:
     number of the go to be made next, the goes any outcome left out, the goes
     whose own ask was refused, and which go brought each file's text as it
     stands (0 for the folder the run starts from), the checks and sheets, the
-    made-up inputs, the last step, the tests and the real run.
+    made-up inputs, the tests and the real run; each thing tried names its
+    latest go, which brought what it returned.
     """
 
     held, loads = _start(given)
@@ -299,7 +405,7 @@ def internal_summary(given: dict, outcomes: list[dict]) -> dict:
     tests_go, tested = _latest(outcomes, lambda outcome: "tests" in outcome)
     real_go, real_run = _real_run(outcomes)
     last = outcomes[-1] if outcomes else {}
-    step_go = len(outcomes) if last.get("did") in STEPS else None
+    tried, kinds = _tried(given, outcomes)
     checks = checked["checks"] if checked else {}
     sheets = checked["sheets"] if checked else {}
     measured = checked.get("measured") if checked else None
@@ -316,8 +422,8 @@ def internal_summary(given: dict, outcomes: list[dict]) -> dict:
         "real_run": real_run,
         "levels": levels,
         "made_up": check["made_up"] if check else None,
-        "last_step": _last_step(step_go, last) if step_go else None,
-        "goes": _lines(given, outcomes),
+        "tried": tried,
+        "kinds": kinds,
         "rejected": last.get("rejected") if last.get("did") == "nothing" else None,
         LAST_REFUSED: last.get(REFUSED) if last.get("did") == "nothing" else None,
         THIS_GO: len(outcomes) + 1,
@@ -329,7 +435,6 @@ def internal_summary(given: dict, outcomes: list[dict]) -> dict:
             "files": file_goes,
             "checks": checked_go,
             "made_up": check_go,
-            "last_step": step_go,
             "tests": tests_go,
             "real_run": real_go,
         },

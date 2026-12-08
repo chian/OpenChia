@@ -1,10 +1,12 @@
 """What the root is shown, shown shorter still when even the compact view is longer than the model takes.
 
-The view (task_view.py) already shows only what the root's next choice needs: older goes and rows are one line
-each. Over a very long run, or after the model service refused a view as too long, even that can be longer
-than the size the view is to be brought under. Then, oldest first within each kind and kind after kind, the latest
-carried-out outputs are cut to their first and last lines, the latest reports of built Episodes come down to one
-line (each asked piece as the found thing or the word for how it came out), those outputs come down to one line, and the oldest lines of goes and task scores are gathered into one line
+The view (task_view.py) already shows only what the root's next choice needs: one line for each distinct thing tried
+and for each task score, and what the latest tries printed while they fit a size. Over a very long run, or after the
+model service refused a view as too long, even that can be longer than the size the view is to be brought under.
+Then, oldest first within each kind and kind after kind, the outputs of the things tried longest ago are no longer
+shown, each whole, all but the latest command's, which is always shown, if only by its first and last lines; the
+latest reports of built Episodes come down to one line (each asked piece as the found thing or the word for how it
+came out); and the oldest lines of what was tried and of task scores are gathered into one line
 each, keeping the latest KEPT_WHOLE of each. Every place shown shorter says so and how the whole is had again:
 every output is kept as a file in the folder shown under "saved_in", which a command of the root reads, a report is
 brought again by another run of its Episode, and the view as a whole says so too. The measures, subject, conditions, limits, truths, sheets, situation, ways with what the yield
@@ -25,17 +27,18 @@ from .task_words import ENDS_CHARS, ENDS_LINES, KEPT_WHOLE, NOT_SHOWN
 # How the root can see again what is shown shorter. Each place that is shortened holds one of these.
 SEE_OUTPUT_AGAIN = 'the whole output is in its file under "saved_in", which a command such as grep or sed -n reads'
 SEE_REPORT_AGAIN = "a piece too long for this line is brought whole again by another run of the Episode"
-SEE_LINES_AGAIN = 'the outputs of those goes stay in their files under "saved_in"'
+SEE_LINES_AGAIN = 'the outputs of their goes stay in their files under "saved_in"'
+SEE_DROPPED_AGAIN = 'each is whole in its file under "saved_in", which its line of "tried" names'
 # The kinds of shortening, in the order they are made: each kind is made oldest first before the next kind begins.
-OUTPUT_ENDS, REPORT_LINE, OUTPUT_LINE, EPISODE_LINE, GO_LINES, ROW_LINES = (
+OUTPUT_DROPPED, OUTPUT_ENDS, REPORT_LINE, EPISODE_LINE, TRIED_LINES, ROW_LINES = (
+    "output_dropped",
     "output_ends",
     "report_line",
-    "output_line",
     "episode_line",
-    "go_lines",
+    "tried_lines",
     "row_lines",
 )
-ORDER = (OUTPUT_ENDS, REPORT_LINE, OUTPUT_LINE, EPISODE_LINE, GO_LINES, ROW_LINES)
+ORDER = (OUTPUT_DROPPED, OUTPUT_ENDS, REPORT_LINE, EPISODE_LINE, TRIED_LINES, ROW_LINES)
 SEE_EPISODE_AGAIN = "its latest report is no longer shown, and another run of it brings one again"
 # The longest found thing, or piece a built Episode was sent with, that stands itself in one line; a longer one is
 # named there by the word for found, and stands whole under its Episode while that report is the latest.
@@ -55,26 +58,17 @@ def _older(count: int) -> range:
 
 
 def _output_ends(step: dict[str, Any]) -> dict[str, Any]:
-    """The carried-out step with its output down to its first and last lines, saying how much is left out between."""
+    """The carried-out step with its output down to its first and last lines, saying how much of the whole output is
+    left out between, and where it is kept: an output shown cut already says its whole size by its file."""
 
     output = step["output"]
     lines = output.splitlines()
     first = "\n".join(lines[:ENDS_LINES])[:ENDS_CHARS]
     last = "\n".join(lines[max(ENDS_LINES, len(lines) - ENDS_LINES) :])[-ENDS_CHARS:]
-    left = len(output) - len(first) - len(last)
-    return {**step, "output": f"{first}\n[... {left} of {len(output)} characters left out; {SEE_OUTPUT_AGAIN} ...]\n{last}"}
-
-
-def _output_line(step: dict[str, Any]) -> str:
-    """The carried-out step as one line: its go, its command, its exit code, and what is left out."""
-
-    command = step["command"]
-    if len(command) > ENDS_CHARS:
-        command = f"{command[:ENDS_CHARS]}[... {len(command) - ENDS_CHARS} more characters]"
-    return (
-        f"go {step['go']}: {command!r} exited {step['exit_code']}; the {len(step['output'].splitlines())} lines it printed "
-        f"are left out; {SEE_OUTPUT_AGAIN}"
-    )
+    saved = step.get("saved")
+    whole = saved["chars"] if isinstance(saved, dict) else len(output)
+    where = f"the whole output is in {saved['path']}, which a command such as grep or sed -n reads" if isinstance(saved, dict) else SEE_OUTPUT_AGAIN
+    return {**step, "output": f"{first}\n[... {whole - len(first) - len(last)} of {whole} characters left out; {where} ...]\n{last}"}
 
 
 def in_a_line(value: Any) -> str | None:
@@ -158,17 +152,19 @@ def shortenings(standing: dict[str, Any]) -> list[Shortening]:
     steps = [place for place, step in enumerate(standing["carried_out"]) if NOT_SHOWN not in step]
     reports = [name for name, episode in standing["episodes"].items() if isinstance(episode.get("last_run"), dict)]
     by_kind: dict[str, list[tuple[str, Any, Any, Any, Any]]] = {kind: [] for kind in ORDER}
+    latest = len(standing["carried_out"]) - 1
     for place in steps:
         step = standing["carried_out"][place]
+        if place != latest:
+            by_kind[OUTPUT_DROPPED].append(("carried_out", place, step, GATHERED, step["go"]))
         by_kind[OUTPUT_ENDS].append(("carried_out", place, step, _output_ends(step), step["go"]))
-        by_kind[OUTPUT_LINE].append(("carried_out", place, step, _output_line(step), step["go"]))
     for name in reports:
         last = standing["episodes"][name]["last_run"]
         by_kind[REPORT_LINE].append(("last_run", name, last, _report_line(last), name))
     names = list(standing["episodes"])
     for name in (names[place] for place in _older(len(names))):
         by_kind[EPISODE_LINE].append(("episodes", name, standing["episodes"][name], _episode_line(standing["episodes"][name]), name))
-    for part, kind in (("goes", GO_LINES), ("task_scores", ROW_LINES)):
+    for part, kind in (("tried", TRIED_LINES), ("task_scores", ROW_LINES)):
         for place in _older(len(standing[part])):
             by_kind[kind].append((part, place, standing[part][place], GATHERED, place + 1))
     found, standing_length = [], {}
@@ -199,14 +195,15 @@ def _gathered(lines: list[Any], said: str) -> list[Any]:
 def applied(standing: dict[str, Any], made: list[Shortening]) -> dict[str, Any]:
     """The standing with the shortenings ``made``, a later one at a place standing in place of an earlier one."""
 
-    shorter = {**standing, "carried_out": list(standing["carried_out"]), "goes": list(standing["goes"]), "task_scores": list(standing["task_scores"])}
+    shorter = {**standing, **{part: list(standing[part]) for part in ("carried_out", "tried", "task_scores")}}
     shorter["episodes"] = dict(standing["episodes"])
     for each in made:
         if each.part == "last_run" and isinstance(shorter["episodes"][each.key], dict):
             shorter["episodes"][each.key] = {**shorter["episodes"][each.key], "last_run": each.shorter}
         else:
             shorter[each.part][each.key] = each.shorter
-    shorter["goes"] = _gathered(shorter["goes"], f"goes are left out here, one line each; {SEE_LINES_AGAIN}")
+    shorter["carried_out"] = _gathered(shorter["carried_out"], f"outputs of things tried longest ago are no longer shown; {SEE_DROPPED_AGAIN}")
+    shorter["tried"] = _gathered(shorter["tried"], f"lines of what you tried longest ago are left out here; {SEE_LINES_AGAIN}")
     shorter["task_scores"] = _gathered(shorter["task_scores"], "task scores are left out here; each still counts in your sheets")
     return shorter
 
@@ -217,11 +214,11 @@ def _named(called: list[Any]) -> str:
 
 # What the view says of each kind of shortening made, given what was shortened, oldest first.
 SAID_OF: dict[str, Callable[[list[Any]], str]] = {
+    OUTPUT_DROPPED: lambda called: f"the outputs of {len(called)} things tried longest ago (goes {_named(called)}) are no longer shown",
     OUTPUT_ENDS: lambda called: f"the outputs of {len(called)} carried-out commands (goes {_named(called)}) are cut to their first and last lines",
     REPORT_LINE: lambda called: f"the latest reports of {len(called)} built Episodes ({_named(called)}) are each one line",
-    OUTPUT_LINE: lambda called: f"the outputs of {len(called)} carried-out commands (goes {_named(called)}) are each one line",
     EPISODE_LINE: lambda called: f"{len(called)} older built Episodes ({_named(called)}) are each one line",
-    GO_LINES: lambda called: f"the lines of {len(called)} older goes are gathered",
+    TRIED_LINES: lambda called: f"the lines of {len(called)} things tried longest ago are gathered",
     ROW_LINES: lambda called: f"the lines of {len(called)} older task scores are gathered",
 }
 
