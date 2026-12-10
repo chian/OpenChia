@@ -21,7 +21,13 @@ Episode's credit weighs the levels; this only says the share of each.
 
 What is returned is small and JSON-storable, because the designing Episode's
 tool calls are recorded whole: never the goes, the calls or a test's full
-reading, only a share, a sentence per file and a few numbers per test. Nothing
+reading, only a share, a sentence per file and a few numbers per test, and, for
+a test that fails, a few lines per file of what it saw (``seen_lines``): the
+thing it planted or handed in, where that stood after the go that returned it,
+the same place in the last summary and the piece of the report where it should
+have been, each value cut short. A sentence says what is wrong; those lines say
+what the test did, so there is nothing to go looking for. They are made from
+the readings the verdict is made of, after it, and change no share. Nothing
 here raises, whatever the folder does: the folder's own code runs in a thread of
 its own and is given ``SECONDS_A_TEST``, and a test that fails to run or does not
 end in its time is an entry not made, with why.
@@ -46,7 +52,12 @@ from gpal.episodic_workflow.episode_support.functions_repeat import functions_re
 from gpal.episodic_workflow.episode_support.information_flow import information_flow
 from gpal.episodic_workflow.episode_support.pieces_read import _credit_sentence, _steps, pieces_read_of_folder
 from gpal.episodic_workflow.episode_support.scripted_goes import MOST_GOES, scripted_goes
+from gpal.episodic_workflow.episode_support.seen_lines import shown
 from gpal.episodic_workflow.episode_support.stop_rule_reading import read_stop_rule_robustly
+from gpal.episodic_workflow.episode_support.stop_rules import credit_past_most
+from gpal.episodic_workflow.episode_support.takes_in import NAME as TAKES_IN
+from gpal.episodic_workflow.episode_support.takes_in import READS as TAKES_IN_READS
+from gpal.episodic_workflow.episode_support.takes_in import takes_in_made
 from gpal.episodic_workflow.episode_support.tells_apart import (
     FAILED_PAIR,
     FOUND_PAIR,
@@ -103,6 +114,8 @@ WORTH = {
     "report_is_one_a_run_takes": 2.0,
     "functions_give_the_same_again": 1.0,
     "stop_rule_lets_a_gaining_run_go_on": 1.0,
+    # A credit above the most the stop rule declares is refused in a real run, and the run fails there.
+    "credit_stays_within_the_declared_most": 2.0,
     "goes_take_steps": 1.0,
     "goes_return_something_new": 1.0,
     "credit_rises_on_working_goes": 4.0,
@@ -131,6 +144,9 @@ WORTH = {
     "criteria_said_in_the_files": 1.0,
     "criteria_carried_in_scripted_goes": 2.0,
     "criteria_met_in_the_real_run": 4.0,
+    # Whether what a parent passes under names the folder was not told of is taken and put in front of its model
+    # (takes_in): roots passed such pieces and had runs refused, or the pieces never reached the model.
+    TAKES_IN: 2.0,
 }
 
 TESTS: dict[str, dict[str, Any]] = {
@@ -194,6 +210,13 @@ TESTS: dict[str, dict[str, Any]] = {
         "about": "Whether the stop rule lets a run that gains on every go go on, to the end of the look or to the one "
         "level of its credit it stops at whatever the size of the gains (its target), and how long it waits with no gain.",
     },
+    "credit_stays_within_the_declared_most": {
+        "level": "scripted",
+        "reads": (*_GOES_MADE, CREDIT, *_STOP_RULE),
+        "needs": (LOADS,),
+        "about": "Whether the credit the folder's own credit.py gives on the scripted goes stays within 0 and the most its "
+        "stop rule declares (SETTINGS' target or most), which a real run's stop rule refuses to pass.",
+    },
     "information_flow_in_scripted_goes": {
         "level": "scripted",
         "reads": (*_GOES_MADE, REPORT),
@@ -215,6 +238,14 @@ TESTS: dict[str, dict[str, Any]] = {
         "needs": (LOADS,),
         "about": "The share of those criteria that scripted goes carry: told to the model, and evidence holding each "
         "followed to the summary, the next ask, the report and the credit.",
+    },
+    TAKES_IN: {
+        "level": CRITERIA,
+        "reads": TAKES_IN_READS,
+        "needs": (LOADS,),
+        "about": "The share of the pieces a run request holds under given that the folder was not told of (an "
+        "identifier, a passage found, a hint on a tool, the place of something saved) that are taken and in front of "
+        "the model on its first ask.",
     },
     "goes_take_steps": {
         "level": "real",
@@ -282,6 +313,10 @@ SECONDS_A_TEST = 30.0
 _PROBLEMS_NAMED = 5
 # The longest a sentence is kept; what is returned is recorded whole.
 _LONGEST = 800
+# How many lines of what a failing test saw are kept for one file, and the longest one is kept: a few lines, each
+# holding at most two values that seen_lines has already cut short.
+_SEEN_A_FILE = 5
+_SEEN_LONGEST = 480
 # How a piece of the library begins the sentence of a file it found nothing against.
 _NOTHING_AGAINST = ("nothing was found", "showed nothing against it")
 # What is said of a real run that made no go.
@@ -438,8 +473,17 @@ def _shown(value: Any) -> str:
     return json.dumps(value, sort_keys=True, default=repr)
 
 
+def _seeing(work: Callable[[], list[str]]) -> list[str]:
+    """What a test saw, or no line when it cannot be read: its share is made before it and stands either way."""
+    try:
+        return work()
+    except Exception:  # a value the folder's code made that cannot be read back: nothing is said of it
+        return []
+
+
 # --- the tests, each made from the readings ----------------------------------------------------------------------------
-# Each returns (share, {file: sentence}, {name: number}).
+# Each returns (share, {file: sentence}, {name: number}), and a test that can show what it saw a fourth, {file: [line]},
+# made after the share from the same readings.
 
 
 def _reads_clean(state: _State) -> tuple:
@@ -532,7 +576,27 @@ def _summary_carries(state: _State) -> tuple:
     sentence = read["by_file"][SUMMARY]
     by_file = {SUMMARY: sentence} if _against(SUMMARY, sentence) else {}
     numbers = {"remembered_share": shares["remembered_share"], "carried_share": shares["carried_share"]}
-    return (sum(parts) / len(parts) if parts else None), by_file, numbers
+    return (sum(parts) / len(parts) if parts else None), by_file, numbers, {SUMMARY: _seeing(lambda: _summary_seen(run["goes"], read))}
+
+
+def _summary_seen(goes: list, read: dict) -> list[str]:
+    """What the summary test saw: the first outcome the task returned beside the summary after it, when the summary
+    read nothing the task returned; else the first go whose summary kept no trace of its step, with what that step
+    returned."""
+    found, summaries = read["findings"][SUMMARY], read["summaries"]
+    if found["read_nothing_the_task_returned"]:
+        at = next((at for at, entry in enumerate(goes) if isinstance(entry.get("outcome"), dict) and entry["outcome"]), None)
+        if at is None:
+            return []
+        go = goes[at]["go"]
+        return [f"The outcome of scripted go {go}: {shown(goes[at]['outcome'])}.", f"Your summary after go {go}: {shown(summaries[at + 1])}."]
+    if found["no_trace"]:
+        go = found["no_trace"][0]["go"]
+        at = next(at for at, entry in enumerate(goes) if entry["go"] == go)
+        step = _steps(goes[at])[0]
+        returned = next((text for text in step["returned"] if text.strip()), "")
+        return [f"Scripted go {go} {step['step']}, which returned {shown(returned)}.", f"Your summary after go {go}: {shown(summaries[at + 1])}."]
+    return []
 
 
 def _credit_reads(state: _State) -> tuple:
@@ -611,7 +675,33 @@ def _stop_rule(state: _State) -> tuple:
         for quoted in {json.dumps(outcome, sort_keys=True, default=repr), json.dumps(outcome, default=repr), repr(outcome)}:
             if len(quoted) >= _QUOTED_AT_LEAST:
                 words = words.replace(quoted, f"the outcome of scripted go {entry['go']}")
-    return (0.0 if stops else 1.0), {ESTIMATOR: words}, {**numbers, "gain": size}
+    seen = _seeing(lambda: _stop_seen(read, stepped, state.folder.settings))
+    return (0.0 if stops else 1.0), {ESTIMATOR: words}, {**numbers, "gain": size}, {ESTIMATOR: seen}
+
+
+def _stop_seen(read: dict, stepped: list, settings: Any) -> list[str]:
+    """Where the stop rule ended the made-up run that gained on every go: the go, the credit then, what its fit
+    expected of the next go there, and the settings it ran under."""
+    by = read["at_the_gain"]["stopped_by"]
+    if by is None:
+        return []
+    expected = "gave no number for the next go" if by["expected_next_gain"] is None else f"expected {by['expected_next_gain']:g} of the next go"
+    return [
+        f"A made-up run from credit {read['start']:g} gaining {read['gain']['size']:g} on every go, each go carrying the "
+        f"outcome of scripted go {stepped[by['outcome'] - 1]['go']}: at go {by['go']} (credit {by['credit']:g}) your "
+        f"fit {expected}, and should_stop returned True.",
+        f"The settings a run gives it: {shown(settings)}.",
+    ]
+
+
+def _credit_within_most(state: _State) -> tuple:
+    """1 when the credit of every scripted go stays within 0 and the most the stop rule declares, 0 when one does not
+    (``stop_rules.credit_past_most``); not made when the stop rule declares no most."""
+    read = credit_past_most(_scripted(state)["goes"], state.folder.settings)
+    if read["declared"] is None:
+        raise _Waiting(["a stop rule whose SETTINGS declare the most the credit can be, as target or most"])
+    numbers = {"declared_most": read["declared"], "first_go_past": read["first"]["go"] if read["first"] else None}
+    return read["share"], ({CREDIT: read["said"]} if read["said"] else {}), numbers, ({CREDIT: read["lines"]} if read["lines"] else {})
 
 
 def _real_sentence(trial: dict, file: str) -> dict[str, str]:
@@ -744,7 +834,9 @@ def _pair(name: str) -> Callable[[_State], tuple]:
         found = state.pairs["pairs"][name]
         if found["met"] is None:
             raise _NotMade(found["why_not"])
-        return (1.0, {}, {}) if found["met"] else (0.0, {found["where"]: found["said"]}, {})
+        if found["met"]:
+            return 1.0, {}, {}
+        return 0.0, {found["where"]: found["said"]}, {}, {found["where"]: found.get("seen") or []}
 
     return made
 
@@ -778,7 +870,13 @@ def _criteria_rows(result: dict, level: str) -> tuple:
             more = f" and {len(names) - _CRITERIA_NAMED} more" if len(names) > _CRITERIA_NAMED else ""
             clauses.append(f"for {', '.join(names[:_CRITERIA_NAMED])}{more}, {criteria_rows[test]['not_met']}")
         by_file[file] = "Of what the request hands over: " + "; ".join(clauses) + "."
-    return counted["share"], by_file, {"met": counted["met"], "made": counted["made"]}
+    # What the rows not met saw, file by file, in the order the rows stand, each line once.
+    seen: dict[str, list[str]] = {}
+    for row in rows:
+        if row["met"] is False:
+            held = seen.setdefault(row["where"], [])
+            held += [line for line in row.get("seen") or () if line not in held]
+    return counted["share"], by_file, {"met": counted["met"], "made": counted["made"]}, seen
 
 
 def _criteria(level: str) -> Callable[[_State], tuple]:
@@ -807,11 +905,13 @@ _MAKERS: dict[str, Callable[[_State], tuple]] = {
     "report_is_one_a_run_takes": _report,
     "functions_give_the_same_again": _functions_repeat,
     "stop_rule_lets_a_gaining_run_go_on": _stop_rule,
+    "credit_stays_within_the_declared_most": _credit_within_most,
     "information_flow_in_scripted_goes": _flow_in_scripted_goes,
     **{name: _pair(name) for name in PAIRS},
     "criteria_said_in_the_files": _criteria("files"),
     "criteria_carried_in_scripted_goes": _criteria("scripted"),
     "criteria_met_in_the_real_run": _criteria_in_the_real_run,
+    TAKES_IN: lambda state: takes_in_made(state.folder, state.message),
     "goes_take_steps": _goes_take_steps,
     "goes_return_something_new": _goes_return_something_new,
     "credit_rises_on_working_goes": _credit_rises,
@@ -839,15 +939,30 @@ def _said(file: str, sentence: str) -> str:
     return sentence if len(sentence) <= _LONGEST else sentence[: _LONGEST - 3] + "..."
 
 
-def _entry(name: str, made: bool, needs: list[str], share: Any = None, by_file: Any = None, numbers: Any = None) -> dict:
+def _seen_kept(line: str) -> str:
+    return line if len(line) <= _SEEN_LONGEST else line[: _SEEN_LONGEST - 3] + "..."
+
+
+def _entry(
+    name: str, made: bool, needs: list[str], share: Any = None, by_file: Any = None, numbers: Any = None, seen: Any = None
+) -> dict:
+    """A test's entry. What it saw is kept only for a test that fails (a share under 1), and only under a file it
+    says a sentence of: nothing is shown for a test that passes."""
+    said = {file: _said(file, sentence) for file, sentence in (by_file or {}).items() if sentence}
+    failing = _number(share) and share < 1.0
     return {
         "level": TESTS[name]["level"],
         "made": made,
         "kept": False,
         "needs": needs,
         "share": _small(share) if _number(share) else None,
-        "by_file": {file: _said(file, sentence) for file, sentence in (by_file or {}).items() if sentence},
+        "by_file": said,
         "numbers": {key: _small(value) for key, value in (numbers or {}).items()},
+        "seen": {
+            file: [_seen_kept(line) for line in lines[:_SEEN_A_FILE]]
+            for file, lines in (seen or {}).items()
+            if failing and file in said and lines
+        },
     }
 
 
@@ -861,22 +976,22 @@ def _missing(name: str, state: _State) -> list[str]:
 
 async def _made_now(name: str, state: _State) -> dict:
     try:
-        share, by_file, numbers = await _awaited(lambda: _MAKERS[name](state))
+        made = await _awaited(lambda: _MAKERS[name](state))
     except _Waiting as waiting:
         return _entry(name, False, waiting.needs)
     except Exception as exc:  # a test that could not be made of this folder: an entry that says why
         return _failed(name, _error(exc))
-    return _entry(name, True, [], share, by_file, numbers)
+    return _entry(name, True, [], *made)
 
 
 def _made_waiting(name: str, state: _State) -> dict:
     try:
-        share, by_file, numbers = _waited(lambda: _MAKERS[name](state))
+        made = _waited(lambda: _MAKERS[name](state))
     except _Waiting as waiting:
         return _entry(name, False, waiting.needs)
     except Exception as exc:  # a test that could not be made of this folder: an entry that says why
         return _failed(name, _error(exc))
-    return _entry(name, True, [], share, by_file, numbers)
+    return _entry(name, True, [], *made)
 
 
 def _returned(results: dict[str, dict], levels: tuple[str, ...]) -> dict:
@@ -905,8 +1020,9 @@ def _returned(results: dict[str, dict], levels: tuple[str, ...]) -> dict:
     return {"results": results, "by_file": by_file, "levels": shares, "not_made": not_made}
 
 
-# The tests that make the criteria share: the criteria tests made without a real run, and the pairs.
-_IN_THE_CRITERIA_SHARE = ("criteria_said_in_the_files", "criteria_carried_in_scripted_goes", *PAIRS)
+# The tests that make the criteria share: the criteria tests made without a real run, the pairs, and whether what a
+# parent passes is taken in.
+_IN_THE_CRITERIA_SHARE = ("criteria_said_in_the_files", "criteria_carried_in_scripted_goes", *PAIRS, TAKES_IN)
 
 
 def _criteria_share(results: dict[str, dict]) -> Optional[float]:
@@ -962,9 +1078,10 @@ async def tests_after_change(path: Any, message: Any, changed: Optional[list[str
     file; ``kept`` the ``"results"`` this returned last time. A test not triggered keeps its entry from ``kept``,
     marked ``"kept": True``; a test whose needs are not in place is not made and names them. One call of scripted
     goes serves every scripted test made but the pairs, which make their own. Returns ``{"results": {test: {"level",
-    "made", "kept", "needs", "share", "by_file", "numbers"}}, "by_file": {file: [sentence]}, "levels": {"static",
+    "made", "kept", "needs", "share", "by_file", "numbers", "seen"}}, "by_file": {file: [sentence]}, "levels": {"static",
     "scripted", "criteria"}, "not_made": {test: [what it needs, or why it failed]}}``; an entry that failed to run
-    also holds ``"why"``. ``"criteria"`` among the levels is no level: it is the share of the criteria tests and the
+    also holds ``"why"``. ``"seen"`` holds, for a test that fails, a few lines per file of what it saw.
+    ``"criteria"`` among the levels is no level: it is the share of the criteria tests and the
     pairs (``_criteria_share``), which the designing Episode's credit keeps a fixed fraction for.
     """
     names = [name for name, test in TESTS.items() if test["level"] != "real"]

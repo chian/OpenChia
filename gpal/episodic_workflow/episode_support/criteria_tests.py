@@ -34,12 +34,19 @@ return, only in a child's report or not at all, the credit is not compared:
 a report is already what the child chose to send, and a parent's credit that
 reads it as it came is right.
 
+A test not met says, in ``"seen"``, a few lines of what it saw
+(``seen_lines``): the telling words of a criterion that a text lacks, or the
+planted line, the go that returned it, where it stood in the summary and the
+report, each value cut short; they are made after the row is judged and change
+nothing of it.
+
 The folder's own code is given ``folder_tests.SECONDS_A_TEST`` per call, in a
 daemon thread of its own, as ``folder_tests`` gives it; that module offers the
 number publicly but not its runner, so the few lines that run a call in time
 are written here. Nothing here raises whatever the folder does, and nothing
-returned holds a go, a call or a line a tool returned: only rows of counts and
-plain facts, small and JSON-storable.
+returned holds a go or a call: only rows of counts and plain facts, small and
+JSON-storable, with no line a tool returned but, in what a test not met saw, the
+scripted lines it planted.
 """
 
 from __future__ import annotations
@@ -61,6 +68,7 @@ from gpal.episodic_workflow.episode_support.model_asking import ask_model
 from gpal.episodic_workflow.episode_support.pieces_read import CREDIT_FILE, REPORT_FILE, SUMMARY_FILE
 from gpal.episodic_workflow.episode_support.printed_numbers import TERMINAL_TOOLS, commands_of
 from gpal.episodic_workflow.episode_support.scripted_goes import scripted_goes
+from gpal.episodic_workflow.episode_support.seen_lines import cut, shown, stands_at, trail
 from method_loop.episode_folder import EpisodeFolder, load, release
 
 __all__ = [
@@ -334,6 +342,10 @@ class _Place:
     scripted_report: Any = None
     goes: list = field(default_factory=list)
     report: Any = None
+    # The line planted for each criterion, by name, and the summary after each go of the run with the lines planted
+    # with the report made from the last, for what a test not met saw.
+    lines: dict = field(default_factory=dict)
+    planted_trail: Any = None
 
 
 def _reading(value: Any) -> Any:
@@ -377,12 +389,42 @@ def _strings(value: Any) -> list[str]:
 # -- the tests: each (criterion, place) -> (met, found, where or None for the table's) ------------------------------
 
 
+# What each text a file test reads is, in words.
+_TEXT_NAMES = {"goal": "GOAL and RESULT", "task": "the words task.py holds for its model", "offers": "OFFERS", "meaning": "MEANING"}
+
+
+def _seeing(work: Callable[[], list[str]]) -> list[str]:
+    """What a test saw, or no line when it cannot be read: the row is judged before it and stands either way."""
+    try:
+        return work()
+    except Exception:  # a value the folder's code made that cannot be read back: nothing is said of it
+        return []
+
+
+def _words_lacking(criterion: Mapping[str, str], text: str, what: str) -> list[str]:
+    """For the subject or a condition, the telling words ``text`` lacks, of all of them; for a need looked for in
+    OFFERS, the names OFFERS holds."""
+    if criterion["kind"] == COMES_BACK and what == _TEXT_NAMES["offers"]:
+        return [f"OFFERS names {shown([line for line in text.splitlines() if line])}."]
+    if criterion["kind"] not in (SUBJECT, CONDITION):
+        return []
+    telling, present = telling_words(criterion["words"]), set(_words(text))
+    lacking = [word for word in telling if word not in present]
+    if len(lacking) == len(telling):
+        return [f"The {criterion['kind']} '{criterion['name']}': none of its telling words stands in {what}: {cut(', '.join(telling))}."]
+    return [
+        f"The {criterion['kind']} '{criterion['name']}': of its telling words ({cut(', '.join(telling))}), these do not "
+        f"stand in {what}: {cut(', '.join(lacking))}."
+    ]
+
+
 def _file_text(file_key: str) -> Callable[[Mapping[str, str], _Place], tuple]:
     def made(criterion: Mapping[str, str], place: _Place) -> tuple:
-        reading = seen_in(criterion, _reading(place.texts[file_key]))
+        text = _reading(place.texts[file_key])
+        reading = seen_in(criterion, text)
         if reading["met"] is None:
             raise _NotMade(reading["why_not"])
-        return reading["met"], reading["found"], None
+        return reading["met"], reading["found"], None, _seeing(lambda: _words_lacking(criterion, text, _TEXT_NAMES[file_key]))
 
     return made
 
@@ -392,7 +434,8 @@ def _told_on_first_ask(criterion: Mapping[str, str], place: _Place) -> tuple:
     reading = seen_in(criterion, text)
     if reading["met"] is None:
         raise _NotMade(reading["why_not"])
-    return reading["met"], f"{reading['found']}, in the first ask (go {go})", None
+    seen = _seeing(lambda: _words_lacking(criterion, text, f"the first ask (go {go})"))
+    return reading["met"], f"{reading['found']}, in the first ask (go {go})", None, seen
 
 
 # Where a planted line that did not reach the report stopped: in words, and the file whose job that hop is.
@@ -424,27 +467,49 @@ def _stopped(flow: dict) -> tuple[bool, str, str]:
     return False, words, file
 
 
+def _planted_seen(criterion: Mapping[str, str], place: _Place, report: bool) -> list[str]:
+    """How the line planted for ``criterion`` went along the run with the lines planted (``seen_lines.trail``), with
+    the report when ``report``."""
+    if isinstance(place.planted_trail, _NotMade) or place.planted_trail is None:
+        return []
+    run, (summaries, made) = _reading(place.planted), place.planted_trail
+    line = place.lines[criterion["name"]]
+    pieces = {"found": made.get("found"), "not_settled": made.get("not_settled")} if report and isinstance(made, Mapping) else None
+    return trail(line, line, run["goes"], summaries, pieces, run["planted_by_tools"])
+
+
+def _next_ask_seen(criterion: Mapping[str, str], place: _Place) -> list[str]:
+    """The go after the first summary that held the planted line, whose ask does not show it."""
+    run, (summaries, _) = _reading(place.planted), place.planted_trail
+    line = place.lines[criterion["name"]]
+    held = next(at for at, summary in enumerate(summaries) if stands_at(line, summary) is not None)
+    after = run["goes"][held + 1]["go"] if held + 1 < len(run["goes"]) else None
+    return [] if after is None else [f"The ask of go {after}, the go after that summary, does not show it."]
+
+
 def _planted_reaches_summary(criterion: Mapping[str, str], place: _Place) -> tuple:
     flow = _flow(criterion, place)
     hop = flow["hops"]["returned_to_summary"]
     if not hop["of"]:
         raise _NotMade(_not_made_words(flow))
     if hop["through"]:
-        return True, "it stood in the summary after the go that returned it", None
+        return True, "it stood in the summary after the go that returned it", None, []
+    seen = _seeing(lambda: _planted_seen(criterion, place, report=False))
     if flow["hops"]["returned_to_outcome"]["through"]:
-        return False, _STOPPED["in_the_outcome_not_the_summary"][0], SUMMARY_FILE
-    return False, _STOPPED["never_in_the_outcome"][0], TASK_FILE
+        return False, _STOPPED["in_the_outcome_not_the_summary"][0], SUMMARY_FILE, seen
+    return False, _STOPPED["never_in_the_outcome"][0], TASK_FILE, seen
 
 
 def _planted_shown_next(criterion: Mapping[str, str], place: _Place) -> tuple:
-    met, found, where = _planted_reaches_summary(criterion, place)
+    met, found, where, seen = _planted_reaches_summary(criterion, place)
     if not met:
-        return False, f"{found}, so no later ask could show it", where
+        return False, f"{found}, so no later ask could show it", where, seen
     hop = _flow(criterion, place)["hops"]["summary_to_next_ask"]
     if not hop["of"]:
         raise _NotMade("no go that asked the model came after the go that returned it")
-    shown = bool(hop["through"])
-    return shown, f"it stood in the summary after its go, and the next ask {'shows' if shown else 'does not show'} it", None
+    shows = bool(hop["through"])
+    seen = [] if shows else _seeing(lambda: [*_planted_seen(criterion, place, report=False), *_next_ask_seen(criterion, place)])
+    return shows, f"it stood in the summary after its go, and the next ask {'shows' if shows else 'does not show'} it", None, seen
 
 
 def _planted_reaches_report(criterion: Mapping[str, str], place: _Place) -> tuple:
@@ -453,8 +518,8 @@ def _planted_reaches_report(criterion: Mapping[str, str], place: _Place) -> tupl
     if not hop["of"]:
         raise _NotMade(_not_made_words(flow))
     if hop["through"]:
-        return True, "it stood in the report made from the last summary", None
-    return _stopped(flow)
+        return True, "it stood in the report made from the last summary", None, []
+    return (*_stopped(flow), _seeing(lambda: _planted_seen(criterion, place, report=True)))
 
 
 def _credit_tells_apart(criterion: Mapping[str, str], place: _Place) -> tuple:
@@ -486,7 +551,8 @@ def _scripted_report_holds(criterion: Mapping[str, str], place: _Place) -> tuple
         raise _NotMade(f"the report made from the last summary is a {type(report).__name__}, not a dict")
     under = [part for part in ("found", "not_settled") if isinstance(report.get(part), Mapping) and name in report[part]]
     found = f"it stands under {' and '.join(under)}" if under else "it stands under neither found nor not_settled"
-    return bool(under), found, None
+    seen = _seeing(lambda: [f"Your report from the last scripted summary: {shown({part: report.get(part) for part in ('found', 'not_settled')})}."])
+    return bool(under), found, None, seen
 
 
 def _scripted_command_holds_mark(criterion: Mapping[str, str], place: _Place) -> tuple:
@@ -496,7 +562,7 @@ def _scripted_command_holds_mark(criterion: Mapping[str, str], place: _Place) ->
     reading = _seen_in_any(criterion, commands, "commands")
     if reading["met"] is None:
         raise _NotMade(reading["why_not"])
-    return reading["met"], reading["found"], None
+    return reading["met"], reading["found"], None, _seeing(lambda: [f"The commands of the scripted goes: {shown(commands)}."])
 
 
 def _looked_for(entry: Any) -> list[str]:
@@ -641,10 +707,10 @@ def _row(name: str, criterion: Mapping[str, str], place: _Place) -> dict[str, An
     test = TESTS[name]
     row = {"test": name, "criterion": criterion["name"], "kind": criterion["kind"], "level": test["level"], "where": test["where"]}
     try:
-        met, found, where = test["make"](criterion, place)
+        met, found, where, *seen = test["make"](criterion, place)
     except _NotMade as not_made:
-        return {**row, "met": None, "found": None, "why_not": not_made.why}
-    return {**row, "where": where or test["where"], "met": bool(met), "found": found}
+        return {**row, "met": None, "found": None, "seen": [], "why_not": not_made.why}
+    return {**row, "where": where or test["where"], "met": bool(met), "found": found, "seen": [] if met or not seen else list(seen[0])}
 
 
 def _share(rows: list[dict]) -> dict[str, Any]:
@@ -732,6 +798,7 @@ async def _scripted_readings(folder: EpisodeFolder, message: Any, criteria: list
         for number, criterion in enumerate((c for c in criteria if c["kind"] in (SUBJECT, CONDITION)), start=1)
     }
     makings = (("plain", None), ("planted", list(planted_for.values()))) if planted_for else (("plain", None),)
+    place.lines = planted_for
     for which, planted in makings:
         try:
             setattr(place, which, await scripted_goes(folder, message, planted=planted))
@@ -756,6 +823,23 @@ async def _scripted_readings(folder: EpisodeFolder, message: Any, criteria: list
         place.scripted_report = await _in_time(report)
     except _NotMade as not_made:
         place.scripted_report = not_made
+    # Only what a test not met saw is read from it, so it is made only when a planted line stopped on its way.
+    if any(isinstance(flow, dict) and not flow["hops"]["whole_path"]["through"] for flow in place.flows.values()):
+        try:
+            planted = [entry["outcome"] for entry in _made_goes(place, "planted")["goes"]]
+            place.planted_trail = await _in_time(lambda: _summaries_and_report(folder, message, planted))
+        except _NotMade as not_made:
+            place.planted_trail = not_made
+
+
+def _summaries_and_report(folder: EpisodeFolder, message: Any, outcomes: list) -> tuple[list, Any]:
+    """The summary after each go of a run, and the report made from the last, as the runner makes them."""
+    parts, asked = folder.parts, _listed(message.get("asked"))
+    given = parts["read_from_parent"].read_from_parent(copy.deepcopy(message))
+    summaries = [
+        parts["internal_summary"].internal_summary(copy.deepcopy(given), copy.deepcopy(outcomes[:k])) for k in range(1, len(outcomes) + 1)
+    ]
+    return summaries, parts["final_to_parent"].final_to_parent(copy.deepcopy(summaries[-1]), list(asked))
 
 
 async def criteria_tests(path: Any, message: Any) -> dict[str, Any]:

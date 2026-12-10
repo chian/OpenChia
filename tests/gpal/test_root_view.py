@@ -20,8 +20,7 @@ how to see it whole again, and a view that fits is the whole view unchanged;
 what is shown of work by hand, of each way and of each measure is the yield
 estimator's own fit, read with the seconds the run's record holds for each go, a
 way never tried saying so beside its starting expectation, running a built
-Episode saying it cannot be chosen yet while none is built and refining one
-while none has run; the last lines say, once the yield estimator reads work by hand as having
+Episode saying it cannot be chosen yet while none is built; the last lines say, once the yield estimator reads work by hand as having
 stopped paying and only then, its goes in a row that added nothing and not to choose it on this go, and what to
 choose from, which names no way that has stopped paying or cannot be chosen yet and names handing in only while
 something to hand in is named and no entry shows it handed in, every choice still taken as before; and
@@ -379,23 +378,30 @@ def test_a_run_report_is_said_once_under_its_episode_and_the_last_go_points_to_i
     assert marker not in json.dumps(standing["last"]) and text.count(marker) == 2 and marker in _line(standing, f"run {name}")
 
 
-def test_a_lacking_measure_says_it_is_near_the_stop_exactly_when_the_most_the_next_go_could_add_is_within_the_factor_of_the_cost(tmp_path):
+def test_a_lacking_measure_says_it_is_near_the_stop_only_with_no_way_of_working_left_and_the_most_the_next_go_could_add_within_the_factor_of_the_cost(tmp_path):
+    cost = root_view.yield_estimator.SETTINGS["continuation_cost"]
+    left = root_view.yield_estimator.WAYS_LEFT
+
+    def said(upper, ways_left, known=True):
+        return root_view._near_the_stop({"known": known, "upper": upper, "continuation_cost": cost, left: ways_left})
+
+    assert said(root_view.NEAR_THE_STOP * cost, []) == {"near_the_stop": root_view.NEAR_THE_STOP_SAID}
+    assert said(root_view.NEAR_THE_STOP * cost * 1.01, []) == {}
+    assert said(None, [], known=False) == {}
+    # While a way of working is left the measure is not read as stopped moving, so the run is not about to end.
+    assert said(cost / 2, [root_view.yield_estimator.DESIGN]) == {}
+    # In a view: goes by hand that add nothing, with no Episode ever built, never bring the line or a fulfilled measure,
+    # however far the most the next go could add has fallen under the cost.
     flat = {"choice": "carry_out", "command": "true", "truth": None, "spends": None, "exit_code": 0, "output": "", "spent": 0, "started": 0.0}
-    said = []
-    for extra in range(0, 60, 3):
+    for extra in (0, 30, 57):
         outcomes = [*_long_run(3), *({**flat, "at": 10.0 * go} for go in range(4, 4 + extra))]
         goes = len(outcomes)
         summary = internal_summary({"task": TASK}, outcomes)
         seconds = {number: 10.0 for number in range(1, goes + 1)}
         sheet = _standing(root_view.view(summary, Children(tmp_path), 10.0 * goes, TEXT_CHARS, tmp_path / "saved", seconds).under(None))["sheets"][MEASURE["name"]]
         line = root_view.yield_estimator.fit(root_view.timed_record(summary, 10.0 * goes, seconds), dict(root_view.yield_estimator.SETTINGS))["measures"][MEASURE["name"]]
-        near = "lacking" in sheet and line["known"] and line["upper"] <= root_view.NEAR_THE_STOP * line["continuation_cost"]
-        assert ("near_the_stop" in sheet) == near, extra
-        if near:
-            assert sheet["near_the_stop"] == root_view.NEAR_THE_STOP_SAID
-        said.append(("near_the_stop" in sheet, "fulfilled" in sheet))
-    # Far from the stop at first, then near it while still lacking, and then fulfilled with no such line.
-    assert said[0] == (False, False) and (True, False) in said and said[-1] == (False, True)
+        assert line[left] and "lacking" in sheet and "near_the_stop" not in sheet and "fulfilled" not in sheet, extra
+    assert line["known"] and line["upper"] <= cost
 
 
 def test_how_long_credit_has_not_risen_the_work_by_hand_and_each_measure_shown_are_the_yield_estimators_own(tmp_path):
@@ -457,14 +463,12 @@ def test_a_way_never_tried_shows_not_tried_beside_its_starting_expectation_and_o
         assert before[way]["one_more"]["not_tried"] == root_view.NOT_TRIED, way
         assert before[way]["one_more"]["expected_gain"] == pytest.approx(start), way
     assert "not_tried" not in after["design"]["one_more"] and after["design"]["one_more"]["expected_gain"] is not None
-    # Before an Episode is built there is none to run, and before a built Episode has run none to refine: those two
-    # ways say why they cannot be chosen yet, with no expectation.
+    # Before an Episode is built there is none to run: that way says why it cannot be chosen yet, with no expectation.
     for ways in (before, after):
         assert ways["child"]["cannot_yet"] == root_view.NO_EPISODE_BUILT and "one_more" not in ways["child"]
-        assert ways["refine"]["cannot_yet"] == root_view.NO_EPISODE_HAS_RUN and "one_more" not in ways["refine"]
 
 
-def test_once_an_episode_is_built_it_can_be_run_and_once_it_has_run_it_can_be_refined(tmp_path):
+def test_once_an_episode_is_built_it_can_be_run_and_once_it_has_run_its_way_has_a_go_of_its_own(tmp_path):
     def ways(outcomes):
         summary = internal_summary({"task": TASK}, outcomes)
         text = root_view.view(summary, BuiltChildren(tmp_path), 99.0, TEXT_CHARS, tmp_path / "saved").under(None)
@@ -475,11 +479,9 @@ def test_once_an_episode_is_built_it_can_be_run_and_once_it_has_run_it_can_be_re
     assert designed[-1]["choice"] == "design" and designed[-1]["episode"] == EPISODE
     built = ways(designed)
     assert built["child"]["one_more"]["not_tried"] == root_view.NOT_TRIED and "cannot_yet" not in built["child"]
-    assert built["refine"]["cannot_yet"] == root_view.NO_EPISODE_HAS_RUN and "one_more" not in built["refine"]
     ran = ways([*designed, RAN_AND_FOUND, LOOKED_AFTER])
     assert ran["child"]["goes"] == 1 and "not_tried" not in ran["child"]["one_more"]
-    assert ran["refine"]["one_more"]["not_tried"] == root_view.NOT_TRIED and "cannot_yet" not in ran["refine"]
-    assert ran["refine"]["one_more"]["expected_gain"] is not None
+    assert ran["child"]["one_more"]["expected_gain"] is not None
 
 
 # -- what a run of a built Episode yielded: told apart where the root's next choice differs ------------------------
@@ -626,6 +628,14 @@ HAND_STOPPED = "goes by hand added nothing. Do not carry out another command lik
 CHOOSE = "Choose one of: "
 
 
+def _goes_past_stopped_paying():
+    """More goes by hand that add nothing than it takes for work by hand to be read as stopped paying, by the
+    estimator's own settings, while a way never tried stands at its starting value."""
+
+    settings = root_view.yield_estimator.SETTINGS
+    return int(settings["first_share_goes"] / settings["stopped_paying_share"]) + 5
+
+
 def _looking(goes, naming=NAMING_HANDS_IN, before=()):
     """Measures named, then ``before``, then ``goes`` commands by hand that add nothing, a minute a go."""
 
@@ -651,7 +661,7 @@ def _choose_line(ending):
 
 def test_the_last_lines_say_when_work_by_hand_has_stopped_paying_with_its_count_and_name_only_what_can_still_be_chosen(tmp_path):
     readings = []
-    for goes in range(1, 31):
+    for goes in range(1, _goes_past_stopped_paying()):
         ending, _, fitted = _ending(_looking(goes), tmp_path)
         hand = fitted[root_view.yield_estimator.BY_HAND]
         said = f"Your last {hand['added_nothing_in_a_row']} {HAND_STOPPED}"
@@ -660,19 +670,19 @@ def test_the_last_lines_say_when_work_by_hand_has_stopped_paying_with_its_count_
         if hand["stopped_paying"]:
             choose = _choose_line(ending)
             # Something to hand in is named and none is shown handed in; carrying out a command has itself stopped
-            # paying, and with no Episode built none can be run or refined.
+            # paying, and with no Episode built none can be run.
             assert root_view.HAND_IN_SAID in choose and "having an Episode built (design)" in choose
             assert "carrying out a command" not in choose
-            assert "running an Episode you built" not in choose and "having one refined" not in choose
+            assert "running an Episode you built" not in choose
     # With no way stopped paying the block is absent; once work by hand is read so, the lines stay.
     assert not readings[0] and any(readings) and readings == sorted(readings)
 
 
 def test_once_an_episode_is_built_running_it_is_among_what_to_choose_from(tmp_path):
-    goes = next(goes for goes in range(1, 40) if _ending(_looking(goes), tmp_path)[2][root_view.yield_estimator.BY_HAND]["stopped_paying"])
+    goes = next(goes for goes in range(1, _goes_past_stopped_paying()) if _ending(_looking(goes), tmp_path)[2][root_view.yield_estimator.BY_HAND]["stopped_paying"])
     built = _looking(goes, before=[{**_design(2, EPISODE), "at": 0.0}])
     choose = _choose_line(_ending(built, tmp_path, BuiltChildren(tmp_path))[0])
-    assert "running an Episode you built" in choose and "having one refined" not in choose
+    assert "running an Episode you built" in choose
 
 
 SCORED_AND_HANDED_IN = {**LOOK, "command": "python3 score.py", "output": "error 0.62\nanswer.txt: 0.62\n"}
@@ -704,7 +714,7 @@ def test_handing_in_is_named_only_while_something_to_hand_in_is_named_and_no_ent
 
 
 def test_every_choice_is_still_taken_while_the_last_lines_say_not_to_choose_it(root):
-    model = root.run([NAMING, *[{"choice": "carry_out", "command": "true"}] * 26])
+    model = root.run([NAMING, *[{"choice": "carry_out", "command": "true"}] * _goes_past_stopped_paying()])
     outcomes = root.outcomes()
     said = [go for go, asked in enumerate(model.asked) if HAND_STOPPED in asked.rsplit("THE EPISODES YOU HAVE BUILT", 1)[1]]
     assert said and said[0] < len(outcomes) - 1

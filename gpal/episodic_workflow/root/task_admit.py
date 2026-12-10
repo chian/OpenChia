@@ -16,8 +16,7 @@ from typing import Any, Callable
 
 from gpal.episodic_workflow.episode_support.model_asking import Rejection
 from gpal.episodic_workflow.episode_support.outcome_words import COULD_NOT_LOOK, NOT_LOOKED, NOTHING_THERE
-from gpal.episodic_workflow.episode_support.report_reading import NEED_PARTS, admitted_needs, need_problems
-from gpal.episodic_workflow.episode_support.settings_replay import EVEN, balance
+from gpal.episodic_workflow.episode_support.report_reading import NEED_PARTS, PASS_IN, admitted_needs, need_problems
 from gpal.episodic_workflow.episode_support.statistical_tests import TESTS
 
 from . import credit as root_credit
@@ -44,8 +43,6 @@ from .task_words import (
     READ_TASK_FORM,
     READING_FORM,
     READINGS,
-    REFINE_FOR,
-    REFINE_FOR_FORM,
     SECONDS,
     SHOWS,
     SIMULATED,
@@ -381,6 +378,13 @@ def _admit_design(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     went_wrong = _optional_text(value, "went_wrong")
     if went_wrong is not None:
         chosen["went_wrong"] = went_wrong
+    passed = value.get(PASS_IN)
+    if passed is not None:
+        if not isinstance(passed, dict):
+            raise Rejection(
+                "malformed_part", PASS_IN, f'"{PASS_IN}" is an object of piece name to value, as you would give it under "given" when you run the Episode'
+            )
+        chosen[PASS_IN] = dict(passed)
     if value.get(SCORES_FOR) is not None:
         chosen[SCORES_FOR] = _scores_for(value[SCORES_FOR], context)
     if value.get(BUILT_AROUND) is not None:
@@ -431,12 +435,17 @@ def _scores_for(named: Any, context: _GoContext) -> list[str]:
     return [name for name in measures if name in named]
 
 
+# The parts of one entry of a run choice; any other piece the model wrote there goes under "given".
+RUN_ENTRY_PARTS = ("episode", "settle", "for", "asked", "given")
+
+
 def _message(entry: Any, where: str, context: _GoContext) -> tuple[str, dict[str, Any]]:
     """One entry of a run choice: the built Episode it names and the message the model wrote for it, in its form.
 
-    Whether the Episode accepts that message is checked by the system when the
-    commission is carried out; here only its form is, so msg_to_child can
-    shape it.
+    Whether the Episode takes that message (every piece it requires given, every piece asked offered) is checked
+    by the system when the commission is carried out; here only its form is, so msg_to_child can shape it. A piece
+    the model wrote beside the entry's own parts goes under "given", so nothing it wrote is dropped without a word;
+    one whose name "given" already holds is kept there under that name with "_outside_given".
     """
 
     if not isinstance(entry, dict):
@@ -448,8 +457,11 @@ def _message(entry: Any, where: str, context: _GoContext) -> tuple[str, dict[str
     if asked is not None and (not isinstance(asked, list) or any(not isinstance(piece, str) for piece in asked)):
         raise Rejection("malformed_part", f"{where}.asked", '"asked" is left out, asking for every need, or a list of the names of pieces it offers')
     if not isinstance(given, dict):
-        raise Rejection("malformed_part", f"{where}.given", '"given" is an object: {"<a piece it accepts>": <its value>}')
-    message = {"settle": _text(entry, "settle", f"{where}.settle"), "for": _text(entry, "for", f"{where}.for"), "given": given}
+        raise Rejection("malformed_part", f"{where}.given", '"given" is an object: {"<a piece it knows by name, or a name of your own>": <its value>}')
+    outside = {
+        (f"{piece}_outside_given" if piece in given else piece): value for piece, value in entry.items() if piece not in RUN_ENTRY_PARTS
+    }
+    message = {"settle": _text(entry, "settle", f"{where}.settle"), "for": _text(entry, "for", f"{where}.for"), "given": {**outside, **given}}
     return name, message if asked is None else {**message, "asked": asked}
 
 
@@ -701,35 +713,6 @@ def _admit_run(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
             )
         commission.append({"child": name, "request": message})
     return {"commission": commission}
-
-
-def _admit_refine(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
-    """The built Episode to refine, the weights the root gives (refused in the words of ``settings_replay.balance``
-    when they cannot be weighed), and, for an Episode that has never run, the message its test run is sent, made
-    from "run" as a run choice's is; refused, saying so, when it has never run and "run" is left out."""
-
-    name = value.get("episode")
-    if name not in context.built:
-        raise Rejection("unknown_episode", "episode", f"the Episodes you have built: {sorted(context.built)}")
-    weights = value.get(REFINE_FOR)
-    if not isinstance(weights, dict):
-        raise Rejection("missing_part" if weights is None else "malformed_part", REFINE_FOR, f'"{REFINE_FOR}" is {REFINE_FOR_FORM}')
-    try:
-        balance(weights)
-    except ValueError as error:
-        raise Rejection("malformed_part", REFINE_FOR, f"{error}; {REFINE_FOR} is {REFINE_FOR_FORM}") from None
-    chosen: dict[str, Any] = {"episode": name, REFINE_FOR: dict(weights)}
-    if context.children.last_run(name) is None:
-        if value.get("run") is None:
-            raise Rejection(
-                "never_run",
-                "run",
-                f"{name} has never run, so there is no message of its last run for its test run to be sent; give "
-                '"run", what one entry of a run choice holds ({"settle", "for", "given"}, and "asked" when it asks '
-                "fewer than every need)",
-            )
-        chosen["run"] = _message({**value["run"], "episode": name} if isinstance(value["run"], dict) else value["run"], "run", context)[1]
-    return chosen
 
 
 def _admit_carry_out(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
@@ -1056,7 +1039,6 @@ ADMIT: dict[str, Callable[[dict[str, Any], _GoContext], dict[str, Any]]] = {
     "take_reading": _admit_take_reading,
     "design": _admit_design,
     "run": _admit_run,
-    "refine": _admit_refine,
     "carry_out": _admit_carry_out,
     "enter": _admit_enter,
 }
@@ -1145,7 +1127,7 @@ _ITEM_SCHEMA = _object_schema(
     optional=("quoted_from_task", "seen_in", "spends", *SHOWN_PARTS),
 )
 _NEED_SCHEMA = _object_schema({**{part: _TEXT for part in NEED_PARTS}, "measure": _NAME_OR_NULL}, optional=("measure",))
-# What one entry of a run choice holds beside the Episode it names, which a refine's "run" holds too.
+# What one entry of a run choice holds beside the Episode it names.
 _RUN_PIECES = {"settle": _TEXT, "for": _TEXT, "asked": _TEXTS, "given": {"type": "object"}}
 _RUN_OPTIONAL = ("asked", "given")
 # A measurement of a test: a number, or a list of at least one. Which of them an entry needs turns on its test,
@@ -1198,20 +1180,13 @@ CHOICE_PIECES: dict[str, tuple[dict[str, Any], tuple[str, ...]]] = {
             "known": _TEXT,
             "revise": _ANY_TEXT,
             "went_wrong": _ANY_TEXT,
+            PASS_IN: {"type": "object"},
             SCORES_FOR: _NAMES,
             BUILT_AROUND: _NAMES,
         },
-        ("revise", "went_wrong", SCORES_FOR, BUILT_AROUND),
+        ("revise", "went_wrong", PASS_IN, SCORES_FOR, BUILT_AROUND),
     ),
     "run": ({"runs": _list_schema(_object_schema({"episode": _NAME, **_RUN_PIECES}, optional=_RUN_OPTIONAL), fewest=1)}, ()),
-    "refine": (
-        {
-            "episode": _NAME,
-            REFINE_FOR: _object_schema({name: _NUMBER for name in EVEN}, optional=tuple(EVEN)),
-            "run": _object_schema(_RUN_PIECES, optional=_RUN_OPTIONAL),
-        },
-        ("run",),
-    ),
     "carry_out": (
         {"command": _TEXT, "truth": _NAME, "spends": _object_schema({"limit": _NAME, "amount": _NUMBER})},
         ("truth", "spends"),

@@ -51,6 +51,7 @@ import pytest
 from episode_runtime.folder_runner import continue_tree, run_tree
 from gpal.config import settings_from, terminal_from
 from gpal.episodic_workflow.episode_support import clock, library_entries
+from gpal.episodic_workflow.episode_support.report_reading import PASS_IN
 from gpal.episodic_workflow.episode_support.statistical_tests import TESTS
 from gpal.episodic_workflow.root import task_admit as root_admit
 from gpal.episodic_workflow.root.design_child.messages.read_from_parent import read_from_parent as design_read
@@ -527,11 +528,19 @@ def _standing(request):
 
 
 def _record(root):
-    """The record the root's stop rule read, rebuilt from the run's own events: each go's outcome and its credit."""
+    """The record the root's stop rule read, rebuilt from the run's own events: each go's outcome, its credit and the
+    seconds it took, which the estimator counts a go by."""
 
     credits = {event["go"]: event for event in root.events("credit")}
+    took = {event["go"]: event["seconds"] for event in root.events("go") if event.get("seconds") is not None}
     return [
-        {"go": number, "credit_before": credits[number]["credit_before"], "credit_after": credits[number]["credit_after"], "outcome": outcome}
+        {
+            "go": number,
+            "credit_before": credits[number]["credit_before"],
+            "credit_after": credits[number]["credit_after"],
+            "outcome": outcome,
+            **({"seconds": took[number]} if number in took else {}),
+        }
         for number, outcome in enumerate(root.outcomes(), start=1)
     ]
 
@@ -554,13 +563,13 @@ def test_the_forecast_shown_is_the_estimators_fit_of_the_stop_rules_record_as_of
         shown, at = _standing(model.asked[go - 1]), record[go - 1]["outcome"]["at"]
         fitted = yield_estimator.fit(root_view.as_of_now(record[: go - 1], at), dict(yield_estimator.SETTINGS))
         assert shown["elapsed"] == at and shown["time_left"] == fitted["time_left"] == TIME["amount"] - at
-        # Each way is the estimator's own line; with no Episode built, running one and refining one cannot be chosen
-        # yet, and say so in place of an expectation.
+        # Each way is the estimator's own line; with no Episode built, running one cannot be chosen yet, and says so
+        # in place of an expectation.
         for way, standing in shown["ways"].items():
             line = root_view._way_shown(fitted["ways"][way])
-            if way in (yield_estimator.CHILD, yield_estimator.REFINE):
+            if way == yield_estimator.CHILD:
                 line = {**{part: value for part, value in line.items() if part != "one_more"}, "cannot_yet": standing["cannot_yet"]}
-                assert standing["cannot_yet"] in (root_view.NO_EPISODE_BUILT, root_view.NO_EPISODE_HAS_RUN), way
+                assert standing["cannot_yet"] == root_view.NO_EPISODE_BUILT, way
             assert standing == {**line, "seconds": standing["seconds"]}, way
         # Only the time differs from what the stop rule read after the last go: the ways' forecasts of gain do not,
         # and what each measure's sheet says the stop reads is what the stop rule read, its seconds included.
@@ -838,6 +847,29 @@ def test_a_note_and_a_first_use_are_attempts_of_the_situation_and_any_other_comm
     # Noting paid and the first use paid, and the second use paid nothing.
     credits = [event["credit_after"] for event in root.events("credit")]
     assert credits[1] > credits[0] and credits[3] > credits[2] and credits[4] == credits[3]
+
+
+def test_what_a_design_would_pass_in_reaches_the_designing_episode_as_given_and_one_not_an_object_is_refused_in_words(root):
+    design = {
+        "choice": "design",
+        "name": "Counting",
+        "settle": "How many words the files in data/ hold.",
+        "needs": [{"name": "count", "what": "the count", "for": "to weigh it"}],
+        "known": "the files are in data/",
+    }
+    passed = {"folder": "data/check", "sample": 3}
+    root.run([NAMED, {**design, PASS_IN: "data/check"}, {**design, PASS_IN: passed}])
+    outcomes = root.outcomes()
+
+    assert outcomes[1]["nothing_done"] and PASS_IN in outcomes[1]["rejected"]["why"] and "object" in outcomes[1]["rejected"]["why"]
+    [commission] = [event for event in root.events("commission") if event["go"] == 3]
+    request = commission["commission"][0]["request"]
+    summary = internal_summary({"task": TASK}, outcomes[:2])
+    message = msg_to_child(DESIGN_CHILD, summary, request)
+    assert message["given"][PASS_IN] == passed
+    # Without it, the message is the same but for that piece.
+    without = msg_to_child(DESIGN_CHILD, summary, {piece: value for piece, value in request.items() if piece != PASS_IN})
+    assert without == {**message, "given": {piece: value for piece, value in message["given"].items() if piece != PASS_IN}}
 
 
 def test_a_design_built_around_two_items_hands_both_to_the_designing_episode_with_the_time(root):

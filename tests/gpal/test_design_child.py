@@ -20,10 +20,11 @@ when writes stop changing the sheets; a go whose answer could not be used is
 no observation; the report to the root holds what the root reads and the
 sheets, and nothing made up for a check; what the Episode is to be built
 around and the time are taken from the message and shown at every go;
-the model is shown every question answered against the folder with its
-quoted lines and why, what its parent's message said, and every file of the
-folder whole; and every example the words show about the library runs as
-written.
+the model is shown, with each part open, every question answered against it
+with its quoted lines and why, and at every go what its parent's message said;
+the part open shows its file whole however long, with its lines numbered, and
+each other part one line naming what it defines; and every example the words
+show about the library runs as written.
 """
 
 from __future__ import annotations
@@ -45,12 +46,15 @@ from gpal.episodic_workflow.episode_support.model_asking import Rejection, ask_m
 from gpal.episodic_workflow.episode_support import example_lookup
 from gpal.episodic_workflow.root.design_child import task as design_task
 from gpal.episodic_workflow.root.design_child.credit import checks_of, scoring
+from gpal.episodic_workflow.root.design_child.versions import BEST, VERSIONS, WORKING, standings
 from gpal.episodic_workflow.root.design_child.yield_estimator import most
 from gpal.episodic_workflow.root.messages.msg_to_child import DESIGN_ASKED, DESIGN_CHILD, msg_to_child
 from gpal.episodic_workflow.episode_support.outcome_words import NOT_LOOKED
 from gpal.episodic_workflow.root.messages.read_from_child import design_held, read_from_child
 from llm_call_library import ModelTransportResponse
 from method_loop.episode_folder import PARTS, loaded
+from gpal.episodic_workflow.root.design_child.messages.internal_summary_parts import FOLDER_PARTS, OPEN, part_of
+from gpal.episodic_workflow.root.design_child.task_parts import numbered
 from method_loop.episode_folder_messages import message_problems, report_problems
 
 DESIGN_CHILD_FOLDER = Path(design_task.__file__).resolve().parent
@@ -170,6 +174,8 @@ class Service:
         self.choices: list[dict] = []
         self.verdicts: dict[str, str] = {}
         self.chooser_saw: list[str] = []
+        # The words the model that chooses was sent with each view: the system message.
+        self.chooser_words: list[str] = []
         self.graded: list[str] = []
 
     def _quoted(self, element: str) -> tuple[str, str]:
@@ -200,11 +206,16 @@ class Service:
             self.graded.append(element)
             return ModelTransportResponse(self._judged(element, request.messages[-1]["content"]), {})
         self.chooser_saw.append(request.messages[-1]["content"])
+        self.chooser_words.append(request.messages[0]["content"])
         return ModelTransportResponse(json.dumps(self.choices.pop(0)), {})
 
 
 class NoChildren:
-    folder = None
+    """What a run hands a go of its children: the folder where it may write child Episode folders, and none yet."""
+
+    def __init__(self, directory: Path):
+        self.folder = directory / "children"
+        self.folder.mkdir(parents=True, exist_ok=True)
 
     def names(self):
         return []
@@ -260,8 +271,13 @@ class Designing:
         self.folder = directory / NAME
         self.service = service
         self.tools = _handed(design.parts["episode"].TOOLS)
+        self.children = NoChildren(directory)
         self.outcomes: list[dict] = []
         self.record: list[dict] = []
+        # The real runs a go's commission is answered with, in order, each (goes, report) as the runner hands them;
+        # a commission with none left is taken off the outcome and kept here, as a go whose run nobody made.
+        self.runs: list[tuple[list, dict]] = []
+        self.not_run: list[dict] = []
 
     def summary(self):
         return self.design.parts["internal_summary"].internal_summary(copy.deepcopy(self.given), copy.deepcopy(self.outcomes))
@@ -272,8 +288,17 @@ class Designing:
     def go(self, answer, verdicts=None):
         self.service.choices.append(answer)
         self.service.verdicts = dict(verdicts or {})
-        before = self.credit()
-        outcome = _plain(asyncio.run(self.design.parts["task"].go(self.summary(), self.tools, NoChildren())))
+        before, summary = self.credit(), self.summary()
+        returned = _plain(asyncio.run(self.design.parts["task"].go(summary, self.tools, self.children)))
+        outcome = {key: value for key, value in returned.items() if key != "commission"}
+        for entry in returned.get("commission", ()):
+            if not self.runs:
+                self.not_run.append(entry)
+                continue
+            goes, report = self.runs.pop(0)
+            reader = self.design.parts["read_from_child"].read_from_child
+            taken = _plain(reader(entry["child"], copy.deepcopy(report), copy.deepcopy(summary), copy.deepcopy(goes)))
+            outcome.setdefault("commissioned", []).append({"child": entry["child"], "request": entry["request"], "taken": taken, "ended_by": "time_given"})
         self.outcomes.append(outcome)
         self.record.append({"go": len(self.record) + 1, "credit_before": before, "credit_after": self.credit(), "outcome": outcome})
         return outcome
@@ -289,6 +314,11 @@ class Designing:
         """What the model that chooses was shown at the latest go."""
 
         return self.service.chooser_saw[-1]
+
+    def words(self):
+        """The words the model that chooses was sent at the latest go."""
+
+        return self.service.chooser_words[-1]
 
     def fit(self, record=None):
         estimator = self.design.parts["yield_estimator"]
@@ -342,6 +372,48 @@ def designing(design, tmp_path, monkeypatch):
 
 
 ALL_MET = dict.fromkeys(ELEMENTS, "met")
+
+
+# The headings that begin a section of what the designing Episode is shown, each at the start of the view or after an
+# empty line; "{" begins what else its summary says.
+SECTION_HEADS = (
+    "THE OTHER EXAMPLE FILES",
+    "THE EXAMPLE FILES",
+    "THE OTHER FILES OF THE FOLDER",
+    "THE PART OPEN:",
+    "VERSIONS OF THE FOLDER",
+    "REAL GO OF THE VERSION YOU WORK FROM",
+    "WHAT YOUR READS, SEARCHES, LOOKUPS AND REPLAYS RETURNED",
+    "WHAT YOU HAVE TRIED",
+    "{\n",
+    "WHAT YOUR PARENT ASKED OF THIS DESIGN",
+    "THE PARTS OF THE FOLDER",
+)
+
+
+def section_at(view, heading):
+    """Where the section ``heading`` begins in ``view``, or None when it is not there."""
+
+    found = re.search(rf"(?:\A|\n\n)({re.escape(heading)})", view)
+    return None if found is None else found.start(1)
+
+
+def shown_section(view, heading):
+    """The section of ``view`` that ``heading`` begins, up to the next section of SECTION_HEADS; empty when there is
+    none."""
+
+    start = section_at(view, heading)
+    if start is None:
+        return ""
+    rest = view[start + len(heading) :]
+    ends = [found.start() for head in SECTION_HEADS if (found := re.search(rf"\n\n{re.escape(head)}", rest))]
+    return view[start : start + len(heading) + min(ends, default=len(rest))]
+
+
+def checklist_lines(text, part):
+    """The lines of ``text`` that are ``part``'s line of the checklist: its marker in brackets, then its name."""
+
+    return [line for line in text.splitlines() if re.match(rf"- \[[^\]]*\] {re.escape(part)} \(", line)]
 
 
 def _passed(outcome):
@@ -438,14 +510,20 @@ def test_a_grader_that_failed_leaves_its_column_out_and_lowers_nothing(designing
     assert {name: failed["scoring"]["columns"][name] for name in others} == others
 
 
-def test_a_later_go_whose_grader_failed_reopens_the_distance_left_to_the_stop_rule(designing):
+def test_a_later_go_whose_grader_failed_makes_a_lower_version_and_the_credit_and_the_folder_stay_at_the_best(designing):
     designing.write_all(TINY, ALL_MET)
+    before = designing.summary()
     designing.go(_write("credit.py", TINY["credit.py"] + "# read again\n"), {**ALL_MET, "credit": "unusable"})
-    as_if_judged_again = copy.deepcopy(designing.record)
-    as_if_judged_again[-1]["credit_after"] = as_if_judged_again[-2]["credit_after"]
+    after = designing.summary()
+    stood = standings(after[VERSIONS], after["given"])
 
-    assert designing.record[-1]["credit_after"] < designing.record[-2]["credit_after"]
-    assert designing.fit()["remaining"] > designing.fit(as_if_judged_again)["remaining"]
+    # The change is a version of its own, worked from and lower than the one before it; the credit reads the best.
+    assert after[WORKING] != before[WORKING] and stood[after[WORKING]]["score"] < stood[before[WORKING]]["score"]
+    assert after[BEST] == before[WORKING]
+    assert designing.record[-1]["credit_after"] == designing.record[-2]["credit_after"] == stood[after[BEST]]["score"]
+    # The folder on disk is the best version, which is what the parent is handed; the summary shows the version worked from.
+    assert (designing.folder / "credit.py").read_text() == TINY["credit.py"]
+    assert after["files"]["credit.py"]["text"] == TINY["credit.py"] + "# read again\n"
 
 
 def test_the_stop_rule_ends_the_design_when_writes_stop_changing_the_sheets_and_not_before_the_folder_is_written(designing):
@@ -497,20 +575,33 @@ def test_the_report_says_what_came_of_the_whole_design_and_keeps_the_checks_and_
     assert design_held(taken) == {"episode": NAME, "levels": levels, "not_ready": taken["not_settled"]["ready"]}
 
 
-def test_the_model_is_shown_every_question_answered_against_the_folder_with_its_lines_and_why(designing):
+def _opened_in_turn(designing, parts, verdicts=None):
+    """Each part in turn named under "open" by a go that changes nothing, and the view of the go after: by part."""
+
+    views = {}
+    for part in parts:
+        designing.go({"choice": "search", "pattern": "error", "where": "working_folder", OPEN: part}, verdicts)
+        designing.go({"choice": "search", "pattern": "prints", "where": "working_folder"}, verdicts)
+        views[part] = designing.shown()
+    return views
+
+
+def test_with_each_part_open_the_model_is_shown_every_question_answered_against_it_with_its_lines_and_why(designing):
     first = designing.write_all(TINY, {**ALL_MET, "goal": "not_met", "credit": "not_met", "messages": "unusable"})
-    designing.go(READ, ALL_MET)
-    text = designing.shown()
+    views = _opened_in_turn(designing, FOLDER_PARTS, ALL_MET)
 
     against = [(element, each) for element, sheet in first["sheets"].items() for each in sheet["questions"] if not each["counts"]]
     assert {"goal", "credit"} <= {element for element, _ in against}
     for _, each in against:
+        text = views[part_of(each["about"])]
         # Named as answered against the folder, not only listed among the questions every grader asks.
         assert f"AGAINST ({each['kind']}, answered {each['answer']} by {each['by']}): {each['question']}" in text
         assert each["why"] in text
         if each["quote"]:
             assert each["quote"] in text
-    assert first["sheets"]["messages"]["failed"] in text
+    # The grader that could not judge is said with every part its questions are about.
+    for question in QUESTIONS["messages"]:
+        assert first["sheets"]["messages"]["failed"] in views[part_of(question["file"])]
 
 
 def test_the_parents_settle_and_for_are_shown_to_the_model_that_chooses_at_every_go(designing):
@@ -665,18 +756,23 @@ def test_every_excerpt_the_words_show_stands_in_the_worked_examples_own_file_and
         assert all(line in words for line in lines), name
 
 
-def test_after_writes_of_several_files_and_a_read_of_one_every_file_of_the_folder_is_shown_whole_however_long(designing):
+def test_the_part_open_shows_its_file_whole_however_long_with_its_lines_numbered_and_each_other_part_one_line(designing):
     designing.write_all(TINY, ALL_MET)
     long_task = TINY["task.py"] + "".join(f"# line {number} of a long file\n" for number in range(900)) + "# the last line\n"
     designing.go(_write("task.py", long_task), ALL_MET)
-    designing.go({"choice": "read", "file": "goal.py"}, ALL_MET)
+    # A read of another file, which would open its part, with "open" naming the part to show next.
+    designing.go({"choice": "read", "file": "goal.py", OPEN: "task"}, ALL_MET)
     designing.go({"choice": "search", "pattern": "^GOAL ="}, ALL_MET)
-
-    shown = designing.shown().split("WHERE THE FOLDER STANDS", 1)[1]
+    shown = designing.shown()
+    checklist = shown_section(shown, "THE PARTS OF THE FOLDER")
 
     assert len(long_task) > 20_000
-    for file, text in {**TINY, "task.py": long_task}.items():
-        assert text in shown, file
+    assert numbered(long_task) in shown
+    for file, text in TINY.items():
+        if part_of(file) != "task":
+            # Every other file written stands whole too, once, and its part in one line of the checklist.
+            assert shown.count(numbered(text)) == 1, file
+            assert len(checklist_lines(checklist, part_of(file))) == 1, file
 
 
 def test_the_measuring_command_shown_runs_and_prints_a_count(tmp_path):

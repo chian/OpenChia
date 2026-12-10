@@ -11,7 +11,7 @@ which code shows it to an Episode, ``report_reading`` what a parent takes from
 a child's report (the one reading both the root and the design checks use),
 ``outcome_words`` the four words for how what an Episode tried came out (found, ``nothing_there``, ``not_looked``,
 ``could_not_look``), ``example_lookup`` one lookup of the registered example Episodes like the one being designed
-(their cards, ranked by the words asked about, and their files), ``tells_apart`` the pairs of scripted runs that
+(their cards, ranked by the words asked about, their files, and the text of the first one's own files), ``tells_apart`` the pairs of scripted runs that
 show whether a folder's report tells apart what its parent must choose between, ``episode_folder_checks`` the code tests
 that apply to every Episode folder, as facts for whoever designs it (never a
 gate), with ``episode_folder_checks_commands`` reading a command as a shell and

@@ -535,3 +535,72 @@ def test_code_finds_a_goal_that_names_what_it_is_about_and_carries_each_conditio
     vague = {**sound, "goal.py": 'GOAL = "What share of the files hold the word?"\nRESULT = "a share"\n'}
     assert _code_answer("goal", vague, request, "particular thing") is None
     assert _code_answer("goal", vague, request, "carry each condition") is None
+
+
+# -- a stop rule bound from the library -------------------------------------------------------------------------
+
+# The few lines a built Episode writes to bind a ready rule of the library in place of a stop rule of its own.
+BOUND = {
+    **SOUND,
+    "yield_estimator.py": (
+        "from gpal.episodic_workflow.episode_support.stop_rules import open_search\n\n"
+        "RULE = open_search(initial_expectation=1.0, score_resolution=0.05)\n"
+        "FORMULA, SETTINGS, fit, should_stop = RULE.FORMULA, RULE.SETTINGS, RULE.fit, RULE.should_stop\n"
+    ),
+}
+BOUND_COMPLETION = {**BOUND, "yield_estimator.py": BOUND["yield_estimator.py"].replace("open_search(initial_expectation=1.0, score_resolution=0.05)", "finite_target(target=1.0)").replace("import open_search", "import finite_target")}
+
+
+@pytest.mark.parametrize("files", [BOUND, BOUND_COMPLETION], ids=["open_search", "finite_target"])
+def test_a_folder_binding_a_library_rule_is_answered_by_code_from_the_rule_it_binds_and_not_marked_down(files):
+    imported = files["yield_estimator.py"].splitlines()[0]
+    for words in ("one the library gives", "read the credits", "FORMULA name every setting", "hoped to add before any gain"):
+        answered = _code_answer("yield_estimator", files, REQUEST, words)
+        assert answered["answer"] == "yes", (words, answered)
+        assert answered["quote"] == imported
+    # A hand-written rule is answered from its own text, as before: it reads its credits, names its settings in its
+    # FORMULA, and is not one the library gives.
+    assert _code_answer("yield_estimator", SOUND, REQUEST, "one the library gives")["answer"] == "no"
+    assert _code_answer("yield_estimator", SOUND, REQUEST, "read the credits")["quote"] in SOUND["yield_estimator.py"]
+    assert _code_answer("yield_estimator", {**SOUND, "yield_estimator.py": "def fit(record, settings):\n    return {}\n"}, REQUEST, "read the credits")["answer"] == "no"
+
+
+def test_a_formula_that_leaves_a_setting_unnamed_is_still_found_when_the_rule_is_bound_with_one_of_its_own():
+    unnamed = {**SOUND, "yield_estimator.py": 'FORMULA = "the mean gain"\nSETTINGS = {"worth": 0.5}\n'}
+    answered = _code_answer("yield_estimator", unnamed, REQUEST, "FORMULA name every setting")
+    assert answered["answer"] == "no" and "worth" in answered["why"]
+
+
+def test_a_grader_shown_a_bound_yield_estimator_is_shown_the_rules_formula_beside_it_and_a_quote_of_it_counts(supply):
+    from gpal.episodic_workflow.episode_support.episode_graders import BOUND_FORMULA
+    from gpal.episodic_workflow.episode_support.stop_rules import open_search
+
+    formula = open_search().FORMULA
+    quoted = formula.split(". ")[1]
+
+    def from_the_formula(question, files):
+        if question.startswith("Does each go without gain lower"):
+            return {"answer": "yes", "file": BOUND_FORMULA, "quote": quoted, "why": "as the rule's FORMULA says"}
+        return good(question, files)
+
+    transport = supply(BOUND, from_the_formula)
+    sheet = run(grade("yield_estimator", BOUND, REQUEST, FACTS))
+
+    (ask,) = transport.asks
+    assert f"=== yield_estimator.py ===\n{BOUND['yield_estimator.py']}" in ask["text"]
+    assert f"=== {BOUND_FORMULA} ===\n{formula}" in ask["text"]
+    assert ask["text"].index("=== yield_estimator.py ===") < ask["text"].index(f"=== {BOUND_FORMULA} ===")
+    lowered = next(each for each in sheet["questions"] if each["question"].startswith("Does each go without gain lower"))
+    assert lowered["quote_found"] and lowered["counts"]
+    # A hand-written rule is shown as it stands, with nothing beside it.
+    transport = supply(SOUND)
+    run(grade("yield_estimator", SOUND, REQUEST, FACTS))
+    assert BOUND_FORMULA not in transport.asks[0]["text"]
+
+
+def test_a_bound_folder_graded_again_unchanged_keeps_its_sheets(supply):
+    transport = supply(BOUND)
+    first = run(grade_all(BOUND, REQUEST, FACTS))
+    transport.asks.clear()
+    second = run(grade_all(BOUND, REQUEST, FACTS, first))
+    assert transport.asks == [] and all(sheet["kept"] for sheet in second.values())

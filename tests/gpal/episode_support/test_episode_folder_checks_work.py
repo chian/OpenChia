@@ -184,16 +184,19 @@ def test_a_folder_uses_what_it_was_built_around_by_its_mark_and_names_what_it_do
     assert [bool(each["found_in"]) for each in unused["seen"]["items"]] == [True, False]
 
 
-def test_a_folder_that_uses_every_mark_but_does_not_accept_what_its_parent_hands_it_is_told_to_accept_it(tmp_path):
-    # Its parent hands the list under "given" in every run's message, and a message giving a piece not accepted is refused.
+def test_whether_accepts_names_situation_is_seen_and_not_judged_since_the_message_is_taken_either_way(tmp_path):
+    # Its parent hands the list under "given" in every run's message; a piece ACCEPTS does not name is taken too.
     items = [item("the measuring script", "measure.py")]
-    refused = run(built_around_used(SOUND, items))
+    unnamed = run(built_around_used(SOUND, items))
+    naming = accepting(tmp_path)
+    named = run(built_around_used(naming, items))
     message = {**MESSAGE, "given": {**MESSAGE["given"], "situation": items}}
 
-    assert refused["passed"] is False and refused["seen"]["accepts_situation"] is False and "ACCEPTS" in refused["reason"]
+    assert unnamed["seen"]["accepts_situation"] is False and named["seen"]["accepts_situation"] is True
+    assert unnamed["passed"] is named["passed"] is True and "ACCEPTS" not in unnamed["reason"]
     with loaded(SOUND) as folder:
-        assert message_problems(folder, message)
-    with loaded(accepting(tmp_path)) as folder:
+        assert message_problems(folder, message) == []
+    with loaded(naming) as folder:
         assert message_problems(folder, message) == []
 
 

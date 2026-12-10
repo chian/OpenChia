@@ -22,6 +22,8 @@ def internal_summary(given, outcomes):
         "for": given["for"],
         "folders": list(given["folders"]),
         "counts_only_if": {"subject": given.get("subject", []), "conditions": given.get("conditions", [])},
+        # What else the parent passed, under its own names, as it came: shown to the model at every go.
+        "passed": dict(given.get("passed", {})),
         "history": history,
         # The lines found, themselves, from every run that found some.
         "cause": [found for line in history if line["outcome"] == FOUND for found in _lines(line["holds"])],

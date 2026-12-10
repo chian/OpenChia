@@ -32,7 +32,7 @@ check a_go_can_adjust says so.
 
 You are shown, after every change, what the prebuilt tests found by file, what \
 the code checks saw of the folder and how the graders answered the questions \
-asked of it, and, after a try, what a short real run of the folder did: each element of a proper \
+asked of it, what the real go code makes of each new version did, and, after a try, what a longer real run did: each element of a proper \
 Episode is asked basic questions, each answered yes or no by code where code \
 can and by that element's grader on lines code finds quoted, each a principle \
 (yes is good) or a violation (yes is bad). The checks are facts for you to \

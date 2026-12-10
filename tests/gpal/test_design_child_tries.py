@@ -7,10 +7,11 @@ read_from_child takes put under "commissioned".
 
 The contracts: after a write that changes the folder the outcome holds the tests and the edit's own test; a change
 to one file makes again only the tests that file triggers and keeps the rest; a try of a folder that loads returns a
-commission given FIRST_TRY_SECONDS the first time and TRY_SECONDS after, and of one that does not load does nothing
-and says why; after a real run comes back the credit is higher when that run's share is higher, and a design never
+commission given TRY_SECONDS every time (the one real go of each new version is code's), and of one that does not
+load does nothing and says why; after a real run comes back the credit is higher when that run's share is higher, and a design never
 tried scores below the same design tried with a good run; the yield estimator's most is the scoring sheet's with
-every column full; the report offers the tests and the root's view of a built Episode shows the level shares and
+every column full; a real share belongs to the version that ran, and a change after it makes a version that has
+none; the report offers the tests and the root's view of a built Episode shows the level shares and
 the real run's lines; and the designing Episode's own answer form requires, for each choice, what its check
 requires, as its scripted goes show.
 """
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
 
 import pytest
 
@@ -32,11 +34,23 @@ from gpal.episodic_workflow.episode_support.terminal_command import run_command
 from gpal.episodic_workflow.root import task_view as root_view
 from gpal.episodic_workflow.root.design_child import task as design_task
 from gpal.episodic_workflow.root.design_child.credit import checks_of, scoring
+from gpal.episodic_workflow.root.design_child.versions import VERSIONS, WORKING, standings
 from gpal.episodic_workflow.root.design_child.yield_estimator import ACTIONS, most
 from gpal.episodic_workflow.root.messages.msg_to_child import DESIGN_ASKED
 from method_loop.episode_folder import loaded
 from method_loop.episode_folder_messages import report_problems
-from tests.gpal.test_design_child import ALL_MET, DESIGN_CHILD_FOLDER, TINY, _message, _plain, _write, design, designing  # noqa: F401
+from gpal.episodic_workflow.root.design_child.messages.internal_summary_parts import OPEN, WHOLE, part_of
+from tests.gpal.test_design_child import (  # noqa: F401
+    ALL_MET,
+    DESIGN_CHILD_FOLDER,
+    TINY,
+    _message,
+    _opened_in_turn,
+    _plain,
+    _write,
+    design,
+    designing,
+)
 from tests.gpal.test_design_child_steps import TAKES_THE_ROOTS_MESSAGE
 
 # TINY taking the message the root's own code builds, so its scripted goes and its real run are made of it.
@@ -128,7 +142,7 @@ def test_a_change_to_one_file_makes_again_only_what_that_file_triggers_and_keeps
         assert entry["kept"] is True and entry["share"] == before["tests"]["results"][name]["share"], name
 
 
-def test_a_try_of_a_folder_that_loads_gives_one_real_go_first_and_try_seconds_after(designing, tmp_path):
+def test_a_try_of_a_folder_that_loads_is_given_try_seconds_every_time_and_keeps_the_run_as_its_designer_is_shown_it(designing, tmp_path):
     designing.write_all(SOUND, ALL_MET)
     children = Children(tmp_path)
 
@@ -136,14 +150,18 @@ def test_a_try_of_a_folder_that_loads_gives_one_real_go_first_and_try_seconds_af
     second, _ = _try(designing, children, _good_run())
 
     [entry] = first["commission"]
-    assert entry == {"child": designing.folder.name, "request": {}, "seconds": design_task.FIRST_TRY_SECONDS}
-    assert second["commission"][0]["seconds"] == design_task.TRY_SECONDS > design_task.FIRST_TRY_SECONDS
+    assert entry == {"child": designing.folder.name, "request": {}, "seconds": design_task.TRY_SECONDS}
+    assert second["commission"] == first["commission"]
     # The folder tried is the folder as it stands, copied where the runner finds a child of this Episode.
     assert (children.folder / designing.folder.name / "task.py").read_text() == SOUND["task.py"]
     assert recorded["did"] == "try" and "try" in ACTIONS
-    # What is kept of the run is the tests' reading, how many goes, the seconds and how it ended: never the goes.
+    # What is kept of the run is the tests' reading, how many goes, the seconds and how it ended, and the go as its
+    # designer is shown it, which holds the command the run really ran: never the record of its goes.
     taken = recorded["commissioned"][0]["taken"]
     assert taken["goes"] == 1 and taken["ended_by"] == "time_given" and set(taken["levels"]) == {"real"}
+    goes, _ = _good_run()
+    [ran] = [call["arguments"]["command"] for call in goes[0]["calls"] if call["library"] == RUN]
+    assert ran in taken["shown"] and '"calls"' not in json.dumps(taken)
 
 
 def test_a_try_of_a_folder_that_does_not_load_does_nothing_and_says_why(designing, tmp_path):
@@ -180,22 +198,31 @@ def test_a_better_real_run_gives_more_credit_and_a_design_never_tried_scores_bel
     assert good["scoring"]["columns"]["real"] == good["levels"]["real"]
 
 
-def test_the_real_share_stays_after_later_changes_and_the_model_is_shown_what_the_run_found(designing, tmp_path):
+def test_the_real_share_stays_with_the_version_that_ran_and_the_model_is_shown_what_the_run_found(designing, tmp_path):
     designing.write_all(SOUND, ALL_MET)
     _try(designing, Children(tmp_path), _bad_run())
     go = len(designing.outcomes)
+    tried = designing.summary()[WORKING]
     real = designing.summary()["levels"]["real"]
-    designing.go(_write("goal.py", SOUND["goal.py"] + "# again\n"), ALL_MET)
+    # A change, which names the folder as a whole to show next, where the latest real run stands.
+    designing.go({**_write("goal.py", SOUND["goal.py"] + "# again\n"), OPEN: WHOLE}, ALL_MET)
     designing.go({"choice": "read", "file": "task.py"}, ALL_MET)
 
     summary = designing.summary()
-    assert summary["levels"]["real"] == real and summary["scoring"]["columns"]["real"] == real
-    shown = designing.shown().split("WHAT THE TESTS FOUND", 1)[1].split("THE CHECKS", 1)[0]
-    assert f"The latest real run (go {go}) made 1 goes and ended when its time was up; 1 changes were made to the folder since." in shown
-    for sentences in summary["real_run"]["by_file"].values():
-        assert all(sentence in shown for sentence in sentences)
+    # The real share is the tried version's own; the version the change made has never run.
+    assert real is not None and standings(summary[VERSIONS], summary["given"])[tried]["levels"]["real"] == real
+    assert summary[WORKING] != tried and summary["levels"]["real"] is None
+    whole = designing.shown().split("THE TESTS\n", 1)[1].split("THE GRADERS' SHEETS", 1)[0]
+    assert f"The real run at go {go} made 1 goes, ended when its time was up, 1 changes since." in whole
+    # What the run said of each file stands with that file's part.
+    by_file = summary["real_run"]["by_file"]
+    assert by_file
+    views = _opened_in_turn(designing, list(dict.fromkeys(part_of(file) for file in by_file)), ALL_MET)
+    for file, sentences in by_file.items():
+        shown = views[part_of(file)].split("WHAT THE TESTS SAY OF IT", 1)[1]
+        assert all(sentence in shown for sentence in sentences), file
     # Sentences only: the model is not shown the tests' numbers.
-    assert '"numbers"' not in shown and '"results"' not in shown
+    assert all('"numbers"' not in view and '"results"' not in view for view in (whole, *views.values()))
 
 
 def test_most_is_the_scoring_sheets_most_with_every_column_full():

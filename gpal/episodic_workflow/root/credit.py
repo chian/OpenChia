@@ -2,7 +2,7 @@
 
 Nobody commissions the root, so nobody above it says what counts as closer.
 Three kinds of credit say it, each scored on its own principle, beside what the
-Episodes it had built and refined are worth, and the credit combines them into
+Episodes it had built are worth, and the credit combines them into
 one total, the root's overall progress; the kinds are a breakdown of it, so the
 root can weigh one choice against another.
 
@@ -120,18 +120,33 @@ requirements shown met and the requirements not shown.
 
 What the Episodes built are worth. The root is paid for a better Episode, as
 it is paid for sussing out what the task provides, and this part is made the
-way the situation's is. Each Episode built weighs SETTINGS["designed"] times
-its design's share, which the root reads on its own scale from the shares the
-design's report gives for each level of its tests (``designed_share``, 0 for a
-design that failed), and
-SETTINGS["refined"] times the best credit a refining Episode earned for it, a
-share from 0 to 1. A revision stands on the line of the Episode it revised,
-and a line counts its best design share and its best refine, so a design or
-refine of the same Episode again adds only what it improved, and nothing in
-this part can fall when another Episode is built. Its held is the sum over the
-lines, and its share is 1 - 1/sqrt(1 + held): each further Episode adds less
-than the one before. ``episodes`` is its sheet, saying what a new design at full
-share and a refine earning all it can would add.
+way the situation's is. A revision stands on the line of the Episode it revised,
+and a line counts its best design share, which the root reads on its own scale
+from the shares the design's report gives for each level of its tests
+(``designed_share``, 0 for a design that failed). The design's tests set the
+most a line can be worth, SETTINGS["designed"] times that share, and the line
+earns it as its runs bring back what was asked of them:
+
+  weight = designed * best design share * (design_alone + (1 - design_alone) * brought)
+
+where ``brought``, from 0 to 1, is the share of the pieces asked of the line's
+Episodes that a run has brought back as the found thing itself. The pieces asked
+are what the reports hold, every piece under found or not_settled; one is
+brought back when it stands under found as the found thing itself, neither one
+of the outcome words (``report_reading.outcome_of``) nor empty. A failed run
+brought nothing and asked nothing. A piece counts once on a line, by its name,
+whichever run or revision brought it and whatever it held, and a line keeps the
+best ``brought`` it has stood at. So an Episode never run weighs design_alone
+of what its design says it can be worth, one whose runs brought back every
+piece asked weighs all of it, a better design share raises both, a design of the
+same Episode again adds only what it improved, and nothing in this part can
+fall. The root looks nothing up to confirm a found piece: it takes what came up
+in the form it asked for. Its held is the sum over the lines, and its share is
+1 - 1/sqrt(1 + held): each further gain adds less than the one before.
+``episodes`` is its sheet, saying what the design of a new Episode at full share
+would add on the go it comes back ("a_full_design_adds") and what the runs of
+the Episodes built would add by bringing back every piece asked of them not
+brought back yet ("pieces_found_add").
 
 The credit. With c = held / most (0 while no measure is named), s the
 situation's share, e the share of the Episodes built, K = (1 - epsilon) /
@@ -157,7 +172,7 @@ column left out it is None. ``situation`` says what sussing out one more item
 and what the first use of an item would add.
 
 A worked example, with the settings as they stand (named 0.5, tried 0.5,
-situation_weight 0.25, designed 0.5, refined 0.5, episodes_weight 0.25,
+situation_weight 0.25, designed 0.5, episodes_weight 0.25,
 epsilon 0.5 so K = 1, learning 2, scoring 1, and a single measurement's
 certainty 0.5 as statistical_tests states it), every number worked out by this
 code, with no Episode built and no part of an item or a measure counted (each
@@ -198,8 +213,9 @@ held 0.229, credit 0.269 with the situation above.
 
 The Episodes built, with one measure of weight 1 named (scale 3), no task score
 and one item sussed out and used: the credit is 0.109; a first design at full
-share adds 0.075 (0.184); a refine of that Episode with credit 0.9 then adds
-0.038 (0.222); the same refine again adds nothing.
+share adds 0.02 (0.129) on the go it comes back, and runs of it that bring back
+every piece asked of them add 0.055 more (0.184); a revision of it at no better
+share adds nothing.
 """
 
 from __future__ import annotations
@@ -252,10 +268,11 @@ SETTINGS = {
     "part": 0.25,
     # The power the situation's part takes in the offset product with the measures' part.
     "situation_weight": 0.25,
-    # What a built Episode weighs for each 1 of its design's share, and for each 1 of the best credit a refining
-    # Episode earned for it.
+    # What a built Episode weighs for each 1 of its design's share.
     "designed": 0.5,
-    "refined": 0.5,
+    # The share of what an Episode can be worth that its design holds before any run has brought a piece back; the rest
+    # it earns as its runs bring back the pieces asked of it as the found thing itself. To be tuned.
+    "design_alone": 0.2,
     # What each level of a design's tests weighs in the share the root reads of it: what the folder does counts for
     # more than what its files say, a real run most. And the fraction of that share kept for the criteria share (how
     # far the folder carries what its request hands over and its reports tell apart what its parent must choose
@@ -299,9 +316,12 @@ MEANING = (
     "|target - without_work|, from 0 to 1. For example, a measure from 1.1 down to 0.3, a forecast of 0.372 and a "
     "later truth of 0.344 weigh 1 - 0.028 / 0.8 = 0.965; a forecast of 0.877 on a measure from 0 to 0.52 with a later "
     "truth of 0.278 weighs 0, so the credit can fall when a truth shows a confident forecast wrong. What the Episodes "
-    "you built are worth: each weighs 0.5 times its design's share (the designing Episode's credit over its most) "
-    "and 0.5 times the best credit a refining Episode earned for it, an Episode and its revisions counting once by "
-    "their best of each; the share is 1 - 1/sqrt(1 + the sum of the weights). Your credit is one total: scale * ((1 "
+    "you built are worth: an Episode and its revisions count once, at most 0.5 times their best design's share (read "
+    "from the share its design's report gives for each level of its tests, a real run counting most); "
+    f"it weighs {SETTINGS['design_alone']:g} of that before any run brings a piece back, and the rest as the share of "
+    "the pieces its runs' reports held that a run brought back as the found thing itself, not as a word such as "
+    "not_looked; a piece counts once by its name, and the best share stood at is kept; "
+    "the share is 1 - 1/sqrt(1 + the sum of the weights). Your credit is one total: scale * ((1 "
     "+ c) * (1 + s) ** 0.25 * (1 + e) ** 0.25 - 1) / (2 ** 1.5 - 1), with c what the measures hold over their most (0 "
     "before any measure is named), s the situation's share, e that of the Episodes built and scale the most, or 1 "
     "before any measure is named; zero means nothing sussed out, no Episode built and no task score held. For "
@@ -785,18 +805,36 @@ def designed_share(design: Any) -> float:
 
 
 def _lines(built: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The Episodes built, each revision on the line of the Episode it revised: on each line the best design share
-    and the best credit a refining Episode earned for any Episode on it, and what the line weighs. So a design or
-    refine of the same Episode again adds only what it improved, and nothing held can fall."""
+    """The Episodes built, each revision on the line of the Episode it revised: on each line the best design share of
+    any Episode on it, the pieces asked of its Episodes and those brought back found, by name, the best share of the
+    asked that were brought back it has stood at ("brought"), and what the line weighs:
+    designed * its best design share * (design_alone + (1 - design_alone) * brought).
+
+    Each Episode's runs come as the summary keeps them, {"go", "asked", "found"}: the go of the run, the names of the
+    pieces its report held (under found or not_settled) and of those it brought back as the found thing itself. A piece
+    counts once on a line, by its name, whichever run or revision brought it. The runs of a line are read in the order of
+    their goes and the line keeps the best share it has stood at, so a later run that asks a new piece and does not find
+    it lowers nothing; a design of the same Episode again adds only what it improved; and nothing held can fall."""
 
     lines: dict[str, dict[str, Any]] = {}
+    runs: dict[str, list[Mapping[str, Any]]] = {}
     for episode in built:
-        line = lines.setdefault(episode["line"], {"line": episode["line"], "episodes": [], "designed": 0.0, "refined": 0.0})
+        line = lines.setdefault(episode["line"], {"line": episode["line"], "episodes": [], "designed": 0.0})
         line["episodes"].append(episode["name"])
         line["designed"] = max(line["designed"], float(episode["designed"]))
-        line["refined"] = max(line["refined"], float(episode["refined"]))
-    for line in lines.values():
-        line["weight"] = SETTINGS["designed"] * line["designed"] + SETTINGS["refined"] * line["refined"]
+        runs.setdefault(episode["line"], []).extend(episode.get("runs") or ())
+    alone = SETTINGS["design_alone"]
+    for name, line in lines.items():
+        asked: set[str] = set()
+        found: set[str] = set()
+        brought = 0.0
+        for run in sorted(runs[name], key=lambda run: run["go"]):
+            asked.update(run["asked"])
+            found.update(run["found"])
+            if asked:
+                brought = max(brought, len(found) / len(asked))
+        line.update({"asked": sorted(asked), "found": sorted(found), "brought": brought})
+        line["weight"] = SETTINGS["designed"] * line["designed"] * (alone + (1.0 - alone) * brought)
     return list(lines.values())
 
 
@@ -806,13 +844,16 @@ def _episodes_share(summary: Mapping[str, Any]) -> float:
 
 def episodes(summary: Mapping[str, Any]) -> dict[str, Any]:
     """The sheet of the Episodes built, as the situation's is made: each line (an Episode and its revisions) with its
-    best design share, its best refine and its weight, the sum of the weights, the share 1 - 1/sqrt(1 + held), and
-    what the credit would gain from a new Episode whose design takes the whole of its most ("a_full_design_adds")
-    and from a refine that earns all it can for the line that has the most room ("a_full_refine_adds", None while
-    no Episode is built), where everything else stands unchanged."""
+    best design share, the pieces asked and brought back, the best share brought back and its weight, the sum of the
+    weights, the share 1 - 1/sqrt(1 + held), and, where everything else stands unchanged, what the credit would gain
+    on the go the design of a new Episode that takes the whole of its most comes back, before any run of it
+    ("a_full_design_adds"), and if the runs of the Episodes already built brought back every piece asked of them that
+    none has brought back yet, each line then weighing designed times its best design share ("pieces_found_add"; 0
+    with no Episode built). The two are what a design is weighed against a run by."""
 
     lines = _lines(summary.get("built") or [])
     weight = math.fsum(line["weight"] for line in lines)
+    whole_lines = math.fsum(SETTINGS["designed"] * line["designed"] for line in lines)
     measures_share, scale = _measures_share(summary)
     sussed = _situation_share(summary)
     now = _whole(measures_share, sussed, _knowing(weight), scale)
@@ -820,13 +861,12 @@ def episodes(summary: Mapping[str, Any]) -> dict[str, Any]:
     def adds(more: float) -> float:
         return _whole(measures_share, sussed, _knowing(weight + more), scale) - now
 
-    room = max((SETTINGS["refined"] * (1.0 - line["refined"]) for line in lines), default=None)
     return {
         "lines": lines,
         "held": weight,
         "share": _knowing(weight),
-        "a_full_design_adds": adds(SETTINGS["designed"]),
-        "a_full_refine_adds": None if room is None else adds(room),
+        "a_full_design_adds": adds(SETTINGS["designed"] * SETTINGS["design_alone"]),
+        "pieces_found_add": adds(max(whole_lines - weight, 0.0)),
     }
 
 

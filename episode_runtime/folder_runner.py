@@ -338,7 +338,7 @@ def _read_tool_return(found: dict[str, Any], event: Mapping[str, Any], index: in
     """Attach what came back to its call, the one of that go, attempt and number."""
     call = found["calls"].get((event["go"], found["attempt"]), {}).get(event["call"])
     if call is not None:
-        call.update({key: event[key] for key in ("returned", "raised") if key in event})
+        call.update({key: event[key] for key in ("returned", "raised", "rejected") if key in event})
         if event.get("stops_the_run"):
             found["stopped"].add((event["go"], found["attempt"], event["call"]))
 

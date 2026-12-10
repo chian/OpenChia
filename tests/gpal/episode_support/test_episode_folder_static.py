@@ -407,7 +407,7 @@ def test_a_package_of_the_repository_named_like_one_of_this_python_s_is_the_one_
     assert f"does not define {asked}" in problem["what"] and "made_here" not in problem["what"]
 
 
-@pytest.mark.parametrize("folder", ["", "design_child", "refine_child"])
+@pytest.mark.parametrize("folder", ["", "design_child"])
 def test_gpal_s_own_episode_folders_read_clean(folder):
     seen = static_reading(GPAL_ROOT / folder)
 

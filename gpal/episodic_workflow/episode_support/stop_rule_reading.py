@@ -423,7 +423,10 @@ def read_stop_rule_robustly(
                              the credit crossing one level whatever the size of the gains, else None,
                          "shown": what showed the level, in words, or None,
                          "why_no_level": why an end was at no level, in words, or None,
-                         "ends_a_gaining_run": whether, with some outcome, the rule ended that run at no level},
+                         "ends_a_gaining_run": whether, with some outcome, the rule ended that run at no level,
+                         "stopped_by": {"outcome": its number from 1, "go", "credit", "expected_next_gain"}: the
+                             first outcome with which should_stop ended that run at no level, the go it stopped at,
+                             the made-up credit then and what the fit there expected of the next go; else None},
          "waits_at_start", "waits_after_fall": {"least", "most", "each"} over the outcomes that counted (after
              GAINS_BEFORE_FALL gains and a fall of the same size, the goes without a gain after the go that fell),
          "waits_after_gains": {g: {"least", "most", "each"}},
@@ -516,6 +519,13 @@ def read_stop_rule_robustly(
     levels = [reading["level"] for reading in done if reading["level"] is not None]
     no_level = next((level for level in levels if not level["at_a_level"]), None)
     at_a_level = bool(levels) and no_level is None
+    stopped_by = None
+    for number, (one, reading) in enumerate(zip(tried, readings), start=1):
+        walked = one["gaining"][at_gain] if one["counted"] else None
+        if stopped_by is None and walked is not None and walked["stopped_at"] is not None and reading["level"] is not None and not reading["level"]["at_a_level"]:
+            fit = walked["fits"][-1]
+            stopped_by = {"outcome": number, "go": walked["stopped_at"], "credit": start + gain["size"] * walked["stopped_at"],
+                          "expected_next_gain": fit["expected_next_gain"] if _number(fit["expected_next_gain"]) else None}
     waits = {"waits_at_start": [reading["waits_at_start"] for reading in done],
              "waits_after_fall": [reading["waits_after_fall"] for reading in done],
              **{f"after {gains}": [reading["waits_after_gains"][gains] for reading in done] for gains in GAINS}}
@@ -532,6 +542,7 @@ def read_stop_rule_robustly(
             "shown": levels[0]["shown"] if at_a_level else None,
             "why_no_level": None if no_level is None else no_level["why_not"],
             "ends_a_gaining_run": no_level is not None,
+            "stopped_by": stopped_by,
         },
         "waits_at_start": _spread(waits["waits_at_start"]),
         "waits_after_gains": {gains: _spread(waits[f"after {gains}"]) for gains in GAINS},

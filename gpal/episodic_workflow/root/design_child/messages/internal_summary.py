@@ -39,6 +39,14 @@ apart what its parent must choose between) is kept beside the levels, since
 it is the column of the credit that a fixed fraction is kept for. The scoring sheet is worked out here from all of these, so a try, which
 judges nothing again, moves the credit too.
 
+Every change is a version of the folder (``versions``): the tree the run began
+with, read once from beside the folder, grows by what each go saved and
+learned. The files are those of the version worked from, the one the latest go
+worked on, so a step that named an earlier version moves the files to it. The
+levels are that version's own. The scoring sheet, and so the credit, is the
+best-judged version's, and the report reads that version (under "handed"),
+since it is the folder its parent is handed.
+
 What a refused request carried is left out only of what the model is shown:
 the summary keeps every file, check and made-up input whole, since code reads
 them (the next change is seen against the files as they stand, and checked on
@@ -48,13 +56,30 @@ left out had added.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
-from gpal.episodic_workflow.episode_support.file_tools import COUNTED_AT_MOST, LINES_AT_ONCE
+from gpal.episodic_workflow.episode_support.example_lookup import TEXTS
+from gpal.episodic_workflow.episode_support.file_tools import COUNTED_AT_MOST
 from gpal.episodic_workflow.episode_support.folder_tests import CRITERIA, LEVELS
 from method_loop.episode_folder import PARTS, problems
 
 from ..credit import scoring
+from ..versions import (
+    BEST,
+    CHECKED_ON,
+    HANDED,
+    LAST_CHANGE,
+    MOVED,
+    NO_SUCH_VERSION,
+    VERSIONS,
+    WORKING,
+    best_version,
+    folded,
+    made_up_key,
+    standings,
+)
+from .internal_summary_parts import kept
 
 
 def source_folder(given: dict) -> Path | None:
@@ -114,7 +139,7 @@ def _start(given: dict) -> tuple[dict[str, str], dict[str, bool]]:
 
 # The kinds of step a go may be, in the order the lines of what each kind added name them; "nothing" is a go whose
 # answer could not be used or whose ask was refused in front of the model service.
-KINDS = ("write", "patch", "read", "search", "lookup", "check", "try", "nothing")
+KINDS = ("write", "patch", "read", "search", "lookup", "check", "try", "replay", "nothing")
 # The kinds whose goes can move the credit, so each of their entries says what its goes added.
 MOVES_CREDIT = ("write", "patch", "check", "try")
 # Where a read or a search looked, in words.
@@ -133,20 +158,53 @@ def _try_came(outcome: dict) -> str:
     return f"given {outcome['seconds']:g} seconds; the run made {taken.get('goes')} goes and ended {ENDED.get(taken.get('ended_by'), 'as it did')}"
 
 
-def _own_file(outcome: dict) -> bool:
-    """Whether a read took a file of the folder being designed, which is shown whole on every go."""
+# The longest the reason no real go was made of a change's version is said in the list of what was tried.
+NO_REAL_GO_SHOWN = 120
 
-    return outcome["where"] == "folder" and not Path(outcome["file"]).is_absolute()
+
+def _real_go_came(outcome: dict) -> str:
+    """What the real go of the version a change saved came to, in a few words: what read_from_child kept of it, that
+    it failed, or why none was made (task_real_go); nothing for a change that saved no version."""
+
+    if "commissioned" in outcome:
+        came = outcome["commissioned"][0]
+        if "failed" in came:
+            return f"; its real go failed: {came['failed'][:NO_REAL_GO_SHOWN]}"
+        return f"; its real go: {(came.get('taken') or {}).get('words') or 'made'}"
+    why = outcome.get("no_real_go")
+    # Its first words say why; what follows them (the parts missing, say) the checklist shows.
+    return f"; no real go: {why.split(':', 1)[0][:NO_REAL_GO_SHOWN]}" if why else ""
 
 
 def _read_thing(outcome: dict) -> tuple[tuple, str]:
-    """A read as a thing tried: the place, the file and the lines asked for, and the same in words."""
+    """A read as a thing tried: the place and the file, whatever lines of it were asked for, and the same in words.
+    A file read in parts is one thing read several times: keyed by its lines too, each part was its own thing tried
+    "once", and a designing Episode read around one line of its own file 26 times with the list never saying so."""
 
-    file, first, lines = outcome["file"], outcome["read"]["first_line"], outcome.get("lines")
+    file = outcome["file"]
     place = "" if Path(file).is_absolute() else outcome["where"]
-    part = f", lines {first} to {first + lines - 1}" if lines and (first, lines) != (1, LINES_AT_ONCE) else ""
-    part = part or (f", from line {first}" if first != 1 else "")
-    return ("read", place, file, first, lines), f"read {file}{' ' + PLACES[place] if place else ''}{part}"
+    return ("read", place, file), f"read {file}{' ' + PLACES[place] if place else ''}"
+
+
+def _lines_read(read: dict) -> tuple[int, int]:
+    """The first and the last line a read that found its file brought back."""
+
+    first = read["first_line"]
+    return first, first + max(len(read["text"].splitlines()), 1) - 1
+
+
+def _part_read(parts: list[dict], outcome: dict, number: int) -> tuple[list[dict], dict]:
+    """The parts of a file whose lines are kept, after a read that found it, and the part that holds the lines this
+    read asked for: a part already kept that holds them all stands for it, as the latest read; else the read is a
+    part of its own, and the parts whose lines it holds give way to it. So lines read stay until the file changes,
+    and no line is kept twice for being asked for again."""
+
+    first, last = _lines_read(outcome["read"])
+    holding = next((part for part in parts if part["first"] <= first and last <= part["last"]), None)
+    if holding is not None:
+        return [part for part in parts if part is not holding] + [holding | {"go": number}], holding | {"go": number}
+    part = {"go": number, "first": first, "last": last, "lines": f"lines {first} to {last}", "returned": {"did": "read", "read": outcome["read"]}}
+    return [kept for kept in parts if not (first <= kept["first"] and kept["last"] <= last)] + [part], part
 
 
 def _thing(outcome: dict) -> tuple[tuple, str]:
@@ -165,6 +223,9 @@ def _thing(outcome: dict) -> tuple[tuple, str]:
         return (did, names), f"lookup that brought back {', '.join(names) or 'no example'}"
     if did in ("check", "try"):
         return (did,), did
+    if did == "replay":
+        settings = json.dumps(outcome["settings"], ensure_ascii=False, sort_keys=True)
+        return (did, settings), f"replay under {settings}"
     if REFUSED in outcome:
         return (did, REFUSED), "asks refused in front of the model service"
     return (did, "rejected"), "answers that could not be used"
@@ -197,47 +258,58 @@ def _search_came(found: dict) -> str:
 def _came(outcome: dict, tests: str) -> str:
     """What came of one go, in a few words: of a write or a patch, whether it went through and what its tests show;
     of a read, whether the file was found and how many lines; of a search, how many lines in how many files; of a
-    lookup, what it was asked about; of a check, how many checks passed; of a try, how its run ended."""
+    lookup, what it was asked about and how many files of the example it ranked first it brought whole; of a check,
+    how many checks passed; of a try, how its run ended."""
 
     did = outcome.get("did", "nothing")
     if did in ("write", "patch"):
         if outcome.get("error"):
             return f"it did not go through ({outcome['error']})"
-        return "it changed nothing" if not outcome.get("wrote") else tests.removeprefix("; ")
+        return "it changed nothing" if not outcome.get("wrote") else (tests + _real_go_came(outcome)).removeprefix("; ")
     if did == "read":
         read = outcome["read"]
         if not read["found"]:
             return f"not found: {read['error']}" if read.get("error") else "not found"
         of = f" of {read['lines_in_file']}" if read.get("lines_in_file") else ""
-        whole = "; it is shown whole above" if _own_file(outcome) else ""
-        return f"found, {lines(len(read['text'].splitlines()))}{of}{whole}"
+        first, last = _lines_read(read)
+        return f"found, lines {first} to {last}{of}"
     if did == "search":
         return _search_came(outcome["found"])
     if did == "lookup":
         found = outcome["found"]
-        return f"asked about {outcome['about']!r}" + ("" if found["examples"] else f"; {found['said']}")
+        if not found["examples"]:
+            return f"asked about {outcome['about']!r}; {found['said']}"
+        first = found["examples"][0]
+        brought = len(first.get(TEXTS, {}))
+        files = f"{brought} file{'s' * (brought != 1)} of {first['name']} brought whole"
+        return f"asked about {outcome['about']!r}" + (f"; {files}" if brought else "")
     if did == "check":
         return (outcome.get("checked") or "").split("\n")[0].rstrip(".")
     if did == "try":
         return _try_came(outcome) + tests
+    if did == "replay":
+        return outcome["came"]
     if REFUSED in outcome:
         return ""
     return (outcome.get("rejected") or {}).get("why") or ""
 
 
 def _returned(outcome: dict) -> dict | None:
-    """What a read, a search or a lookup returned that is worth showing again: the lines a read found outside the
-    folder, the lines a search found, the examples a lookup brought back; None when there is nothing to show (a read
-    that failed, a search that found nothing, a lookup that brought nothing back) or when it is shown elsewhere (a
-    file of the folder)."""
+    """What a read, a search or a lookup returned that is worth showing again: the lines a read found, the lines a
+    search found, the examples a lookup brought back; None when there is nothing to show (a read that failed, a
+    search that found nothing, a lookup that brought nothing back). The lines read of a file of the folder, or of an
+    example's file like a part, are kept here too, though the model is shown them with that part, whole and with the
+    lines' numbers (internal_summary_parts), and not again among what the other reads returned."""
 
     did = outcome.get("did")
-    if did == "read" and outcome["read"]["found"] and not _own_file(outcome):
+    if did == "read" and outcome["read"]["found"]:
         return {"did": did, "read": outcome["read"]}
     if did == "search" and outcome["found"]["matches"]:
         return {"did": did, "found": outcome["found"]}
     if did == "lookup" and outcome["found"]["examples"]:
         return {"did": did, "about": outcome["about"], "found": outcome["found"]}
+    if did == "replay":
+        return {"did": did, "text": outcome["text"]}
     return None
 
 
@@ -300,20 +372,22 @@ def _credits(given: dict, outcomes: list[dict]) -> list[float]:
             checked, moved = outcome, True
         if "tests" in outcome:
             tested, moved = outcome["tests"]["levels"], True
-        if outcome.get("did") == "try" and "commissioned" in outcome:
+        if "commissioned" in outcome:
             came = outcome["commissioned"][0]
             real, moved = (None if "failed" in came else came["taken"]["levels"]["real"]), True
         credits.append(now() if moved else credits[-1])
     return credits
 
 
-def _tried(given: dict, outcomes: list[dict]) -> tuple[list[dict], list[dict]]:
+def _tried(given: dict, outcomes: list[dict], best: list | None = None) -> tuple[list[dict], list[dict]]:
     """What was tried: one entry for each distinct thing, the latest tried last, each with its words, its kind, how
     many times it was tried, what those goes added in all, its latest go, what came of that go and what that go
-    returned worth showing again (None when nothing); and, for each kind of step tried, how many goes went to it and
-    what they added in all."""
+    returned worth showing again (None when nothing), and for a file read, under "parts", the lines kept of it, each
+    part once; and, for each kind of step tried, how many goes went to it and what they added in all. What a go added
+    is what the credit rose by: the best version's score once there is a version (``best``, before the first go and
+    after each, None while there is none), and before that the scoring sheet of what had been judged."""
 
-    credits = _credits(given, outcomes)
+    credits = [own if own is not None else then for own, then in zip(best or [], _credits(given, outcomes))] or _credits(given, outcomes)
     things: dict[tuple, dict] = {}
     kinds = {kind: {"kind": kind, "goes": 0, "added": 0.0} for kind in KINDS}
     standing: dict[str, bool] = {}
@@ -325,7 +399,17 @@ def _tried(given: dict, outcomes: list[dict]) -> tuple[list[dict], list[dict]]:
         key, words = _thing(outcome)
         entry = things.pop(key, None) or {"tried": words, "kind": key[0], "times": 0, "added": 0.0}
         entry |= {"times": entry["times"] + 1, "added": entry["added"] + added, "go": number}
-        things[key] = entry | {"came": _came(outcome, tests), "returned": _returned(outcome)}
+        entry |= {"came": _came(outcome, tests), "returned": _returned(outcome)}
+        if key[0] == "read" and entry["returned"] is not None:
+            entry["parts"], part = _part_read(entry.get("parts", []), outcome, number)
+            entry["returned"] = part["returned"]
+        things[key] = entry
+        if key[0] in ("write", "patch") and outcome.get("wrote"):
+            # The lines read of a file of the folder are those of the file as it was: once it is written again they
+            # are no longer its lines, and their numbers no longer its numbers.
+            read = things.get(("read", "folder", outcome["file"]))
+            if read is not None and read.get("parts"):
+                read |= {"parts": [], "returned": None, "came": f"{read['came']}; the file has changed since, and the lines read then are no longer shown"}
         kinds[key[0]]["goes"] += 1
         kinds[key[0]]["added"] += added
     return list(things.values()), [kind for kind in kinds.values() if kind["goes"]]
@@ -349,10 +433,11 @@ def _latest(outcomes: list[dict], holds) -> tuple[int, dict] | tuple[None, None]
 
 
 def _real_run(outcomes: list[dict]) -> tuple[int | None, dict | None]:
-    """The latest real run of the folder, by the go that made it: what read_from_child took of it (or how it failed),
-    the seconds it was given, and how many goes changed the folder since; (None, None) before any."""
+    """The latest real run of the folder, by the go that made it (a try, or the real go of the version a change
+    saved): what read_from_child took of it (or how it failed), the seconds a try gave it (None for a real go), and
+    how many goes changed the folder since; (None, None) before any."""
 
-    go, tried = _latest(outcomes, lambda outcome: outcome.get("did") == "try" and "commissioned" in outcome)
+    go, tried = _latest(outcomes, lambda outcome: "commissioned" in outcome)
     if tried is None:
         return None, None
     came = tried["commissioned"][0]
@@ -361,7 +446,7 @@ def _real_run(outcomes: list[dict]) -> tuple[int | None, dict | None]:
     else:
         taken = came["taken"]
     since = sum(1 for outcome in outcomes[go:] if outcome.get("wrote"))
-    return go, {"go": go, "seconds_given": tried["seconds"], **taken, "changes_since": since}
+    return go, {"go": go, "seconds_given": tried.get("seconds"), **taken, "changes_since": since}
 
 
 def internal_summary(given: dict, outcomes: list[dict]) -> dict:
@@ -376,7 +461,9 @@ def internal_summary(given: dict, outcomes: list[dict]) -> dict:
     go, or None before any; what was tried, one entry for each distinct thing, and what each kind of step added
     (see _tried); and, when the last go's answer from the model could not be used, what the model gave and why
     it was refused, so the next choice can see it, or, when the last go's own ask was refused in front of the model
-    service, why.
+    service, why; and what internal_summary_parts.kept keeps of the parts: the part open at the next go, what was read
+    of the example Episodes, the goes whose read is shown otherwise than among what the reads returned, and an
+    "open" given that named no part.
 
     For the task to leave out what a refused request carried, it also holds the
     number of the go to be made next, the goes any outcome left out, the goes
@@ -389,15 +476,18 @@ def internal_summary(given: dict, outcomes: list[dict]) -> dict:
     held, loads = _start(given)
     file_goes = dict.fromkeys(held, 0)
     for number, outcome in enumerate(outcomes, start=1):
-        if "wrote" in outcome:
-            for path, text in outcome["wrote"].items():
+        # A step that named another version first moves the files to it, then its own change is seen against them.
+        for changed in (outcome.get(MOVED), outcome):
+            if not changed or "wrote" not in changed:
+                continue
+            for path, text in changed["wrote"].items():
                 if text is None:
-                    del held[path]
+                    held.pop(path, None)
                     file_goes.pop(path, None)
                 else:
                     held[path] = text
                     file_goes[path] = number
-            loads = outcome["loads"]
+            loads = changed["loads"]
     files = {path: {"loads": loads.get(path), "text": text} for path, text in sorted(held.items())}
     files |= {file: {"loads": False, "text": None} for file in loads if file not in held}
     checked_go, checked = _latest(outcomes, lambda outcome: "checks" in outcome)
@@ -405,18 +495,26 @@ def internal_summary(given: dict, outcomes: list[dict]) -> dict:
     tests_go, tested = _latest(outcomes, lambda outcome: "tests" in outcome)
     real_go, real_run = _real_run(outcomes)
     last = outcomes[-1] if outcomes else {}
-    tried, kinds = _tried(given, outcomes)
+    tree = folded(given, outcomes)
+    tried, kinds = _tried(given, outcomes, tree["credits"])
     checks = checked["checks"] if checked else {}
     sheets = checked["sheets"] if checked else {}
     measured = checked.get("measured") if checked else None
     found = {**(tested["tests"]["levels"] if tested else {}), "real": real_run["levels"]["real"] if real_run else None}
     levels = {level: found.get(level) for level in (*LEVELS, CRITERIA)}
+    sheet = scoring(sheets, checks, given, measured, levels)
+    stood = standings(tree["versions"], given)
+    best = best_version(tree["versions"], given, made_up=tree["made_up"])
+    if best is not None:
+        sheet = stood[best]["scoring"]
+    if tree["working"] in stood:
+        levels = stood[tree["working"]]["levels"]
     return {
         "given": given,
         "files": files,
         "checks": checks,
         "sheets": sheets,
-        "scoring": scoring(sheets, checks, given, measured, levels),
+        "scoring": sheet,
         "measured": measured,
         "tests": tested["tests"] if tested else None,
         "real_run": real_run,
@@ -438,4 +536,13 @@ def internal_summary(given: dict, outcomes: list[dict]) -> dict:
             "tests": tests_go,
             "real_run": real_go,
         },
+        **kept(outcomes),
+        VERSIONS: tree["versions"],
+        WORKING: tree["working"],
+        BEST: best,
+        LAST_CHANGE: tree["last_change"],
+        HANDED: stood[best]["handed"] if best is not None else None,
+        NO_SUCH_VERSION: last.get(NO_SUCH_VERSION),
+        CHECKED_ON: made_up_key(tree["made_up"]),
     }
+

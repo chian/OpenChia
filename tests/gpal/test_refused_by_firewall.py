@@ -45,6 +45,7 @@ from gpal.episodic_workflow.root import task_words as root_words
 from gpal.episodic_workflow.root.design_child import task as design_task
 from gpal.episodic_workflow.root.design_child import yield_estimator as design_estimator
 from gpal.episodic_workflow.root.design_child.messages.internal_summary import internal_summary as design_summary
+from gpal.episodic_workflow.root.design_child.messages.internal_summary_parts import OPEN_PART, WHOLE
 from gpal.episodic_workflow.root.messages.internal_summary import LEFT_OUT_GOES, REFUSED, internal_summary
 from gpal.episodic_workflow.root.messages.msg_to_child import DESIGN_CHILD
 from gpal.run import ROOT_FOLDER, root_message, supplies_for
@@ -338,12 +339,16 @@ def test_the_designing_episodes_view_keeps_what_code_works_out_and_leaves_out_wh
     refusal = {"did": "nothing", "nothing_done": True, design_task.REFUSED: "refused", design_task.LEFT_OUT_GOES: [1]}
     given = {"name": NAME, "directory": "/nowhere", "settle": "s", "needs": [{"name": "p", "what": "p", "for": "p"}], "known": "k", "from_parent": {"settle": "s", "for": "f"}}
     summary = design_summary(given, [copy.deepcopy(sat), refusal])
-    shown = design_task._shown(design_task._as_shown(summary), Path("/nowhere") / NAME, None)
+    # With the part the write opened, and with the folder as a whole, where the checks and the sheets stand.
+    shown, whole = (
+        design_task._shown(design_task._as_shown({**summary, OPEN_PART: part}), Path("/nowhere") / NAME, None) for part in ("goal", WHOLE)
+    )
 
-    assert MARKER not in shown and design_task.not_shown(1) in shown
+    assert summary[OPEN_PART] == "goal"
+    for view in (shown, whole):
+        assert MARKER not in view and design_task.not_shown(1) in view
     scored = summary["scoring"]
-    assert "goal: share 1.00, 1 of 1 principles followed, 0 of 0 violations found" in shown
-    assert f"credit {scored['credit']:.4g} of the most {scored['most']:.4g}" in shown
-    assert "folder_loads passed" in shown
+    assert "goal: share 1.00, 1 of 1 principles followed, 0 of 0 violations found" in whole
+    assert f"credit {scored['credit']:.4g} of the most {scored['most']:.4g}" in shown and "folder_loads passed" in whole
     # The summary itself keeps everything whole, for code to read.
     assert summary["files"]["goal.py"]["text"] == f"# {MARKER}\n" and summary["checks"]["folder_loads"]["seen"] == MARKER

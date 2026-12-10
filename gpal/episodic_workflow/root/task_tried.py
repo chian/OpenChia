@@ -403,12 +403,6 @@ def _run(outcome: dict[str, Any]) -> tuple[tuple, str, str]:
     return ("run", names), f"run {', '.join(names)}", " | ".join(map(ran_said, entries))
 
 
-def _refine(outcome: dict[str, Any]) -> tuple[tuple, str, str]:
-    weights = ", ".join(f"{name} {weight}" for name, weight in (outcome.get("refine_for") or {}).items())
-    failed = ", it failed" if any("failed" in entry for entry in outcome.get("commissioned", ())) else ""
-    return ("refine", outcome.get("episode")), f"refine {outcome.get('episode')}", f"for {weights}{failed}"
-
-
 def _note(outcome: dict[str, Any]) -> tuple[tuple, str, str]:
     noted = [item["name"] for item in outcome.get("noted", ())]
     added = [each["name"] for each in outcome.get(PARTS_ADDED, ())]
@@ -494,7 +488,6 @@ THING_OF: dict[str, Callable[[dict[str, Any]], tuple[tuple, str, str]]] = {
     "take_reading": _take_reading,
     "design": _design,
     "run": _run,
-    "refine": _refine,
     "enter": _enter,
 }
 

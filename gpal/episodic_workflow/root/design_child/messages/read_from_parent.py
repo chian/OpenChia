@@ -8,9 +8,21 @@ both to its model at every go. What the Episode to design is to be
 built around ("situation") and the time the task allows are kept too, and
 shown at every go under headings of their own, and so are the needs: what
 the root needs back from the Episode, each by name.
+
+The tree of versions of the folder is read here too, once: the tree kept
+beside the folder, or, for a revision under a new name whose folder has none
+yet, the tree of the folder it revises, with every version and what was
+learned of each; and which of its versions the folder holds as the design
+begins.
 """
 
 import json
+from pathlib import Path
+
+from gpal.episodic_workflow.episode_support.report_reading import PASS_IN
+from gpal.episodic_workflow.episode_support.version_tree import files_of, identity, read_tree
+
+from ..versions import VERSIONS_AT_START, WORKING_AT_START
 
 ACCEPTS = {
     "settle": "What the Episode to design must settle: the question, in the parent's words.",
@@ -55,6 +67,10 @@ ACCEPTS = {
         "same list to the Episode when it runs it."
     ),
     "time": 'Optional: {"allowed": the seconds the task allows in all, or null, "elapsed": the seconds that have passed}.',
+    PASS_IN: (
+        'Optional: what the parent would give the Episode under "given" when it runs it, piece by piece, with real '
+        "values; the real go of each version, every try and the scripted goes are sent them."
+    ),
 }
 
 REQUIRED = ("settle", "needs", "known", "directory", "name")
@@ -73,8 +89,9 @@ def read_from_parent(message):
     a list of {"name", "meaning"}, since code checks the report against their names and hands them on in a run's
     message, and so do the subject, a list of runs of words, and the conditions, a list of {"name",
     "quoted_from_task"}, since code hands them on in a run's message too; the situation stays a list of items, each
-    part as text, since code looks for each mark, with the "seen_in" an item holds; and the time stays {"allowed",
-    "elapsed"} in seconds, None where not a number."""
+    part as text, since code looks for each mark, with the "seen_in" an item holds; the time stays {"allowed",
+    "elapsed"} in seconds, None where not a number; and what the parent would pass in stays as it was given, since
+    every real run of the folder is sent it."""
     given = message["given"]
     read = {"from_parent": {"settle": _text(message["settle"]), "for": _text(message["for"])}}
     read |= {piece: _text(given[piece]) for piece in REQUIRED if piece != "needs"}
@@ -93,7 +110,26 @@ def read_from_parent(message):
         read["situation"] = [_item(item) for item in situation]
     if isinstance(given.get("time"), dict):
         read["time"] = {part: _seconds(given["time"].get(part)) for part in ("allowed", "elapsed")}
+    if isinstance(given.get(PASS_IN), dict) and given[PASS_IN]:
+        read[PASS_IN] = dict(given[PASS_IN])
+    read |= _tree(read)
     return read
+
+
+def _tree(read):
+    """The tree the design begins with and the version the folder (or the folder revised) holds then, None when no
+    version holds it."""
+
+    folder = (Path(read["directory"]) / read["name"]).resolve()
+    source = None
+    if "revise" in read:
+        as_path = Path(read["revise"])
+        source = (as_path if as_path.is_dir() else Path(read["directory"]) / read["revise"]).resolve()
+    nodes = read_tree(folder) or (read_tree(source) if source is not None else [])
+    start = folder if folder.is_dir() else source
+    held = identity(files_of(start)) if start is not None and start.is_dir() else None
+    working = next((node["number"] for node in nodes if node["id"] == held), None)
+    return {VERSIONS_AT_START: nodes, WORKING_AT_START: working}
 
 
 # The parts of each item of the situation, kept as text; and those that are lists, kept as lists.

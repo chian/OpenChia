@@ -74,7 +74,7 @@ async def go(summary, tools, children):
 
 
 def _task(required='["choice", "command", "noted"]', shown=None, noted='answer["noted"]', kept=None):
-    shown = shown or '''f"the last command returned:\\n{summary['last_output']}\\nfound so far: {summary['things']}"'''
+    shown = shown or '''f"the last command returned:\\n{summary['last_output']}\\nfound so far: {summary['things']}\\nyour parent also passed: {summary['passed']}"'''
     kept = kept or 'command=ran["command"], exit_code=ran["exit_code"], output=ran["output"]'
     return (
         TASK_TEXT.replace("WORDS", repr(list(OUTCOME_WORDS))).replace("REQUIRED", required).replace("SHOWN", shown)
@@ -102,6 +102,8 @@ def internal_summary(given, outcomes):
     return {
         "topic": given["topic"], "things": things, "failures": failures, "last_output": last_output,
         "looked": looked, "found_in": found_in, "goes": len(outcomes),
+        # What else the parent passed, under its own names: a sound folder takes it in and shows it to its model.
+        "passed": {piece: value for piece, value in given.items() if piece != "topic"},
     }
 '''
 
@@ -534,3 +536,72 @@ def test_the_credit_of_a_folder_that_meets_the_pairs_is_higher_by_what_the_crite
     # Before its tests are made the column counts as nothing met, and a full one is worth its whole weight.
     assert met_none["columns"][CRITERIA] == 0.0
     assert math.log1p(met_all["credit"]) - math.log1p(met_none["credit"]) == pytest.approx(weight * math.log(2.0))
+
+
+# --- what a pair that is not met saw ------------------------------------------------------------------------------
+
+
+def _without_what_was_seen(monkeypatch):
+    """The library with every line of what a test saw unreadable: each such line is made after the verdict, so a
+    test made so must judge the same and show nothing it saw."""
+    from gpal.episodic_workflow.episode_support import criteria_tests, seen_lines, takes_in, tells_apart as pairs
+
+    def unreadable(*args, **kwargs):
+        raise ValueError("what was seen is not read here")
+
+    for module in (pairs, folder_tests, criteria_tests, takes_in):
+        for name in seen_lines.__all__:
+            if callable(getattr(module, name, None)):
+                monkeypatch.setattr(module, name, unreadable)
+
+
+def _verdicts(result):
+    return {name: {key: value for key, value in entry.items() if key != "seen"} for name, entry in result["results"].items()}
+
+
+PLANTED = [line for line, _ in planted_findings(MESSAGE)]
+
+
+@pytest.mark.parametrize(
+    "changed, pair, held",
+    [
+        # Where the thing found stood when the report was made, and the report that dropped it.
+        (COUNT_ONLY, FOUND_PAIR, [PLANTED[0], '"things[0]"', "2 found"]),
+        # The piece of the summary that held it, and the same place in the last summary, emptied by later goes.
+        (KEEPS_THE_LATEST_GO_ONLY, FOUND_PAIR, [PLANTED[0], '"things[0]"', '"things": []']),
+        # The outcome of the go that returned it, which kept nothing of what came back.
+        (KEEPS_NO_OUTPUT, FOUND_PAIR, [PLANTED[0], "The outcome of go 1", '"exit_code": 0']),
+        # The step that came back failed, and the piece of the summary that tells it apart, which the report drops.
+        (FAILED_AS_NOTHING, FAILED_PAIR, [FAILURE_LINE, '"failures"']),
+        # The piece the two summaries differ at, which the report drops.
+        (NOT_LOOKED_AS_NOTHING, NOT_LOOKED_PAIR, ['"last_output"', NOTHING_THERE]),
+        # Where a line that stood around the thing found stands in the summary and in the report.
+        (HANDS_ON_WHAT_SURROUNDED, SURROUNDED_PAIR, [FILLER_LINES[0], '"found_in"', '"found.answer.found_in"']),
+        # The piece that grows, after each number of goes.
+        (GROWS_WITH_GOES, GOES_PAIR, ['"not_settled.answer"', "nothing_there after goes 1, 2, 3, 4, 5, 6, 7, 8"]),
+    ],
+)
+def test_a_pair_not_met_shows_beside_its_sentence_what_it_planted_and_where_that_was_lost(tmp_path, changed, pair, held):
+    result = _after_change(write_folder(tmp_path, changed))
+
+    entry = result["results"][pair]
+    (where,) = entry["by_file"]
+    seen = "\n".join(entry["seen"][where])
+    for words in held:
+        assert words in seen, (words, seen)
+    # A few short lines, and only beside a sentence of the test that fails.
+    assert set(entry["seen"]) <= set(entry["by_file"]) and len(entry["seen"][where]) <= 5
+    assert all(len(line) < 500 and "\n" not in line for line in entry["seen"][where])
+
+
+@pytest.mark.parametrize("changed", [{}, COUNT_ONLY, KEEPS_THE_LATEST_GO_ONLY, FAILED_AS_NOTHING, NOT_LOOKED_AS_NOTHING, GROWS_WITH_GOES])
+def test_what_a_pair_saw_changes_no_verdict_and_a_test_that_passes_shows_nothing(tmp_path, monkeypatch, changed):
+    shown = _after_change(write_folder(tmp_path / "shown", changed))
+    _without_what_was_seen(monkeypatch)
+    unshown = _after_change(write_folder(tmp_path / "unshown", changed))
+
+    assert _verdicts(shown) == _verdicts(unshown) and shown["levels"] == unshown["levels"] and shown["by_file"] == unshown["by_file"]
+    assert all(entry["seen"] == {} for entry in unshown["results"].values())
+    for entry in shown["results"].values():
+        if entry["share"] is None or entry["share"] >= 1.0:
+            assert entry["seen"] == {}

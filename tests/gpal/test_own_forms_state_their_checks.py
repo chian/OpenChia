@@ -1,8 +1,8 @@
-"""GPAL's own three Episodes: the form each sends with its ask states what its check of the answer requires.
+"""GPAL's own two Episodes: the form each sends with its ask states what its check of the answer requires.
 
-The root, the designing Episode and the refining Episode each ask their model for one choice, with the form of the
-answer as a JSON schema, and then check the answer in code. A check that refuses an answer its form allows refuses
-the model for something it was never told. The contracts: for each of the three and each choice its form offers,
+The root and the designing Episode each ask their model for one choice, with the form of the answer as a JSON
+schema, and then check the answer in code. A check that refuses an answer its form allows refuses the model for
+something it was never told. The contracts: for each of the two and each choice its form offers,
 the least answer that choice's branch of the form allows, the fullest, and each of the two made the other way at
 one place (a piece the form names without requiring it put in or left out, a list at its minimum or one above, an
 object of free keys with none or one, a piece of several kinds as another) is admitted, or refused only for the
@@ -31,7 +31,6 @@ from gpal.episodic_workflow.episode_support.statistical_tests import TESTS
 from gpal.episodic_workflow.root import task_admit as root_admit
 from gpal.episodic_workflow.root.design_child import task as design_task
 from gpal.episodic_workflow.root.messages.internal_summary import READ_AT, READINGS_MADE, internal_summary
-from gpal.episodic_workflow.root.refine_child import task as refine_task
 from gpal.episodic_workflow.root.task_view import _GoContext
 from gpal.episodic_workflow.root.task_words import ONE_MEASUREMENT, USES
 
@@ -135,11 +134,9 @@ MAY_BE_EMPTY: dict[str, frozenset[str]] = {
             "revise",
             "went_wrong",
             "runs[].asked[]",
-            "run.asked[]",
         }
     ),
     "design_child": frozenset({"name", "new", "text"}),
-    "refine_child": frozenset(),
 }
 
 
@@ -164,7 +161,7 @@ def answers(episode: str, choice: str, without: str | None = None) -> list[tuple
     return kept
 
 
-# -- the three Episodes ---------------------------------------------------------------------------------------------
+# -- the two Episodes -----------------------------------------------------------------------------------------------
 
 
 def _texts(value: Any) -> list[str]:
@@ -183,9 +180,8 @@ def root_run(answer: dict[str, Any], holding: bool) -> _GoContext:
     """A run of the root for ``answer`` to be given in: one that holds nothing, or, ``holding``, one that holds
     everything the answer names (its statement every text of it, and each text an Episode built, a measure, a truth,
     a limit of uses and an item; each whole number the go of a command carried out, which printed the statement, and
-    the number of a reading of the task read again; each Episode with a run behind it, but for one a refine gives a
-    "run" for) and nothing the answer makes new (the measures a name_measures names, the items a note names, the name
-    a design gives)."""
+    the number of a reading of the task read again; each Episode with a run behind it) and nothing the answer makes
+    new (the measures a name_measures names, the items a note names, the name a design gives)."""
 
     names = sorted(set(_texts(answer))) if holding else []
     statement = " ".join(names) or "a task"
@@ -204,7 +200,7 @@ def root_run(answer: dict[str, Any], holding: bool) -> _GoContext:
     if goes:
         summary[READ_AT], summary[READINGS_MADE] = 1, [{"subject": [], "conditions": []} for _ in range(max(goes))]
     built = {name: {} for name in names if not (choice == "design" and name == answer.get("name"))}
-    last_run = None if "run" in answer else {"message": {}}
+    last_run = {"message": {}}
     children = SimpleNamespace(names=lambda: sorted(built), last_run=lambda name: last_run if name in built else None, folder="")
     return _GoContext(summary, {}, children, built, 0.0)
 
@@ -214,7 +210,6 @@ def root_run(answer: dict[str, Any], holding: bool) -> _GoContext:
 EPISODES: dict[str, tuple[dict[str, Any], Callable[[dict[str, Any], bool], Any]]] = {
     "root": (root_admit.CHOICE_SCHEMA, lambda answer, holding: root_admit._admitter(root_run(answer, holding))(answer)),
     "design_child": (design_task.ANSWER_FORM, lambda answer, holding: design_task._admit_choice(answer)),
-    "refine_child": (refine_task.FORM, lambda answer, holding: refine_task.admit(answer)),
 }
 CHOICES = [(episode, choice) for episode, (form, _) in EPISODES.items() for choice in form["properties"]["choice"]["enum"]]
 
@@ -316,7 +311,7 @@ NOT_SAID: dict[tuple[str, str], dict[str, Callable[[dict[str, Any]], bool]]] = {
         "a pair is no more than two (no maxItems)": _pair_of_more,
         '"records" holds at least one kind (no minProperties)': lambda answer: answer.get("records") == {},
     },
-    ("refine_child", "try"): {'"settings" names at least one setting (no minProperties)': lambda answer: answer.get("settings") == {}},
+    ("design_child", "replay"): {'"settings" names at least one setting (no minProperties)': lambda answer: answer.get("settings") == {}},
 }
 
 

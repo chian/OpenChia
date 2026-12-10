@@ -1,3 +1,4 @@
+import json
 import shlex
 
 from gpal.episodic_workflow.episode_support.model_asking import Rejection, form_and_check
@@ -31,12 +32,18 @@ def _line_with_found(answer):
 FORM, admit = form_and_check({"requires": {"pattern": "text", "lines_shown": [FOUND, NOTHING_THERE, NOT_LOOKED]}, "may": {"line": "text"}}, then=_line_with_found)
 
 
+def _written(value):
+    """A piece the parent passed, as it is shown: text as it stands, anything else as JSON."""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
 def shown(summary):
     """Where the search stands, for the model: what is asked and what for, what was tried, the lines to read."""
     said = [f"What is to be settled: {summary['settle']}", f"What it is for: {summary['for']}"]
     counts = summary["counts_only_if"]
     said += [f"It counts only if it is about: {subject}" for subject in counts["subject"]]
     said += [f"It counts only on this condition: {condition.get('quoted_from_task')}" for condition in counts["conditions"]]
+    said += [f"Your parent also passed {piece}: {_written(value)}" for piece, value in summary["passed"].items()]
     said.append("Tried so far, each search with how it came out:" if summary["tried"] else "Nothing was tried yet.")
     said += [f"- {entry['what']}: {entry['outcome']}" for entry in summary["tried"]]
     if summary["to_read"]:

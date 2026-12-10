@@ -32,11 +32,16 @@ would add is what the credit gains; the measures and the situation together earn
 more than the sum of each alone; the credit can rise before any measure is
 named; the most is reached only with every part full, the Episodes built among
 them. What the Episodes built are worth: a design at full share raises the
-credit by what the sheet said such a design adds, a refine raises it by its
-credit, less than a full one would, and the same refine again, or a weaker one,
-adds nothing; a revision adds only what it improved on its line, and nothing
+credit by what the sheet said such a design adds; a revision adds only what it improved on its line, and nothing
 falls when another Episode is built; a design that failed or was never graded
-is worth nothing, and a design's share is its credit over its most. Certainty: each test's
+is worth nothing, and a design's share is its credit over its most. A run go
+whose report brings asked pieces back as the found thing itself raises the
+credit, by what the sheet said "pieces_found_add" when it brings back every one;
+a run that failed or brought back only words, or the same piece again, adds
+nothing; an Episode and its revision share a line; the part never falls when a
+later run asks a piece it does not find; with the same pieces brought, a higher
+design share is worth more; and what the root is told of the design's own share
+is the share the credit uses. Certainty: each test's
 interpretation gives a certainty from 0 to 1, more for the surer result of its
 own kind; the credit depends on a piece only through its certainty; a test
 added with its own interpretation is read with no change to the credit. The
@@ -73,6 +78,7 @@ from gpal.episodic_workflow.episode_support.statistical_tests import (
 )
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
 from gpal.episodic_workflow.root import credit as root_credit
+from gpal.episodic_workflow.root import task_words as root_words
 from gpal.episodic_workflow.root.messages import internal_summary as root_summary
 from gpal.episodic_workflow.root.messages import read_from_child as root_read
 
@@ -777,12 +783,11 @@ def test_what_design_child_found_is_taken_as_it_stands():
 
 
 def _built(*worth, lines=None):
-    """Built Episodes, each (its design's share, the best credit a refine earned for it), each on a line of its own
-    unless ``lines`` names the line of each."""
+    """Built Episodes, each by its design's share, each on a line of its own unless ``lines`` names the line of each."""
 
     return [
-        {"name": f"built{place}", "line": f"built{place}" if lines is None else lines[place], "designed": designed, "refined": refined}
-        for place, (designed, refined) in enumerate(worth)
+        {"name": f"built{place}", "line": f"built{place}" if lines is None else lines[place], "designed": designed}
+        for place, designed in enumerate(worth)
     ]
 
 
@@ -830,7 +835,7 @@ def test_the_most_is_reached_only_with_every_part_full():
     measure = _measure()
     full_measures = _at(0.9, "observed", 1000) + _at(0.9, "calculated", 1000) + _at(0.9, "simulated", 1000)
     many_tried = _items(*[(go,) for go in range(1, 5000)])
-    many_built = _built(*[(1.0, 1.0)] * 5000)
+    many_built = _built(*[1.0] * 5000)
     most = root_credit.most([measure])
     full = _credit([measure], full_measures, [_truth()], many_tried, many_built)
     assert full == pytest.approx(most, rel=0.05) and full <= most
@@ -1051,7 +1056,7 @@ def test_the_credit_can_fall_at_the_go_a_truth_shows_a_confident_forecast_wrong(
     assert after < before
 
 
-# -- what the Episodes built are worth: a design's share and the best refine, one part of the credit -----------------
+# -- what the Episodes built are worth: a design's share, one part of the credit -------------------------------------
 
 
 LEVELS = ("static", "scripted", "real", "criteria")
@@ -1065,12 +1070,6 @@ def _design_go(name, share, revise=None):
     return {"choice": "design", "episode": name, "commissioned": [{"child": "design_child", "request": request, "taken": taken}]}
 
 
-def _refine_go(name, earned):
-    taken = {"found": {}, "not_settled": {}, "needs": [], "credit": earned}
-    request = {"episode": name, "refine_for": {"kept": 1, "time_saved": 1}}
-    return {"choice": "refine", "episode": name, "refine_for": request["refine_for"], "commissioned": [{"child": "refine_child", "request": request, "taken": taken}]}
-
-
 SUSSED = {"choice": "note", "noted": [{"name": "counter", "kind": "tool", "what": "counts", "how": "wc -l", "mark": "wc -l", "quoted_from_task": "x", "seen_in": None, "spends": None}]}
 
 
@@ -1082,18 +1081,14 @@ def _credits(outcomes):
 
 
 @pytest.mark.parametrize("named", [False, True], ids=["no_measure_named", "one_measure_named"])
-def test_a_design_go_raises_the_credit_by_what_the_sheet_says_and_a_refine_by_its_credit_and_the_same_again_adds_nothing(named):
+def test_a_design_go_raises_the_credit_by_what_the_sheet_says_a_full_design_adds(named):
     naming = [{"choice": "name_measures", "measures": [_measure()], "truths": []}] if named else []
-    outcomes = [*naming, SUSSED, _design_go("count", 1.0), _refine_go("count", 0.9), _refine_go("count", 0.9), _refine_go("count", 0.5)]
+    outcomes = [*naming, SUSSED, _design_go("count", 1.0)]
     credits, summaries = _credits(outcomes)
-    designed, refined = len(naming) + 2, len(naming) + 3
+    designed = len(naming) + 2
     # A design at full share adds what the sheet before it said a full design adds.
     assert credits[designed] - credits[designed - 1] == pytest.approx(summaries[designed - 1]["episodes_sheet"]["a_full_design_adds"])
     assert credits[designed] > credits[designed - 1] > 0
-    # A refine with credit 0.9 adds, less than one that earned all it could would.
-    assert 0 < credits[refined] - credits[refined - 1] < summaries[refined - 1]["episodes_sheet"]["a_full_refine_adds"]
-    # The same refine again, or a weaker one, adds nothing: the best refine of an Episode is what counts.
-    assert credits[refined + 1] == credits[refined] == credits[refined + 2]
 
 
 def test_a_revision_adds_only_what_it_improved_and_nothing_held_falls_when_another_episode_is_built():
@@ -1130,3 +1125,123 @@ def test_a_design_that_failed_or_reported_no_levels_is_worth_nothing_and_its_sha
     assert share(static=1.0) < share(scripted=1.0) < share(real=1.0)
     # The fraction kept for the criteria share is the root's own setting.
     assert share(criteria=1.0) == pytest.approx(root_credit.SETTINGS["design_criteria"])
+
+
+# -- what a built Episode's runs bring back: the rest of what its design says it can be worth ------------------------
+
+
+NAMED = {"choice": "name_measures", "measures": [_measure()], "truths": []}
+ANSWER = "B, from page 4: 'the figure is 12'"
+PASSAGE = "page 4, line 3: 'the figure is 12'"
+
+
+def _run_go(child, found=None, not_settled=None, failed=None):
+    """A run go of a built Episode: the report the root took from it (no rows), or the words of a failure."""
+
+    entry = {"child": child, "request": {}}
+    if failed is not None:
+        entry["failed"] = failed
+    else:
+        entry["taken"] = {"found": dict(found or {}), "not_settled": dict(not_settled or {}), "needs": [], "rows": [], "written": []}
+    return {"choice": "run", "commissioned": [entry]}
+
+
+def _gains(outcomes):
+    credits, summaries = _credits(outcomes)
+    return [after - before for before, after in zip(credits, credits[1:])], summaries
+
+
+def test_a_run_that_brings_every_asked_piece_back_found_raises_the_credit_by_what_the_sheet_said_pieces_found_add():
+    base = [NAMED, SUSSED, _design_go("look", 0.6)]
+    gains, summaries = _gains([*base, _run_go("look", {"answer": ANSWER, "passage": PASSAGE})])
+    said = summaries[len(base)]["episodes_sheet"]["pieces_found_add"]
+    assert said > 0 and gains[-1] == pytest.approx(said)
+    # One of the two brought back raises it by less than all of them would.
+    gains, _ = _gains([*base, _run_go("look", {"answer": ANSWER}, {"passage": "not_looked"})])
+    assert 0 < gains[-1] < said
+    # With every piece brought back nothing is left for runs to add.
+    _, summaries = _gains([*base, _run_go("look", {"answer": ANSWER, "passage": PASSAGE})])
+    assert summaries[-1]["episodes_sheet"]["pieces_found_add"] == 0.0
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        _run_go("look", failed="the folder does not load"),
+        _run_go("look", {}, {"answer": "not_looked", "passage": "could_not_look: the search tool timed out"}),
+        _run_go("look", {"answer": "nothing_there", "passage": "not_looked (ran out of goes)"}),
+        _run_go("look", {"answer": {"what": "the index", "outcome": "nothing_there", "holds": None}, "passage": "  "}),
+        _run_go("look", {"answer": [{"what": "by search", "outcome": "nothing_there"}, {"what": "by listing", "outcome": "could_not_look", "holds": "denied"}]}),
+    ],
+    ids=["failed", "words_in_not_settled", "words_in_found", "an_entry_word_and_an_empty_text", "every_way_came_to_nothing"],
+)
+def test_a_run_that_failed_or_brings_back_only_words_leaves_the_credit_where_it_was_and_one_found_piece_raises_it(run):
+    base = [NAMED, SUSSED, _design_go("look", 0.6)]
+    gains, _ = _gains([*base, run, _run_go("look", {"answer": ANSWER}, {"passage": "not_looked"})])
+    assert gains[-2] == 0.0 and gains[-1] > 0
+
+
+def test_the_same_piece_again_adds_nothing_whatever_it_held_and_a_further_piece_adds():
+    gains, _ = _gains(
+        [
+            NAMED,
+            _design_go("look", 0.6),
+            _run_go("look", {"answer": ANSWER}, {"passage": "not_looked"}),
+            _run_go("look", {"answer": ANSWER}, {"passage": "not_looked"}),
+            _run_go("look", {"answer": "C, from page 9"}, {"passage": "nothing_there"}),
+            _run_go("look", {"passage": PASSAGE}, {"answer": "not_looked"}),
+        ]
+    )
+    assert gains[2] > 0 and gains[3] == 0.0 and gains[4] == 0.0 and gains[5] > 0
+
+
+def test_an_episode_and_its_revision_share_a_line_and_a_piece_counts_once_on_it():
+    gains, summaries = _gains(
+        [
+            NAMED,
+            _design_go("look", 0.6),
+            _run_go("look", {"answer": ANSWER}, {"passage": "not_looked"}),
+            _design_go("look_again", 0.6, revise="look"),
+            _run_go("look_again", {"answer": ANSWER}, {"passage": "not_looked"}),
+            _run_go("look_again", {"passage": PASSAGE}, {"answer": "not_looked"}),
+        ]
+    )
+    assert gains[2] > 0 and gains[3] == 0.0 and gains[4] == 0.0 and gains[5] > 0
+    [line] = root_credit.episodes(summaries[-1])["lines"]
+    assert line["episodes"] == ["look", "look_again"] and line["brought"] == pytest.approx(1.0)
+
+
+def test_the_part_never_falls_when_a_later_run_asks_a_piece_it_does_not_find():
+    gains, _ = _gains(
+        [
+            NAMED,
+            _design_go("look", 0.6),
+            _run_go("look", {"answer": ANSWER, "passage": PASSAGE}),
+            _run_go("look", {}, {"answer": "not_looked", "passage": "not_looked", "figure": "nothing_there", "table": "not_looked"}),
+            _run_go("look", {"figure": "12, page 4"}, {"table": "could_not_look: no such file"}),
+        ]
+    )
+    assert gains[2] > 0 and gains[3] == 0.0 and gains[4] == 0.0 and all(gain >= 0 for gain in gains)
+
+
+def test_with_the_same_pieces_brought_back_a_higher_design_share_is_worth_more():
+    def run_gain(share):
+        gains, _ = _gains([NAMED, _design_go("look", share), _run_go("look", {"answer": ANSWER}, {"passage": "not_looked"})])
+        return gains[-1]
+
+    assert 0 < run_gain(0.3) < run_gain(0.8)
+
+
+def _clause(words, marker):
+    """The sentence part of ``words`` that holds ``marker``, between the semicolons or full stops around it."""
+
+    at = words.index(marker)
+    start = max(words.rfind(";", 0, at), words.rfind(". ", 0, at))
+    ends = [end for end in (words.find(";", at), words.find(". ", at)) if end != -1]
+    return words[start + 1 : min(ends) if ends else len(words)]
+
+
+def test_what_the_root_is_told_of_a_design_alone_states_the_share_the_credit_uses():
+    stated = f"{root_credit.SETTINGS['design_alone']:g}"
+    for words in (root_credit.MEANING, root_words.EVIDENCE):
+        assert stated in _clause(words, "before any run")

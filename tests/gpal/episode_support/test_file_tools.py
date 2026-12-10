@@ -197,3 +197,12 @@ def test_an_edit_that_is_not_of_python_or_was_refused_comes_back_untested(workin
     assert refused["written"] is None and refused["error"] and refused["tested"] is None
     assert not not_patched["changed"] and not_patched["tested"] is None
     assert not unpatched_python["changed"] and unpatched_python["error"] and unpatched_python["tested"] is None
+
+
+def test_a_named_line_is_quoted_without_its_indent_and_a_line_that_is_not_there_is_not(tmp_path):
+    # A message that says "task.py line 2" says the line too: its file is shown to its writer without line numbers.
+    file = tmp_path / "task.py"
+    file.write_text("def go():\n    said.append(', '.join(items))\n\n", encoding="utf-8")
+
+    assert file_tools.line_said(file, 2) == " (that line reads: said.append(', '.join(items)))"
+    assert file_tools.line_said(file, 3) == "" and file_tools.line_said(file, 9) == "" and file_tools.line_said(tmp_path / "none.py", 1) == ""

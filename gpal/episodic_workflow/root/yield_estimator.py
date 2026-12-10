@@ -31,23 +31,39 @@ A measure says stop when the upper bound of what the next go is expected to
 add to its established is at or below ``continuation_cost``: it is fulfilled,
 either because it stands at its target (the forecast is then exactly 0) or
 because it has stopped moving for long enough that more is unlikely. Otherwise
-it is lacking. The root is stopped when every measure it named says stop, and
+it is lacking. That a measure has stopped moving is read from the goes made,
+and goes of one way of working say nothing of another: 36 searches by hand
+that found nothing once stopped a root at nothing established, with no Episode
+ever built. So short of its target a measure says stop only when no way of
+working is left (``ways_left``): of work by hand, having an Episode built and
+running one, each that is open and can be chosen is
+expected to add, with one more go, no more than ``stopped_paying_share`` of
+the starting value. A way never tried stands at the starting value, so a root
+is never stopped short of its target with a way of working it can choose
+untried. The root is stopped when every measure it named says stop, and
 never before a measure is named. Two things are kept from before: the root is
 never stopped while a use of something scarce can still be made, and it is
 stopped once the time the task allows is used up, when every way has closed.
 No choice of the root's model stops it, and nothing counts goes.
 
 Each way the root works by (observed, calculated, simulated, child, situation,
-design, refine, and its work by hand, the commands it carries out and the
+design, and its work by hand, the commands it carries out and the
 entering of their task scores) has its own record, for steering only: its
 goes, how many added credit, what they added to the credit (credit after less
 before, a zero included), what they added to each measure's established, and
-what one more is expected to add, from the library's accumulation estimator
+what one more is expected to add, by the accumulation formula of the library
 (``numeric_control_library.accumulation``) on that record with what was left
 to earn before each of its goes. A way that keeps earning nothing loses what it
 is expected to add. Every way starts from the same starting value, ``first_share``
 of what is left to earn, which its own goes then move: a way never tried is
-expected to add that starting value alone and is shown as not yet tried. A way
+expected to add that starting value alone and is shown as not yet tried. The
+starting value stands for ``first_share_goes`` goes, which sets how fast goes
+that add nothing bring it down: after n of them a way stands at
+first_share_goes / (first_share_goes + n) of where it started. Time is real
+here as it is for the stop: each go counts for the time it took, in goes by
+hand (its seconds over the mean seconds of a go by hand), so having an Episode
+built for as long as thirty goes by hand take, with nothing added, counts as
+thirty goes that added nothing. A way
 that has closed (its scarce uses spent, or less time left than one use of it has
 taken) has no expectation and is shown closed, with why. A way, and work by hand, has stopped paying when it is
 open and can be chosen, has had a go, its last go added nothing, and what one more go of it is expected to add is
@@ -56,7 +72,7 @@ a reading of the expectations alone, never a count of goes, and its record says 
 end added nothing. Which way
 a go went to, and how long an attempt of it took, are read by ``way_of`` and
 ``seconds_taken``, which the summary and the view read too: an enter is of the
-way it names, a run "child", a design "design", a refine "refine", and
+way it names, a run "child", a design "design", and
 sussing out an item or the first use of one "situation".
 
 From the task statement the root named what is limited: uses of something
@@ -103,11 +119,10 @@ record, the registered goes and the seconds since the credit last rose.
 from __future__ import annotations
 
 import math
-import sys
 from fractions import Fraction
 from typing import Any, Collection, Mapping, Sequence
 
-from numeric_control_library.accumulation import accumulation_curve, accumulation_yield
+from numeric_control_library.accumulation import accumulation_curve
 from numeric_control_library.completion import (
     MEAN_SPAN,
     PROGRESS_TIME_VERSION,
@@ -131,23 +146,30 @@ FORMULA = (
     "receipt at the sum of the seconds the record's entries hold for the registered goes through it, the run starting "
     "at 0 (receipts not known when any registered go holds no seconds). The estimator forecasts the next go's change "
     "in e as a band (expected_next_gain, upper) at the certainty uncertainty_alpha sets, limited by 1 - e and exactly "
-    "0 at e = 1. A measure says stop when its band is known and upper <= continuation_cost: fulfilled at its target "
-    "when 1 - e is 0, else fulfilled because it stopped moving; otherwise it is lacking. Stop when every measure says "
+    "0 at e = 1. A measure says stop when its band is known and upper <= continuation_cost and either 1 - e is 0 "
+    "(fulfilled at its target) or ways_left is empty (fulfilled because it stopped moving); otherwise it is lacking. "
+    "ways_left holds each of by_hand, design and child that is open, can be chosen (child once a design that "
+    "did not fail is registered, unless the caller names what cannot be chosen yet; a run that did not fail also "
+    "shows a run can be chosen) and has expected_gain (below) > "
+    "stopped_paying_share * first_share * L_now. Stop when every measure says "
     "stop; never before a measure is named, and never while a limit of uses with a known amount has uses left and "
     "time_left is unknown or above 0; stop once time_left is known and 0. fitted is whether a measure is named and a go "
     "is registered; expected_next_gain and upper are the largest over the measures whose band is known, 0 when none is. "
-    "For steering only, each way (observed, calculated, simulated, child, situation, design, refine, and by_hand, "
+    "For steering only, each way (observed, calculated, simulated, child, situation, design, and by_hand, "
     "every carry_out and enter go) is read from its own registered goes: gains g_i = credit_after - credit_before, "
     "L_i what was left to earn before each (credit.most of the measures, 1 while none is named, less credit_before, "
-    "never below 0) and L_now what is left now; expected_gain is the library's accumulation_yield over the curve of "
-    "the most the running sum of the g_i has held, from 0, with outstanding_history L_1 ... L_n, L_now and "
-    "initial_expectation first_share * L_1: (first_share * L_1 + gained) / (L_1 + L_1 + ... + L_n) * L_now. A way "
+    "never below 0) and L_now what is left now; expected_gain is the accumulation formula of the library "
+    "(numeric_control_library.accumulation, whose starting value stands for one go) over the curve of the most the "
+    "running sum of the g_i has held, from 0, with the starting value first_share * L_1 standing for first_share_goes goes "
+    "and each go counting as w_i goes by the real time it took (its seconds over the mean seconds of the registered "
+    "by_hand goes that hold seconds; 1 where either is not known): "
+    "(first_share_goes * first_share * L_1 + gained) / (first_share_goes * L_1 + w_1 * L_1 + ... + w_n * L_n) * L_now. A way "
     "with no goes has expected_gain first_share * L_now; a way that is not open has none. A free way, and work by hand, is open unless "
     "time_left is known and below its seconds_per_use (or 0); the scarce way (observed, when a truth it asks spends a "
     "limit of uses) is open unless uses_left is 0 or time_left is known and 0. The cost of a use is as before and "
     "never enters the stop. A way, or by_hand, has stopped_paying when it is open and can be chosen, has a go, its last "
     "go added nothing, and its expected_gain < stopped_paying_share * the largest expected_gain of the other open ways "
-    "that can be chosen (child before an Episode is built, refine before one has run, cannot); it never enters the stop."
+    "that can be chosen (child before an Episode is built cannot); it never enters the stop."
 )
 
 SETTINGS: dict[str, Any] = {
@@ -163,21 +185,29 @@ SETTINGS: dict[str, Any] = {
     # Steering only, never the stop: the share of what was left to earn the first go of a way is taken to earn before
     # any of its goes is seen; each go of the way then moves it. To be tuned.
     "first_share": 0.25,
+    # Steering only, never the stop: how many goes that starting value stands for, which sets how fast goes that add
+    # nothing bring a way down: after n of them it stands at first_share_goes / (first_share_goes + n) of where it
+    # started. A search by hand adds nothing until it finds what it looks for. With 1, four roots answering a question
+    # from the literature were each told after 20 goes by hand that hand work had stopped paying, and each left it
+    # for a design within 9 goes, three of them with an answer found; of the 19 recorded stretches of goes by hand
+    # that ended in a first gain, 6 were of 20 goes or more, 2 of more than 30 and the longest of 46. With 2.6 a way
+    # that never gained is read as stopped paying after 50 goes. To be tuned.
+    "first_share_goes": 2.6,
     # Steering only, never the stop: a way that is open, has had a go and whose last go added nothing is read as having
     # stopped paying once what one more go of it is expected to add is under this share of what one more go of the
     # best other open way is expected to add. A root went on by hand for 41 goes that added nothing, shown all the
     # while that hand work was expected to add 0.02 and a design 0.73. With a twentieth, hand work that never gained
-    # is read as stopped paying after about 20 goes while a way never tried still stands at its starting value. To be
-    # tuned.
+    # is read as stopped paying after more than 19 goes for each go ``first_share_goes`` stands for (20 with 1, 50
+    # with 2.6) while a way never tried still stands at its starting value. To be tuned.
     "stopped_paying_share": 0.05,
 }
 
 # The ways of learning. OBSERVED is the task's own truth; CHILD is a run of built Episodes; SITUATION is sussing out
-# what the task provides and the first use of an item; DESIGN is having an Episode built, and REFINE having the
-# numbers of a built Episode's stop rule tuned. DESIGN and REFINE are also the choices that make them.
+# what the task provides and the first use of an item; DESIGN is having an Episode built, and is also the choice that
+# makes it.
 OBSERVED, CALCULATED, SIMULATED, CHILD, SITUATION = "observed", "calculated", "simulated", "child", "situation"
-DESIGN, REFINE = "design", "refine"
-WAYS = (OBSERVED, CALCULATED, SIMULATED, CHILD, SITUATION, DESIGN, REFINE)
+DESIGN = "design"
+WAYS = (OBSERVED, CALCULATED, SIMULATED, CHILD, SITUATION, DESIGN)
 # Where what the root took from a run of a built Episode says where that run stopped: how many goes, the seconds, the
 # last go that gained and the share of the run's time after it.
 STOPPED = "where_it_stopped"
@@ -188,6 +218,11 @@ FIRST_USE_OF = "first_use_of"
 # is, over its own goes, beside the ways.
 BY_HAND = "by_hand"
 HAND_CHOICES = ("carry_out", "enter")
+# The ways the root works by to get evidence, which the stop reads: a measure short of its target is not read as
+# having stopped moving while one of them is still expected to add something. Entering a score and noting an item
+# record what such work brought, and asking the task's truth is held open by its scarce uses.
+WAYS_OF_WORKING = (BY_HAND, DESIGN, CHILD)
+WAYS_LEFT = "ways_left"
 USES, SECONDS = "uses", "seconds"
 # Where an outcome of the record the root is shown holds how far each measure is established after that go.
 ESTABLISHED = "established"
@@ -198,8 +233,6 @@ READS = (
 )
 # How a measure the estimator says stop is fulfilled: it stands at its target, or it has stopped moving.
 AT_TARGET, STOPPED_MOVING = "at_target", "stopped_moving"
-# The accumulation report's own stop is never read here, so the resolution it is given is the least it takes.
-_UNREAD_RESOLUTION = sys.float_info.min
 
 
 def kept(outcome: Mapping[str, Any]) -> dict[str, Any]:
@@ -230,15 +263,15 @@ def _named(record: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
 
 def way_of(outcome: Mapping[str, Any]) -> str | None:
     """The way of learning of an attempt: an enter's own (calculated when it names none), "child" for a run,
-    "situation" for sussing out an item and for a carried-out command that was the first use of one, "design" for a
-    design and "refine" for a refine; None for a go that was no attempt."""
+    "situation" for sussing out an item and for a carried-out command that was the first use of one, and "design" for a
+    design; None for a go that was no attempt."""
 
     choice = outcome.get("choice")
     if choice == "enter":
         return outcome.get("way") or CALCULATED
     if choice == "run":
         return CHILD
-    if choice in (DESIGN, REFINE):
+    if choice == DESIGN:
         return choice
     if choice == "note" or (choice == "carry_out" and outcome.get(FIRST_USE_OF)):
         return SITUATION
@@ -284,11 +317,19 @@ def _established(record: Sequence[Mapping[str, Any]]) -> list[dict[str, float]]:
 
 def _marks(values: Sequence[float]) -> list[float]:
     """Each go's signed change in a measure's established, from 0, kept so that the running sum stays where the
-    estimator can take it: never below 0, never above 1, and exactly 1 where the value is 1."""
+    estimator can take it: never below 0, never above 1, and exactly 1 where the value is 1. A go that left the
+    measure where it stood changed it by exactly 0: what rounding left over from the change before it is carried to
+    the next real change. Read as a change of that go, 3e-17 once made a command that changed nothing the latest go
+    to have raised a measure."""
 
     marks: list[float] = []
     exact = Fraction(0)
+    before: float | None = None
     for value in values:
+        if value == before:
+            marks.append(0.0)
+            continue
+        before = value
         mark = float(Fraction(value) - exact)
         total = math.fsum((*marks, mark))
         if total > 1.0 or (value == 1.0 and total != 1.0):
@@ -509,13 +550,19 @@ def _closed_because(uses_left: float | None, seconds_per_use: float | None, time
     return f"one use of it has taken {seconds_per_use:.0f} seconds and {time_left:.0f} are left, so no further use fits"
 
 
-def _expected(gains: Sequence[float], left_before: Sequence[float], left_now: float, settings: Mapping[str, Any]) -> float:
-    """What one more go of a way is expected to add: the library's accumulation estimator on the way's own goes,
-    with what was left to earn before each and what is left now. Every way starts from the same starting value,
-    ``first_share`` of what was left before its first go, and each of its goes moves that. A way with no go yet is
-    expected to add what the starting value alone gives, ``first_share`` of what is left now: left with no number,
-    there was nothing for a way that earned nothing to be worse than, and a root went on by hand for 35 goes that
-    added nothing while every other way read as not tried."""
+def _expected(
+    gains: Sequence[float], left_before: Sequence[float], counts_as: Sequence[float], left_now: float, settings: Mapping[str, Any]
+) -> float:
+    """What one more go of a way is expected to add: the library's accumulation formula on the way's own goes, with
+    what was left to earn before each and what is left now. It is written out here because the library's starting
+    value stands for one go and counts every go as one. Here the starting value stands for ``first_share_goes`` goes,
+    so that goes which add nothing bring a way down more slowly, and each go counts for the real time it took
+    (``counts_as``, in goes by hand): a child's run of an hour that brings nothing back weighs as the hundred quick
+    goes that hour would have held, as the stop's own estimator reads time. Every way starts from the same starting
+    value, ``first_share`` of what was left before its first go, and each of its goes moves that. A way with no go
+    yet is expected to add what the starting value alone gives, ``first_share`` of what is left now: left with no
+    number, there was nothing for a way that earned nothing to be worse than, and a root went on by hand for 35 goes
+    that added nothing while every other way read as not tried."""
 
     start = left_before[0] if left_before else left_now
     if start <= 0.0:
@@ -523,13 +570,23 @@ def _expected(gains: Sequence[float], left_before: Sequence[float], left_now: fl
     running = [0.0]
     for gain in gains:
         running.append(running[-1] + gain)
-    report = accumulation_yield(
-        accumulation_curve(running),
-        initial_expectation=settings["first_share"] * start,
-        score_resolution=_UNREAD_RESOLUTION,
-        outstanding_history=[*left_before, left_now],
-    )
-    return report.yield_expectation
+    stands_for = settings["first_share_goes"]
+    gained = accumulation_curve(running)[-1]
+    exposure = stands_for * start + math.fsum(counts * left for counts, left in zip(counts_as, left_before))
+    return left_now * (stands_for * settings["first_share"] * start + gained) / exposure
+
+
+def _counts_as(record: Sequence[Mapping[str, Any]], observed: Sequence[int]) -> dict[int, float]:
+    """How many goes each registered go counts as, by the real time it took: its seconds over the mean seconds of a
+    go by hand, the root's own go. A go that holds no seconds counts as one, and so does every go while no go by
+    hand holds any."""
+
+    by_hand_took = [float(record[index]["seconds"]) for index in observed if by_hand(record[index]["outcome"]) and _seconds(record[index].get("seconds"))]
+    a_go = math.fsum(by_hand_took) / len(by_hand_took) if by_hand_took else 0.0
+    return {
+        index: float(record[index]["seconds"]) / a_go if a_go > 0.0 and _seconds(record[index].get("seconds")) else 1.0
+        for index in observed
+    }
 
 
 def _way_record(
@@ -540,10 +597,12 @@ def _way_record(
     left_now: float,
     is_open: bool,
     settings: Mapping[str, Any],
+    counts_as: Mapping[int, float],
 ) -> dict[str, Any]:
     """One way's own record: its goes, how many added credit, how many in a row at its end added nothing, what they
     added to the credit and to each measure's established, and what one more is expected to add (what its starting
-    value alone gives for a way never tried; None for a way that is closed)."""
+    value alone gives for a way never tried; None for a way that is closed). ``counts_as`` says how many goes each
+    registered go counts as, by the real time it took."""
 
     gains = [float(record[index]["credit_after"]) - float(record[index]["credit_before"]) for index in goes]
     added: dict[str, float] = {}
@@ -558,7 +617,7 @@ def _way_record(
         "added_nothing_in_a_row": in_a_row,
         "credit_added": math.fsum(gains),
         "established_added": added,
-        "expected_gain": _expected(gains, left_before, left_now, settings) if is_open else None,
+        "expected_gain": _expected(gains, left_before, [counts_as[index] for index in goes], left_now, settings) if is_open else None,
     }
 
 
@@ -658,6 +717,7 @@ def _ways(
     named = _named(record)
     measures, limits, truths = list(named.get("measures", [])), list(named.get("limits") or []), list(named.get("truths") or [])
     limit = most(measures) if measures else 1.0
+    counts_as = _counts_as(record, observed)
     left_now = max(limit - float(record[-1]["credit_after"]), 0.0) if record else limit
     left = _uses_left(record, limits, truths)
     time_left = _time_left(record, limits)
@@ -674,7 +734,7 @@ def _ways(
         is_open = _open(uses_left, None if scarce else seconds_per_use, time_left)
         goes = [index for index in observed if way_of(record[index]["outcome"]) == name]
         ways[name] = {
-            **_way_record(record, goes, changes, limit, left_now, is_open, settings),
+            **_way_record(record, goes, changes, limit, left_now, is_open, settings, counts_as),
             "scarce": scarce,
             "uses_left": uses_left,
             "seconds_per_use": seconds_per_use,
@@ -690,7 +750,7 @@ def _ways(
     hand_open = _open(None, hand_seconds, time_left)
     hand_goes = [index for index in observed if by_hand(record[index]["outcome"])]
     hand = {
-        **_way_record(record, hand_goes, changes, limit, left_now, hand_open, settings),
+        **_way_record(record, hand_goes, changes, limit, left_now, hand_open, settings, counts_as),
         "seconds_per_use": hand_seconds,
         "open": hand_open,
         "closed_because": None if hand_open else _closed_because(None, hand_seconds, time_left),
@@ -704,18 +764,53 @@ def _ways(
     return ways, hand, time_left, can_spend, left_now, limit
 
 
-def fit(record: list[dict[str, Any]], settings: dict[str, Any], *, cannot_yet: Collection[str] = ()) -> dict[str, Any]:
+def _cannot_yet_by(record: Sequence[Mapping[str, Any]]) -> frozenset[str]:
+    """The ways that cannot be chosen yet, as far as the record alone shows: a run before a design that did not fail
+    is registered (or a run, which shows an Episode was built)."""
+
+    def made(way: str) -> bool:
+        return any(
+            way_of(entry["outcome"]) == way and not any("failed" in child for child in entry["outcome"].get(COMMISSIONED) or [])
+            for entry in record
+            if registered(entry["outcome"])
+        )
+
+    return frozenset() if made(CHILD) or made(DESIGN) else frozenset({CHILD})
+
+
+def _ways_left(lines: Mapping[str, dict[str, Any]], cannot_yet: Collection[str], left_now: float, settings: Mapping[str, Any]) -> list[str]:
+    """The ways of working still expected to add something: each that is open, can be chosen, and is expected to add
+    with one more go more than ``stopped_paying_share`` of the starting value, what a way never tried is expected to
+    add now. A way never tried stands at the starting value, so it is left."""
+
+    small = settings["stopped_paying_share"] * settings["first_share"] * left_now
+    return [
+        name
+        for name in WAYS_OF_WORKING
+        if name in lines and name not in cannot_yet and lines[name]["open"] and lines[name]["expected_gain"] is not None and lines[name]["expected_gain"] > small
+    ]
+
+
+def fit(record: list[dict[str, Any]], settings: dict[str, Any], *, cannot_yet: Collection[str] | None = None) -> dict[str, Any]:
     """Each measure's completion estimator on its established, and each way's own record and what one more of it is
-    expected to add, with the cost of a use of each and whether it has stopped paying. ``cannot_yet`` names the ways
-    that cannot be chosen yet, as the view knows them from the folders built (a run before an Episode is built, a
-    refine before one has run); they are never read as the best other way. It is a keyword, so the contract's call,
-    with the record and the settings alone, stays as it is: the stop rule never reads whether a way has stopped
-    paying."""
+    expected to add, with the cost of a use of each and whether it has stopped paying; and the ways of working still
+    expected to add something, while any of which a measure short of its target does not say stop. ``cannot_yet``
+    names the ways that cannot be chosen yet, as the view knows them from the folders built (a run before an Episode
+    is built); they are never read as the best other way, nor as a way left. It is a
+    keyword, so the contract's call, with the record and the settings alone, stays as it is: there they are read from
+    the record. The stop rule never reads whether a way has stopped paying."""
 
     observed = [index for index, entry in enumerate(record) if registered(entry["outcome"])]
     lines, by_go = _measures(record, observed, settings)
     changes = dict(zip(observed, by_go))
+    if cannot_yet is None:
+        cannot_yet = _cannot_yet_by(record)
     ways, hand, time_left, can_spend, left_now, limit = _ways(record, observed, changes, settings, cannot_yet)
+    ways_left = _ways_left({**ways, BY_HAND: hand}, cannot_yet, left_now, settings)
+    for line in lines.values():
+        line[WAYS_LEFT] = list(ways_left)
+        if ways_left and line["fulfilled"] == STOPPED_MOVING:
+            line["stop"], line["fulfilled"] = False, None
     known = [line for line in lines.values() if line["known"]]
     return {
         "fitted": bool(lines) and bool(observed),
@@ -724,6 +819,7 @@ def fit(record: list[dict[str, Any]], settings: dict[str, Any], *, cannot_yet: C
         "measures": lines,
         "ways": ways,
         BY_HAND: hand,
+        WAYS_LEFT: ways_left,
         "time_left": time_left,
         "scarce_left": can_spend,
         "observed_goes": len(observed),
@@ -733,8 +829,9 @@ def fit(record: list[dict[str, Any]], settings: dict[str, Any], *, cannot_yet: C
 
 
 def should_stop(fit_result: dict[str, Any], settings: dict[str, Any]) -> bool:
-    """Stop when every measure named says stop: each is fulfilled, at its target or no longer moving. Never before a
-    measure is named, never while a scarce use can still be made; and once the time the task allows is used up."""
+    """Stop when every measure named says stop: each is fulfilled, at its target, or no longer moving with no way of
+    working left that is still expected to add something. Never before a measure is named, never while a scarce use
+    can still be made; and once the time the task allows is used up."""
 
     if not fit_result["measures"]:
         return False

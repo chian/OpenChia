@@ -401,8 +401,6 @@ def test_a_rule_that_lets_the_gaining_run_go_on_has_no_end_to_read_a_level_of():
 @pytest.mark.parametrize(
     ("module", "outcomes"),
     [
-        ("gpal.episodic_workflow.root.refine_child.yield_estimator", [{"choice": "try", "nothing_done": True}]),
-        ("gpal.episodic_workflow.root.refine_child.yield_estimator", [{"choice": "try", "taken": False}]),
         ("gpal.episodic_workflow.root.design_child.yield_estimator", [{"did": "write", "started": 1000.0, "ended": 1030.0}]),
     ],
 )

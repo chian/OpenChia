@@ -28,6 +28,7 @@ from __future__ import annotations
 from typing import Any, Callable, Mapping, NamedTuple
 
 from gpal.episodic_workflow.episode_support import statistical_tests
+from gpal.episodic_workflow.episode_support.stop_rules import bound_rule
 
 # The facts a condition may read, each worked out by the code of the Episode that shows the entries:
 FACTS = {
@@ -54,7 +55,7 @@ class Entry(NamedTuple):
     how: str
     example: Mapping[str, Any]
     when: Callable[[Mapping[str, Any]], str | None]
-    grader: Callable[..., dict]
+    grader: Callable[..., dict] | None  # None for a thing that is no statistical test
     measures: tuple[str, ...]
 
 
@@ -181,6 +182,77 @@ def relevant(facts: Mapping[str, Any]) -> list[dict[str, Any]]:
     shown = []
     for entry in ENTRIES:
         why = None if entry.name in used else entry.when(facts)
+        if why is not None:
+            shown.append(
+                {
+                    "name": entry.name,
+                    "kind": entry.kind,
+                    "for": entry.what_for,
+                    "fits_when": entry.fits_when,
+                    "how": entry.how,
+                    "example": dict(entry.example),
+                    "shown_because": why,
+                }
+            )
+    return shown
+
+
+# -- for the Episode that designs a folder ---------------------------------------------------------------------------
+
+# The facts a condition of an entry for the designing Episode may read, worked out by that Episode's own code:
+DESIGN_FACTS = {
+    "stop_rule_file": "the text of yield_estimator.py in the folder being written, or None when the folder has none yet",
+}
+
+
+def _writing_a_stop_rule(facts: Mapping[str, Any]) -> str | None:
+    """Why the ready stop rules are worth showing now, or None: the folder has no stop rule yet, or one of its own."""
+
+    text = facts.get("stop_rule_file")
+    if text is None:
+        return "the folder has no yield_estimator.py yet"
+    if bound_rule(text) is None:
+        return "the folder's yield_estimator.py writes a stop rule of its own"
+    return None
+
+
+FOR_DESIGN: tuple[Entry, ...] = (
+    Entry(
+        name="stop_rules",
+        kind="stop_rule",
+        what_for="the whole of yield_estimator.py: a stop rule fitted to the record's credits and the seconds the runner records for each go",
+        fits_when=(
+            "finite_target(target=...) when the job is done once the credit reaches a known most (pieces to settle, "
+            "files to get through); bounded_quality(most=...) when the credit is a quality with a declared best a run "
+            "may never reach (an accuracy, a share of tests passed); open_search(initial_expectation=..., "
+            "score_resolution=...) when the credit has no known most (things found), both numbers in the credit's own "
+            "units. A credit above a declared most is refused, and the run fails there. The task writes nothing for "
+            'the rule but "nothing_done" on a go that did nothing.'
+        ),
+        how=(
+            "from gpal.episodic_workflow.episode_support.stop_rules import finite_target\n\n"
+            "RULE = finite_target(target=1.0)\n"
+            "FORMULA, SETTINGS, fit, should_stop = RULE.FORMULA, RULE.SETTINGS, RULE.fit, RULE.should_stop"
+        ),
+        example={
+            "finite_target": {"target": 1.0, "continuation_cost": 0.01, "uncertainty_alpha": 0.05},
+            "bounded_quality": {"most": 1.0, "continuation_cost": 0.005, "uncertainty_alpha": 0.05},
+            "open_search": {"initial_expectation": 1.0, "score_resolution": 0.035},
+        },
+        when=_writing_a_stop_rule,
+        grader=None,
+        measures=(),
+    ),
+)
+
+
+def relevant_to_design(facts: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The entries worth showing the designing Episode for these facts (``DESIGN_FACTS``), each with why it is shown
+    now, in the form ``relevant`` gives; none when nothing fits."""
+
+    shown = []
+    for entry in FOR_DESIGN:
+        why = entry.when(facts)
         if why is not None:
             shown.append(
                 {

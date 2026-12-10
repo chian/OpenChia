@@ -22,7 +22,7 @@ from gpal.episodic_workflow.root.design_child import task as design_task
 from gpal.episodic_workflow.root.design_child.yield_estimator import ACTIONS, actions
 from method_loop.episode_folder import loaded
 from tests.gpal.episode_support.test_example_lookup import _card, register
-from tests.gpal.test_design_child import ALL_MET, DESIGN_CHILD_FOLDER, READ, TINY, _message, _write, design, designing  # noqa: F401
+from tests.gpal.test_design_child import ALL_MET, DESIGN_CHILD_FOLDER, READ, TINY, _message, _write, design, designing, shown_section  # noqa: F401
 
 LIKE = _card("errors_of_tokenizers", title="Error of each tokenizer", subject="held-out error", use_when="measuring an error")
 OTHER = _card("lines_with_word", title="Lines that hold a word", use_when="files to count in, on held-out data")
@@ -64,11 +64,11 @@ def test_a_lookup_go_makes_one_call_and_the_next_go_is_shown_the_like_example_fi
     assert [example["name"] for example in outcome["found"]["examples"]] == ["errors_of_tokenizers", "lines_with_word"]
     # It changed nothing: no grader was asked and the credit held.
     assert len(designing.service.graded) == graded and designing.record[-2]["credit_after"] == designing.record[-2]["credit_before"]
-    shown = designing.service.chooser_saw[-1].split("WHAT YOUR READS, SEARCHES AND LOOKUPS RETURNED", 1)[1]
+    shown = shown_section(designing.service.chooser_saw[-1], "WHAT YOUR READS, SEARCHES, LOOKUPS AND REPLAYS RETURNED")
     assert outcome["found"]["said"] in shown
     assert shown.index("errors_of_tokenizers") < shown.index("lines_with_word")
     assert "errors_of_tokenizers/task.py" in shown and LIKE["shown_by"] in shown
-    tried = designing.service.chooser_saw[-1].split("WHAT YOU HAVE TRIED", 1)[1]
+    tried = shown_section(designing.service.chooser_saw[-1], "WHAT YOU HAVE TRIED")
     assert "lookup that brought back errors_of_tokenizers, lines_with_word: once; asked about 'the error of each tokenizer" in tried
 
 

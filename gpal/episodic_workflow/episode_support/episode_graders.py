@@ -55,9 +55,11 @@ from gpal.episodic_workflow.episode_support.episode_graders_questions import (
     own_graders,
 )
 from gpal.episodic_workflow.episode_support.model_asking import RefusedByFirewall, Rejection, ask_model
+from gpal.episodic_workflow.episode_support.stop_rules import bound_rule
 from method_loop.episode_folder import PARTS
 
 __all__ = [
+    "BOUND_FORMULA",
     "ELEMENTS",
     "MEASURED_COLUMNS",
     "SETTINGS",
@@ -70,6 +72,16 @@ __all__ = [
 ]
 
 _MESSAGE_FILES = [file for file in PARTS if file.startswith("messages/")]
+_ESTIMATOR_FILE = "yield_estimator.py"
+# A yield_estimator.py that binds a stop rule of the library holds only the lines that bind it, so a grader shown it is
+# shown the bound rule's FORMULA beside it, under this name, where what the rule does can be read and quoted.
+BOUND_FORMULA = "yield_estimator.py, the FORMULA of the library rule it binds"
+
+
+def _with_bound_rule(files: Mapping[str, str | None]) -> Mapping[str, str | None]:
+    """``files`` with the FORMULA of the stop rule yield_estimator.py binds from the library, when it binds one."""
+    bound = bound_rule(files.get(_ESTIMATOR_FILE))
+    return files if bound is None else {**files, BOUND_FORMULA: bound[1].FORMULA}
 
 # What each element is, the files its grader is shown, and the code checks whose facts it reads; its questions
 # are in episode_graders_questions.
@@ -253,7 +265,10 @@ def _shown(element: str, files: Mapping[str, str | None]) -> list[str]:
     if reads == "all":
         return [*(file for file in PARTS if file in files), *sorted(file for file in files if file not in PARTS)]
     graders = own_graders(files)
-    return [file for name in reads for file in (graders if name == OWN_GRADER else [name])]
+    shown = [file for name in reads for file in (graders if name == OWN_GRADER else [name])]
+    if _ESTIMATOR_FILE in shown and files.get(BOUND_FORMULA) is not None:
+        shown.insert(shown.index(_ESTIMATOR_FILE) + 1, BOUND_FORMULA)
+    return shown
 
 
 def _facts(element: str, facts: Mapping[str, Any]) -> dict[str, Any]:
@@ -465,6 +480,7 @@ async def grade(element: str, files: Mapping[str, str | None], request: Mapping[
     """
     if element not in ELEMENTS:
         raise ValueError(f"no grader for {element!r}; the elements are {', '.join(ELEMENTS)}")
+    files = _with_bound_rule(files)
     shown_facts = _facts(element, facts)
     read = _read(element, files, request, shown_facts)
     questions = questions_of(element, files, request)
@@ -518,7 +534,7 @@ async def grade_all(
         if (
             isinstance(kept, Mapping)
             and kept.get("failed") is None
-            and kept.get("read") == _read(element, files, request, _facts(element, facts))
+            and kept.get("read") == _read(element, _with_bound_rule(files), request, _facts(element, facts))
         ):
             return {**kept, "kept": True}
         return await grade(element, files, request, facts)

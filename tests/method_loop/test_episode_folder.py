@@ -218,7 +218,7 @@ def _goes_in_record(events, run):
             }
         elif entry["event"] == "tool_return":
             calls[(entry["go"], entry["call"])].update(
-                {key: entry[key] for key in ("returned", "raised") if key in entry}
+                {key: entry[key] for key in ("returned", "raised", "rejected") if key in entry}
             )
         elif entry["event"] in ("credit", "fit", "stop"):
             after.setdefault(entry["go"], {}).update(
@@ -798,15 +798,23 @@ def test_a_go_awaits_a_bound_tool_the_same_way_whether_it_is_a_plain_function_or
     assert _outcomes(events, "measuring")[0]["measured"] == {"length": len("four")}
 
 
-def test_a_message_with_a_piece_the_receiver_does_not_accept_is_refused_in_plain_words(tmp_path):
+def test_a_piece_the_receiver_does_not_name_is_taken_and_what_it_lacks_is_refused_in_plain_words(tmp_path):
+    """ACCEPTS names the pieces a folder knows by name; a parent passes whatever else it has learned under names of
+    its own, and the run takes it. A required piece left out, or a piece asked that is not offered, is still refused."""
     child = load(CHILD)
-    message = _message(asked=("root",), number=2, colour="red")
+    with_more = _message(asked=("root",), number=2, colour="red")
 
+    assert "colour" not in child.parts["read_from_parent"].ACCEPTS and message_problems(child, with_more) == []
+    taken, _ = _run(child, with_more, tmp_path / "with_more")
+    plain, _ = _run(child, _message(asked=("root",), number=2), tmp_path / "plain")
+    assert taken["report"] == plain["report"]
+
+    lacking = _message(asked=("root",), colour="red")
     with pytest.raises(MessageRefused) as refused:
-        _run(child, message, tmp_path / "work")
-
-    assert any("'colour'" in line and "does not accept" in line for line in refused.value.problems)
-    assert refused.value.problems == message_problems(child, message)
+        _run(child, lacking, tmp_path / "lacking")
+    assert refused.value.problems == message_problems(child, lacking)
+    (missing,) = refused.value.problems
+    assert "'number'" in missing and "required" in missing
     (not_offered,) = message_problems(child, _message(asked=("weight",), number=2))
     assert "'weight'" in not_offered and all(piece in not_offered for piece in child.parts["final_to_parent"].OFFERS)
 
@@ -1046,13 +1054,14 @@ def _is_not_there(broken: Path) -> None:
     """No folder is written: the commission names a child Episode there is not."""
 
 
-def _is_sent_what_it_does_not_accept(broken: Path) -> None:
+def _is_asked_what_it_does_not_offer(broken: Path) -> None:
+    """A piece it does not name under "given" is taken; a piece asked that it does not offer is refused."""
     _write_episode(broken)
     (broken.parent / "messages" / "msg_to_child.py").write_text(
         textwrap.dedent("""
             def msg_to_child(child, summary, request):
-                given = {"colour": "red"} if child == "broken" else {}
-                return {"settle": "a count", "for": "the test", "asked": ["count"], "given": given}
+                asked = ["colour"] if child == "broken" else ["count"]
+                return {"settle": "a count", "for": "the test", "asked": asked, "given": {"shade": "red"}}
         """).lstrip(),
         encoding="utf-8",
     )
@@ -1068,7 +1077,7 @@ def _is_sent_what_it_does_not_accept(broken: Path) -> None:
         (_does_not_load, ["credit.py"]),
         (_is_not_there, ["sound"]),
         (_calls_a_tool_wrongly, ["episode.py", "ValueError", "a width cannot be -1"]),
-        (_is_sent_what_it_does_not_accept, ["colour"]),
+        (_is_asked_what_it_does_not_offer, ["colour"]),
     ],
     ids=[
         "report_refused",
@@ -1279,6 +1288,72 @@ def test_the_goes_a_parent_is_handed_hold_each_go_with_its_outcome_and_its_calls
         json.loads("not json")
     assert refused["raised"] == f"{type(expected.value).__name__}: {expected.value}" and "returned" not in refused
     assert handed[2]["calls"] == []
+
+
+# A tool that refuses what it is handed the way the library's check of a model's answer does: a ValueError that
+# carries the text it refused as ``rejected``; and one that refuses with a plain ValueError.
+REFUSES = {
+    "episode": """
+        class Refused(ValueError):
+            def __init__(self, words, rejected):
+                super().__init__(words)
+                self.rejected = rejected
+
+
+        def answer(text):
+            if text == "plain":
+                raise ValueError("a plain refusal")
+            raise Refused("not a number", text)
+
+
+        TOOLS = {"answer": answer}
+    """,
+    "task": """
+        async def go(summary, tools, children):
+            if summary["outcomes"]:
+                return {"nothing_done": True}
+            said = []
+            for text in ("seven, I think", "plain"):
+                try:
+                    await tools["answer"](text)
+                except ValueError as refused:
+                    said.append(str(refused))
+            return {"said": said}
+    """,
+    "yield_estimator": ENDS_WHEN_GAIN_ENDS,
+}
+
+
+def test_a_call_that_raised_keeps_beside_the_refusal_the_text_it_refused_when_what_was_raised_carries_it(tmp_path):
+    parent = _write_episode(
+        tmp_path / "asker",
+        task="""
+            async def go(summary, tools, children):
+                done = summary["outcomes"]
+                if not done:
+                    return {"commission": [{"child": "answerer", "request": {}}]}
+                return {"nothing_done": True}
+        """,
+        yield_estimator=ENDS_WHEN_GAIN_ENDS,
+        messages__msg_to_child=PASSES_COUNT_UP["messages__msg_to_child"],
+        messages__read_from_child="""
+            def read_from_child(child, report, summary, goes):
+                return {"goes": goes}
+        """,
+    )
+    _write_episode(parent / "answerer", **REFUSES)
+
+    _, events = _run(load(parent), _message(), tmp_path / "work")
+
+    (taken,) = _outcomes(events, "asker")[0]["commissioned"]
+    handed = taken["taken"]["goes"]
+    (run,) = _runs_of(events, "asker/answerer")
+    assert handed == _goes_in_record(events, run)
+    carried, plain = handed[0]["calls"]
+    assert carried["rejected"] == "seven, I think" and carried["raised"].endswith("not a number")
+    assert "rejected" not in plain and plain["raised"] == "ValueError: a plain refusal"
+    (returned,) = [entry for entry in events if entry.get("run") == run and entry["event"] == "tool_return" and entry["call"] == 1]
+    assert returned["rejected"] == carried["rejected"]
 
 
 def test_the_goes_of_a_child_whose_last_run_failed_are_those_of_that_run(tmp_path):
@@ -1524,8 +1599,9 @@ def test_a_refused_piece_is_said_to_belong_under_given_and_a_piece_named_like_a_
     # Where the piece belongs, what "given" held, and that the message's own part of that name is another thing.
     assert "as a piece under 'given'" in settle and "'given' holds needs, word" in settle and "another thing" in settle
     assert word_is_there
-    needs = next(line for line in problems if line.startswith("'needs'"))
-    assert "stands under 'given'" in needs and "another thing" not in needs
+    # "needs", which ACCEPTS does not name, is taken: only what is required and missing is refused.
+    assert not any(line.startswith("'needs'") for line in problems)
+    assert {line.split("'")[1] for line in problems} == {"settle", "for"}
 
 
 # --- tuned settings, the time of each go, a child's last run, and a run given a time -------

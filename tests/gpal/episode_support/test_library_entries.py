@@ -86,3 +86,20 @@ def test_a_test_already_used_is_not_shown_again_and_the_others_that_fit_still_ar
     facts = {"last_enter_singles": {"error": 2}}
     assert _names({**facts, "used": ["scores_over_splits"]}) == REPEATS - {"scores_over_splits"}
     assert relevant({**facts, "used": [entry.name for entry in ENTRIES]}) == []
+
+
+def test_the_ready_stop_rules_are_shown_to_the_designer_until_its_stop_rule_binds_one():
+    from gpal.episodic_workflow.episode_support.library_entries import FOR_DESIGN, relevant_to_design
+    from gpal.episodic_workflow.episode_support.stop_rules import RULES, bound_rule
+
+    (entry,) = FOR_DESIGN
+    own = 'FORMULA = "mine"\nSETTINGS = {"worth": 0.5}\n'
+    assert [shown["name"] for shown in relevant_to_design({"stop_rule_file": None})] == [entry.name]
+    assert [shown["name"] for shown in relevant_to_design({"stop_rule_file": own})] == [entry.name]
+    assert relevant_to_design({"stop_rule_file": entry.how}) == []
+    # What it says to write binds a rule of the library, every rule it names is one, and each example builds its rule.
+    assert bound_rule(entry.how) is not None
+    assert set(entry.example) == set(RULES)
+    assert all(f"{name}(" in entry.fits_when for name in RULES)
+    for name, numbers in entry.example.items():
+        assert RULES[name](**numbers).SETTINGS == numbers

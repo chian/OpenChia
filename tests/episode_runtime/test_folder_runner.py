@@ -786,6 +786,52 @@ def test_reading_what_a_record_holds_changes_nothing_and_it_can_still_be_continu
     assert continued["report"] == result["report"]
 
 
+# A child whose one step hands a tool two texts it refuses: the first as the library's check of a model's answer
+# refuses, carrying the text as ``rejected``; the second with a plain ValueError.
+_REFUSING = {
+    **_STEPPING,
+    "episode.py": """
+        class Refused(ValueError):
+            def __init__(self, words, rejected):
+                super().__init__(words)
+                self.rejected = rejected
+
+
+        def answer(text):
+            if text == "plain":
+                raise ValueError("a plain refusal")
+            raise Refused("not a number", text)
+
+
+        TOOLS = {"answer": answer}
+    """,
+    "task.py": """
+        async def go(summary, tools, children):
+            if summary["done"] >= summary["steps"]:
+                return {"nothing_done": True}
+            said = []
+            for text in ("seven, I think", "plain"):
+                try:
+                    await tools["answer"](text)
+                except ValueError as refused:
+                    said.append(str(refused))
+            return {"step": summary["done"] + 1, "said": said}
+    """,
+}
+
+
+def test_the_text_a_refused_call_carried_is_read_back_from_the_record_beside_the_refusal(tmp_path):
+    root = _tree(tmp_path, [{"child": "refusing", "request": {"steps": 1}}], {"refusing": _REFUSING})
+    result, _, _ = _whole(root, _ASK, tmp_path)
+
+    [run] = [run for run in recorded_runs(tmp_path / "whole" / "record.jsonl") if run.path.endswith("/refusing")]
+    carried, plain = run.goes[0]["calls"]
+    assert carried["rejected"] == "seven, I think" and "rejected" not in plain
+    # What the record gives back is what the parent was handed while the run was live.
+    handed = result["report"]["found"]["seen"]["refusing"][0]["calls"]
+    assert handed == [carried, plain]
+
+
 def test_a_record_with_a_damaged_line_before_its_end_is_refused_naming_the_line(tmp_path):
     root = _tree(tmp_path, [{"child": "first", "request": {"steps": 2}}], {"first": _STEPPING})
     _, lines, _ = _whole(root, _ASK, tmp_path)

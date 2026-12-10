@@ -747,8 +747,9 @@ def pieces_read(
     ``given`` is what the parent gave, ``asked`` the pieces asked, ``goes`` the goes of a run in the runner's shape
     (``{"go", "outcome", "calls", ...}``), ``offers`` the ``OFFERS`` of ``final_to_parent`` and ``name`` the
     Episode's, both only for the runner's check of the report. Returns ``{"findings": {file: {...}}, "shares":
-    {"changed_share", "remembered_share", "carried_share"}, "by_file": {file: sentence}}``; a share is None when there
-    is nothing to take it of. A summary is named by how many outcomes it was made from (``"outcomes": k``). Whatever
+    {"changed_share", "remembered_share", "carried_share"}, "by_file": {file: sentence}, "summaries"}``; a share is
+    None when there is nothing to take it of; ``summaries`` are the summary on the first k outcomes, for k = 0..n (None
+    where none was made), for a test to show what it saw. A summary is named by how many outcomes it was made from (``"outcomes": k``). Whatever
     the functions do, this does not raise: each thing is a finding against its file.
     """
     outcomes = [entry.get("outcome") if isinstance(entry, dict) else None for entry in goes]
@@ -773,6 +774,7 @@ def pieces_read(
             CREDIT_FILE: _credit_sentence(credit_found, where),
             REPORT_FILE: _report_sentence(report_found, len(goes), where),
         },
+        "summaries": summaries,
     }
 
 

@@ -42,6 +42,24 @@ from method_loop.episode_folder_run import supplied
 
 # The most lines one read answers with when the call names no number; a longer file is read in parts.
 LINES_AT_ONCE = 400
+# The most characters of a line a message quotes when it names the line.
+LINE_SAID = 160
+
+
+def line_said(path: Path, number: int) -> str:
+    """ " (that line reads: <the line>)" for line ``number`` of the file at ``path``, its indent left off and at most
+    LINE_SAID characters; "" when the file cannot be read or has no such line. A message that names a line of an
+    Episode's file says the line with it: the file is shown to whoever wrote it without line numbers, and a designing
+    Episode told only "task.py line 160" read around that line 26 times in one run to find it."""
+
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return ""
+    if not 1 <= number <= len(lines) or not lines[number - 1].strip():
+        return ""
+    text = lines[number - 1].strip()
+    return f" (that line reads: {text if len(text) <= LINE_SAID else text[:LINE_SAID] + ' ...'})"
 # The most matches one search answers with when the call names no number.
 MATCHES_AT_ONCE = 50
 # The most lines one search counts: a search counts the lines that hold its pattern up to this many, so its count

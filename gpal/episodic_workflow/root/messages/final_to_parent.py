@@ -32,7 +32,7 @@ OFFERS = {
     "held": (
         "What the root's credit holds, what its measures hold (the sum over measures of weight * (2 * knowing + the move it "
         "counted)) and the most either could hold; the credit combines what the measures hold with the situation's share "
-        "and the share of the Episodes built, with that sheet: each Episode by its design's share and its best refine."
+        "and the share of the Episodes built, with that sheet: each Episode by its design's share."
     ),
     "situation": (
         "What the root sussed out that the task provides, each item with what it is, how it is used, the words it was "
@@ -51,7 +51,7 @@ OFFERS = {
     "elapsed": "The seconds from the start of the root's first go to the start of its last.",
     "ways": (
         "For each way of learning (observed, calculated, simulated), for running built Episodes (child), for having "
-        "them designed (design) and refined (refine), and for sussing out the situation (situation): how many "
+        "them designed (design), and for sussing out the situation (situation): how many "
         "goes went to it, what they added to the credit, the seconds they and the goes leading up to them took, and "
         "for observed how many uses were left of what its truths spend."
     ),
@@ -59,8 +59,7 @@ OFFERS = {
         "Each Episode built during the run: its name, what its designing Episode found when it wrote and checked the "
         "folder (or, when that run failed, what went wrong), how many times it ran, what its last run was asked "
         "and found (including any step it prepared and what it expected of it), could not settle and needed, or, "
-        "when that run failed, what went wrong, and each refine of it: the weights given and what the refining "
-        "Episode reported and earned, or what went wrong."
+        "when that run failed, what went wrong."
     ),
     "carried_out": (
         "Each step the root carried out itself: the go it was (the first go is 1), the command, its exit code, "
@@ -128,7 +127,6 @@ def _episodes_built(summary):
             "design": episode["design"],
             "runs": episode["runs"],
             "last_run": episode["last_run"],
-            "refines": episode["refines"],
         }
         for name, episode in summary["episodes"].items()
     ]

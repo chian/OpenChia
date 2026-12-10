@@ -29,13 +29,6 @@ it: the seconds they took, and the share of the run's time after the last go
 that gained (``settings_replay.last_gain``), each go counting the same when a
 go of the run holds no time; all of it when no go gained. Nothing a child's report or goes hold
 makes this raise.
-
-From ``refine_child`` it takes what came of the whole tuning as it stands (what
-changed and what that does to the run replayed, or the one word for a tuning
-that found nothing better, or why it could not look; and of the Episode only
-what would change what the root does with it) and the credit that Episode
-ended with, its last go's: the share of what there was to gain that the
-settings it took gained.
 """
 
 from __future__ import annotations
@@ -46,7 +39,7 @@ from gpal.episodic_workflow.episode_support.report_reading import read_report
 from gpal.episodic_workflow.episode_support.settings_replay import last_gain
 
 from ..yield_estimator import STOPPED
-from .msg_to_child import DESIGN_CHILD, REFINE_CHILD
+from .msg_to_child import DESIGN_CHILD
 
 
 def _run(child: str, summary: Mapping[str, Any]) -> int:
@@ -106,12 +99,10 @@ def design_held(taken: Mapping[str, Any]) -> dict[str, Any]:
 
 def read_from_child(child: str, report: Mapping[str, Any], summary: Mapping[str, Any], goes: Any) -> dict[str, Any]:
     """What the root takes from the report of the child Episode named ``child``; for a built Episode, with its task
-    scores, what was only written, and where its run stopped; for refine_child, with the credit it ended with."""
+    scores, what was only written, and where its run stopped."""
 
     taken = {"found": report["found"], "not_settled": report["not_settled"], "needs": report["needs"]}
     if child == DESIGN_CHILD:
         return taken
-    if child == REFINE_CHILD:
-        return {**taken, "credit": float(goes[-1]["credit_after"]) if goes else 0.0}
     read = read_report(child, report, summary["measures"], _run(child, summary))
     return {**taken, "rows": read["rows"], "written": read["written"], STOPPED: where_it_stopped(goes)}

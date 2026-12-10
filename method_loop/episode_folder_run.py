@@ -40,7 +40,9 @@ message it was sent, its folder's hash and the settings it ran under
 (``children.last_run(name)``). Goes are handed to a parent one entry per go,
 in order: ``{"go", "outcome", "calls", "seconds", "credit_before",
 "credit_after", "fit", "stop"}``, each call ``{"call", "tool", "library",
-"arguments"}`` with ``"returned"`` or ``"raised"``; goes and calls are counted
+"arguments"}`` with ``"returned"`` or ``"raised"``, and beside ``"raised"``
+``"rejected"``, the text a check refused, when what was raised carries it as
+``rejected`` (a model's answer its Episode's check refused); goes and calls are counted
 from 1. ``seconds`` is how long the go took, the runs of the children it
 commissioned included, with no pause of a run that was cut off and continued in it
 (a go made again is timed from the start of the attempt that made it); it is kept
@@ -145,6 +147,9 @@ _SUPPLIES: contextvars.ContextVar[Mapping[str, Any]] = contextvars.ContextVar("e
 _GRAIN_NAME = "episode"
 # Set on an exception a tool raised, to the tool's name, when it is a failure of what the run is supplied.
 _RAISED_BY_TOOL = "_raised_by_episode_tool"
+# Where a call that raised keeps the text a check refused, when what was raised carries it under this name (as the
+# library's refused model answer does): what the model said is then seen beside why it was refused.
+_REJECTED = "rejected"
 # What a tool raises when the values it was called with are wrong: the calling Episode's own doing.
 _WRONG_CALL = (ValueError, TypeError)
 # How many levels deep what a child hands its parent may be nested. Python copies one level with two calls,
@@ -789,10 +794,14 @@ class _Run:
                         returned = await returned
                 except Exception as exc:
                     made["raised"] = f"{type(exc).__name__}: {exc}"
+                    rejected = getattr(exc, _REJECTED, None)
+                    if isinstance(rejected, str) and rejected:
+                        made[_REJECTED] = rejected
                     if not isinstance(exc, _WRONG_CALL) and not hasattr(exc, _RAISED_BY_TOOL):
                         setattr(exc, _RAISED_BY_TOOL, name)
                     stops = {"stops_the_run": True} if hasattr(exc, _RAISED_BY_TOOL) else {}
-                    self.emit("tool_return", **said, raised=made["raised"], **stops)
+                    kept = {_REJECTED: made[_REJECTED]} if _REJECTED in made else {}
+                    self.emit("tool_return", **said, raised=made["raised"], **kept, **stops)
                     raise
                 made["returned"] = _recordable(returned, folder)
                 self.emit("tool_return", **said, returned=made["returned"])

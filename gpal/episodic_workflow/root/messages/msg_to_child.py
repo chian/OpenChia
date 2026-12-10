@@ -18,7 +18,9 @@ writes one child Episode folder; it is given the pieces it accepts and asked
 for every piece it offers. Its request carries "directory", the absolute path
 where the folder is written, which the root's code adds and the root's model is
 never shown; "revise", the name of a built Episode, is given as that folder's
-path. The measures the new Episode's report is to hold task scores for, those the
+path. "pass_in", an example of what the root would give the new Episode under
+"given" when it runs it, is given as it stands, so its real goes and tries are
+sent it. The measures the new Episode's report is to hold task scores for, those the
 design choice names in "scores_for" or, when it leaves "scores_for" out, every
 measure the root has named, are given as "measures", each by name and meaning,
 so the designing Episode knows which numbers the root counts, and its words say
@@ -56,20 +58,11 @@ built around items of the situation, those as "situation", the measures it
 was built for (those of its design's "scores_for", or all), each by name and
 meaning, as "measures", and the subject and the conditions the root holds as
 "subject" and "conditions", whatever its "scores_for" says (``report_reading.code_given``, which the designing Episode's check
-``needs_come_back`` builds its trial message with too); and "asked" is the
+``needs_come_back`` builds its trial message with too); a piece the model wrote under one of those names with
+another value is kept beside code's, under that name with "_as_written"; and "asked" is the
 needs' names unless the model's request names the pieces itself. A built
 Episode is given no location but the file an item was seen in: it acts in the
 run's working folder, and any other location in its message is relative to it.
-
-``refine_child`` is the root's other own child, which tunes the numbers of one
-built Episode's stop rule for that Episode's next run in this task. Its request
-is what the root's code made of a refine choice: "episode", "folder" (the
-absolute path of the built folder, which the root's model is never shown),
-"message" (what a run of that Episode is sent: its last run's, or one built
-from the choice's "run" the way a run choice's message is built), "run" (its
-last ended run as the system hands it, left out when it has never run),
-and "refine_for" (the root's own weights). It is given them as they stand and
-asked for every piece it offers.
 """
 
 from __future__ import annotations
@@ -79,7 +72,7 @@ from typing import Any
 
 from gpal.episodic_workflow.episode_support.episode_folder_checks_work import OWN_SHEET
 from gpal.episodic_workflow.episode_support.outcome_words import ENTRY, FOUND, OUTCOME_WORDS
-from gpal.episodic_workflow.episode_support.report_reading import CONDITIONS, MEASURES, NEEDS, SUBJECT, asked_of, code_given
+from gpal.episodic_workflow.episode_support.report_reading import CONDITIONS, MEASURES, NEEDS, PASS_IN, SUBJECT, asked_of, code_given
 
 from ..credit import CAN_SHOW, COVERS, LEAVES_OUT
 
@@ -87,13 +80,8 @@ from ..credit import CAN_SHOW, COVERS, LEAVES_OUT
 DESIGN_CHILD = "design_child"
 # What the root asks of design_child: every piece it offers.
 DESIGN_ASKED = ("episode", "ready", "levels")
-# The root's child that tunes the numbers of one built Episode's stop rule, found in the root's own folder.
-REFINE_CHILD = "refine_child"
 # The root's own children; every other child it commissions is an Episode it built during the run.
-OWN_CHILDREN = (DESIGN_CHILD, REFINE_CHILD)
-# What the root asks of refine_child: every piece it offers; and the pieces of its request it is given as they stand.
-REFINE_ASKED = ("settings", "about_the_episode")
-REFINE_PIECES = ("episode", "folder", "message", "run", "refine_for")
+OWN_CHILDREN = (DESIGN_CHILD,)
 # The piece of a design choice naming the measures the new Episode's report is to hold task scores for; left out, all
 # of them.
 SCORES_FOR = "scores_for"
@@ -113,11 +101,14 @@ MEASURE_HANDED = ("name", "meaning")
 SEEN_IN, SEEN_HANDED, SEEN_TEXT_HANDED = "seen_in", ("command", "file", "chars"), 500
 # The pieces of a design choice that design_child's message is made from, besides the directory and the time the
 # root's code adds.
-DESIGN_PIECES = ("name", "settle", NEEDS, "known", "revise", "went_wrong", SCORES_FOR, BUILT_AROUND)
+DESIGN_PIECES = ("name", "settle", NEEDS, "known", "revise", "went_wrong", PASS_IN, SCORES_FOR, BUILT_AROUND)
 # The pieces of a design request that are not given as they stand: they name what code hands over in their place.
 NOT_GIVEN_AS_THEY_STAND = (SCORES_FOR, BUILT_AROUND, TIME)
 # The pieces of a message.
 MESSAGE = ("settle", "for", "asked", "given")
+# What follows the name of a piece the model wrote under "given" when code fills a piece of that name with another
+# value: the model's is kept beside code's under that name and this.
+AS_WRITTEN = "_as_written"
 
 DESIGN_SETTLE = "Write the Episode folder '{name}' in {directory} so that, run by the root Episode, it settles: {settle}"
 DESIGN_REVISE_SETTLE = (
@@ -210,31 +201,6 @@ MEASURES_FOR = (
     '"count above 2.0: 2" worked that 2 out, and a number is best printed with words beside it. Any other number in your '
     'report, and one that comes without "shown_by", is read as only written.'
 )
-
-
-REFINE_SETTLE = (
-    "Settle the numbers of the stop rule of the Episode '{episode}' for its next run in this task, weighing the "
-    "credit a run keeps against the time it saves as the root's weights say: {weights}."
-)
-REFINE_FOR = (
-    "The root reads your report once, when your run has ended, and then chooses: run that Episode again, leave it as "
-    "it was, or have it designed again. So say what came of the whole tuning, not of each setting tried: what "
-    "changed and what that does to the run replayed, or one word, nothing_there, when no setting tried did better, "
-    "however many were tried; and of the Episode only what would change that choice (it earned nothing, it is "
-    "broken, no setting can mend its stop rule), each with what shows it. Where its last run is kept stands under "
-    '"run": read its goes from that record yourself. The next run of that Episode in this task runs under the '
-    "settings you took. The root answers only by what it commissions next."
-)
-
-
-def _refine_message(request: dict[str, Any]) -> dict[str, Any]:
-    weights = ", ".join(f"{name} {weight}" for name, weight in request["refine_for"].items())
-    return {
-        "settle": REFINE_SETTLE.format(episode=request["episode"], weights=weights),
-        "for": REFINE_FOR,
-        "asked": list(REFINE_ASKED),
-        "given": {piece: request[piece] for piece in REFINE_PIECES if piece in request},
-    }
 
 
 def _scores_for(summary: dict[str, Any], scores_for: Any) -> list[dict[str, Any]]:
@@ -330,13 +296,10 @@ def msg_to_child(child: str, summary: dict[str, Any], request: dict[str, Any]) -
     as plain numbers, and the measures it was built for, if any, with how to report a task score for one; code adds under "given" the needs it
     was built for, the items it was built around, the measures it was built for, each by name and meaning, and the
     subject and the conditions the root holds, and asks for every need when the request names no "asked".
-    For refine_child the request's pieces are given as they stand, and every piece it offers is asked.
     """
 
     if child == DESIGN_CHILD:
         return _design_message(summary, request)
-    if child == REFINE_CHILD:
-        return _refine_message(request)
     # A piece the model left out or gave in the wrong form stays so, for the system's check of the message to name.
     message = {piece: request[piece] for piece in MESSAGE if piece in request}
     episode = summary["episodes"].get(child, {})
@@ -347,7 +310,13 @@ def msg_to_child(child: str, summary: dict[str, Any], request: dict[str, Any]) -
         needs, situation_of(summary, episode.get(BUILT_AROUND)), measures_handed(measures), _subject(summary), _conditions(summary)
     )
     if added and isinstance(message.get("given"), dict):
-        message["given"] = {**message["given"], **added}
+        # A piece the model wrote under a name code also fills is kept beside code's, under that name with
+        # AS_WRITTEN, so nothing it wrote is dropped without a word.
+        kept = {
+            (f"{piece}{AS_WRITTEN}" if piece in added and value != added[piece] else piece): value
+            for piece, value in message["given"].items()
+        }
+        message["given"] = {**kept, **added}
     if isinstance(message.get("for"), str):
         message["for"] += BUILT_FOR
         if measures:

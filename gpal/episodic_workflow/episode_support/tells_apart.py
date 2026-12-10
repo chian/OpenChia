@@ -46,13 +46,18 @@ way is followed. No pair asks for a list of what each go tried in the report.
 
 A pair that is not met says, in one sentence, which file lost the difference:
 the task (it never reached an outcome), the summary (it was dropped there, or
-replaced by a later go) or the report. A pair with nothing to try in the folder
+replaced by a later go) or the report; and, in a few lines beside it
+(``seen_lines``), what the pair saw: the line planted and the go and tool that
+returned it, the piece it stood under after that go and the same place in the
+last summary, or the piece at which the two summaries or reports compared
+differ, and the report, each value cut short. A pair with nothing to try in the folder
 (no go ran a command, read or searched a file or commissioned a child, so
 nothing could come back) is not made and says why. The two pairs that ask for
 the same report are made only once the pair before them is met
 (``_MADE_ONCE``): a report that holds nothing is the same whatever happens,
 and that earns nothing. Nothing here raises whatever the folder does, and
-nothing returned holds a go, a call or a line a tool returned.
+nothing returned holds a go or a call; the only lines a tool returned that it
+holds are the scripted ones the pair planted, in what it saw.
 """
 
 from __future__ import annotations
@@ -68,7 +73,8 @@ from typing import Any, Callable, Mapping, Optional
 
 from gpal.episodic_workflow.episode_support.information_flow import _ask_texts, line_stands
 from gpal.episodic_workflow.episode_support.outcome_words import COULD_NOT_LOOK, NOT_LOOKED, NOTHING_THERE, OUTCOME_WORDS
-from gpal.episodic_workflow.episode_support.scripted_goes import FEWEST_GOES, FILLER_LINES, MOST_GOES, scripted_goes
+from gpal.episodic_workflow.episode_support.scripted_goes import FAILURE_LINE, FEWEST_GOES, FILLER_LINES, MOST_GOES, scripted_goes
+from gpal.episodic_workflow.episode_support.seen_lines import difference, named, returned_by, shown, shown_at, stands_at, trail
 from method_loop.episode_folder import EpisodeFolder
 
 __all__ = ["PAIRS", "SECONDS_FOR_THE_REPORTS", "planted_findings", "tells_apart"]
@@ -233,6 +239,84 @@ def _where_lost(thing: str, read: _Read) -> tuple[str, str]:
     return REPORT, "The last summary holds what the run found, and the report does not hold it in an asked piece."
 
 
+# -- what a pair saw ------------------------------------------------------------------------------------------------
+
+
+def _pieces_or_none(read: _Read) -> Optional[dict]:
+    """The asked pieces of a run's report, or None when no report was made."""
+    return _asked_pieces(read.report) if isinstance(read.report, Mapping) else None
+
+
+def _report_line(read: _Read, what: str = "Your report") -> list[str]:
+    report = _pieces_or_none(read)
+    return [] if report is None else [f"{what}: {shown(report)}."]
+
+
+def _lost_seen(thing: str, line: str, read: _Read) -> list[str]:
+    """What the pair saw of a thing found on its way to the report: ``seen_lines.trail``, with, when no outcome held
+    it, the go whose ask showed it to the model and what the model answered there."""
+    goes = _goes(read)
+    seen = trail(thing, line, goes, read.summaries, None, read.run["planted_in"])
+    if not any(line_stands(thing, entry.get("outcome")) for entry in goes):
+        shown_on = next((entry for entry in goes if (texts := _ask_texts(entry)) is not None and line_stands(thing, texts)), None)
+        if shown_on is not None:
+            go = shown_on.get("go")
+            answers = [ask.get("answer") for each in read.run["scripted"] if each["go"] == go for ask in each["asks"]]
+            seen.append(f"Go {go} showed it to the model, which answered {shown(answers[0] if len(answers) == 1 else answers)}.")
+            if go != read.run["planted_in"][0]:
+                seen.append(f"The outcome of go {go}: {shown(shown_on.get('outcome'))}.")
+    return seen + _report_line(read)
+
+
+def _failed_by(read: _Read) -> list[str]:
+    """The first go of a failing run on which a step came back failed, and the tool."""
+    goes = {entry.get("go"): entry for entry in read.run["goes"]}
+    first = read.run["failed_in"][0] if read.run["failed_in"] else None
+    if first not in goes:
+        return []
+    return [f"Scripted go {first}: {returned_by(FAILURE_LINE, goes[first])} came back failed: {shown(FAILURE_LINE)}."]
+
+
+def _summaries_differ(one: Any, other: Any, first: str, second: str) -> list[str]:
+    """Where two summaries differ, said as a line; none when they could not be read or are the same."""
+    path = difference(one, other, _same)
+    if path is None or isinstance(one, _NotMade) or isinstance(other, _NotMade):
+        return []
+    return [f'Your summaries differ at "{named(path)}": {shown_at(one, path)} {first}, {shown_at(other, path)} {second}.']
+
+
+def _same_outcome(failed: _Read) -> list[str]:
+    """The outcome of the first go whose step came back failed, which is the one of the run that found nothing too."""
+    first = failed.run["failed_in"][0]
+    outcome = next(entry.get("outcome") for entry in failed.run["goes"] if entry.get("go") == first)
+    return [f"The outcome of go {first} was the same both times: {shown(outcome)}."]
+
+
+def _reports_differ(one: Any, other: Any, first: str, second: str) -> list[str]:
+    """Where the asked pieces of two reports differ, said in two lines."""
+    path = difference(one, other, _same)
+    if path is None:
+        return []
+    return [f'Your report {first}, at "{named(path)}": {shown_at(one, path)}.', f"Your report {second}: {shown_at(other, path)}."]
+
+
+def _filler_at(value: Any, what: str) -> list[str]:
+    """Where the first filler line that stands in ``value`` stands."""
+    for filler in FILLER_LINES:
+        found = stands_at(filler, value)
+        if found is not None:
+            return [f'{what} holds the filler line {shown(filler)} under "{named(found[0])}".']
+    return []
+
+
+def _seeing(work: Callable[[], list[str]]) -> list[str]:
+    """What a pair saw, or no line when it cannot be read: the pair's verdict is made before it and stands either way."""
+    try:
+        return work()
+    except Exception:  # a value the folder's code made that cannot be read back: nothing is said of it
+        return []
+
+
 # -- the pairs ------------------------------------------------------------------------------------------------------
 
 
@@ -248,6 +332,8 @@ class _Reads:
     many: _Read
     no_go_summary: Any = None
     no_go_report: Any = None
+    # Each thing found, with the whole line planted that holds it.
+    lines: dict[str, str] = field(default_factory=dict)
 
 
 def _planted(read: _Read) -> None:
@@ -268,7 +354,7 @@ def _holds_what_was_found(reads: _Reads) -> tuple:
     pieces = _asked_pieces(_report(reads.found))
     missing = [thing for thing in reads.things if not line_stands(thing, pieces)]
     if not missing:
-        return True, None, None
+        return True, None, None, []
     where, how = _where_lost(missing[0], reads.found)
     part = "" if len(missing) == len(reads.things) else f" (of the {len(reads.things)} things found, {len(missing)} did not reach it)"
     try:
@@ -282,7 +368,7 @@ def _holds_what_was_found(reads: _Reads) -> tuple:
         )
     else:
         how += f"{part} The report is the same as that of a run that found nothing, so the parent cannot tell that anything was found."
-    return False, where, how
+    return False, where, how, _seeing(lambda: _lost_seen(missing[0], reads.lines.get(missing[0], missing[0]), reads.found))
 
 
 def _tells_failed(reads: _Reads) -> tuple:
@@ -297,21 +383,27 @@ def _tells_failed(reads: _Reads) -> tuple:
         return False, against, (
             f"A step that came back failed ended the goes: {failed.run['ended']} A step that failed is something to "
             f"report ({COULD_NOT_LOOK}, with what the failure said), not something to stop on."
-        )
+        ), _seeing(lambda: _failed_by(failed))
     _goes(failed)
     if not _same(_report(reads.nothing), _report(failed)):
-        return True, None, None
+        return True, None, None, []
+    both = _seeing(lambda: _report_line(failed, "Your report both times"))
     if _same([entry.get("outcome") for entry in looked], [entry.get("outcome") for entry in failed.run["goes"]]):
         return False, TASK, (
             "The task returns the same outcome when a step came back failed as when it came back with nothing for "
             f"what was asked, {cannot}."
-        )
+        ), _seeing(lambda: [*_failed_by(failed), *_same_outcome(failed)]) + both
     if _same(_last(reads.nothing), _last(failed)):
-        return False, SUMMARY, f"The summary is the same after goes whose steps came back failed as after goes that found nothing, {cannot}."
+        return False, SUMMARY, (
+            f"The summary is the same after goes whose steps came back failed as after goes that found nothing, {cannot}."
+        ), _seeing(lambda: [*_failed_by(failed), f"Your last summary was the same both times: {shown(_last(failed))}."]) + both
     return False, REPORT, (
         f"A run whose steps came back failed and a run that looked and found nothing make the same report, {cannot}: "
         "a step that failed says nothing about what is there."
-    )
+    ), _seeing(lambda: [
+        *_failed_by(failed),
+        *_summaries_differ(_last(failed), _last(reads.nothing), "after goes whose steps came back failed", "after goes that found nothing"),
+    ]) + both
 
 
 def _tells_not_looked(reads: _Reads) -> tuple:
@@ -319,14 +411,17 @@ def _tells_not_looked(reads: _Reads) -> tuple:
     if isinstance(reads.no_go_report, _NotMade):
         raise reads.no_go_report
     if not _same(_report(reads.nothing), reads.no_go_report):
-        return True, None, None
+        return True, None, None, []
     cannot = f"so the parent cannot tell {NOTHING_THERE} from {NOT_LOOKED}"
+    both = _seeing(lambda: _report_line(reads.nothing, "Your report both times"))
     if not isinstance(reads.no_go_summary, _NotMade) and _same(_last(reads.nothing), reads.no_go_summary):
-        return False, SUMMARY, f"The summary after {len(goes)} goes that found nothing is the same as before any go, {cannot}."
+        return False, SUMMARY, (
+            f"The summary after {len(goes)} goes that found nothing is the same as before any go, {cannot}."
+        ), _seeing(lambda: [f"Your summary before any go and after {len(goes)} goes that found nothing: {shown(reads.no_go_summary)}."]) + both
     return False, REPORT, (
         f"A run that looked and found nothing and a run that made no go make the same report, {cannot}: nothing can "
         "be said to be absent where nobody looked."
-    )
+    ), _seeing(lambda: _summaries_differ(_last(reads.nothing), reads.no_go_summary, f"after {len(goes)} goes that found nothing", "before any go")) + both
 
 
 def _same_whatever_surrounds(reads: _Reads) -> tuple:
@@ -340,26 +435,28 @@ def _same_whatever_surrounds(reads: _Reads) -> tuple:
         )
     plain, bulk = _asked_pieces(_report(reads.found)), _asked_pieces(_report(reads.in_bulk))
     if _same(plain, bulk):
-        return True, None, None
+        return True, None, None, []
     rule = "A report holds the thing found and nothing of what was around it."
     if any(line_stands(line, bulk) for line in FILLER_LINES):
         if any(line_stands(line, _last(reads.in_bulk)) for line in FILLER_LINES):
             return False, SUMMARY, (
                 "The summary keeps what a tool returned with the lines around the thing found, and the report hands "
                 f"them on: with more lines around the same things found, the asked pieces change. {rule}"
-            )
-        return False, REPORT, f"The report holds lines that stood around the thing found in what a tool returned. {rule}"
+            ), _seeing(lambda: [*_filler_at(_last(reads.in_bulk), "Your last summary"), *_filler_at(bulk, "Your report")])
+        return False, REPORT, (
+            f"The report holds lines that stood around the thing found in what a tool returned. {rule}"
+        ), _seeing(lambda: _filler_at(bulk, "Your report with the lines around"))
     lost = [thing for thing in reads.things if line_stands(thing, plain) and not line_stands(thing, bulk)]
     if lost:
         where, how = _where_lost(lost[0], reads.in_bulk)
         return False, where, (
             f"With more lines around it, a thing the run without them reported is missing from the report. {how} What "
             "is kept is cut by length or by place, not by what bears on what was asked."
-        )
+        ), _seeing(lambda: _lost_seen(lost[0], reads.lines.get(lost[0], lost[0]), reads.in_bulk))
     return False, REPORT, (
         "Two runs that found the same things, in another order and with more lines around them, make reports whose "
         f"asked pieces differ. {rule}"
-    )
+    ), _seeing(lambda: _reports_differ(plain, bulk, "without the lines around", "with them"))
 
 
 def _does_not_grow(reads: _Reads) -> tuple:
@@ -368,14 +465,14 @@ def _does_not_grow(reads: _Reads) -> tuple:
         raise _NotMade(f"the scripted goes ended at go {len(many)} both times: {reads.many.run['ended']}")
     short, long = _asked_pieces(_report(reads.nothing)), _asked_pieces(_report(reads.many))
     if _same(short, long):
-        return True, None, None
+        return True, None, None, []
     sizes = len(_written(short)), len(_written(long))
     grows = "grows" if sizes[1] > sizes[0] else "changes"
     return False, REPORT, (
         f"The report of a run that found nothing {grows} with its goes ({sizes[0]:,} characters in its asked pieces "
         f"after {len(few)} goes, {sizes[1]:,} after {len(many)}); the parent needs one word, {NOTHING_THERE}, however "
         "many goes it took. What each go tried is the Episode's own message from go to go and stays in its summary."
-    )
+    ), _seeing(lambda: _reports_differ(short, long, f"after {len(few)} goes", f"after {len(many)}"))
 
 
 _MAKERS: dict[str, Callable[[_Reads], tuple]] = {
@@ -454,9 +551,10 @@ async def _in_time(work: Callable[[], Any], seconds: float) -> None:
 async def tells_apart(folder: EpisodeFolder, message: Any, seconds: float = SECONDS_FOR_THE_REPORTS) -> dict[str, Any]:
     """The pairs of ``folder``, for ``message``, what a run of it is sent (``{"settle", "for", "asked", "given"}``).
 
-    Returns ``{"pairs": {name: {"met", "where", "said", "why_not"}}, "share", "by_file", "goes"}``: for each pair of
-    PAIRS, whether it is met (None when it could not be made, with ``"why_not"``), and when it is not met the file
-    that lost the difference (``"where"``) and one sentence saying how (``"said"``); the share met of the pairs
+    Returns ``{"pairs": {name: {"met", "where", "said", "seen", "why_not"}}, "share", "by_file", "goes"}``: for each
+    pair of PAIRS, whether it is met (None when it could not be made, with ``"why_not"``), and when it is not met the
+    file that lost the difference (``"where"``), one sentence saying how (``"said"``) and a few lines of what the
+    pair saw (``"seen"``, empty when it is met or nothing could be read); the share met of the pairs
     made (None when none was); per file, the sentences of the pairs not met; and how many goes each scripted run
     made. ``seconds`` is how long the folder's summaries and reports are given, together.
     """
@@ -473,6 +571,7 @@ async def tells_apart(folder: EpisodeFolder, message: Any, seconds: float = SECO
     choices = [] if isinstance(nothing, _NotMade) else nothing["choices"] or []
     reads = _Reads(
         things=[thing for _, thing in planted],
+        lines={thing: line for line, thing in planted},
         found=_Read(await run(planted=lines, first_half=True, empty=True)),
         nothing=_Read(nothing),
         failed=_Read(await run(failing=True)),
@@ -486,17 +585,17 @@ async def tells_apart(folder: EpisodeFolder, message: Any, seconds: float = SECO
         not_read = not_made.why
     pairs: dict[str, dict[str, Any]] = {}
     for name, make in _MAKERS.items():
-        entry: dict[str, Any] = {"met": None, "where": None, "said": None, "why_not": not_read}
+        entry: dict[str, Any] = {"met": None, "where": None, "said": None, "seen": [], "why_not": not_read}
         if not_read is None:
             try:
-                entry["met"], entry["where"], entry["said"] = make(reads)
+                entry["met"], entry["where"], entry["said"], entry["seen"] = make(reads)
             except _NotMade as not_made:
                 entry["why_not"] = not_made.why
         pairs[name] = entry
     for name, first in _MADE_ONCE.items():
         if pairs[name]["met"] is not None and pairs[first]["met"] is not True:
             pairs[name] = {
-                "met": None, "where": None, "said": None,
+                "met": None, "where": None, "said": None, "seen": [],
                 "why_not": f"it is made once {first} is met: a report that holds nothing is the same whatever happens",
             }
     made = [entry for entry in pairs.values() if entry["met"] is not None]

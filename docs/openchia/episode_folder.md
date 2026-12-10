@@ -9,8 +9,8 @@ This document covers what an Episode is, the folder that holds it, what a go is
 (including how a parent commissions children), what crosses an Episode's edge,
 what a parent receives when a child's run fails, what a run supplies, the tools
 (the statistical tests and the clock among them), the checks of a folder, the
-graders and the scoring sheet, GPAL's root Episode, its designing Episode and
-its refining Episode, and how to run a tree, read its record and continue it. It ends with one example
+graders and the scoring sheet, GPAL's root Episode and its designing Episode,
+and how to run a tree, read its record and continue it. It ends with one example
 walked through.
 
 ## What an Episode is, and why it is not supervised
@@ -75,7 +75,9 @@ A message is
 
 `settle` is what the parent needs settled and `for` is what it will do with what
 comes back. `asked` names pieces from the receiver's `OFFERS`, and `given`
-carries pieces from the receiver's `ACCEPTS`. The four are the message's own
+carries every piece of the receiver's `REQUIRED`, the pieces its `ACCEPTS` names
+(those it knows by name), and anything else the parent has learned that its
+question needs, under a name of the parent's own. The four are the message's own
 parts: a piece under `given` named `settle` or `for` is another thing, looked
 for only inside `given`.
 
@@ -104,7 +106,7 @@ holding these files. The list of files and the names each must define is
 | `task.py` | `async def go(summary, tools, children) -> dict` | One go at the task; it returns the go's outcome (see below). |
 | `credit.py` | `MEANING: str`, `def credit(summary) -> float` | How much is established as the Episode stands, as a finite number. `MEANING` says in words what the number measures. |
 | `yield_estimator.py` | `FORMULA: str`, `SETTINGS: dict`, `def fit(record, settings) -> dict`, `def should_stop(fit_result, settings) -> bool` | When another go is not worth it. |
-| `messages/read_from_parent.py` | `ACCEPTS: dict`, `REQUIRED: tuple`, `def read_from_parent(message) -> dict` | The pieces a message may give (piece to meaning), which are required, and what the Episode takes from a message. |
+| `messages/read_from_parent.py` | `ACCEPTS: dict`, `REQUIRED: tuple`, `def read_from_parent(message) -> dict` | The pieces it knows by name (piece to meaning), which of them are required, and what the Episode takes from a message. A message may give other pieces too. |
 | `messages/internal_summary.py` | `def internal_summary(given, outcomes) -> dict` | Where the Episode stands, worked out from what it was given and the outcomes of its goes in order. It holds only what the next choice needs. |
 | `messages/final_to_parent.py` | `OFFERS: dict`, `def final_to_parent(summary, asked) -> report` | The pieces it can report (piece to meaning), and the report it builds for the pieces asked. |
 | `messages/msg_to_child.py` | `def msg_to_child(child, summary, request) -> message` | Only when the Episode has or builds children. It makes the message sent down to a child, named by `child`. |
@@ -136,14 +138,17 @@ returned `fitted: True`, and its `True` is the only thing that ends an Episode.
 An estimator fits a formula to how credit has been coming in. It never counts
 goes. The library holds one for each kind of job:
 `numeric_control_library/completion.py` for a job with a finite target, and
-`numeric_control_library/accumulation.py` for an open search.
+`numeric_control_library/accumulation.py` for an open search. A built Episode
+need not write its own: `stop_rules.py` (under Tools) gives three ready rules
+made of them, and its `yield_estimator.py` is then the few lines that bind one.
 
 A go on which nothing could happen is no observation, never a zero. The
 estimator leaves it out of the fit: it does not count among the goes, and the
 fit is what it would be without it. Every other go is registered with the credit
 it added, so an Episode whose own work has stopped paying is shown that, and for
-how long. GPAL's two Episodes do this. The designing Episode observes its
-writes, patches, checks, reads and searches, each at the real time it ended; a
+how long. GPAL's two Episodes do this, and so do the ready stop rules. The
+designing Episode observes its writes, patches, checks, reads, searches,
+lookups, tries and replays, each at the real time it ended; a
 go whose model answer could not be used is left out. The root registers every go that made a choice; a go whose request was
 refused before it reached the model, whose choice could not be used, or whose
 view was too long to send names no choice and is left out, only its time and
@@ -171,7 +176,7 @@ did nothing; it does not end the Episode.
 There may be one entry or several; several are run at once. The system then does
 the rest, as part of that same go. For each entry it makes the message with
 `msg_to_child(child, summary, request)`, checks it against what the child
-accepts, runs the child Episode to its own stop, checks its report, and reads it
+requires and offers, runs the child Episode to its own stop, checks its report, and reads it
 with `read_from_child(child, report, summary, goes)`. The child's whole run is
 one go of its parent. Nothing is left running when the go ends, and the task
 holds no handle to anything, so there is nothing to wait for, cancel or stop.
@@ -199,7 +204,10 @@ in the order of the commission.
        "calls": [{"call": k, "tool": name, "library": "module.qualname" or None,
                   "arguments": {...}, "returned": value}]}
 
-  A call that raised has `"raised": "Type: words"` in place of `"returned"`.
+  A call that raised has `"raised": "Type: words"` in place of `"returned"`,
+  and beside it `"rejected"`, the text a check refused, when what was raised
+  carries it (a model's answer its Episode's check refused, as `Rejection`
+  carries what the model gave).
   `n` and `k` count from 1, as the record does; goes, calls, commands and runs
   are all counted from 1. `library` says where the tool comes from: `module.qualname`
   only when looking that name up (the module in `sys.modules`, then the qualified
@@ -219,8 +227,8 @@ is applied. This happens after the whole go, commissioned children included.
 ## When a child's run fails
 
 A child whose run fails by its own doing is over, and what came of that run is
-that it failed. That is: its folder does not load; the message it was sent does
-not fit what it accepts (`MessageRefused`); the report it sent does not fit what
+that it failed. That is: its folder does not load; the message it was sent
+lacks a piece it requires or asks for one it does not offer (`MessageRefused`); the report it sent does not fit what
 was asked and offered (`ReportRefused`); its report, or a go of it with what its
 tools returned, is nested more than 200 levels deep, too deep for the system to
 copy when it is handed to the parent (refused the same way, a fixed bound so a
@@ -257,7 +265,7 @@ files privately. It says in plain words which file is missing what, and which
 function does not take the arguments the contract gives it, because the system
 calls it that way. It drives the goes, and ends an Episode only when that
 Episode's own stop rule says so. It checks a message against what the receiver
-accepts and a report against what was asked and offered, and delivers both
+requires and offers and a report against what was asked and offered, and delivers both
 unchanged. It records, as events, every message, go, tool call (once when it is
 made and once when it returns, so an interrupted go shows what it had already
 done), commission, child failure, credit, fit, stop decision and report.
@@ -300,8 +308,11 @@ of an ordinary method-loop `Episode`, and the Episode folder's own `fit` and
 ### Messages: `method_loop/episode_folder_messages.py`
 
 `message_problems(folder, message)` checks a message against the receiver's
-`ACCEPTS`, `REQUIRED` and, for `asked`, its `OFFERS`. A refused piece is said to
-stand, or to be required, under `"given"`, with what `"given"` held; when it has
+`REQUIRED` and, for `asked`, its `OFFERS`. A piece `ACCEPTS` does not name is
+taken: `ACCEPTS` names the pieces the receiver knows by name, and a parent
+passes whatever else it has learned under names of its own, for the receiver's
+`read_from_parent` to keep. A required piece missing is said to be required
+under `"given"`, with what `"given"` held; when it has
 the name of one of the message's own parts (`settle`, `for`, `asked`, `given`)
 the sentence says that part is another thing. A real folder required `"settle"`
 and `"for"` under `"given"` and every run of it was refused with "'settle' is
@@ -667,7 +678,67 @@ leaves out a test the Episode has already used. Adding a test to
 `statistical_tests.py` with its entry is all it takes: the root can enter
 through it and is shown it when it fits, and nobody's instructions change. The
 root's view works the facts out in `task_view.library_facts` and shows the
-entries under `"library"` when there are any.
+entries under `"library"` when there are any. For the designing Episode,
+`FOR_DESIGN` holds one entry, the ready stop rules (below), whose condition
+reads the text of the folder's `yield_estimator.py` (`DESIGN_FACTS`):
+`relevant_to_design(facts)` gives it while the folder has no stop rule yet or
+one of its own, and the designing Episode shows it with the stop rule's part.
+
+**The ready stop rules: `stop_rules.py`.** A built Episode binds one in its
+`yield_estimator.py` instead of writing its own, and its whole file is then
+
+    from gpal.episodic_workflow.episode_support.stop_rules import finite_target
+
+    RULE = finite_target(target=1.0)
+    FORMULA, SETTINGS, fit, should_stop = RULE.FORMULA, RULE.SETTINGS, RULE.fit, RULE.should_stop
+
+Each ready rule takes the rule's numbers and gives back the four things the
+runner needs, every number in `SETTINGS`, so `yield_estimator_settings.json`
+can replace any of them. There are three, one for each kind of job.
+`finite_target(target, continuation_cost, uncertainty_alpha)` is for credit
+that runs toward a known most at which the job is done (pieces to settle, files
+to get through). `bounded_quality(most, continuation_cost, uncertainty_alpha)`
+is for a quality whose definition declares the most it can be, which a run may
+never reach (an accuracy, a share of tests passed): the most limits what a go
+is expected to add, never the credit. Both are the library's completion
+estimator on the share of the declared most held, and stop when the upper bound
+of what the next go is expected to add, as a share of the most, is at or below
+`continuation_cost`. `open_search(initial_expectation, score_resolution)` is
+for credit with no declared limit (things found): the library's accumulation
+formula, the credit gained over the time spent with `initial_expectation`
+standing for one go, which stops when what the next go is expected to add is
+below `score_resolution`; both numbers are in the credit's own units.
+
+Each reads the record alone: the credits and each entry's `"seconds"`, which
+the runner puts there, so a task writes nothing for its rule but
+`"nothing_done"` on a go that did nothing, which is left out of everything. A
+go counts for the real time it took, in typical goes (the median seconds of the
+observed goes), so a long go that adds nothing weighs as the typical goes its
+time would have held; a go whose seconds are not known takes the mean of those
+that are. A credit below 0 or above the most a rule was declared with is
+refused with `ValueError`, in words: either the credit or the declared most is
+wrong, and the run fails there. `bound_rule(text)` says which ready rule a
+`yield_estimator.py` binds, `declared_most(settings)` the most its settings
+declare, and `credit_past_most` is the prebuilt test of a folder's scripted
+goes for a credit outside it (below).
+
+**The versions of a folder: `version_tree.py`.** An Episode that improves a
+built folder changes it one step at a time, and a step can make it worse, so
+every change is saved as a version, kept as a tree beside the folder in
+`<directory>/.versions/<name>/` and never inside it: the bytes of each file once,
+by their hash; each version, written once, with all its files, the version it
+was made from and what changed; and a log, only ever added to, of what was
+learned of each version (its tests, its checks, what a real run of it did) and
+how versions were reached. A version is identified by a hash of its files, made
+as `content_hash` hashes a folder, so a run in any record is tied to the
+version that ran, and the settings file is one of the files, so a change of
+settings is a version of its own. Versions are also numbered from 1 in the
+order they were first made, and the number is how an Episode and its model
+name one: going back is naming an earlier one. The tree outlives the run that
+made it, so a revision of the folder finds every version and what was learned
+of each. Nothing here refuses, chooses or puts anything back by itself, and no
+git command is run. The designing Episode binds `save_version`,
+`attach_evidence` and `tie_real_runs` from it (see its section).
 
 **The clock: `clock.py`.** `now()` returns the seconds since the epoch. An
 Episode whose choices weigh how much time is left binds it in `TOOLS` and calls
@@ -709,7 +780,10 @@ triggers each:
   `report_is_one_a_run_takes` (those and final_to_parent);
   `functions_give_the_same_again` (all of these, `functions_repeat`);
   `stop_rule_lets_a_gaining_run_go_on` (the goes, credit and the stop rule,
-  `stop_rule_reading`); `information_flow_in_scripted_goes` (the goes and
+  `stop_rule_reading`); `credit_stays_within_the_declared_most` (the same: the
+  credit of the scripted goes stays within 0 and the most the stop rule
+  declares, which a real run's stop rule refuses to pass,
+  `stop_rules.credit_past_most`); `information_flow_in_scripted_goes` (the goes and
   final_to_parent; shown, not scored); and the pairs of `tells_apart.py`, each
   triggered by the goes' files and final_to_parent and made two scripted runs
   of the folder's own task that differ in one thing, whose reports, as the
@@ -723,8 +797,13 @@ triggers each:
   is met). A pair not met says which file lost the difference.
 - criteria, a share beside the levels rather than one of them:
   `criteria_said_in_the_files` (any file: the criteria the request hands over,
-  carried where they should be in the folder's text) and
-  `criteria_carried_in_scripted_goes` (the goes, final_to_parent and credit).
+  carried where they should be in the folder's text),
+  `criteria_carried_in_scripted_goes` (the goes, final_to_parent and credit)
+  and `takes_in_what_it_is_handed` (the goes' files, `takes_in`: a run request
+  is made with pieces under `"given"` that the folder was not told of, of the
+  kinds roots pass, named and valued from the folder's own content, and the
+  share is of those taken by the runner's check of a message and by
+  `read_from_parent` and in front of the model on its first ask).
 - real, made when a real run comes back (`trial_run_reading`, `pieces_read`):
   `goes_take_steps` and `goes_return_something_new` (task.py, episode.py),
   `credit_rises_on_working_goes` (credit.py, internal_summary),
@@ -733,7 +812,12 @@ triggers each:
   (internal_summary, needing a folder that loads too).
 
 A Python file that is no part triggers every test, since any part may import
-it. The designing Episode makes them all by itself (see its section).
+it. A test that fails says, beside its sentence, a few lines of what it saw
+(`seen_lines`, under `"seen"` by file): the thing it planted or handed in, where
+that stood after the go that returned it, the same place in the last summary
+and the piece of the report where it should have been, each value cut short.
+They are made after the verdict, from the same readings, and change no share.
+The designing Episode makes them all by itself (see its section).
 
 ## The checks of a folder: `episode_folder_checks.py`
 
@@ -927,7 +1011,9 @@ stand-ins do.
   the folder's own files or, given a made-up message and outcomes, in a text the
   dry goes of `a_go_can_be_made` handed a tool (a command, a file's text, what
   a model is shown). It passes when every mark is found, and names those that
-  are not.
+  are not. Whether its `ACCEPTS` names `"situation"`, which the parent hands in
+  the message of every run, is in what it saw, and is not judged, since a piece
+  `ACCEPTS` does not name is taken too.
 - `credit_rises_with_better(path, message, better_pairs)` takes pairs of made-up
   outcome lists that are the same but for one measured number, better in the
   second (an error of 0.142, then 0.131). Code checks each pair differs in that
@@ -967,8 +1053,7 @@ stand-ins do.
   what was not settled, as the report gave them. Passed when the message is
   taken and the report is one a run takes. Run on the folder of a real run that passed 14 of 14 checks
   and whose every run was refused, it is not passed: its `REQUIRED` names
-  `"settle"` and `"for"` under `"given"`, and its `ACCEPTS` does not list
-  `"needs"`.
+  `"settle"` and `"for"` under `"given"`.
 - `credit_rises_with_needs(path, needs, filled_pairs)` takes pairs of made-up
   summaries in the folder's own form, the second filling one more need. The
   folder's `final_to_parent` builds the report of each with every need asked,
@@ -982,7 +1067,9 @@ stand-ins do.
   second time with lines that bear on nothing added to every made-up output, and
   measures how much of those lines each hand-off carries on (what the go hands
   its model, its outcome, its summary, its report) and how many needs the report
-  still answers (`needs_answered`; none when `report_problems` refuses it). `passed` says only that the measurement could be made; the share,
+  still answers (`needs_answered`; none when `report_problems` refuses it). `passed` says only that the measurement could be made; a folder
+  that does not load measures nothing, so its share is None and its reason
+  begins "Nothing was measured". Otherwise the share,
   from 0 to 1, is `seen["share"]`, and `seen["measured"]` gives it as the
   measured column the scoring sheet takes. A go that hands its model a command's
   whole output scores lower than one that hands on the lines it read.
@@ -1023,7 +1110,11 @@ each piece is put in found under its need's name, or said not settled), the use 
 Episode is built around, and two questions about a grader of the folder's own
 when it holds one. Of `messages`, code answers whether `read_from_parent`'s
 `ACCEPTS` or `REQUIRED` names, as a piece under `"given"`, one of the parts
-every message carries as its own. Of `always_holds`, the question about a step
+every message carries as its own. Of `yield_estimator`, code answers whether
+the stop rule is one the library gives, bound from `stop_rules`, and not one
+written in the folder (a principle); for a folder that binds one, it answers the
+questions about its formula, its settings and what its fit reads from the rule
+it binds. Of `always_holds`, the question about a step
 that uses up something finite or cannot be undone names what counts (submitting
 to a scorer that counts submissions, spending a use of a limit the request
 names, deleting or overwriting something the Episode did not make) and says that
@@ -1167,7 +1258,11 @@ choices come in no fixed order, and each can be made at any go:
   `"given"` as `"subject"` and `"conditions"`, whatever `"scores_for"` says, so
   a built folder's `read_from_parent` accepts all three. `"scores_for"`
   names the measures the new Episode's report is to hold task scores for; left out
-  it is all of them, and `[]` suits an Episode that only plans a step. Code adds
+  it is all of them, and `[]` suits an Episode that only plans a step.
+  `"pass_in"` is what the root would give the new Episode under `"given"` when
+  it runs it, real values under the names it will use: every real go, try and
+  scripted go of the design sends them, beside what code adds, so the Episode
+  is run for real on them while it is built. Code adds
   the directory where folders are written and takes it out of everything the
   root's model is shown.
 - `run`: commission one or several built Episodes, each named once, each with the
@@ -1175,20 +1270,15 @@ choices come in no fixed order, and each can be made at any go:
   measures it was built for, and the subject and the conditions under
   `"given"`, and asks for every need unless the request names `"asked"` itself;
   to its `"for"` code adds how a task score is reported only for the measures it
-  was built for, and nothing of that for an Episode built for none.
-- `refine`: commission the refining Episode (below) to tune the numbers of one
-  built Episode's stop rule, `{"episode", "refine_for": {"kept": <weight>,
-  "time_saved": <weight>}}`, with `"run"`, what one entry of a `run` choice
-  holds, for an Episode that has never run. `refine_for` is the root's own
-  balance between the credit a run keeps and the time it saves; weights that
-  `settings_replay.balance` cannot weigh (a name that is no measure, a weight
-  that is not a number of 0 or more, all 0) are refused in its words, and so is
-  a refine of an Episode never run with no `"run"`. Code adds the folder
-  (`children.folder / name`), the message the Episode's test runs are sent (its
-  last run's, `children.last_run(name)["message"]`, or, for one never run, the
-  message a `run` choice of `"run"` would send, made by the same
-  `msg_to_child`), and where that last run is kept, `{"record", "run"}`: the
-  record file and the run's id, never the run's goes.
+  was built for, and nothing of that for an Episode built for none. The root is
+  shown, for each built Episode, the pieces it knows by name
+  (`"knows_by_name"`, its `ACCEPTS`), those it requires and those it offers;
+  under `"given"` it gives those it chooses and anything else it has learned
+  that the question needs, under names of its own, which the Episode takes too.
+  Nothing the model writes into an entry is dropped: a piece beside the entry's
+  own parts goes under `"given"` (one whose name `"given"` already holds with
+  `_outside_given` after its name), and a piece under a name code also fills is
+  kept beside code's with `_as_written` when the two differ.
 - `carry_out`: run one exact command itself with `run_command`, naming the truth
   it asks and what it spends of a limit of uses, when it does.
 - `enter`: name measurements that one carried-out command printed (below).
@@ -1427,14 +1517,28 @@ Episode's own business. Task credit pays for the task scores its measures
 hold. Forecast credit pays for a task score worked out ahead of the truth, by
 how accurate it is expected to be and, once a trial has returned the truth, by
 how accurate it was. What the Episodes built are worth is made as the
-situation's part is: each Episode weighs 0.5 times its design's share (the
-designing Episode's credit over the most of its scoring sheet, 0 for a design
-that failed) and 0.5 times the best credit the refining Episode earned for it;
-a revision stands on the line of the Episode it revised, and a line counts the
-best of each, so a design or refine of the same Episode again adds only what it
-improved, and nothing in this part falls when another Episode is built; its
-share is `1 - 1/sqrt(1 + held)`, and its sheet (`episodes_sheet`) says what a
-design at full share and a refine earning all it can would add. With `c` what
+situation's part is. A revision stands on the line of the Episode it revised,
+and a line counts its best design share (`designed_share`, read from the shares
+its design's report gives for each level of its tests, 0 for a design that
+failed). The design's tests set the most a line can be worth, 0.5 times that
+share (`"designed"`), and the line earns it as its runs bring back what was
+asked: it weighs `designed * best design share * (design_alone + (1 -
+design_alone) * brought)`, `design_alone` 0.2, where `brought` is the share of
+the pieces asked of the line's Episodes (every piece a report held under
+`found` or `not_settled`) that a run brought back under `found` as the found
+thing itself, neither an outcome word (`report_reading.outcome_of`) nor empty.
+A failed run brought nothing and asked nothing; a piece counts once on a line,
+by its name, whichever run or revision brought it; and a line keeps the best
+`brought` it has stood at, so a later run that asks a new piece and does not
+find it lowers nothing. The root looks nothing up to confirm a found piece. So
+an Episode never run weighs a fifth of what its design says it can be worth, one
+whose runs brought back every piece asked weighs all of it, a design of the same
+Episode again adds only what it improved, and nothing in this part falls. Its
+share is `1 - 1/sqrt(1 + held)`, and its sheet (`episodes_sheet`) says what the
+design of a new Episode at full share adds on the go it comes back
+(`"a_full_design_adds"`) and what runs of the Episodes built would add by
+bringing back every piece asked of them not brought back yet
+(`"pieces_found_add"`), the two a design is weighed against a run by. With `c` what
 the measures hold over their `most` (0 while none is named), `s` the situation's
 share and `e` that of the Episodes built, the credit is `scale * ((1 + c) * (1
 + s) ** 0.25 * (1 + e) ** 0.25 - 1) / (2 ** 1.5 - 1)`, `scale` being `most`, or 1
@@ -1442,9 +1546,9 @@ while no measure is named: no part erases another, together they earn more than
 each alone, and the credit is `most` only with all full. With one measure of
 weight 1 named and one item sussed out and used, no part of either counted,
 the credit is 0.109; a first
-design at full share adds 0.075, and a refine of that Episode whose refining
-Episode ended with credit 0.9 then adds 0.038; the same refine again adds
-nothing. The summary's `"held"` is the
+design at full share adds 0.02 on the go it comes back, runs of it that bring
+back every piece asked add 0.055 more, and a revision of it at no better share
+adds nothing. The summary's `"held"` is the
 credit and `"measures_held"` the measures' part. Each measure has a sheet with a
 column for each way of learning. The observed column counts only for a measure a
 truth names (the sheet's `told_by` lists those truths); for any other measure an
@@ -1572,9 +1676,18 @@ A measure says stop when its band is known and its upper bound is at or below
 `continuation_cost` (0.005): it is fulfilled, either because it stands at its
 target (`"at_target"`, the forecast then exactly 0) or because it has stopped
 moving for long enough that more is unlikely (`"stopped_moving"`). Otherwise it
-is lacking. `uncertainty_alpha` (0.05) sets the certainty of the band, and the
-`SETTINGS` are `continuation_cost`, `uncertainty_alpha`, `first_share` and
-`stopped_paying_share` (both below), each to be tuned. `continuation_cost` sets how long the root goes on without
+is lacking. That a measure has stopped moving is read from the goes made, and
+goes of one way of working say nothing of another: 36 searches by hand that
+found nothing once stopped a root at nothing established, with no Episode ever
+built. So short of its target a measure says stop only when no way of working
+is left (`"ways_left"`): of work by hand, having an Episode built and running
+one, each that is open and can be chosen is expected to add,
+with one more go, no more than `stopped_paying_share` of the starting value
+(below). A way never tried stands at the starting value, so a root is never
+stopped short of its target with a way of working it can choose untried. A run
+can be chosen once a design that did not fail is in the record. `uncertainty_alpha` (0.05) sets the certainty of the band, and the
+`SETTINGS` are `continuation_cost`, `uncertainty_alpha`, `first_share`,
+`first_share_goes` and `stopped_paying_share` (all three below), each to be tuned. `continuation_cost` sets how long the root goes on without
 gain: with goes of equal length, about 35 from nothing established and 25 from
 0.8.
 
@@ -1591,23 +1704,32 @@ band, whether it is known and why not, what is left to the target, whether it
 says stop and how it is fulfilled, and the way of the latest go that raised it).
 
 Each way the root works by, `"observed"`, `"calculated"`, `"simulated"`,
-`"child"`, `"situation"`, `"design"` and `"refine"`, and its work by hand, the
+`"child"`, `"situation"` and `"design"`, and its work by hand, the
 commands it carries out and the entering of their task scores
 (`"by_hand"`), has its own record, for steering only and never the stop. An enter
 is an attempt of the way it names, a run an attempt of `"child"`, a design of
-`"design"` and a refine of `"refine"` (what the designing and refining Episodes
-earn is part of the credit, so those goes add to it), and sussing out an item
+`"design"` (what the designing Episode earns is part of the credit, so those
+goes add to it), and sussing out an item
 and a carried-out command that was the first use of one (its outcome names it
 under `"first_use_of"`) attempts of `"situation"`, which uses nothing up; other
 registered goes are attempts of no way. The record of a way holds its goes, how
 many added credit, what they added to the credit (credit after less before, a
 zero and a fall included), what they added to each measure's established, and
-what one more is expected to add, `"expected_gain"`. That is the library's
-accumulation estimator (`numeric_control_library/accumulation.py`) on the way's
+what one more is expected to add, `"expected_gain"`. That is the accumulation
+formula of the library (`numeric_control_library/accumulation.py`) on the way's
 own goes, with what was left to earn before each of them and what is left now,
 starting from `first_share` (0.25) of what was left before its first go: a way
 that keeps earning nothing loses what it is expected to add, and one that
-earned lifts it. A way never tried is expected to add what that starting value
+earned lifts it. The starting value stands for `first_share_goes` (2.6) goes,
+where the library's stands for one, so the root's estimator writes the formula
+out: after n goes that added nothing a way stands at `first_share_goes /
+(first_share_goes + n)` of where it started. A search by hand adds nothing
+until it finds what it looks for, and a way that never gained is read as
+stopped paying (below) after 50 goes. Time is real here as it is for the stop:
+each go counts for the time it took, in goes by hand (its seconds over the mean
+seconds of a go by hand; one where either is not known), so having an Episode
+built for as long as thirty goes by hand take, with nothing added, counts as
+thirty goes that added nothing. A way never tried is expected to add what that starting value
 alone gives, `first_share` of what is left now, and is shown as not yet tried;
 a way that is closed has no expectation and is shown closed, with why. Each way
 also has the seconds one use takes, the goes leading up to it included.
@@ -1680,7 +1802,7 @@ yield estimator expects of it (`"expected_gain"`), its cost, uses left and the
 seconds a use has taken, with `"not_tried"` beside them for a way never tried,
 whose expectation is its starting value alone; or `"cannot_yet"` with why and no
 expectation for a way that cannot be chosen yet (running a built Episode before
-one is built, refining before one has run); or, for a way that is closed,
+one is built); or, for a way that is closed,
 `"closed"` with why; and beside them
 `"time_left"`;
 `"episodes_sheet"`; and the last
@@ -1728,11 +1850,7 @@ word for how it came out), what it says it needs, the task scores it brought and
 `"credit_added"`, the credit that run added to the root's; how that run ended,
 `"last_run_ended"`, with `"by"` (its own stop or the time given), `"seconds"` and
 `"after_last_gain"`, the share of those seconds after its credit last rose, and
-nothing more; once refined,
-`"refined"`: the weights the root gave, the settings changed, where its rule
-stopped the run replayed and where it now stops, the credit kept and the time
-saved, the refining Episode's credit, and what it reported relevant about the
-Episode; and `"worth"`, its design's share and its best refine). What the yield
+nothing more; and `"worth"`, its design's share). What the yield
 estimator expects is its own `fit` on the record the stop rule read, with this
 go added as begun (`as_of_now`).
 
@@ -1799,12 +1917,16 @@ thing every result is about), `conditions` (each condition on what counts,
 "kind": "tool" | "data" | "other", "what", "how", "mark"}`, and `"seen_in":
 {"command", "file", "chars", "text"}` for an item the root saw in what a command
 printed, and `"can_show"`, `"covers"` and `"leaves_out"` when the item holds
-them, which its `read_from_parent` keeps) and `time`
-(`{"allowed": seconds or null, "elapsed": seconds}`). Its `TOOLS` bind
+them, which its `read_from_parent` keeps), `time`
+(`{"allowed": seconds or null, "elapsed": seconds}`) and `pass_in` (what the
+root would give the Episode under `"given"` when it runs it, with real values;
+the real go of each version, every try and the scripted goes are sent them,
+beside what code adds, and what code adds wins on a name both hold). Its `TOOLS` bind
 `ask_model`, the four file tools, `look_up_examples`, every check,
-`passes_on_what_matters`, `tests_after_change`, `grade_all` and the clock as
-`"now"`. It is a parent too:
-its `msg_to_child` and `read_from_child` serve its tries. Every go's outcome, whatever it did, holds
+`passes_on_what_matters`, `tests_after_change`, `grade_all`, the clock as
+`"now"`, and `save_version`, `attach_evidence` and `tie_real_runs` from
+`version_tree`. It is a parent too:
+its `msg_to_child` and `read_from_child` serve its real goes and tries. Every go's outcome, whatever it did, holds
 `"started"` and `"ended"`, the clock's readings when the go began and when its
 step had finished; the model is not shown them.
 
@@ -1812,9 +1934,13 @@ step had finished; the model is not shown them.
 `choice` of every answer and, in the `anyOf` branch each choice falls
 in, the pieces that choice's check requires (`REQUIRED_PIECES`: a write's
 `file` and `text`, a patch's `file`, `old` and `new`, a read's `file`, a
-search's `pattern`, a lookup's `about`, a check's six made-up inputs, nothing more for a try); and code carries it
-out with the file tools, or, for a try, commissions a short real run; it runs no
-command itself:
+search's `pattern`, a lookup's `about`, a check's six made-up inputs, a
+replay's `settings`, nothing more for a try); and code carries it out with the
+file tools, or, for a try, commissions a longer real run; it runs no command
+itself. Any answer may also hold `"open"`, the part of the folder the next go
+shows in full, and `"version"`, the number of the version to work from
+(below); a name that is no part, or a number that is no version, refuses
+nothing, and the next view says so in one line:
 
 - `write`: one whole file of the folder (`"file"`, a path inside it, and
   `"text"`); a path outside the folder is an answer that cannot be used.
@@ -1827,13 +1953,24 @@ command itself:
   item of the situation was seen in.
 - `search`: the lines that hold `"pattern"`, in the folder, the working folder
   or the examples (`"where": "examples"`, read-only), in files whose names fit
-  `"name"`.
+  `"name"`. No file holds the prebuilt tests, so a pattern that holds the name
+  of one is answered with what that test does, one short paragraph a test
+  (`task_search.py`): recorded runs showed a designing Episode search its
+  working folder for a failing test's name about ninety times across twelve
+  runs, finding nothing each time.
 - `lookup`: one call of `look_up_examples(about)`
   (`episode_support/example_lookup.py`), which ranks the registered example
   Episodes by the words of `"about"` found in each one's card, words in its
   name, title or subject before words in what it is for, and returns at most 5
-  cards, each with why it came back and its files, to be read or searched with
-  `"where": "examples"`. It asks no model. Examples live in
+  cards, the most alike first, each with why it came back and its files, to be
+  read or searched with `"where": "examples"`. The first comes with the text of
+  its own files besides (`"texts"`; not those of an Episode folder nested in it),
+  each line with its number as a read gives it, and they are shown from then on
+  as the example files read are (below). In every designing run of a benchmark
+  round and in six live runs a lookup was followed by one read a go of the
+  files of the example most alike, six to nine goes that earned nothing before
+  the first write; one run was ended by its stop rule with nothing written. It
+  asks no model. Examples live in
   `episode_support/example_episodes/<name>/`, each with a card in
   `example_episodes/index.json`; an example that is another's child lies inside
   its parent's folder. One worked parent and child is registered:
@@ -1844,16 +1981,30 @@ command itself:
   `grader_measurements` and `filled_pairs`, pairs of summaries the second of
   which fills one more need), and code tries the folder with the checks on them.
   Code keeps these inputs and uses them again after every later change.
-- `try`: a short real run of the folder as it stands, made the way the refining
-  Episode makes its test runs. The folder is copied into `children.folder`
-  under its name and the go returns a commission of it with a time: the
-  design's first try is given `FIRST_TRY_SECONDS` (1), which the runner, ending
-  a run given a time between goes once the time has passed, turns into exactly
-  one real go; every later try is given `TRY_SECONDS` (240). The run is sent
-  the message the root's code will send a run of it (`msg_to_child`, through
-  `run_message`, the function the check `needs_come_back` builds its message
-  with). A folder that does not load is not run: the go says so under
-  `"not_tried"` and does nothing. A try is an action for the yield estimator.
+- `try`: a longer real run of the version it works from, given `TRY_SECONDS`
+  (240), the Episode's own choice when one go is not enough to see what the
+  folder does. The folder is copied into `children.folder` under its name, its
+  files are put in a place of their own in the folder's store for the reading
+  of the run (`versions.UNDER_TRY`), and the go returns a commission of it with
+  that time. The run is sent the message the root's code will send a run of it
+  (`msg_to_child`, through `run_message`, the function the check
+  `needs_come_back` builds its message with, and the pieces of `pass_in`). A
+  folder that does not load is not run: the go says so under `"not_tried"` and
+  does nothing. A try is an action for the yield estimator.
+- `replay`: the folder's stop rule walked again under other `"settings"`
+  (values for keys of its `SETTINGS`, put over those it runs under), through
+  its own `fit` and `should_stop`, over every recorded real run of the versions
+  that share the code of the version it works from: its tries, its real goes
+  and the root's runs of the folder (`task_replay.py`, with `settings_replay`).
+  Each run is said in one line: how it really ended, where its last gain was,
+  and where these settings would have ended it, with the share of what it
+  earned that this keeps and of its time that saves; one line sums the runs
+  up. A replay cannot show what goes that were never made would have earned,
+  so a run that earned nothing shows nothing, and settings that would stop a
+  run later than its own rule did are said not to stop it within the record.
+  The step changes nothing and adds no credit; its evidence goes onto the
+  version it worked on. Settings worth keeping are written to the folder's
+  settings file with a write, which is saved as a version like any change.
 
 A write's or patch's outcome keeps what its file tool answered under `"tested"`,
 beside `"error"`. After every write or patch that changed the folder the
@@ -1870,7 +2021,8 @@ some, `passes_on_what_matters` among them once it gave `commands`. A read, a
 search or a lookup changes nothing and is not checked again; what it returned is in its
 outcome and stays shown, for the latest try of each distinct thing, while all of
 them together fit `RETURNED_SHOWN` (30,000 characters; past it the ones tried
-longest ago are no longer shown, whole and never cut). A search returns the
+longest ago are no longer shown, whole and never cut); a read of an example's
+file is not among them, since every one stays shown (below). A search returns the
 lines it found with their count, and says so when it holds lines back. So the designing Episode's next go is shown,
 need by need, which need did not come back and why, from the very message and
 reader the root will use. Then the folder is graded as it stands, with the
@@ -1878,6 +2030,57 @@ sheets of the time before (`grade_all`, called through `tools`, so every ask is
 recorded), so an element nothing of which changed keeps its sheet. A check go is
 followed by grading too. So every go changes or confirms the credit at once, and
 the folder handed back has been checked and graded as it stands.
+
+**Versions.** Every change is a version of the folder in its tree
+(`version_tree.py`, above), kept in `.versions/<name>/` beside it
+(`task_versions.py`, `versions.py`). A step that needs the folder on disk (a
+change and its tests, a read or a search of it, a check, a try) works on the
+version the answer named under `"version"`, or else on the version worked
+from, which code checks out first. After the step, a change that changed the
+folder is saved as a version made from the version it built on
+(`save_version`), and what the go learned of it (its tests, checks and sheets)
+is added to that version's evidence (`attach_evidence`); what a real run of it
+showed is added when the run has ended. Then the best-judged version is checked
+out again, so between goes the folder on disk holds the best version, which is
+what its parent is handed. A version's score is the one the credit gives,
+worked out from that version's own evidence alone: a real share is never
+carried over from another version, and a version never run counts 0 there.
+Versions stand in four tiers, whatever their scores: a version that is ready
+(as the report decides it, below); then one that had a real run that did not
+fail; then one never run; last one whose every real run failed. A version whose
+run failed outright was once handed on over a version that ran. Within a tier
+the higher score comes first, and of equal scores the version made last. Once
+the design has made a check, a version checked on older made-up inputs, or
+before any, ranks below the versions checked on the latest. The model is shown
+the versions under VERSIONS OF THE FOLDER, one line a version (what it was made
+from, what changed, how many tests fail, what its real runs did, its score,
+and which is ready, best and worked from), what was tried from the version it
+works from, and a line when its last change scored lower than where it
+started. A revision continues the tree of the folder it revises
+(`continue_from`); on the first go of a design whose folder holds files no
+version holds, those are saved first as the version the design began from, and
+the runs of the folder its record holds that no designing Episode commissioned
+(the root's runs of it) are tied to the versions they ran (`tie_real_runs`).
+
+**The real go of each version.** The scripted tests play the folder with
+made-up tool output; only a real go shows what its model really answers and
+what its command really prints. So when a change has been saved as a version
+that is whole, of which a scripted go could be made, and that has no real go of
+its own yet (`real_go_due.py`), the go that saved it also commissions one real
+go of it (`task_real_go.py`), given `REAL_GO_SECONDS` (0.001), the least time
+above 0, which the runner, ending a run given a time between its goes once the
+time has passed and always making the first go, turns into exactly one go
+(`real_go_request.py`). The designing Episode chooses nothing for it. It is sent
+the same message as a try, and its reading is kept on that version, with the
+go as it happened (`real_go_shown.py`): what its model was shown and answered,
+or the words its own check refused the answer with; each command that ran, how
+it ended and the first lines it printed; what the go added to the summary; and
+the report it would send had it ended there. A longer run is shown one line a
+go. The model sees both under REAL GO OF THE VERSION YOU WORK FROM. A version
+that already has a real go of its own is never due another, so going back to an
+earlier version costs nothing. A real run that failed is never handed to
+`read_from_child`, so its failure reaches the store at the next go
+(`failures_kept`).
 
 **What a try keeps.** When the run has ended, `read_from_child` keeps what
 `tests_of_real_run` read of it, with how many goes it made, the seconds they
@@ -1888,8 +2091,12 @@ try: a finished go is never made again, so a continued run takes the reading
 from the recorded outcome; a go cut off after its child's run ended is made
 again with that run taken as the record holds it, and `read_from_child` reads
 those same goes and report again, with no model, clock or command, from the
-folder no go has changed since: the same reading, and the run is not made
-again. A run that failed is kept as its failure, with no real share.
+files of the version the run ran, put in a place of their own in the folder's
+store since the folder itself is left at the best-judged version: the same
+reading, and the run is not made again. That version is named by the identity
+of those files, and what the run showed is added to its evidence. The same way
+serves the real go of each version. A run that failed is kept as its failure,
+with no real share.
 
 **Credit.** The scoring sheet's credit (`credit.scoring`, worked out in the
 summary, so a try moves it too): the latest element sheets, with the code
@@ -1899,8 +2106,7 @@ checks as one more column, the share of this design's checks passed
 `commands` (left out before, never counted as nothing), and four measured
 columns `"static"`, `"scripted"`, `"real"` and `"criteria"`, each the share the
 tests give that level: static and scripted from the tests after the latest
-change, real from the latest real run, kept after later changes until another
-try; criteria is how far the folder carries what its request hands over (the
+change, real from the latest real run of that very version; criteria is how far the folder carries what its request hands over (the
 subject, the conditions, what must come back, what it is built around) and
 whether its report tells apart what its parent must choose between. A level
 with no share (its tests not yet made, or no real run) counts as 0.0, not left
@@ -1914,7 +2120,8 @@ column is there (`criteria_fraction` in `episode_graders.SETTINGS`, one third,
 to be tuned), and no other column makes up for it. With every column full the
 most is 2 ** 18.75 - 1, about 440,871; a folder whose elements and
 checks are all full but which was never tested or tried has 2 ** 4.5 - 1,
-about 21.6.
+about 21.6. Each version is scored so from its own evidence, and the design's
+credit is the score of its best-judged version (above).
 
 **Yield estimator.** Designing a folder is a job with a finite target, so the
 estimator is the library's completion estimator
@@ -1922,7 +2129,7 @@ estimator is the library's completion estimator
 `p = log(1 + credit) / log(1 + most)`, `most` the scoring sheet's with every
 column full, the levels and criteria included, so each column adds its own part; it
 runs from 0 to 1, and 1 is the target. Every action (a write, a patch, a check,
-a read, a search or a try) is observed with the signed rise of progress it made, a fall
+a read, a search, a lookup, a try or a replay) is observed with the signed rise of progress it made, a fall
 included, at its real time: the seconds from the start of the record's first go
 to the end of the action, so a quick read weighs as the short time it took.
 Time is read in the mean span of an action (`MEAN_SPAN`: the time from the
@@ -1943,16 +2150,69 @@ after them, at the same pace, add nothing, the rule ends the design at the
 eighteenth of them; thirty such gaining writes reach the target and stop there.
 
 **What its model is shown.** Nobody else reads the folder for it, and it keeps
-nothing between goes but its summary, so every go it is given the whole text:
-what an Episode is, the question, what the Episode is to be built around and
-the time when the message gave them (with that the child's task reaches them
-through the library's run_command and that the root hands the
-child the same list under `"given"` → `"situation"`), the contract of a folder
-from `PARTS`, what each check sees, the library tools described from their own
-signatures and the first paragraph of their docstrings, each element with its
-questions, and the folder's files as the last go left them, every file whole and
-none cut to a length, since writing one file needs the others in front of it
-and a file shown only in part was read again, go after go. Under WHAT ITS
+nothing between goes but its summary, so every go it is given what that go
+needs (`task_parts.py`). A request that held every file whole, every grader's
+question and every section of the words was, at go 30 of a real run, about
+170,000 characters, most of it about parts the go was not working on. So the
+folder is shown as a checklist of its parts: one line for its files as a whole
+(how many of the eight every Episode needs are written, and of the two for
+children when one is, and which parts have something to address), then one
+line a part, with its marker first, then its state worked out by code (written,
+loads, where a file does not parse, questions met, tests with something against
+it, how many of its tests are not made on the folder as it stands). What a
+part's line holds back is what the tests and graders say against it, never its
+files: every file of the folder written stands whole on every go (below). The
+marker is worked out by code from what the line knows and says no more:
+`TO WRITE` when a file of the part is not written; `3 TO ADDRESS` when the
+part, open, lists that many things against it (a sentence a test said of one
+of its files, a grader's question answered against it, a file that does not
+load; for the folder as a whole also a check not passed and a real run that
+failed); `NOT ALL SHOWN` when nothing shown is against it but what some tests
+or graders said is left out after a refusal; `NOT ALL TESTED` when nothing is
+against it but some prebuilt test that reads its files (`folder_tests.TESTS`),
+or a grader with a question on it, is not made on the folder as it stands (a
+real test counts only from a real run with no change since); `DONE` when
+every one is made and nothing is against it. The children's part with nothing
+written is `NOT WRITTEN, ONLY WITH CHILDREN`, and the folder as a whole before
+any check `NOT CHECKED YET`; a test that waits for the runs of children is one
+of a part only while the folder holds a message to or from children. A part's
+line once ran to several clauses that all had to be read to tell what was
+left to do; with the marker first, the state of every part is taken in at a
+glance, and a clause the marker says (not judged yet, no test made yet, no
+check made yet, nothing against it) is left out. A line once also said, for a
+part not open, what its files define (the names of its functions and constants,
+the keys it reads, sets and returns); with every file whole on screen that said
+nothing the text does not, and it was dropped. One part is open in full: its files whole,
+each line with its number, the graders' questions answered against it with the
+lines quoted and why (those answered its way only as a count), every sentence the
+tests say of its files with, under a sentence of a test that failed, the lines
+of what it saw, the example's file like it when one was read or a lookup
+brought it, and, with the
+stop rule, the library's entry about its ready stop rules while the folder has
+no stop rule or one of its own (`library_entries.relevant_to_design`). The
+folder as a whole is a part too: its checks with what they saw, what was
+measured, its tests with the share of each level and those not made, the
+graders' sheets and the scoring sheet, and the made-up inputs of the latest
+check. The message puts the long material first and what the next choice turns
+on last: the example files, the folder's other files, the part open, the versions
+and the real go, what its reads returned, what it has tried, an answer refused,
+what was asked, and the checklist (`task_parts.view`). Laid out so, three live
+runs on real design requests had the folder whole at go 13 against 17 with the
+checklist and what was asked first, credit at go 25 of about 66,000 against
+7,200, and half as many reads and searches. The part open is the one the latest
+answer named under `"open"`; without one, the part its step wrote, patched or read, the folder as a whole after a
+check or a try, and after a search, a lookup or a read of the working folder
+the part that was open. Code imposes no order and refuses no part. The words
+are split the same way: each section goes with every go, with the parts it is
+about, or under the condition it applies to (the measures a parent counts;
+children, when the folder holds a message to or from them), and nothing is
+reworded. The words hold what an Episode is, the question, what the Episode is
+to be built around and the time when the message gave them (with that the
+child's task reaches them through the library's run_command and that the root
+hands the child the same list under `"given"` → `"situation"`), the contract of
+a folder from `PARTS`, what each check sees, the library tools described from
+their own signatures and the first paragraph of their docstrings, and each
+element with its questions. Under WHAT ITS
 PARENT NEEDS BACK, NEED BY NEED it is shown each need with its measure when it
 has one, that the root hands the same list under `"given"` → `"needs"` in every
 run's message and asks for every need by name, that the folder offers one piece
@@ -1982,30 +2242,62 @@ as they stand, a child that grades its own measurements with a
 library test and reports the sheet as `{"measure", "sheet", "go"}`, and a grader
 of a folder's own for a kind of result no library test covers. Of each check it
 is shown whether it passed and why, and what one that did not pass saw when that
-is short. It is shown how its folder was last graded: for each element the
-questions answered against it first, with the lines quoted and why, then a line
-for each answered its way; and the scoring sheet; what `passes_on_what_matters`
-measured; under WHAT THE TESTS FOUND, the sentences by file of
-the latest static and scripted tests, each with the name of the test that said
-it, then those of the latest real run with how
-many goes it made, how it ended and how many changes were made to the folder
-since, and the tests not made yet with what each needs (or why one could not be
-made); under WHAT YOU HAVE TRIED, a list worked out from its outcomes on every
+is short. Below the part open come the versions and the real go of the
+version it works from (above); what its reads, searches, lookups and replays
+returned, the latest try of each (above), and of a file read in parts each part
+read, once: a part whose lines an earlier part holds adds no second copy; then,
+under WHAT YOU HAVE TRIED, a list worked out from its outcomes on every
 go, never a history cut to its last goes: one line for each distinct thing tried
-(a file written or patched, a place read, a search by its place, pattern and
-name filter, a lookup by the examples it returned, the checks, the tries, the
-answers that could not be used), with how many times and what came of the
-latest (the credit its goes added and the tests newly met or still failing; a
-read found or not found; a search's lines), the latest tried last, so a read
-that failed stays there as failed and a repeat raises a count and adds no line;
-then one line for each kind of step with its goes and what they added; and what
-its reads, searches and lookups returned, the latest try of each (above). Its
+(a file written or patched, a file read, whatever lines of it were asked for, a
+search by its place, pattern and name filter, a lookup by the examples it
+returned, the checks, the tries, the answers that could not be used), with how
+many times and what came of the latest (the credit its goes added and the
+tests newly met or still failing; a read found, with its lines, or not found;
+a search's lines; a lookup, how many files of its first example it brought
+whole), the latest tried last, so a read that failed stays there as
+failed and a repeat raises a count and adds no line; then one line for each
+kind of step with its goes and what they added. Every file of the folder written is shown on every go, whichever
+part is open, whole as it stands in the version worked from, each line with its
+number: those of the part open with it, the others under THE OTHER FILES OF THE
+FOLDER, before the part open (`task_parts.folder_files_kept`); so a read of one
+is not shown a second time among what the reads returned. When only the part
+open showed its file, a read of another file opened that one's part and took
+the first off the screen: three live designing runs, each with every example's
+file kept on screen, wrote two to four of eight files and then read two files of
+their own folder in turn (one 35 times) until their stop rule ended them. Asked
+again live at a recorded go of one, five asks of five read the file not shown;
+with the folder's other written file shown too, four of five wrote or fixed a
+file. Every
+example Episode's file read, and every file a lookup brought, is shown on every
+go, whichever part is open, each as its latest read or lookup left it, whole,
+with its lines' numbers, a file brought and then read once: the one like the
+part open with that part, the others under THE EXAMPLE FILES YOU HAVE READ (A
+LOOKUP BROUGHT, or A LOOKUP BROUGHT OR YOU HAVE READ, as they came; THE OTHER
+EXAMPLE FILES ... when the part open shows one), the one brought latest last,
+right after the folder it writes, before the folder's other files
+(`task_parts.examples_kept`). A part's line says of the example's file like it
+whether it was read or a lookup brought it. In a round of real runs an example's file was
+shown only while the part it is like was open, and a read of an example's file
+opens that part, so a read of the example's `task.py` took its `goal.py` off
+the screen: 85 designing runs wrote no whole folder, 958 of their 1,600 goes
+read again a file already read in the run, and one read each of two files six
+times in 19 goes and was stopped with nothing written. Asked again live at a
+recorded go of that run, the view as sent and the view with a marker on every
+line each had five asks of five read an example's file again; with every
+example's file it had read kept on screen, four of five wrote `goal.py`. A
+test or check whose message names a line of a file says that line's words with
+it (`file_tools.line_said`): in a real run a designing Episode told only
+"TypeError at task.py line 160", shown its file without numbers and nothing
+of the lines it then read, read around that line 26 times; replayed with the
+line quoted and its reads shown, none of eight asks read it again and four
+patched that line. Its
 words tell how a designed Episode's go is one step: it may ask its model for the
 next step with `ask_model` and carry one step out with `run_command` or a file
 tool, keeping a whole output in a file and, in its summary, where that file is
-and the lines the next choice needs, and that its
-yield estimator weighs a go that only looks less than one that tried and
-gained nothing.
+and the lines the next choice needs; and that its stop rule is the few lines
+of `yield_estimator.py` that bind one of the library's ready rules, which reads
+the credits and the seconds of every go, so its task writes nothing for it but
+`"nothing_done"` on a go that did nothing.
 
 **Its report** holds `episode`, `ready` and `levels`, and nothing else. `episode`
 is the name of the folder; `levels` the share of each level of the prebuilt
@@ -2022,33 +2314,6 @@ Every check's result, every grader's sheet and the scoring sheet stay with this
 Episode, as does the trial itself with what was made up and what it produced.
 The root keeps the report under that Episode's `"design"` as facts to weigh,
 not a verdict.
-
-## The refining Episode: `root/refine_child/`
-
-The root's other own child, a sister of the designing Episode that the root may
-commission at any go: it settles the numbers of one built Episode's stop rule,
-the `SETTINGS` of its `yield_estimator.py`, so that its next run in this task
-stops soon after its credit stops coming and not before. It accepts `episode`,
-`folder` and `message`, and may be given `run` (where the Episode's last ended
-run is kept, `{"record", "run"}`) and `refine_for`; it offers `settings`
-and `about_the_episode`. It reads that run's goes itself from the record
-(`settings_replay.recorded_run`), replays them under other settings with
-`settings_replay.replay_settings`, may give the Episode short
-test runs, sent the message it was given, and writes the settings it takes into
-the Episode's settings file, so every later run of that Episode in this task,
-under the same name, runs under them; nothing carries between tasks. Its credit
-is the share, from 0 to 1, of what there was to gain on the record that the
-settings it took gained, scored by the root's weights. Of a test run it reports
-only what is relevant: that the Episode is broken, earned nothing in the time
-given, or needs something, each with its evidence.
-
-The root's `msg_to_child` gives it the request's pieces as they stand and asks
-for every piece it offers; its `read_from_child` takes the report as it stands
-and the credit the refining Episode ended with (its last go's `credit_after`).
-The root's summary records the refine under the Episode it named, never as a
-run of an Episode of its own; the root's credit counts its credit as that
-Episode's best refine, and its yield estimator registers the go as an attempt
-of `"refine"`.
 
 ## Running a tree and reading its record
 
@@ -2083,7 +2348,8 @@ starts with a `message` event that names the run and go that commissioned it
 (`parent_run`, `parent_go`) and ends with one `report`, or, when it failed, with
 a `failed` event holding the words the parent received. Between them come its
 `tool_call` and `tool_return` (`go`, `call`, `tool`, and `arguments`, or
-`returned` or `raised`), `go`, `credit`, `fit` and `stop` events. A parent's
+`returned` or `raised`, with `rejected` beside `raised` when it carries a
+refused answer), `go`, `credit`, `fit` and `stop` events. A parent's
 `commission` event shows what a go commissioned, and each `taken` event what it
 took from one child's report. Children run at once have their events
 interleaved, each under its own `run`.

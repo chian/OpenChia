@@ -99,13 +99,16 @@ def ready(summary: dict[str, Any]) -> tuple[bool, str]:
 
 
 def final_to_parent(summary: dict[str, Any], asked: list[str]) -> dict[str, Any]:
+    # The folder handed on is the best-judged version, so the report says what is known of that version; a summary
+    # with no version yet is read as it is.
+    handed = summary.get("handed") or summary
     found: dict[str, Any] = {}
     not_settled: dict[str, str] = {}
     if "episode" in asked:
         found["episode"] = summary["given"]["name"]
     if "levels" in asked:
-        found["levels"] = dict(summary["levels"])
+        found["levels"] = dict(handed["levels"])
     if "ready" in asked:
-        is_ready, said = ready(summary)
+        is_ready, said = ready(handed)
         (found if is_ready else not_settled)["ready"] = said
     return {"found": found, "not_settled": not_settled, "needs": []}

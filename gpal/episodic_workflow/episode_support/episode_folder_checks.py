@@ -45,6 +45,7 @@ from gpal.episodic_workflow.episode_support import clock, printed_numbers, stati
 from gpal.episodic_workflow.episode_support.file_tools import (
     LINES_AT_ONCE,
     MATCHES_AT_ONCE,
+    line_said,
     patch_file,
     read_file,
     search_files,
@@ -53,6 +54,7 @@ from gpal.episodic_workflow.episode_support.file_tools import (
 from gpal.episodic_workflow.episode_support.episode_folder_checks_commands import cannot_read, given_as
 from gpal.episodic_workflow.episode_support.model_asking import Rejection, ask_model
 from gpal.episodic_workflow.episode_support.printed_numbers import ROW_KEYS, row_forms
+from gpal.episodic_workflow.episode_support.stop_rules import ROUNDING, declared_most
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
 from method_loop.episode_folder import EpisodeFolder, EpisodeFolderError, folder_paths_in, loaded
 # The same rules a run applies to a message, a report and a fit result, so a
@@ -618,6 +620,28 @@ def _made_up(gains: list[float]) -> list[dict[str, Any]]:
     return record
 
 
+def _past_the_most(folder: EpisodeFolder, record: list[dict[str, Any]], go: int) -> bool:
+    """Whether the made-up credit at go ``go`` of ``record`` is above the most the folder's stop rule declares
+    (``stop_rules.declared_most``). No run's credit is, and a rule that refuses it there is right to: the record has
+    run past what the rule was declared for, as ``stop_rule_reading`` reads such a refusal."""
+    declared = declared_most(folder.settings)
+    if declared is None or not 1 <= go <= len(record):
+        return False
+    most = declared[1]
+    return any(_finite(record[go - 1][key]) and record[go - 1][key] > most * (1 + ROUNDING) for key in ("credit_before", "credit_after"))
+
+
+def _walk_made_up(folder: EpisodeFolder, record: list[dict[str, Any]]) -> dict[str, Any]:
+    """``_walk`` of a record this check made up: where the rule went wrong on a made-up credit above its declared
+    most, the record ended there (``"past_the_most_at"``), and nothing went wrong."""
+    walked = _walk(folder, record)
+    at = len(walked["each_go"]) + 1
+    if walked["wrong"] is not None and _past_the_most(folder, record, at):
+        walked["wrong"] = None
+        walked["past_the_most_at"] = at
+    return walked
+
+
 def _longest(records: dict[str, list[Any]]) -> int:
     return max((len(record) for kind_records in records.values() for record in kind_records), default=0)
 
@@ -697,7 +721,7 @@ def _after_gains_end(folder: EpisodeFolder, records: dict[str, list[Any]]) -> tu
     failures: list[str] = []
     for times in _GAINS_THAT_END:
         gain = times * smallest
-        walked = _walk(folder, _made_up([gain] * gaining + [0.0] * after))
+        walked = _walk_made_up(folder, _made_up([gain] * gaining + [0.0] * after))
         stopped = walked["stopped_at"]
         seen.append(
             {
@@ -754,25 +778,34 @@ def _gains_or_count(folder: EpisodeFolder, records: dict[str, list[Any]]) -> tup
     named = ", ".join(str(level) for level in levels)
 
     fitted_somewhere = False
+    # The fits are compared up to the length at which a made-up credit passes the most the rule declares.
+    compared = length
     for count in range(1, length + 1):
-        try:
-            fits = [_fit_on(folder, probe[:count]) for probe in probes]
-        except EpisodeFolderError as error:
-            wrong = f"at go {count}: " + " ".join(error.problems).rstrip(".")
-            seen["wrong"] = wrong
-            return seen, [f"On the records whose every go gained {named} the estimator went wrong {wrong}."]
+        fits = []
+        for probe in probes:
+            try:
+                fits.append(_fit_on(folder, probe[:count]))
+            except EpisodeFolderError as error:
+                if _past_the_most(folder, probe, count):
+                    break
+                wrong = f"at go {count}: " + " ".join(error.problems).rstrip(".")
+                seen["wrong"] = wrong
+                return seen, [f"On the records whose every go gained {named} the estimator went wrong {wrong}."]
+        if len(fits) < len(probes):
+            compared = count - 1
+            break
         fitted_somewhere = fitted_somewhere or any(fit_result["fitted"] for fit_result in fits)
         if all(fit_result == fits[0] for fit_result in fits):
             seen["same_fit_at_lengths"].append(count)
-    walks = [_walk(folder, probe) for probe in probes]
+    walks = [_walk_made_up(folder, probe) for probe in probes]
     seen["stopped_at"] = [walked["stopped_at"] for walked in walks]
 
     failures: list[str] = []
-    if fitted_somewhere and len(seen["same_fit_at_lengths"]) == length:
+    if fitted_somewhere and compared and len(seen["same_fit_at_lengths"]) == compared:
         seen["fit_answers_only_to_the_count"] = True
         failures.append(
             f"fit gave the same result on records whose every go gained {named}, at every length from 1 to "
-            f"{length} goes: it depends only on how many goes there are, not on the credits in the record."
+            f"{compared} goes: it depends only on how many goes there are, not on the credits in the record."
         )
     failures.extend(
         f"On the record whose every go gained {level} the estimator went wrong {walked['wrong']}."
@@ -935,14 +968,12 @@ async def built_around_used(
     in a command's text. An item is used when its mark stands in one of the
     folder's own files or, given the made-up ``message`` and ``outcomes``
     a_go_can_be_made takes, in what the same two dry goes handed a tool (a
-    command, a file's text, what a model is shown). The parent hands the
-    same list under "given", as "situation", in the message of every run of
-    the folder, and a run whose message gives a piece the folder does not
-    accept is refused, so the folder's ACCEPTS must list it too. Passed when
-    every item's mark is found and ACCEPTS lists "situation". Seen: for each
-    item its name, its mark, the files that hold it and whether a trial go
-    handed it on; whether trial goes were made; and whether it accepts
-    "situation".
+    command, a file's text, what a model is shown). Passed when every item's
+    mark is found. Seen: for each item its name, its mark, the files that
+    hold it and whether a trial go handed it on; whether trial goes were
+    made; and whether its ACCEPTS names "situation", the list the parent
+    hands under "given" in the message of every run (a piece ACCEPTS does not
+    name is taken too, so that is not judged).
     """
     items = [item for item in situation if isinstance(item, Mapping)]
     outcomes = list(outcomes)
@@ -989,17 +1020,13 @@ def _built_around_used(
     missing = [each for each in seen_items if not each["found_in"] and not each["handed_on_in_a_trial_go"]]
     unmarked = [each["name"] for each in seen_items if not each["mark"]]
     where = "the folder's own files" + (" or in what a trial go handed its tools" if said is not None else "")
-    not_accepted = (
-        f'Its read_from_parent does not accept "{SITUATION}", and its parent hands it that list under "given" in the '
-        f'message of every run, so every run of it would be refused: add "{SITUATION}" to ACCEPTS.'
-    )
     if not missing:
         used = (
             f"The mark of every item it was asked to be built around stands in {where}: "
             + "; ".join(f"{each['name']} ({each['mark']!r})" for each in seen_items)
             + "."
         )
-        return _result(accepts, tried, seen, used if accepts else f"{used} {not_accepted}")
+        return _result(True, tried, seen, used)
     words = [
         f"The folder does not use {', '.join(each['name'] for each in missing)}: "
         + "; ".join(f"the mark {each['mark']!r} of {each['name']}" for each in missing if each["mark"])
@@ -1013,8 +1040,6 @@ def _built_around_used(
         "Build the task around them: its words to its model say what each is and how it is used, and the commands "
         "it runs use it, so every use holds its mark."
     )
-    if not accepts:
-        words.append(not_accepted)
     if not_made is not None:
         words.append(f"No trial go was made: {not_made}")
     return _result(False, tried, seen, " ".join(words))
@@ -1294,7 +1319,8 @@ def _keys(value: Any) -> str:
 def _said(folder: EpisodeFolder, exc: Exception, file: str) -> str:
     """Which file of the folder, at which line, raised ``exc`` and what it raised."""
     raised = _raised_in(exc, folder.path)
-    return f"{f'{raised[0]} line {raised[1]}' if raised else file} {_raised(exc)}"
+    where = f"{raised[0]} line {raised[1]}{line_said(folder.path / raised[0], raised[1])}" if raised else file
+    return f"{where} {_raised(exc)}"
 
 
 def _broke(folder: EpisodeFolder, exc: Exception, file: str, reads: str, holder: str, value: Any) -> str:
@@ -1673,6 +1699,7 @@ async def _dry_go(folder: EpisodeFolder, summary: dict[str, Any]) -> tuple[dict[
             raised=f"{type(exc).__name__}: {exc}",
             file=raised[0] if raised else None,
             line=raised[1] if raised else None,
+            reads=line_said(folder.path / raised[0], raised[1]) if raised else "",
         )
     else:
         if isinstance(returned, dict):
@@ -1757,7 +1784,7 @@ def _go_words(seen: dict[str, Any], labels: dict[str, str], stood_in: dict[str, 
                 "dry go, so the check ended it at the next call; whether it would have returned later is not seen"
             )
         if "raised" in each:
-            at = f"{each['file']} line {each['line']}" if each["file"] else "code outside the folder"
+            at = f"{each['file']} line {each['line']}{each.get('reads', '')}" if each["file"] else "code outside the folder"
             wrong.append(f"go raised {each['raised']} at {at}")
             forms.update(stood_in[call["tool"]] for call in each["calls"] if call["tool"] in stood_in)
         if "returned_instead" in each:
@@ -1826,7 +1853,7 @@ async def a_go_can_be_made(path: str | Path, message: Any, outcomes: list[Any]) 
     ``"cannot_read"``, what could not be read and what the shell or Python
     made of it, in words) and either ``"returned"``, the keys of the dict go
     returned, ``"returned_instead"`` what it returned that is not a dict, or
-    ``"raised"`` with the folder's ``"file"`` and ``"line"``. A go the check
+    ``"raised"`` with the folder's ``"file"`` and ``"line"`` (and ``"reads"``, that line's words). A go the check
     ended has ``"kept_calling"``, ``{"calls", "tools"}``, how many calls it
     made and how many of each tool, and its ``calls`` hold each different call
     once. Passed when in both every call fits, every command reads, and go

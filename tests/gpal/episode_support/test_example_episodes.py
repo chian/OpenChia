@@ -143,8 +143,10 @@ def test_the_parents_report_holds_one_entry_for_each_folder_never_one_for_each_r
 
 
 def _record(credits, seconds=30.0):
+    """A record as the runner hands it to fit: each go's credits and the seconds it took, beside an outcome that holds
+    no time."""
     return [
-        {"go": go + 1, "credit_before": before, "credit_after": after, "outcome": {"started": 1000.0 + go * seconds, "ended": 1000.0 + (go + 0.9) * seconds}}
+        {"go": go + 1, "credit_before": before, "credit_after": after, "outcome": {}, "seconds": seconds}
         for go, (before, after) in enumerate(zip(credits, credits[1:]))
     ]
 

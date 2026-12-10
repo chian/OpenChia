@@ -223,3 +223,29 @@ def test_a_replay_changes_neither_the_goes_nor_the_settings_it_is_given(estimato
     replayed(estimator, given, settings, ran=dict(estimator.SETTINGS))
 
     assert (repr(given), repr(settings)) == before and settings_replay.STILL_GAINING > 0
+
+
+def test_a_replay_of_a_rule_that_counts_a_go_by_its_real_time_stops_where_the_real_run_stopped():
+    from gpal.episodic_workflow.episode_support.stop_rules import open_search
+
+    rule = open_search(initial_expectation=1.0, score_resolution=0.2)
+    # Credit comes at the first go; after four short goes, every go takes six times as long and adds nothing.
+    credits = [0.0, 1.0, *[1.0] * 14]
+    seconds = [10.0] * 4 + [60.0] * 11
+    recorded = [
+        {"go": number, "credit_before": before, "credit_after": after, "outcome": {}, "seconds": took}
+        for number, (before, after, took) in enumerate(zip(credits, credits[1:], seconds), start=1)
+    ]
+
+    def stopped(entries):
+        """Where the runner's walk stops: fit on the record so far, as the runner hands it, then should_stop."""
+        for count in range(1, len(entries) + 1):
+            fitted = rule.fit(entries[:count], dict(rule.SETTINGS))
+            if fitted["fitted"] and rule.should_stop(fitted, dict(rule.SETTINGS)):
+                return entries[count - 1]["go"]
+        return None
+
+    real = stopped(recorded)
+    # The rule reads the seconds: read as goes of equal length, the same record stops elsewhere.
+    assert real is not None and real != stopped([{**go, "seconds": None} for go in recorded])
+    assert replay(rule, recorded, rule.SETTINGS)["stopped_at"] == real

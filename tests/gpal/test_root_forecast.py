@@ -136,7 +136,7 @@ def test_a_way_not_yet_tried_is_expected_to_add_its_starting_share_of_what_is_le
     ways = fitted["ways"]
     start = SETTINGS["first_share"] * fitted["left_to_earn"]
     assert fitted["left_to_earn"] > 0
-    for way in ("simulated", "child", "design", "refine", "situation"):
+    for way in ("simulated", "child", "design", "situation"):
         assert ways[way]["uses"] == 0 and ways[way]["open"] and ways[way]["expected_gain"] == pytest.approx(start), way
     assert ways["calculated"]["expected_gain"] != pytest.approx(start)
 
@@ -308,11 +308,36 @@ def test_the_root_is_never_stopped_while_a_scarce_use_that_can_be_made_is_left()
     assert not any(_stop_points(_idle(_named(submissions=3, asking_spends=False))))
 
 
-def test_the_root_is_stopped_once_its_measure_stops_moving_with_nothing_scarce_left_or_once_its_time_is_used_up():
-    # Nothing scarce: stopped when the measure says stop.
-    points = _stop_points(_idle(_named()))
-    stopped = _fit(_idle(_named())[: points.index(True) + 1])
-    assert all(line["stop"] for line in stopped["measures"].values())
+# A go of each way of working that adds nothing.
+GO_OF = {
+    root_estimator.BY_HAND: {"choice": "carry_out", "command": "ls", "exit_code": 0, "output": "a\n"},
+    root_estimator.DESIGN: {"choice": "design", "episode": "fit_model", "commissioned": []},
+    root_estimator.CHILD: RUN,
+}
+
+
+def _until_no_way_is_left(goes, a_go=1.0, most=600):
+    """``goes`` carried on with goes that add nothing, each of the first way of working still left, until none is: a
+    go by hand of ``a_go`` seconds, a go of any other way as long as thirty of them."""
+
+    goes = list(goes)
+    while left := _fit(goes)[root_estimator.WAYS_LEFT]:
+        assert len(goes) < most, left
+        goes.append((GO_OF[left[0]], 0.0, a_go if left[0] == root_estimator.BY_HAND else 30 * a_go))
+    return goes
+
+
+def test_the_root_is_stopped_once_its_measure_stops_moving_with_no_way_of_working_left_or_once_its_time_is_used_up():
+    # Nothing scarce, and runs that add nothing for long: the measure has stopped moving, but no Episode was had built
+    # by this root, so a way of working is left and it is not stopped.
+    idle = _idle(_named())
+    assert not any(_stop_points(idle))
+    assert root_estimator.DESIGN in _fit(idle)[root_estimator.WAYS_LEFT]
+    # Stopped once none is left: every measure then says stop.
+    carried_on = _until_no_way_is_left(idle)
+    stopped = _fit(carried_on)
+    assert all(line["stop"] for line in stopped["measures"].values()) and root_estimator.should_stop(stopped, dict(SETTINGS))
+    assert not root_estimator.should_stop(_fit(carried_on[:-1]), dict(SETTINGS))
     # Scarce uses left and the time used up: stopped at the go that used it up, the measure still lacking.
     timed = _idle(_named(submissions=3, seconds=20.0))
     points = _stop_points(timed)
@@ -320,10 +345,10 @@ def test_the_root_is_stopped_once_its_measure_stops_moving_with_nothing_scarce_l
     # The go that saw the time used up began when the time allowed had passed; the go before it, before then.
     assert sum(took for _, _, took in timed[:first]) >= 20.0 > sum(took for _, _, took in timed[: first - 1])
     assert not _fit(timed[: first + 1])["measures"]["accuracy"]["stop"]
-    # Once every submission is spent it stops too.
+    # Once every submission is spent it stops too, when no way of working is left.
     spent = _idle(_named(submissions=1))
     spent.insert(1, (SUBMIT, 0.0, 1.0))
-    assert any(_stop_points(spent))
+    assert root_estimator.should_stop(_fit(_until_no_way_is_left(spent)), dict(SETTINGS))
 
 
 def test_a_go_on_which_nothing_could_happen_is_still_no_observation():
@@ -338,8 +363,9 @@ def test_a_go_on_which_nothing_could_happen_is_still_no_observation():
 
 def _accumulation_written_out(record, settings):
     """The calculated way's expectation written out from the accumulation formula: the first go is taken to earn
-    first_share of what was left before it, and the rate is that plus what the way's goes held at most, over what was
-    left before its first go and before each of its goes; times what is left now."""
+    first_share of what was left before it, which stands for first_share_goes goes, and the rate is that plus what the
+    way's goes held at most, over what was left before its first go (as many times) and before each of its goes; times
+    what is left now."""
 
     limit = root_credit.most([MEASURE])
     goes = [entry for entry in record if entry["outcome"].get("choice") == "enter"]
@@ -348,7 +374,8 @@ def _accumulation_written_out(record, settings):
     for entry in goes:
         running += entry["credit_after"] - entry["credit_before"]
         held = max(held, running)
-    rate = (settings["first_share"] * lefts[0] + held) / (lefts[0] + sum(lefts))
+    stands_for = settings["first_share_goes"]
+    rate = (stands_for * settings["first_share"] * lefts[0] + held) / (stands_for * lefts[0] + sum(lefts))
     return rate * max(limit - record[-1]["credit_after"], 0.0)
 
 
@@ -439,17 +466,19 @@ def test_the_root_is_not_stopped_the_moment_its_only_tried_way_closes():
     assert not root_estimator.should_stop(fitted, dict(SETTINGS))
 
 
-def test_ways_never_tried_keep_their_starting_expectation_and_do_not_hold_off_the_stop_once_the_measure_stops_moving():
-    stops = [root_estimator.should_stop(_fit(_used_up(runs=runs)), dict(SETTINGS)) for runs in range(0, 48)]
-    assert not stops[0] and stops[-1]
-    first = stops.index(True)
-    assert all(stops[first:])
-    # Stopped while ways never tried are still open and expected to add their starting share of what is left: the
-    # stop reads the measures alone.
-    fitted = _fit(_used_up(runs=first))
-    assert fitted["left_to_earn"] > 0
+def test_a_way_of_working_never_tried_holds_off_the_stop_short_of_the_target_and_a_way_of_entering_never_tried_does_not():
+    # Runs and looks that add nothing, however many: a design was never tried, so the root is not stopped.
+    assert not any(root_estimator.should_stop(_fit(_used_up(runs=runs)), dict(SETTINGS)) for runs in range(0, 48, 4))
+    waiting = _fit(_used_up(runs=44))
+    design = waiting["ways"][root_estimator.DESIGN]
+    assert design["uses"] == 0 and root_estimator.DESIGN in waiting[root_estimator.WAYS_LEFT]
+    assert design["expected_gain"] == pytest.approx(SETTINGS["first_share"] * waiting["left_to_earn"])
+    # Once no way of working is left it is stopped, while the ways of entering a score never tried are still open and
+    # expected to add their starting share of what is left: those record what work brought, and hold nothing off.
+    fitted = _fit(_until_no_way_is_left(_used_up(runs=44), a_go=5.0))
+    assert fitted["left_to_earn"] > 0 and not fitted[root_estimator.WAYS_LEFT]
     for way in (root_estimator.CALCULATED, root_estimator.SIMULATED):
         line = fitted["ways"][way]
         assert line["uses"] == 0 and line["open"], way
         assert line["expected_gain"] > 0 and line["expected_gain"] == pytest.approx(SETTINGS["first_share"] * fitted["left_to_earn"]), way
-    assert all(line["stop"] for line in fitted["measures"].values())
+    assert all(line["stop"] for line in fitted["measures"].values()) and root_estimator.should_stop(fitted, dict(SETTINGS))

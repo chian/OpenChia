@@ -54,7 +54,8 @@ def test_a_folder_that_requires_what_the_roots_code_never_gives_is_refused_befor
     assert not found["passed"]
     refused = found["seen"]["message_refused"]
     assert any(line.startswith("'word' is required by") and "as a piece under 'given'" in line for line in refused)
-    assert any(line.startswith("'needs' stands under 'given'") for line in refused)
+    # "needs", which the folder's ACCEPTS does not name, is taken: only what it requires and is not given is refused.
+    assert not any(line.startswith("'needs'") for line in refused)
 
 
 def test_a_folder_that_takes_the_message_and_whose_trial_report_a_run_takes_passes_found_or_not_settled():

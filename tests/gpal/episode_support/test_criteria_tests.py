@@ -411,12 +411,17 @@ def test_a_parents_credit_that_reads_its_childs_report_as_it_came_is_not_compare
 
 
 def test_a_message_the_folder_refuses_leaves_the_scripted_tests_not_made_and_says_why(tmp_path):
-    refuses_subject = FILES["messages/read_from_parent.py"].replace('"subject": "the subject", ', "")
+    # A piece ACCEPTS does not name is taken; a piece REQUIRED that the message does not give is refused.
+    requires_topic = (
+        FILES["messages/read_from_parent.py"]
+        .replace('"situation": "the tools",', '"situation": "the tools", "topic": "what is looked for",')
+        .replace("REQUIRED = ()", 'REQUIRED = ("topic",)')
+    )
 
-    result = made_for(write_folder(tmp_path, {"messages/read_from_parent.py": refuses_subject}))
+    result = made_for(write_folder(tmp_path, {"messages/read_from_parent.py": requires_topic}))
 
     scripted = [found for found in result["tests"] if found["level"] == "scripted"]
-    assert scripted and all(found["met"] is None and "subject" in found["why_not"] for found in scripted)
+    assert scripted and all(found["met"] is None and "topic" in found["why_not"] for found in scripted)
     assert result["by_level"]["files"]["made"] > 0
 
 
@@ -509,3 +514,52 @@ def test_the_result_is_json_storable_and_holds_no_line_a_tool_returned(tmp_path)
     for go in ON_THE_THING:
         for line in go["calls"][1]["returned"]["output"].splitlines():
             assert line not in real
+
+
+# -- what a test not met saw ------------------------------------------------------------------------------------------
+
+
+def test_a_planted_line_dropped_by_the_summary_is_shown_with_the_go_that_returned_it_and_the_pieces_the_summary_holds(tmp_path):
+    result = made_for(write_folder(tmp_path, {SUMMARY_FILE: KEEPS_A_COUNT}))
+
+    planted = f"planted evidence 2: {CONDITION['quoted_from_task']}"
+    for test in PLANTED_TESTS:
+        seen = "\n".join(row(result, test, "female_mice")["seen"])
+        # The line planted, the outcome that held it, and the pieces of the summary after it, none of which holds it.
+        assert planted in seen and 'held it under "output"' in seen and "outputs, goes" in seen, (test, seen)
+    assert "Your report" in "\n".join(row(result, "planted_line_reaches_report", "female_mice")["seen"])
+    # A row that is met shows nothing.
+    assert all(found["seen"] == [] for found in result["tests"] if found["met"] is not False)
+
+
+def test_a_file_that_does_not_carry_a_criterion_shows_the_telling_words_it_lacks(tmp_path):
+    result = made_for(write_folder(tmp_path, {GOAL_FILE: SILENT_GOAL}))
+
+    (seen,) = row(result, "goal_carries_it", "female_mice")["seen"]
+    assert "GOAL and RESULT" in seen and all(word in seen for word in telling_words(CONDITION["quoted_from_task"]))
+
+
+def test_what_a_criteria_test_saw_reaches_the_folder_tests_under_the_file_its_sentence_names(tmp_path):
+    from gpal.episodic_workflow.episode_support import folder_tests
+
+    result = asyncio.run(folder_tests.tests_after_change(write_folder(tmp_path, {SUMMARY_FILE: KEEPS_A_COUNT}), MESSAGE, None))
+
+    entry = result["results"]["criteria_carried_in_scripted_goes"]
+    assert entry["share"] < 1.0 and SUMMARY_FILE in entry["by_file"]
+    assert any("planted evidence" in line for line in entry["seen"][SUMMARY_FILE])
+    assert len(entry["seen"][SUMMARY_FILE]) <= 5 and len(set(entry["seen"][SUMMARY_FILE])) == len(entry["seen"][SUMMARY_FILE])
+
+
+@pytest.mark.parametrize("changed", [{}, {SUMMARY_FILE: KEEPS_A_COUNT}, {GOAL_FILE: SILENT_GOAL, TASK_FILE: SILENT_TASK}])
+def test_what_a_criteria_test_saw_changes_no_row_or_share(tmp_path, monkeypatch, changed):
+    from tests.gpal.episode_support.test_tells_apart import _without_what_was_seen
+
+    shown = made_for(write_folder(tmp_path / "shown", changed))
+    _without_what_was_seen(monkeypatch)
+    unshown = made_for(write_folder(tmp_path / "unshown", changed))
+
+    def judged(result):
+        return [{key: value for key, value in found.items() if key != "seen"} for found in result["tests"]]
+
+    assert judged(shown) == judged(unshown) and shown["by_level"] == unshown["by_level"] and shown["by_file"] == unshown["by_file"]
+    assert all(found["seen"] == [] for found in unshown["tests"])

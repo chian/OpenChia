@@ -29,6 +29,8 @@ def internal_summary(given, outcomes):
         "for": given["for"],
         "folder": given["folder"],
         "counts_only_if": {"subject": given.get("subject", []), "conditions": given.get("conditions", [])},
+        # What else the parent passed, under its own names, as it came: shown to the model at every go.
+        "passed": dict(given.get("passed", {})),
         "tried": list(tried.values()),
         # A search's lines, whole, until a go has read them; then only the lines found are kept.
         "to_read": to_read,

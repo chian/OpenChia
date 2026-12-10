@@ -5,8 +5,9 @@ shown the contract of a folder to choose by: write one whole file of the
 folder, patch one file of it, read a file (of the folder, of the working
 folder, or the file an item was seen in) or search for the lines that hold a
 pattern, each carried out by code with the library's file tools, look up the
-registered example Episodes like the one being designed (whose files a read or
-search then takes, in the examples place, which nothing writes), or check the
+registered example Episodes like the one being designed (bringing the files of
+the most alike whole; a read or search takes any of their files, in the
+examples place, which nothing writes), or check the
 folder on made-up inputs. What a write or patch wrote, changed or removed is
 seen by code, from the folder as the last go left it and the folder after, and
 kept in its outcome. As soon as a go has changed the folder, code checks the
@@ -31,23 +32,27 @@ value of those inputs, since the sheets go up to the parent). An
 element nothing of which has changed since it was last judged keeps its sheet.
 The scoring sheet that combines the sheets, with the checks as one more
 column, is the credit (see credit.py). The outcome keeps the sheets and the
-scoring sheet, and the next go shows them: for each element the questions
-answered against the folder, with the lines quoted and why.
+scoring sheet, and the next go shows, with the part open, the questions
+answered against its files, with the lines quoted and why.
 So every change moves or confirms the credit at once, and the folder handed back
 has always been checked and graded as it stands. A read, a search or a lookup
-changes nothing: what it returned is in its outcome, and what the latest try of
-each distinct thing returned is shown on every go after it, until together they
+changes nothing: what it returned is in its outcome. Every file of the folder
+written stands whole on every go (task_parts.folder_files_kept), so a read of
+one is not shown again; every example's file read or brought by a lookup is
+shown on every go, whole as it was last brought (task_parts.examples_kept); what the latest try of
+each other thing returned is shown on every go after it, until together they
 pass RETURNED_SHOWN characters and the ones tried longest ago give way, whole.
 Every go is shown in the list of what was tried (see the internal summary):
 one entry for each distinct thing, with how many times and what came of it,
 and for each kind of step what its goes have added. The prebuilt tests of the library (``folder_tests``) are made by themselves
 after every change, through tools["tests_after_change"]: the static and
 scripted tests that change triggers, the results of the others kept from the
-time before. A try is a short real run of the folder as it stands: the folder
-is copied among this Episode's own children and the go returns a commission
-of it with a time, FIRST_TRY_SECONDS the first time (which the runner turns
-into one real go) and TRY_SECONDS after; read_from_child keeps what the tests
-read of that run. What the tests found is shown by file, and their shares by
+time before. A change saved as a new version that is whole and of which a
+scripted go could be made gets one real go of its own, commissioned by the go
+that made the change (task_real_go); a try is a longer real run of the folder
+as it stands, given TRY_SECONDS: the folder is copied among this Episode's own
+children and the go returns a commission of it; read_from_child keeps what the
+tests read of each run, with the run as it happened. What the tests found is shown by file, and their shares by
 level are three columns of the credit, the real run's the heaviest.
 The model is asked with the form of one answer (ANSWER_FORM), which goes to the
 model service with the question. An answer that cannot be used makes a go that
@@ -70,10 +75,12 @@ one go further back is left out; with none left, the run fails, and its parent
 is told why. Nothing is changed in what is sent to get it past the refusal.
 
 The model keeps nothing between goes but what this Episode's summary holds, so
-every go it is given the whole text: what an Episode is, the question, the
-contract of a folder, and the folder's files as the last go left them, read by
-code from the record (see the internal summary), so a go made again after a cut
-shows what it showed before. Of each check it is shown whether it passed and
+every go it is given what that go needs, read by code from the record (see the
+internal summary), so a go made again after a cut shows what it showed before:
+the words every go needs, the question, a checklist of the folder's parts as the
+last go left them, one part open in full with its share of the words, and
+every other file of the folder written, whole (task_parts). The part open is the one the latest answer named under "open", or
+else the one its step worked on. Of each check it is shown whether it passed and
 why, and what a check that did not pass saw when that is short; the record
 keeps all of it. Every word this Episode says to the model is its own and lives
 here, so it can be tuned without touching any other Episode. What must match
@@ -113,15 +120,16 @@ from gpal.episodic_workflow.episode_support.file_tools import LINES_AT_ONCE
 from gpal.episodic_workflow.episode_support.model_asking import RefusedByFirewall, Rejection
 from gpal.episodic_workflow.episode_support.outcome_words import COULD_NOT_LOOK, NOT_LOOKED, NOTHING_THERE
 from gpal.episodic_workflow.episode_support.statistical_tests import TESTS
+from gpal.episodic_workflow.episode_support.version_tree import continue_from
 from method_loop.episode_folder import PARTS, PARTS_FOR_CHILDREN, problems
 
 from gpal.episodic_workflow.episode_support.report_reading import needs_words
 
 from .credit import CHECKS, MEASURES_CHECK, NEEDS_CHECKS, OWN_GRADER_CHECK, SITUATION_CHECK, checks_of, scoring
 from .task_checks import TRIED, reported
+from .task_search import told
 from .messages.internal_summary import (
     BROUGHT_BY,
-    ENDED,
     LEFT_OUT_GOES,
     MOVES_CREDIT,
     counted,
@@ -132,14 +140,30 @@ from .messages.internal_summary import (
     part_loads,
     source_folder,
 )
-from .messages.msg_to_child import message_of
+from .messages.internal_summary_parts import EXAMPLES_READ, FOLDER_PARTS, OPEN, OPEN_PART, READ_IN_PARTS
+from .messages.msg_to_child import request_of
+from .task_parts import NOT_SHOWN, SHEETS_NOT_SHOWN, instructions, outside_parts, view
+from .task_real_go import failures_kept, real_go_block, with_real_go
+from .task_replay import admit_replay, replay_step
+from .task_versions import MOVED_PATHS, changed_files, on_version, put_under_try, versioned
+from .versions import (
+    CHECKED_ON,
+    LAST_CHANGE,
+    NO_SUCH_VERSION,
+    SUMMARY_KEYS,
+    VERSION,
+    VERSIONS,
+    VERSIONS_AT_START,
+    WORKING,
+    WORKING_AT_START,
+    block,
+)
 from .yield_estimator import most
 
 ROLE = "design_child.choice"
 
-# The time a try gives a real run of the folder, in seconds. The runner ends a run given a time between its goes once
-# the time has passed, so the first try's single second is exactly one real go: one real go before many.
-FIRST_TRY_SECONDS = 1.0
+# The time a try gives a real run of the folder, in seconds; the one real go of each new version is code's
+# (task_real_go). The runner ends a run given a time between its goes once the time has passed.
 TRY_SECONDS = 240.0
 
 # The checks that need nothing but the folder, made after every change even before any check go.
@@ -164,8 +188,8 @@ CHECK_LINES = {
     "a_go_can_adjust": "a trial go calls the library's ask_model, so it can look at what came back and adjust "
     "(before any check go, only what TOOLS binds).",
     SITUATION_CHECK: "the mark of each thing the Episode is to be built around stands in its files or in what a trial go "
-    'hands its tools, and its ACCEPTS lists "situation", which its parent gives in every run\'s message (made when your '
-    "parent named such things).",
+    'hands its tools; whether its ACCEPTS names "situation", which its parent gives in every run\'s message, is shown, '
+    "not judged (made when your parent named such things).",
     "runs_its_own_chain": "read_from_parent, internal_summary, credit and final_to_parent driven in the order a run "
     "drives them, each reading what the one before wrote.",
     "a_go_can_be_made": "one go of the task with stand-ins for its tools: every call fits what its tool takes, every "
@@ -229,7 +253,10 @@ NAME_MEANINGS = {
         "def should_stop(fit_result, settings) -> bool: reads what fit returned and nothing else; it is not asked "
         "until fit answers fitted True, and its True is the only thing that ends the Episode"
     ),
-    "ACCEPTS": "dict piece -> meaning: what the message that commissions this Episode may give it",
+    "ACCEPTS": (
+        "dict piece -> meaning: the pieces it knows by name that the message that commissions this Episode may give "
+        "it; a piece it does not name is taken too"
+    ),
     "REQUIRED": "tuple of the pieces of ACCEPTS a message must give",
     "read_from_parent": "def read_from_parent(message) -> dict: what it was given",
     "internal_summary": (
@@ -278,7 +305,7 @@ IMPORTS = "import"
 EXCERPTS: dict[str, tuple[str, tuple[str, ...]]] = {
     "credit": (f"{EXAMPLE_CHILD}/credit.py", ()),
     "read_from_child": (f"{EXAMPLE_PARENT}/messages/read_from_child.py", ("read_from_child",)),
-    "stop_rule": (f"{EXAMPLE_CHILD}/yield_estimator.py", (IMPORTS, "SETTINGS", "TARGET", "CLOCK", "_receipts", "fit", "should_stop")),
+    "stop_rule": (f"{EXAMPLE_CHILD}/yield_estimator.py", ()),
     "kept_between_goes": (f"{EXAMPLE_CHILD}/messages/internal_summary.py", ()),
     "report": (f"{EXAMPLE_CHILD}/messages/final_to_parent.py", ()),
     "asking": (f"{EXAMPLE_CHILD}/task.py", ("_line_with_found", "FORM", "_asked")),
@@ -471,7 +498,7 @@ You are writing one Episode's folder: {folder}
 That is where Episode folders are kept, not the run's working folder the Episode will act in, so nothing you write in the folder names it: the Episode finds its files in the working folder by paths from there.
 Your work is the files of that one folder, one step a go: you read, search, write or change them, and you cannot run a command. A try has the system run the folder for a short time: it loads the folder, sends it the one message from its parent, runs its goes one after another, after every go reads its credit, fits its estimator and asks its stop rule, and when the stop rule ends it or its time is up, it is read by the tests. Your parent's runs of it are made the same way.
 
-What earlier goes did is in the folder's files, each shown below as the last go left it, and what came of it is below too: what you have tried and what it returned, what the tests found and what code saw when it last checked the folder. As soon as a go writes or changes a file, the tests that change triggers are made, code checks the folder as it stands, and then the graders judge it (THE GRADERS). The tests and checks try the folder's own functions with tools that run nothing; only a try runs it for real. Some checks need nothing but the folder; the others try its functions on made-up inputs, once a check go has given some. What each check sees:
+What earlier goes did is in the folder's files, each file written shown below whole as the last go left it, one part open with what the tests and graders say against it and every other part as one line, and what came of it is below too: what you have tried and what it returned, what the tests found and what code saw when it last checked the folder. As soon as a go writes or changes a file, the tests that change triggers are made, code checks the folder as it stands, and then the graders judge it (THE GRADERS). The tests and checks try the folder's own functions with tools that run nothing; only the real go code makes of each new version, and a try, run it for real. Some checks need nothing but the folder; the others try its functions on made-up inputs, once a check go has given some. What each check sees:
 {checks}
 So write each function to be tried on its own: for example, credit called on two made-up summaries, one further along than the other, gives the further one more.
 """
@@ -506,10 +533,10 @@ Credit that rises with the work reads the measured result's value, so that a bet
     + """A parent's credit reads what its children's reports brought, never how they ran. The example's parent takes from a child's report one word for its whole run, with what it holds, and keeps one line for that run: the child as it was sent, the word, what it holds. Its credit reads those lines, and its model is shown each with the credit it added:
 """
     + textwrap.indent(SHOWN["read_from_child"], "    ")
-    + """The stop rule ends the Episode by its own evidence. Most Episodes have a finite target: pieces to settle, files to get through, a score with a known best. For those the library has an estimator, which expects less of the next go the less is left and the longer the goes have added nothing. yield_estimator.py of the example's child follows, without its FORMULA. A folder with a finite target takes it as it stands, with TARGET the most its credit can be and a FORMULA that says this in its own words, and its task puts "started" and "ended" in the outcome of every go, each read with the library's now (from gpal.episodic_workflow.episode_support.clock import now, bound in TOOLS as "now"):
+    + """The stop rule ends the Episode by its own evidence, and the library gives it ready-made: yield_estimator.py is the few lines that bind one of three rules from gpal.episodic_workflow.episode_support.stop_rules. finite_target(target=...) is for a job done once the credit reaches a known most (pieces to settle, files to get through); bounded_quality(most=...) for a quality with a declared best a run may never reach (an accuracy, a share of tests passed); open_search(initial_expectation=..., score_resolution=...) for credit with no known most (things found), both numbers in the credit's own units. Each reads the credits and the seconds the runner records for every go, so the task writes nothing for it but "nothing_done" on a go that did nothing; a credit above the declared most is refused and the run fails there. How long a run is given without a gain is set by the rule's numbers. yield_estimator.py of the example's child follows:
 """
     + textwrap.indent(SHOWN["stop_rule"], "    ")
-    + """An open search with no known most fits a formula of its own to the size of its recent gains, and keeps hoping while gains keep coming, however small beside the first. Whatever the rule, it ends an Episode that never earns anything, and estimator_behaviour says at which go: weigh that number against what one go is, since an Episode whose go runs a long measuring command and whose rule ends it at go 40 runs it forty times over nothing. The settings are in the units of the Episode's own credit. A counter in disguise is no estimator, whatever it is called: a stop after so many goes without gain whatever came before, a mean over the last few goes, a least or a greatest number of goes.
+    + """Whatever the rule, it ends an Episode that never earns anything, and estimator_behaviour says at which go: weigh that number against what one go is, since an Episode whose go runs a long measuring command and whose rule ends it at go 40 runs it forty times over nothing. A counter in disguise is no estimator, whatever it is called: a stop after so many goes without gain whatever came before, a mean over the last few goes, a least or a greatest number of goes.
 
 A child Episode knows its goal and what its message gives it, and nothing else. What helps it choose well is what its parent knows that its question needs: what is asked for and how it will be judged, where things are in the run's working folder, what was tried before and what came of it. A revised design is a new Episode under a new name, with a fresh record, and knows nothing of the earlier one unless its files or its message say so.
 Its message's "settle" and "for" say what its parent needs settled and what it will do with the result, and the root puts in "for" that a step which uses up something finite or cannot be undone is the root's to take. read_from_parent keeps both, as the example's child does, and the task shows them to the model in every ask, with the sentence that the Episode takes no such step.
@@ -543,9 +570,9 @@ What the example's child keeps from go to go, and the report it makes of that; m
 )
 
 FORMS = """\
-A message to an Episode is {"settle": what the sender needs settled, "for": what it will do with the result, "asked": [names of pieces of the receiver's OFFERS], "given": {piece: value, for pieces of the receiver's ACCEPTS}}.
+A message to an Episode is {"settle": what the sender needs settled, "for": what it will do with the result, "asked": [names of pieces of the receiver's OFFERS], "given": {piece: value, every piece of the receiver's REQUIRED among them}}. The receiver's ACCEPTS names the pieces it knows by name, and a piece it does not name is taken too.
 A report from an Episode is {"found": {piece: value}, "not_settled": {piece: why it could not be settled}, "needs": [{"what": what is needed, "why": why}]}, with those three parts and no other. Every asked piece is in "found" or in "not_settled", and every piece reported is in OFFERS. It is sent once, when the Episode's stop rule ends it; a report in any other form is refused, and the run that sent it fails.
-A record entry, one for each go, in order: {"go": the go's number, counted from 1, "credit_before": credit before it, "credit_after": credit after it, "outcome": the go's outcome as recorded}.
+A record entry, one for each go, in order: {"go": the go's number, counted from 1, "credit_before": credit before it, "credit_after": credit after it, "outcome": the go's outcome as recorded, "seconds": how long the go took, as the runner measured it}.
 Tools are library functions, bound by name in TOOLS; go calls each as await tools["name"](...) with the arguments THE LIBRARY TOOLS shows, and each returns what its own lines there say: run_command, the file tools and the statistical tests return a dict, ask_model returns what the task's admit function accepted (or raises Rejection), and where_printed returns a list. What belongs to the whole run (the model, the run's working folder, the settings) they fetch for themselves, so a task passes none of it.
 Every Episode acts in the run's working folder, so no Episode needs an absolute path to it: a piece that names a location gives it as a path from the working folder, for example "tok".
 The folder's files are loaded as that Episode's own private package. A file may import another file of the same folder relatively (for example, in task.py: from .credit import credit), and never a file of another Episode; what two Episodes both need is a library tool each binds by name.
@@ -557,7 +584,7 @@ A GO THAT COMMISSIONS CHILDREN
 
 A go does the Episode's own work with its tools, or it commissions children; it never holds a running child. To commission, the go returns its outcome with "commission": a list of {"child": a child's name, "request": {...}}, one or several. For example:
     return {"commission": [{"child": "measure", "request": {"folder": "tok/bpe"}}, {"child": "measure", "request": {"folder": "tok/char"}}]}
-The system then carries the commission out as part of that same go. For each child it makes the one message with msg_to_child(child, summary, request), checks it against what the child accepts, runs the child until its own stop rule ends it (several commissioned together run at once), checks its report, and reads it with read_from_child(child, report, summary, goes). The go's recorded outcome is what go returned without "commission", plus "commissioned": a list holding, for each child, {"child", "request", "taken": what read_from_child took}, or {"child", "request", "failed": in plain words, the Episode, the file where known, and what was seen} when that child's run failed by its own doing (its folder does not load, its message or report is refused, one of its files raises). A failed child does not end its parent: the parent's internal_summary reads "commissioned" from its outcomes, and its next go chooses what to commission next. Credit is read, the record entry made and the estimator fitted after the whole go, the children included.
+The system then carries the commission out as part of that same go. For each child it makes the one message with msg_to_child(child, summary, request), checks it against what the child requires and offers, runs the child until its own stop rule ends it (several commissioned together run at once), checks its report, and reads it with read_from_child(child, report, summary, goes). The go's recorded outcome is what go returned without "commission", plus "commissioned": a list holding, for each child, {"child", "request", "taken": what read_from_child took}, or {"child", "request", "failed": in plain words, the Episode, the file where known, and what was seen} when that child's run failed by its own doing (its folder does not load, its message or report is refused, one of its files raises). A failed child does not end its parent: the parent's internal_summary reads "commissioned" from its outcomes, and its next go chooses what to commission next. Credit is read, the record entry made and the estimator fitted after the whole go, the children included.
 children, the third argument of go, is information only: children.names() lists the child Episodes there are (folders inside the Episode's own folder and inside children.folder, read again before every go); children.folder is the directory where this Episode may write new child Episode folders during this run. It has no way to run, start, wait for, stop or reach a child. An Episode with no children is handed the same object and leaves it alone.
 An Episode that commissions children also has """
     + " and ".join(PARTS_FOR_CHILDREN)
@@ -646,7 +673,7 @@ After every go that writes or changes a file and every check go, as soon as code
 
 Each element's sheet tabulates its questions: each with its kind, its answer and who answered; the principles followed of how many, the violations found of how many; and its share, (principles followed + violations not found) / all its questions. A grader whose answer could not be used fills no share: its sheet says why under "failed".
 
-A scoring sheet then combines the sheets into the design's credit. Each element is a column holding its share, and the code checks are one more column: the share of this design's checks passed when they were last made (a check not yet made counts as not passed). Once a check go has given made-up "commands", passes_on_what_matters is one more: it makes two trial goes of the folder, the second with lines that bear on nothing added to every output, and measures from 0 to 1 how little of those lines the folder hands on (to its model, its outcome, its summary and its report) and how much of what its parent needs still comes back. The prebuilt tests are three more, one for each level: static, scripted and real (WHAT THE TESTS FOUND), each 0 until its tests are made. One more is criteria: how far the folder carries what your request hands over (the subject, the conditions, what must come back) and whether its reports tell apart what its parent must choose between; it is {criteria_fraction} of the credit when every column is full. The columns multiply: credit = (1 + K x share_1) ^ weight_1 x (1 + K x share_2) ^ weight_2 x ... - 1, with K = (1 - epsilon) / epsilon. With the settings as they stand (epsilon {epsilon}, so K = {k}, and weights {weighed}), a full column multiplies the credit by 1 + K to its weight, a column at nothing multiplies it by 1 and erases nothing, and the most, every column full, is {most}. The same share spread over several columns earns more than all of it on one. So what the files say and the checks on made-up inputs are not the whole credit: a folder that passes every check and for which no question is answered its way has {only_checks} of {most}, and one whose every element and check is full but which was never tested or tried has {never_tried}. A grader that failed has its column left out of the scoring sheet: that is not a zero, and it lowers no other column.
+A scoring sheet then combines the sheets into the design's credit. Each element is a column holding its share, and the code checks are one more column: the share of this design's checks passed when they were last made (a check not yet made counts as not passed). Once a check go has given made-up "commands", passes_on_what_matters is one more: it makes two trial goes of the folder, the second with lines that bear on nothing added to every output, and measures from 0 to 1 how little of those lines the folder hands on (to its model, its outcome, its summary and its report) and how much of what its parent needs still comes back. The prebuilt tests are three more, one for each level: static, scripted and real (what the tests found, shown with the folder as a whole), each 0 until its tests are made. One more is criteria: how far the folder carries what your request hands over (the subject, the conditions, what must come back) and whether its reports tell apart what its parent must choose between; it is {criteria_fraction} of the credit when every column is full. The columns multiply: credit = (1 + K x share_1) ^ weight_1 x (1 + K x share_2) ^ weight_2 x ... - 1, with K = (1 - epsilon) / epsilon. With the settings as they stand (epsilon {epsilon}, so K = {k}, and weights {weighed}), a full column multiplies the credit by 1 + K to its weight, a column at nothing multiplies it by 1 and erases nothing, and the most, every column full, is {most}. The same share spread over several columns earns more than all of it on one. So what the files say and the checks on made-up inputs are not the whole credit: a folder that passes every check and for which no question is answered its way has {only_checks} of {most}, and one whose every element and check is full but which was never tested or tried has {never_tried}. A grader that failed has its column left out of the scoring sheet: that is not a zero, and it lowers no other column.
 
 The elements, each with its questions (P a principle, V a violation; "code" where code answers it, or answers it when it can, and "grader" where the grader does; a question marked "when" is asked only then):
 """
@@ -654,15 +681,15 @@ The elements, each with its questions (P a principle, V a violation; "code" wher
 CHOOSING = (
     """\
 You are the Episode that designs one child Episode folder for its parent. Each go of yours is one choice, carried out by code with the library's file tools. Make the one for this go now. A path names a file inside the folder you are designing, as "task.py" or "messages/read_from_parent.py"; with "where": "working_folder" it names one in the run's working folder instead, and an absolute path (the file an item was seen in) is read as it is.
-- write: one whole file of the folder, written as the text you give. As soon as it is written, the prebuilt tests it triggers are made by themselves: static ones read every file without running it, and scripted ones make goes of the folder's own task as a run makes them, its model answered from its own form and its commands with fixed lines; answers_are_shown_written_out reads the answers its words write out. What they found is shown by file under WHAT THE TESTS FOUND. Then code checks the folder: folder_loads, binds_library_tools and a_go_can_adjust always (a_go_can_adjust on the made-up inputs of your most recent check once there are some, and before that only on what TOOLS binds), and the other checks on those made-up inputs, once you have made a check. Then the graders judge the folder, with what the checks saw as their facts (THE GRADERS). So the folder you hand back has been tested, checked and graded as it stands.
+- write: one whole file of the folder, written as the text you give. As soon as it is written, the prebuilt tests it triggers are made by themselves: static ones read every file without running it, and scripted ones make goes of the folder's own task as a run makes them, its model answered from its own form and its commands with fixed lines; answers_are_shown_written_out reads the answers its words write out. What they found is shown file by file, with the part each file belongs to. Then code checks the folder: folder_loads, binds_library_tools and a_go_can_adjust always (a_go_can_adjust on the made-up inputs of your most recent check once there are some, and before that only on what TOOLS binds), and the other checks on those made-up inputs, once you have made a check. Then the graders judge the folder, with what the checks saw as their facts (THE GRADERS). So the folder you hand back has been tested, checked and graded as it stands.
   {"choice": "write", "file": "credit.py", "text": "the whole file"}
 - patch: in one file of the folder, the exact text "old", which stands there once, replaced by "new"; tested, checked and judged as a write is. When "old" is not there, nothing changes and what was wrong is shown on the next go.
   {"choice": "patch", "file": "credit.py", "old": "def credit(summary):", "new": "import math\n\n\ndef credit(summary):"}
 - read: a file, or "lines" of it from "first_line" (at most 400 lines at once), each line shown with its number. Read a file of the working folder, or the file an item was seen in, to write commands from what it says rather than from a guess.
   {"choice": "read", "file": "tool_listing.txt", "where": "working_folder", "first_line": 1, "lines": 120}
-- search: the lines that hold "pattern" (a regular expression), in the folder or with "where": "working_folder" in the run's working folder, in files whose names fit "name" when one is given.
+- search: the lines that hold "pattern" (a regular expression), in the folder or with "where": "working_folder" in the run's working folder, in files whose names fit "name" when one is given. A pattern that holds the name of a prebuilt test is answered with what that test does, since no file holds the tests.
   {"choice": "search", "pattern": "lines in", "where": "working_folder", "name": "*.py"}
-- lookup: the registered example Episodes most like the one you are designing, by the words of "about" found in what each example says of itself. Each comes back with what it settles, when to use it and when not, how a real run showed it works, why it came back, and its files, which a read or search with "where": "examples" takes; nothing can be written there. An example shows a way that worked; it is not your request.
+- lookup: the registered example Episodes most like the one you are designing, by the words of "about" found in what each example says of itself, the most alike first. Each comes back with what it settles, when to use it and when not, how a real run showed it works, why it came back, and its files; the first one's own files come whole with it and stay shown with the example files. A read or search with "where": "examples" takes any of their files; nothing can be written there. An example shows a way that worked; it is not your request.
   {"choice": "lookup", "about": "measure the error of each tokenizer on held-out files"}
 A read, a search or a lookup changes nothing, so the folder is not checked again after it.
 - check: you make up inputs, and code tries the folder as it stands with all the checks on them; you see what it saw, and the graders judge the folder again with what the checks saw on these inputs as their facts. Code keeps these inputs and uses them again after every later change, so a check is worth a go when there are inputs worth trying: the first time, or when the folder's forms have changed so that the inputs no longer fit them, or when there is something the inputs do not yet try. A check with the inputs code already uses, of a folder no go has changed since, shows what you were already shown. The checks:
@@ -682,27 +709,32 @@ A read, a search or a lookup changes nothing, so the folder is not checked again
   credit_rises_with_better: in "better_pairs" you give pairs [first outcomes, second outcomes], two lists of outcomes in the form the folder's go returns, the same but for one measured number, better in the second (an error of 0.142 in the first and 0.131 in the second, say). Code verifies the two differ in that one number only, and does not try a pair that does not; on each pair tried, credit of the summary of the second must be above the first. A credit that only counts that a result exists fails it.
   stop_holds_while_improving: in "improving" you give the outcomes of a run of goes, in order, in which a measured result keeps getting better (an error of 0.0619, 0.0594, 0.0578, 0.0567, say). Code works out each go's credit with the folder's own internal_summary and credit and walks fit and should_stop over that record; they must not stop.
   work_of_a_command_counts: in "commands" you give what the commands of one go of the folder print, in the order it runs them, a measured result among it, each {"command", "exit_code", "output"}, and in "answers" what its model would answer, in the order it asks. One trial go is made on the first go's summary, each command it runs answered with the next of "commands" and each ask with the next of "answers"; the credit with that go's outcome must be above the credit without it. An ask beyond the answers given is refused, so a go that asks its model before its command never reaches the command without them. Code also says how many rows with a sheet the report then holds.
-  built_around_used, only when you were given what the Episode is to be built around: the mark of each item must stand in the folder's files or in what the trial goes hand their tools, and read_from_parent's ACCEPTS must list "situation", since your parent gives that list in the message of every run and a message giving a piece the folder does not accept is refused.
+  built_around_used, only when you were given what the Episode is to be built around: the mark of each item must stand in the folder's files or in what the trial goes hand their tools. read_from_parent should keep "situation", which its parent gives in the message of every run; whether its ACCEPTS names it is shown, not judged.
   own_grader_behaves, only when the folder holds a grader of its own (a file beside task.py that defines grade): in "grader_measurements" you give {"less_sure": ..., "surer": ...}, two made-up sets of what its commands print for that grader, the second the surer. What surer means depends on the kind of result: for the largest error over repeated runs, more runs; for scores over splits, more splits that agree more closely. The sheet must have every part ("test", "measured", "value", "certainty", "certainty_how", "assumptions"), a value that is a number, "measured" an object, a certainty from 0 to 1, be the same twice on the same measurements, be more certain of the surer set, and, for a list, give the same certainty in another order.
   asked_is_offered: the pieces in "asked", the ones the parent will ask the Episode for, are compared with its OFFERS.
   report_is_a_report: final_to_parent is called on each summary in "more_established" and in "unrelated_pairs", with "asked", and what it returns is judged as a run judges a report: exactly "found", "not_settled" and "needs" and no other part, every asked piece in "found" or in "not_settled", a reason for each piece not settled, each need a "what" and a "why", only pieces OFFERS lists, and JSON throughout. A run whose report is refused fails, and its parent receives only that it failed.
   reports_rows, only when you were given "measures": the reports final_to_parent builds from those summaries must hold, in at least one, a row {"measure": one of the measures' names, "value": a number, "go": a whole number from 1, "shown_by": {"command", "line"}}, or a sheet row, the same with "sheet": the sheet a grader returned in place of "value". A plain number such as {"error_on_heldout": 0.142} is not a row, and the parent counts nothing from it. So put the name of a measure the Episode accepts in "given", and give some summaries a measurement to build the row from.
-  needs_come_back, made after every change too: the message your parent's own code builds for a run, from what you were given (every need asked; under "given" only "needs" and, when given, "situation", "measures", "subject" and "conditions"), must be taken by the folder; then one trial go is made, its commands answered with your "commands" and its asks with your "answers", and the report built after it must be one a run takes: every asked need in "found" or, with why, in "not_settled". A folder whose ACCEPTS or REQUIRED names a piece your parent's code does not give is refused on every run: "settle" and "for" are parts of every message of their own, never pieces under "given".
+  needs_come_back, made after every change too: the message your parent's own code builds for a run, from what you were given (every need asked; under "given" only "needs" and, when given, "situation", "measures", "subject" and "conditions"), must be taken by the folder; then one trial go is made, its commands answered with your "commands" and its asks with your "answers", and the report built after it must be one a run takes: every asked need in "found" or, with why, in "not_settled". A folder whose REQUIRED names a piece your parent's code does not give is refused on every run: "settle" and "for" are parts of every message of their own, never pieces under "given".
   credit_rises_with_needs: in "filled_pairs" you give pairs [summary, summary] in the form the folder's internal_summary gives, the second filling one more need. final_to_parent builds the report of each with every need asked, and a pair is tried only when the second answers the needs the first answers and one more; credit must give the second more.
   "given" is what a parent's message would give the Episode: pieces of its ACCEPTS, every one of its REQUIRED among them. "outcomes" are made-up outcomes of its goes, in order, in the form the folder's go returns them. A summary is what the folder's internal_summary would return, so write each in the form that folder's internal_summary gives. A record is a list of entries, one per go in order, counted from 1: {"go": 1, "credit_before": 0.0, "credit_after": 1.0, "outcome": {...a made-up outcome of that go...}}. Make the records up the way you expect runs to go, with outcomes in the form the folder's go returns, since its estimator may read them; an outcome in a record may be cut to the parts the estimator reads.
   {"choice": "check", "asked": ["piece", ...], "given": {piece: value, ...}, "outcomes": [outcome, ...], "more_established": [summary, summary, ...], "unrelated_pairs": [[summary, summary], ...], "records": {"credit_still_coming": [record, ...], "nothing_coming": [record, ...], "nothing_earned_yet": [record, ...]}, "better_pairs": [[[outcome, ...], [outcome, ...]], ...], "improving": [outcome, ...], "commands": [{"command", "exit_code", "output"}, ...], "answers": [answer, ...], "grader_measurements": {"less_sure": ..., "surer": ...}, "filled_pairs": [[summary, summary], ...]}
   The last six may be left out; a check that needs one then says what to give.
-- try: a short real run of the folder as it stands, sent the message your parent's code will send it, with the real model and real commands. The first try is one real go; every later one is given """
+- try: a longer real run of the folder as it stands, sent the message your parent's code will send it, with the real model and real commands, given """
     + f"{TRY_SECONDS:.0f}"
-    + """ seconds. A real run takes real time, so try when the scripted goes go through, and again when a change should show in what it does. The tests read what the run did, shown under WHAT THE TESTS FOUND. A folder that does not load is not run.
+    + """ seconds. Code itself makes one real go of each new version once it is whole and a scripted go of it can be made, and shows it under REAL GO OF THE VERSION YOU WORK FROM: what its model was shown and answered, each command with what it printed, and the report it would send. Try when one go is not enough to see what the folder does. The tests read what the run did, shown with the folder as a whole and, file by file, with the part each file belongs to. A folder that does not load is not run.
   {"choice": "try"}
+- replay: the folder's stop rule walked again under other "settings" (values for keys of its SETTINGS, put over those it runs under) over every recorded real run of the versions that share the code of the version you work from, one line a run: how the run really ended, its last gain, and where these settings would have ended it, with the share of what it earned that keeps and of its time that saves. A replay cannot show what goes that were never made would have earned, so a run that earned nothing shows nothing. To keep settings, write them to yield_estimator_settings.json.
+  {"choice": "replay", "settings": {"continuation_cost": 0.05}}
   A whole check answer, small, for a folder whose question is "which of the three tokenizers in tok/ gives the lowest error on the held-out files" (made-up inputs of this designing Episode's own kind of folder would be no help to you). Its outcomes, summaries and records are in the forms that folder's own go, internal_summary and credit give; yours are in the forms of the folder you are designing:
 """
     + textwrap.indent(CHECK_EXAMPLE, "  ")
     + """
 
-Your credit is the scoring sheet's (THE GRADERS, below): it combines the latest sheet of every element with one more column for the code checks, the share of this design's checks passed when they were last made (a check not yet made counts as not passed), once a check gave "commands" what passes_on_what_matters measured, and the prebuilt tests by level: static and scripted, the shares of the tests after the latest change, and real, the share of the latest real run, kept after later changes until you try again. A level not yet made counts as nothing. What the files say counts least, that its parts fit together more, and what it does in a real run most. No choice comes first: write or patch when there is work to do on the folder, read or search when what you need is in a file, check when there are inputs worth trying, and try when you want to see what the folder does.
-You are shown what you were given, every file of the folder, whole, as the last go left it, with whether it loads, what the tests found by file, the checks made last with what they saw, what the graders found and the scoring sheet, the made-up inputs of your latest check ("made_up", which code uses again after every change), and the list of what you have tried: for each thing, how many times and what came of it, with what the latest read, search or lookup of each returned, and for each kind of step what its goes have added. Use it as the basis for choosing your next step: what a thing tried again and again has come to is the reason to try something else. When an answer of yours could not be used, the go that asked for it did nothing, and what you gave stands with why it was refused under "rejected".
+Your credit is the scoring sheet's (THE GRADERS, below): it combines the latest sheet of every element with one more column for the code checks, the share of this design's checks passed when they were last made (a check not yet made counts as not passed), once a check gave "commands" what passes_on_what_matters measured, and the prebuilt tests by level: static and scripted, the shares of the tests after the latest change, and real, the share of the latest real run of that version. A level not yet made counts as nothing. What the files say counts least, that its parts fit together more, and what it does in a real run most. No choice comes first: write or patch when there is work to do on the folder, read or search when what you need is in a file, check when there are inputs worth trying, and try when you want to see what the folder does.
+Every change you make is saved as a version of the folder: all its files, the version it was made from, and what was learned of it. A change builds on the version you work from; any answer may hold "version": the number of a version, to move to it and work from it, which is how a change is taken back. Your credit is that of the best-judged version, and that version is what your parent is handed.
+You are shown, the long material first and what your next choice turns on last: every other file of the example Episodes you have read or a lookup brought, whole as last read or brought, whichever part is open; every other file of the folder that is written, whole, each line with its number, whichever part is open; one part open in full: its files whole, each line with its number, what the graders found against it with the lines quoted and why, what the tests say of its files, and the file of an example Episode like it that you have read or a lookup brought; what the latest read of the working folder, search, lookup or replay of each thing tried returned, and the list of what you have tried: for each thing, how many times and what came of it, and for each kind of step what its goes have added; what you were given; and last a checklist of the folder's parts: one line for its files (how many of those every Episode needs are written, and which parts have something to address), then one line a part, with its marker first and its state as code worked it out.
+A part's marker, worked out by code, says: [TO WRITE] a file of it is not written; [3 TO ADDRESS] the part, open, lists that many things against it (a test's sentence, a grader's question answered against it, a file that does not load, and for the folder as a whole a check not passed or a real run that failed); [NOT ALL SHOWN] nothing shown against it, but what some tests or graders said is not shown; [NOT ALL TESTED] nothing against it, but some test or grader of it is not yet made on the folder as it stands; [DONE] every test and grader of it made and nothing against it; the children's part with nothing written is [NOT WRITTEN, ONLY WITH CHILDREN], and the folder as a whole before any check [NOT CHECKED YET]. The folder as a whole is a part too: the checks made last with what they saw, what was measured, the latest real run, the tests not made, the scoring sheet and the made-up inputs of your latest check ("made_up", which code uses again after every change). How to settle a part is in these words while that part is open.
+Any answer may also hold "open": the name of a part as the checklist names it, which the next go shows in full, for example {"choice": "search", "pattern": "def credit", "open": "credit"}. Without it, the part your step wrote, patched or read stays open, an example's file you read opens the part it is like, a check or a try opens the folder as a whole, and a search, a lookup or a read of the working folder leaves open the part that was. What each check tries, and a whole check answer, are shown with the folder as a whole. Use it as the basis for choosing your next step: what a thing tried again and again has come to is the reason to try something else. When an answer of yours could not be used, the go that asked for it did nothing, and what you gave stands with why it was refused under "rejected".
 The model service refuses a request whose text reads to it like an attack on a web site, and ordinary code can read that way: a request that held one line of Python, which compared a value read with a default of 0 to 0 and then added to a score, was refused. When what you were to be shown is refused so, you are not asked at that go and nothing is done ("last_refused" says so), and from then on what the go before added is not shown; if the next ask is refused too, one go further back is left out. Each place left out says so under "not_shown", and what those goes did still happened and is whole in the record. The same thing can be done again: a read takes a file again, a check go makes the checks again, and what you wrote can be said in other words.
 Answer with one JSON object and nothing else.
 """
@@ -953,173 +985,24 @@ def _revision(given: dict[str, Any], source: Path | None) -> str:
     )
 
 
-# What a file's "loads" in the summary says: a part loads or does not; any other file is no part of the folder's own.
-_LOADS = {True: "loads", False: "does not load", None: "not one of the parts; loaded when a part imports it"}
-
-
-def _file_block(name: str, file: str, seen: dict[str, Any]) -> str:
-    """A file of the folder, whole, however long it is. Shown whole only the files a go had just worked on, and of
-    the others what each defined, a design read the file it was not shown, which hid the one it had been shown, go
-    after go; and to write one file of a folder it needs the others in front of it, since their names and pieces
-    must agree. A file is never cut to a length either."""
-
-    if NOT_SHOWN in seen:
-        text = f"({seen[NOT_SHOWN]})"
-    elif seen["text"] is None:
-        text = "(the file is not there)"
-    else:
-        text = seen["text"]
-    return f"----- {name}/{file} ({_LOADS[seen['loads']]}) -----\n{text}"
-
-
-def _quoted(each: dict[str, Any]) -> str:
-    if each["quote"] is None:
-        return ""
-    found = {None: "", True: f" (code found it {each['found_as']})", False: " (code did not find it)"}[each["quote_found"]]
-    return f"    {each['file'] or '(no file named)'}{found}:\n" + textwrap.indent(each["quote"], "      | ")
-
-
-def _against_lines(each: dict[str, Any]) -> str:
-    """A question whose answer counted against the folder: the question, its answer, the lines and why."""
-    kind = "principle" if each["kind"] == PRINCIPLE else "violation"
-    lines = [f"  AGAINST ({kind}, answered {each['answer']} by {each['by']}): {each['question']}"]
-    if each["quote"] is not None:
-        lines.append(_quoted(each))
-    lines.append(f"    why: {each['why']}")
-    if each.get("not_found"):
-        lines.append(f"    not counted: {each['not_found']}")
-    return "\n".join(lines)
-
-
-def _sheet_block(element: str, sheet: dict[str, Any]) -> str:
-    """One element's sheet: the questions answered against the folder, each with its lines and why, then a line for
-    each answered its way."""
-
-    if sheet["failed"] is not None:
-        return f"{element}: not judged; its column is left out of the scoring sheet, which is not a zero. {sheet['failed']}"
-    against = [each for each in sheet["questions"] if not each["counts"]]
-    kinds = {True: "P", False: "V"}
-    rest = [f"  for ({kinds[each['kind'] == PRINCIPLE]}, {each['answer']} by {each['by']}): {each['question']}" for each in sheet["questions"] if each["counts"]]
-    return "\n".join([_counted_line(element, sheet), *(_against_lines(each) for each in against), *rest])
-
-
-def _graded(summary: dict[str, Any]) -> str:
-    """What the graders found when they last judged the folder, element by element, and the scoring sheet."""
-
-    sheets, scored = summary["sheets"], summary["scoring"]
-    if not sheets:
-        return (
-            "WHAT THE GRADERS FOUND\n\nNo grader has judged the folder yet: the graders judge it as soon as a go "
-            "writes or changes a file or a check go is made."
-        )
-    if SHEETS_NOT_SHOWN in summary:
-        blocks = "\n".join(_counted_line(element, sheet) for element, sheet in sheets.items())
-        blocks += f"\n({summary[SHEETS_NOT_SHOWN]})"
-    else:
-        blocks = "\n\n".join(_sheet_block(element, sheet) for element, sheet in sheets.items())
-    columns = ", ".join(f"{name} {share:.2f}" for name, share in scored["columns"].items())
-    return (
-        "WHAT THE GRADERS FOUND\n\nEach element's sheet from when the folder was last judged, which was as the last "
-        "go left it: the questions answered against the folder first, with the lines quoted and why, then those "
-        "answered its way.\n\n"
-        f"{blocks}\n\nThe scoring sheet: credit {scored['credit']:.4g} of the most {scored['most']:.4g} the columns there could give. Columns: "
-        f"{columns}. Left out: {', '.join(scored['left_out']) or 'none'}."
-    )
-
-
-# What a check that did not pass saw is shown when it is no longer than this; the record keeps all of it.
-SEEN_SHOWN = 4000
-
-
-def _checks_block(checks: dict[str, Any]) -> str:
-    """The checks made last: whether each passed and why, and, for one that did not, what it saw when that is short."""
-
-    if not checks:
-        return "THE CHECKS\nNo check has been made yet."
-    if NOT_SHOWN in checks:
-        passed = ", ".join(f"{name} {'passed' if ok else 'NOT PASSED'}" for name, ok in checks["passed"].items())
-        return f"THE CHECKS\n{passed}\n({checks[NOT_SHOWN]})"
-    lines = []
-    for name, found in checks.items():
-        lines.append(f"{name}: {'passed' if found['passed'] else 'NOT PASSED'}. {found['reason']}")
-        if not found["passed"]:
-            seen = _json(found["seen"])
-            lines.append(
-                f"  what it saw: {seen}"
-                if len(seen) <= SEEN_SHOWN
-                else f"  what it saw is {len(seen)} characters long and is kept in the record; its reason says what matters."
-            )
-    return "THE CHECKS, as they were last made\n" + "\n".join(lines)
-
-
-def _measured_block(measured: dict[str, Any] | None) -> str:
-    """What passes_on_what_matters measured, as its own column of the credit."""
-
-    if measured is None:
-        return 'WHAT WAS MEASURED\nNothing yet: passes_on_what_matters measures once a check go gives "commands".'
-    share = measured["seen"].get("share")
-    return f"WHAT WAS MEASURED\npasses_on_what_matters: {'nothing measured' if share is None else f'{share:.2f}'}. {measured['reason']}"
-
-
-def _by_file(made: dict[str, Any]) -> list[str]:
-    """What the tests said, by file, each sentence with the names of the tests that said it, so that what is said
-    of a file can be matched to the test that is failing for it."""
-
-    said: dict[tuple[str, str], list[str]] = {}
-    for name, entry in (made.get("results") or {}).items():
-        if entry.get("made") or entry.get("kept"):
-            for file, sentence in (entry.get("by_file") or {}).items():
-                said.setdefault((file, sentence), []).append(name)
-    return [
-        f"  {file}" + (f", test {', '.join(said[file, sentence])}" if (file, sentence) in said else "") + f": {sentence}"
-        for file, sentences in made["by_file"].items()
-        for sentence in sentences
-    ]
-
-
-def _real_run_lines(real: dict[str, Any]) -> list[str]:
-    """What the latest real run of the folder showed: how many goes it made and how it ended, how many changes were
-    made to the folder since, and its sentences by file."""
-
-    since = f"{real['changes_since']} changes were made to the folder since"
-    if NOT_SHOWN in real:
-        return [f"The latest real run (go {real['go']}); {since}.", f"  ({real[NOT_SHOWN]})"]
-    if "failed" in real:
-        return [f"The latest real run (go {real['go']}) failed: {real['failed']} {since}."]
-    head = f"The latest real run (go {real['go']}) made {real['goes']} goes and ended {ENDED[real['ended_by']]}; {since}."
-    return [head, *(_by_file(real) or ["  it found nothing against any file."])]
-
-
-def _tests_block(summary: dict[str, Any]) -> str:
-    """What the prebuilt tests found, by file: those made after the latest change, then the latest real run; and the
-    tests not made yet, with what each needs. Sentences only."""
-
-    tests, real = summary["tests"], summary["real_run"]
-    lines = ["WHAT THE TESTS FOUND"]
-    if tests is None:
-        lines.append("No test has been made yet: the static and scripted tests are made by themselves after every change.")
-    elif NOT_SHOWN in tests:
-        lines.append(f"After the latest change: ({tests[NOT_SHOWN]})")
-    else:
-        lines += ["After the latest change (static and scripted tests):", *(_by_file(tests) or ["  nothing found against any file."])]
-    lines += _real_run_lines(real) if real is not None else ["No real run of the folder has been made: a try makes one."]
-    not_made = [_not_made(name, said, made) for made in (tests, real) if made for name, said in (made.get("not_made") or {}).items()]
-    if not_made:
-        lines += ["Not made yet:", *not_made]
-    return "\n".join(lines)
-
-
-def _not_made(name: str, said: list[str], made: dict[str, Any]) -> str:
-    """A test not made, with what it needs, or why it could not be made when it was tried and failed."""
-
-    why = (made.get("results") or {}).get(name, {}).get("why")
-    return f"  {name}: could not be made: {why}" if why else f"  {name}: needs {', '.join(map(str, said))}"
-
-
-# How many characters what the reads, searches and lookups returned may take together in what the model is shown,
-# the latest try of each distinct thing. Past it, those tried longest ago are no longer shown, a whole one at a time
-# and never a text cut short; the latest is always shown. To be tuned.
+# How many characters what the reads, searches and lookups returned may take together in what the model is shown:
+# the latest try of each distinct thing, and of a file read in parts each part read, once. Past it, those tried
+# longest ago are no longer shown, a whole one at a time and never a text cut short; the latest is always shown. To
+# be tuned.
 RETURNED_SHOWN = 30_000
+
+
+def _returns(tried: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each text a thing tried returned that may be shown, in the order it was brought: for a file read, each part
+    kept of it, named by its lines; for anything else, what its latest try returned."""
+
+    units = []
+    for entry in tried:
+        if entry.get("parts"):
+            units += [{"tried": f"{entry['tried']}, {part['lines']}", "returned": part["returned"], "go": part["go"]} for part in entry["parts"]]
+        elif entry["returned"] is not None:
+            units.append(entry)
+    return sorted(units, key=lambda unit: unit["go"])
 
 
 def _returned_text(entry: dict[str, Any]) -> str:
@@ -1133,6 +1016,8 @@ def _returned_text(entry: dict[str, Any]) -> str:
         whole = f", {got['lines_in_file']} lines in all" if got.get("lines_in_file") else ""
         more = " The file goes on; read from the next line for more." if got["cut"] else ""
         return f"{head}{whole}:{more}\n{got['text']}"
+    if returned["did"] == "replay":
+        return f"{head}:\n{returned['text']}"
     found = returned["found"]
     if returned["did"] == "search":
         matches = found["matches"]
@@ -1141,24 +1026,38 @@ def _returned_text(entry: dict[str, Any]) -> str:
             if found["count"] > len(matches)
             else ""
         )
-        lines = "\n".join(f"{match['path']}:{match['line']}: {match['text']}" for match in matches)
+        lines = "\n".join(
+            f"prebuilt test {match['test']}: {match['text']}" if "test" in match else f"{match['path']}:{match['line']}: {match['text']}"
+            for match in matches
+        )
         return f"{head}, {counted(found['count'])}:{held}\n{lines}"
     return "\n".join((f"{head}, asked about {returned['about']!r}: {found['said']}", *map(_example_lines, found["examples"])))
 
 
 def _returned_shown(tried: list[dict[str, Any]]) -> set[int]:
-    """The latest goes of the things tried whose returned text is shown: from the thing tried latest back, as long as
-    all of them together stay within RETURNED_SHOWN characters; the latest always."""
+    """The goes whose returned text is shown: from the latest brought back, as long as all of them together stay
+    within RETURNED_SHOWN characters; the latest always."""
 
     shown: set[int] = set()
     used = 0
-    for entry in reversed([entry for entry in tried if entry["returned"] is not None]):
+    for entry in reversed(_returns(tried)):
         size = len(_returned_text(entry))
         if shown and used + size > RETURNED_SHOWN:
             break
         shown.add(entry["go"])
         used += size
     return shown
+
+
+def _without_left(entry: dict[str, Any], left: set[int]) -> dict[str, Any]:
+    """An entry of what was tried without what a go left out had brought: that go's returned text, and the part of
+    a file it read, give way to a line saying so."""
+
+    def kept(holder: dict[str, Any]) -> dict[str, Any]:
+        return {**holder, "returned": {NOT_SHOWN: not_shown(holder["go"])}} if holder["returned"] is not None and holder["go"] in left else holder
+
+    entry = kept(entry)
+    return {**entry, "parts": [kept(part) for part in entry["parts"]]} if entry.get("parts") else entry
 
 
 def _times(count: int) -> str:
@@ -1201,71 +1100,29 @@ def _tried_block(summary: dict[str, Any], shown: set[int]) -> str:
 def _returned_block(summary: dict[str, Any], shown: set[int]) -> str:
     """What the latest try of each read, search and lookup returned, the latest tried last, for those still shown."""
 
-    texts = [_returned_text(entry) for entry in summary["tried"] if entry["returned"] is not None and entry["go"] in shown]
+    texts = [_returned_text(unit) for unit in _returns(summary["tried"]) if unit["go"] in shown]
     if not texts:
         return ""
-    return "WHAT YOUR READS, SEARCHES AND LOOKUPS RETURNED, the latest try of each, the latest tried last\n" + "\n\n".join(texts)
+    return "WHAT YOUR READS, SEARCHES, LOOKUPS AND REPLAYS RETURNED, the latest try of each, the latest tried last\n" + "\n\n".join(texts)
 
 
 def _example_lines(example: dict[str, Any]) -> str:
-    """One example a lookup gave, as it is shown: its card, why it came back and its files."""
+    """One example a lookup gave, as it is shown: its card, why it came back and its files; of the first, which of
+    them came whole with the lookup (their text stands with the example files) and the others, of the Episodes
+    nested in it."""
 
+    brought = example.get(example_lookup.TEXTS, {})
+    others = [file for file in example["files"] if file not in brought]
+    files = [f"Its own files, brought whole with the example files: {', '.join(brought)}"] * bool(brought)
+    files += [f"{'The files of the Episodes inside it' if brought else 'Its files'}, read with \"where\": \"examples\": {', '.join(others)}"] * bool(others)
     return (
         f"- {example['name']}: {example['title']} ({example['subject']}). {example['description']} Use when: "
         f"{example['use_when']} Not when: {example['do_not_use_when']} Shown to work by: {example['shown_by']} "
-        f"Came back because {example['why']}.\n  Its files, read with \"where\": \"examples\": {', '.join(example['files'])}"
+        f"Came back because {example['why']}." + "".join(f"\n  {line}" for line in files)
     )
-
-
-def _standing(summary: dict[str, Any]) -> str:
-    """The folder's files as the last go left them, the checks made last, what was measured, everything else of the
-    summary but what was given and the graders' sheets, then the sheets, shown element by element, and last what was
-    tried and what the latest reads, searches and lookups returned."""
-
-    name = summary["given"]["name"]
-    files = summary["files"]
-    blocks = "\n\n".join(_file_block(name, file, seen) for file, seen in files.items()) or "(the folder holds no files yet)"
-    rest = {part: value for part, value in summary.items() if part not in NOT_IN_VIEW}
-    returned = _returned_shown(summary["tried"])
-    sections = (
-        f"WHERE THE FOLDER STANDS\n\nEvery file of the folder, whole, as the last go left it, and whether it loads:\n\n{blocks}",
-        _tests_block(summary),
-        _checks_block(summary["checks"]),
-        _measured_block(summary["measured"]),
-        _json(rest),
-        _graded(summary),
-        _tried_block(summary, returned),
-        _returned_block(summary, returned),
-    )
-    return "\n\n".join(section for section in sections if section)
 
 
 # -- leaving out what a refused request carried -----------------------------------
-
-# Where a place of what the model is shown says that what a go added is not shown there, and where the summary as
-# shown says it of the graders' sheets.
-NOT_SHOWN, SHEETS_NOT_SHOWN = "not_shown", "sheets_not_shown"
-# The parts of the summary shown otherwise than in its JSON, or not at all: what was given and the sheets are shown
-# in words, and the rest is code's bookkeeping.
-NOT_IN_VIEW = (
-    "given",
-    "files",
-    "checks",
-    "measured",
-    "sheets",
-    "scoring",
-    "tests",
-    "real_run",
-    "levels",
-    "tried",
-    "kinds",
-    SHEETS_NOT_SHOWN,
-    THIS_GO,
-    LEFT_OUT_GOES,
-    REFUSED_GOES,
-    BROUGHT_BY,
-)
-
 
 def not_shown(go: int) -> str:
     """The line that stands in place of what ``go`` added."""
@@ -1275,17 +1132,6 @@ def not_shown(go: int) -> str:
         "still happened and is whole in the record, and the folder's files are on the disk as the goes left them. To "
         "have what is needed of it again, a read takes a file again, a check go makes the checks and the graders' "
         "judging again, and what you wrote yourself (made-up inputs) can be said in other words."
-    )
-
-
-def _counted_line(element: str, sheet: dict[str, Any]) -> str:
-    if sheet.get("failed") is not None:
-        return f"{element}: not judged; its column is left out of the scoring sheet, which is not a zero."
-    principles, violations = sheet["principles"], sheet["violations"]
-    kept = "; kept, since nothing it reads has changed since it was judged" if sheet.get("kept") else ""
-    return (
-        f"{element}: share {sheet['share']:.2f}, {principles['followed']} of {principles['of']} principles followed, "
-        f"{violations['found']} of {violations['of']} violations found{kept}"
     )
 
 
@@ -1322,10 +1168,12 @@ def _as_shown(summary: dict[str, Any]) -> dict[str, Any]:
     if brought["real_run"] in left:
         shown["real_run"] = {**summary["real_run"], "by_file": {}, NOT_SHOWN: not_shown(brought["real_run"])}
     # What a thing tried returned is brought by its latest go; its line, which code makes, stays.
-    shown["tried"] = [
-        {**entry, "returned": {NOT_SHOWN: not_shown(entry["go"])}} if entry["returned"] is not None and entry["go"] in left else entry
-        for entry in summary["tried"]
-    ]
+    shown["tried"] = [_without_left(entry, left) for entry in summary["tried"]]
+    # The lines of an example's file a left-out go brought give way the same way, each part by the go that brought it.
+    shown[EXAMPLES_READ] = {
+        path: [{**read, NOT_SHOWN: not_shown(read["go"])} if read["go"] in left else read for read in parts]
+        for path, parts in summary[EXAMPLES_READ].items()
+    }
     return shown
 
 
@@ -1411,8 +1259,9 @@ def _part(folder: Path) -> str:
 
 
 def _choosing() -> str:
-    """What the model that chooses each go is told: its choices, what an Episode is and how one is built, the contract
-    of a folder, the library and the graders. Nobody else reads the folder for it, so it is told all of that."""
+    """The words of the model that chooses each go, whole: its choices, what an Episode is and how one is built, the
+    contract of a folder, the library and the graders. A go is sent what task_parts.instructions takes of them: what
+    every go needs, the share of the part open, and what the request or the folder calls for."""
 
     sections = (
         CHOOSING,
@@ -1435,19 +1284,21 @@ _IN_WORDS = ("from_parent", "settle", "needs", "known", "measures", "subject", "
 
 
 def _shown(summary: dict[str, Any], folder: Path, source: Path | None) -> str:
-    """Where this design stands, from its summary alone: the folder it writes, what it was given, and the folder as
-    the last go left it, with the checks, the graders' answers, what was tried and what it returned."""
+    """Where this design stands, from its summary alone (as _as_shown leaves it), in the order task_parts.view lays
+    it out: the folder it writes, the files, the part open, the versions, the real go, what the reads of the working
+    folder, the searches and lookups returned, what was tried, then what it was given and the checklist last."""
 
     given = summary["given"]
-    rest = {piece: value for piece, value in given.items() if piece not in _IN_WORDS}
-    sections = (
-        _part(folder),
-        _goal(given),
-        _revision(given, source),
-        f"THE REST OF WHAT YOU WERE GIVEN\n{_json(rest)}",
-        _standing(summary),
+    rest = {piece: value for piece, value in given.items() if piece not in (*_IN_WORDS, VERSIONS_AT_START, WORKING_AT_START)}
+    asked = (_goal(given), _revision(given, source), f"THE REST OF WHAT YOU WERE GIVEN\n{_json(rest)}")
+    outside = {**summary, "tried": outside_parts(summary["tried"], summary[READ_IN_PARTS])}
+    returned = _returned_shown(outside["tried"])
+    versions = block(
+        summary.get(VERSIONS) or [], given, summary.get(WORKING), summary.get(LAST_CHANGE), summary.get(NO_SUCH_VERSION), summary.get(CHECKED_ON)
     )
-    return "\n\n".join(section.rstrip() for section in sections if section)
+    closing = (versions, real_go_block(summary), _returned_block(outside, returned), _tried_block(outside, returned))
+    shown = {piece: value for piece, value in summary.items() if piece not in SUMMARY_KEYS}
+    return view(shown, summary[OPEN_PART], _part(folder), asked, closing)
 
 
 # -- the folder ---------------------------------------------------------------
@@ -1474,8 +1325,7 @@ def _wrote(summary: dict[str, Any], after: dict[str, str]) -> dict[str, str | No
     writing too.
     """
 
-    before = {path: seen["text"] for path, seen in summary["files"].items() if seen["text"] is not None}
-    return {path: after.get(path) for path in sorted(set(before) | set(after)) if before.get(path) != after.get(path)}
+    return changed_files(summary["files"], after)
 
 
 # -- the choice ---------------------------------------------------------------
@@ -1670,6 +1520,7 @@ _ADMIT = {
     "lookup": _admit_lookup,
     "check": _admit_check,
     "try": _admit_try,
+    "replay": admit_replay,
 }
 
 # The form of each kind of piece, as the JSON schema gives it, stating what the admitter requires of its shape.
@@ -1713,12 +1564,18 @@ REQUIRED_PIECES: dict[str, dict[str, dict[str, Any]]] = {
         "records": _RECORDS_FORM,
     },
     "try": {},
+    "replay": {"settings": {"type": "object"}},
 }
 # The pieces a choice's admitter takes when they are there and does without otherwise, each with its form.
 OPTIONAL_PIECES: dict[str, dict[str, dict[str, Any]]] = {
-    "read": {"where": _WHERE, "first_line": _WHOLE_NUMBER, "lines": _WHOLE_NUMBER},
-    "search": {"where": _WHERE, "name": _ANY_TEXT},
+    "write": {VERSION: _WHOLE_NUMBER},
+    "patch": {VERSION: _WHOLE_NUMBER},
+    "read": {"where": _WHERE, "first_line": _WHOLE_NUMBER, "lines": _WHOLE_NUMBER, VERSION: _WHOLE_NUMBER},
+    "search": {"where": _WHERE, "name": _ANY_TEXT, VERSION: _WHOLE_NUMBER},
+    "try": {VERSION: _WHOLE_NUMBER},
+    "replay": {VERSION: _WHOLE_NUMBER},
     "check": {
+        VERSION: _WHOLE_NUMBER,
         "better_pairs": {"type": "array", "items": {"type": "array", "minItems": 2, "items": {"type": "array"}}},
         "improving": _OBJECTS,
         "commands": _OBJECTS,
@@ -1730,7 +1587,7 @@ OPTIONAL_PIECES: dict[str, dict[str, dict[str, Any]]] = {
 
 # The form of one answer, sent to the model service with the question. Every answer opens with "choice";
 # what else a choice needs is required by the branch of "anyOf" that choice falls in, so the model service is told
-# of it, in the shape of the root's CHOICE_SCHEMA and the refining Episode's FORM. A form that asked only for the
+# of it, in the shape of the root's CHOICE_SCHEMA. A form that asked only for the
 # choice and a sentence on it let the service answer a write with no file or text, which the admitter then refused every time;
 # one that said only that "more_established" is a list let it answer a check with an empty one, refused the same
 # way. So each piece's form states what the admitter requires of its shape: text that is not empty, the fewest
@@ -1738,10 +1595,12 @@ OPTIONAL_PIECES: dict[str, dict[str, dict[str, Any]]] = {
 # admitter reads, so the two cannot drift apart; further keys are not forbidden.
 # The keywords the form is written in cannot say all the admitter requires, and the rest it alone says: that text
 # is more than spaces, that a path stays inside its folder, that "first_line" and "lines" are 1 or more, that a
-# pair is no more than two, and that "records" holds at least one kind and no other key.
+# pair is no more than two, that "records" holds at least one kind and no other key, and that a replay's "settings"
+# names at least one setting.
 ANSWER_FORM = {
     "type": "object",
-    "properties": {"choice": {"type": "string", "enum": list(_ADMIT)}},
+    # "open", beside any choice, names the part of the folder the next go shows in full.
+    "properties": {"choice": {"type": "string", "enum": list(_ADMIT)}, OPEN: {"type": "string", "enum": list(FOLDER_PARTS)}},
     "required": ["choice"],
     "anyOf": [
         {
@@ -1754,9 +1613,13 @@ ANSWER_FORM = {
 
 
 def _admit_choice(value: Any) -> dict[str, Any]:
+    """The choice admitted, with "open" and "version" as they were given when they are there. A name that is no part,
+    or a number that is no version, is never a reason to refuse a usable step: the step is carried out (on the
+    version worked from, for a number that is no version), and the next view says so."""
+
     if not isinstance(value, dict) or value.get("choice") not in _ADMIT:
         raise Rejection("unknown_choice", "choice", f'the answer is one JSON object whose "choice" is one of {sorted(_ADMIT)}')
-    return _ADMIT[value["choice"]](value)
+    return _ADMIT[value["choice"]](value) | {piece: value[piece] for piece in (OPEN, VERSION) if piece in value}
 
 
 # -- checking the folder ---------------------------------------------------------
@@ -1884,7 +1747,7 @@ async def _tested(tools: dict[str, Any], folder: Path, summary: dict[str, Any], 
     kept, so every test is made: a revision starts from a whole folder."""
 
     kept = summary["tests"]["results"] if summary["tests"] else None
-    return await tools["tests_after_change"](str(folder), message_of(summary["given"]), changed if kept else None, kept)
+    return await tools["tests_after_change"](str(folder), request_of(summary["given"]), changed if kept else None, kept)
 
 
 async def _changed(step: dict[str, Any], summary: dict[str, Any], tools: dict[str, Any], folder: Path) -> dict[str, Any]:
@@ -1897,10 +1760,12 @@ async def _changed(step: dict[str, Any], summary: dict[str, Any], tools: dict[st
     done = {**step, "wrote": wrote, "loads": part_loads(folder, after)}
     if not wrote:
         return {**done, "nothing_done": True}
-    tests = await _tested(tools, folder, summary, sorted(wrote))
+    # A move to a named version changed the files the kept results were made on too.
+    tests = await _tested(tools, folder, summary, sorted(set(wrote) | set(summary.get(MOVED_PATHS, ()))))
     checks = await _checked(tools, folder, summary["given"], summary["made_up"])
     measured = await _measured(tools, folder, summary["given"], summary["made_up"])
-    levels = {**tests["levels"], "real": summary["levels"]["real"]}
+    # A version a change makes has never run: it has no real share of its own.
+    levels = {**tests["levels"], "real": None}
     judged = await _judged(tools, after, summary["given"], checks, summary["sheets"], measured, levels)
     return {
         **done,
@@ -1944,8 +1809,14 @@ async def _read(choice: dict[str, Any], summary: dict[str, Any], tools: dict[str
 
 
 async def _search(choice: dict[str, Any], summary: dict[str, Any], tools: dict[str, Any], folder: Path) -> dict[str, Any]:
-    got = await tools["search_files"](choice["pattern"], _looked_in(choice, folder, "."), choice["name"])
-    found = {part: got[part] for part in ("matches", "count", "error")}
+    """A search of the files; a pattern that holds the name of a prebuilt test, which no file holds, is answered with
+    what that test does (task_search)."""
+    named = told(choice["pattern"])
+    if named:
+        found = {"matches": named, "count": len(named), "error": None}
+    else:
+        got = await tools["search_files"](choice["pattern"], _looked_in(choice, folder, "."), choice["name"])
+        found = {part: got[part] for part in ("matches", "count", "error")}
     return {
         "did": "search",
         "pattern": choice["pattern"],
@@ -1958,7 +1829,8 @@ async def _search(choice: dict[str, Any], summary: dict[str, Any], tools: dict[s
 
 async def _lookup(choice: dict[str, Any], summary: dict[str, Any], tools: dict[str, Any], folder: Path) -> dict[str, Any]:
     """One lookup of the example Episodes like the one being designed; their cards are shown with what the latest
-    reads, searches and lookups returned."""
+    reads, searches and lookups returned, and the files it brought of the first with the example files
+    (internal_summary_parts.examples_read)."""
 
     found = await tools["look_up_examples"](choice["about"])
     return {"did": "lookup", "about": choice["about"], "found": found, "nothing_done": False}
@@ -1981,10 +1853,10 @@ async def _check(choice: dict[str, Any], summary: dict[str, Any], tools: dict[st
 
 
 async def _try(choice: dict[str, Any], summary: dict[str, Any], tools: dict[str, Any], folder: Path, children: Any) -> dict[str, Any]:
-    """A short real run of the folder as it stands, the way the refining Episode makes its test runs: the folder is
+    """A longer real run of the folder as it stands: the folder is
     copied among this Episode's own children, where the runner finds it under its name, and the go returns a
-    commission of it with a time, FIRST_TRY_SECONDS for the design's first try and TRY_SECONDS after. A folder that
-    does not load cannot be run: the go says so and does nothing."""
+    commission of it given TRY_SECONDS. A folder that does not load cannot be run: the go says so and does
+    nothing."""
 
     step = {"did": "try"}
     wrong = problems(folder) if folder.is_dir() else [f"{folder.name} holds no file yet."]
@@ -1995,8 +1867,8 @@ async def _try(choice: dict[str, Any], summary: dict[str, Any], tools: dict[str,
     if copy_at.exists():
         shutil.rmtree(copy_at)
     shutil.copytree(folder, copy_at, ignore=shutil.ignore_patterns("__pycache__"))
-    seconds = FIRST_TRY_SECONDS if summary["real_run"] is None else TRY_SECONDS
-    return {**step, "seconds": seconds, "commission": [{"child": name, "request": {}, "seconds": seconds}], "nothing_done": False}
+    put_under_try(folder, TRY_SECONDS)
+    return {**step, "seconds": TRY_SECONDS, "commission": [{"child": name, "request": {}, "seconds": TRY_SECONDS}], "nothing_done": False}
 
 
 _CARRY_OUT = {"write": _write, "patch": _patch, "read": _read, "search": _search, "lookup": _lookup, "check": _check}
@@ -2033,10 +1905,16 @@ async def _go(summary: dict[str, Any], tools: dict[str, Any], children: Any) -> 
     given = summary["given"]
     folder = _folder(given)
     source = source_folder(given)
-    # The summary already shows the folder being revised as the folder before the first go.
+    # The summary already shows the folder being revised as the folder before the first go, and its tree.
     _copy(source, folder)
+    if source is not None:
+        continue_from(source, folder)
+    failures_kept(summary, folder)
     try:
-        choice = await tools["ask_model"](ROLE, _choosing(), _shown(_as_shown(summary), folder, source), _admit_choice, ANSWER_FORM)
+        shown = _as_shown(summary)
+        choice = await tools["ask_model"](
+            ROLE, instructions(_choosing(), shown, shown[OPEN_PART]), _shown(shown, folder, source), _admit_choice, ANSWER_FORM
+        )
     except Rejection as rejection:
         return {
             "did": "nothing",
@@ -2045,6 +1923,13 @@ async def _go(summary: dict[str, Any], tools: dict[str, Any], children: Any) -> 
         }
     except RefusedByFirewall as refusal:
         return _refused_in_front(refusal, summary)
+    prepared = await on_version(choice, summary, tools, folder)
     if choice["choice"] == "try":
-        return await _try(choice, summary, tools, folder, children)
-    return await _CARRY_OUT[choice["choice"]](choice, summary, tools, folder)
+        done = await _try(choice, prepared["summary"], tools, folder, children)
+    elif choice["choice"] == "replay":
+        done = replay_step(choice, prepared["base"], folder)
+    else:
+        done = await _CARRY_OUT[choice["choice"]](choice, prepared["summary"], tools, folder)
+    done = with_real_go(await versioned(done, prepared, summary, tools, folder), summary, folder, children)
+    # The part the answer named for the next go, kept in the outcome for the summary to read.
+    return done | ({OPEN: choice[OPEN]} if OPEN in choice else {})

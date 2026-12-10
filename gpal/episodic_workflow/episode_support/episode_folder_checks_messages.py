@@ -54,17 +54,18 @@ Only the folder's own functions are called.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from gpal.episodic_workflow.episode_support.episode_folder_checks import _plain, _result, _said
+from gpal.episodic_workflow.episode_support.episode_folder_checks import _not_loaded, _plain, _result, _said
 from gpal.episodic_workflow.episode_support.episode_folder_checks_needs import run_message
-from gpal.episodic_workflow.episode_support.episode_folder_checks_work import _commands_form, _given, _on, _trial_go
+from gpal.episodic_workflow.episode_support.episode_folder_checks_work import _commands_form, _given, _trial_go
 from gpal.episodic_workflow.episode_support.episode_graders import offset_share
 from gpal.episodic_workflow.episode_support.report_reading import needs_answered
-from method_loop.episode_folder import EpisodeFolder
+from method_loop.episode_folder import EpisodeFolder, EpisodeFolderError, loaded
 from method_loop.episode_folder_messages import message_problems, report_problems
 
 __all__ = ["COLUMN", "HAND_OFFS", "passes_on_what_matters"]
@@ -302,4 +303,11 @@ async def passes_on_what_matters(
         said = _words(added, len(long["commands"]), passed_on, pass_through, kept, share)
         return _result(True, tried, _plain(seen), said)
 
-    return await _on(path, tried, look)
+    with contextlib.ExitStack() as stack:
+        try:
+            folder = stack.enter_context(loaded(path))
+        except EpisodeFolderError as error:
+            # Every return of this check holds the measured column: a folder that does not load is nothing measured.
+            not_loaded = _not_loaded(path, error.problems, tried)
+            return _unmeasured(tried, not_loaded["seen"], not_loaded["reason"])
+        return await look(folder)

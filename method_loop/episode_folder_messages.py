@@ -60,19 +60,14 @@ def message_problems(folder, message: Any) -> list[str]:
             problems.append(f"The message part '{key}' must be non-empty text.")
 
     reader = folder.parts["read_from_parent"]
-    accepts = reader.ACCEPTS
     required = tuple(reader.REQUIRED)
     given = message.get("given")
     if "given" in message:
         if not isinstance(given, dict):
             problems.append("The message part 'given' must be a dict of piece to value.")
         else:
-            for piece in given:
-                if piece not in accepts:
-                    problems.append(
-                        f"'{piece}' stands under 'given', and {folder.name} does not accept it there; it accepts: "
-                        f"{_names(accepts)}.{_own_part(piece)}"
-                    )
+            # A piece ACCEPTS does not name is taken: ACCEPTS names the pieces the folder knows by name, and a parent
+            # passes whatever else it has learned under names of its own, for the folder's read_from_parent to keep.
             for piece in required:
                 if piece not in given:
                     problems.append(

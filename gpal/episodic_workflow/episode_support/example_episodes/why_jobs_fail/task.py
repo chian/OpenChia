@@ -17,11 +17,17 @@ INSTRUCTIONS = (
 )
 
 
+def _written(value):
+    """A piece the parent passed, as it is shown: text as it stands, anything else as JSON."""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
 def shown(summary):
     """Where the search stands, for the model: what is asked and what for, and one line for each run so far."""
     said = [f"What is to be settled: {summary['settle']}", f"What it is for: {summary['for']}"]
     said += [f"It counts only if it is about: {subject}" for subject in summary["counts_only_if"]["subject"]]
     said += [f"It counts only on this condition: {condition.get('quoted_from_task')}" for condition in summary["counts_only_if"]["conditions"]]
+    said += [f"Your parent also passed {piece}: {_written(value)}" for piece, value in summary["passed"].items()]
     said.append("What was done, each run of the child as it was sent:" if summary["history"] else "No folder was looked in yet.")
     for number, line in enumerate(summary["history"], start=1):
         added = credit_after(summary["folders"], summary["history"][:number]) - credit_after(summary["folders"], summary["history"][: number - 1])

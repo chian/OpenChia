@@ -42,7 +42,7 @@ weights, stopping at once (all the time saved, nothing kept) and never
 stopping (all kept, nothing saved) both score a third; keeping everything in
 a quarter of the time scores 0.83.
 
-``replay_settings`` is the one step an Episode binds: a folder, a record,
+``replay_settings`` is the whole of it as one step: a folder, a record,
 settings to try and what to weigh, in; the replay, its measures and its score,
 out. Code only, no model.
 """
@@ -68,9 +68,10 @@ EVEN = {"kept": 1.0, "time_saved": 1.0}
 
 
 def _entry(go: Mapping[str, Any]) -> dict[str, Any]:
-    """One go as the runner hands it to ``fit``."""
+    """One go as the runner hands it to ``fit``: with the seconds it took (None when the record holds none), since a
+    rule may count a go by its real time."""
 
-    return {name: copy.deepcopy(go[name]) for name in ("go", "credit_before", "credit_after", "outcome")}
+    return {name: copy.deepcopy(go[name]) for name in ("go", "credit_before", "credit_after", "outcome")} | {"seconds": go.get("seconds")}
 
 
 def replay(estimator: Any, goes: Sequence[Mapping[str, Any]], settings: Mapping[str, Any]) -> dict[str, Any]:

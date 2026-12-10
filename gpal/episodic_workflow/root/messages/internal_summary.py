@@ -60,10 +60,10 @@ code was 0. What is left of the "seconds" limit is its amount less "elapsed".
 Neither falls below 0, and a limit the statement gives no amount for has none
 left to say.
 
-"ways" says, for each way of learning, running built Episodes ("child"),
-having them designed ("design") and refined ("refine"), how many goes went to
-it (an enter go is of the way its rows were learned by, a run go "child", a
-design go "design", a refine go "refine"), what those goes added to the credit (the
+"ways" says, for each way of learning, running built Episodes ("child") and
+having them designed ("design"), how many goes went to it (an enter go is of
+the way its rows were learned by, a run go "child", a design go "design"), what
+those goes added to the credit (the
 credit worked out on where the root stood after each, less before it), and the
 seconds they took. Which way a go went to and how long it took are read as the
 root's yield estimator reads them (``way_of`` and ``seconds_taken``): a go ends
@@ -92,12 +92,11 @@ many times it ran, "never_run" while it has not, its last run: the request
 it was commissioned with, the go it was, what it reported, which is where it
 says what it expects to come of the step it prepared, the task scores it
 brought, and where it stopped and how ("ended_by", its own stop or the time
-given); and its refines, each with its go, the weights the root gave, and
-refine_child's report with the credit it ended with, or how it failed. A
-refine stands under the Episode it named and is no run of any Episode: only a
-child that is not one of the root's own (design_child, refine_child) is an
+given). Only a child that is not one of the root's own (design_child) is an
 Episode built during the run. "built" lists each Episode built with what the
-credit reads of it (the line it is on, its design's share, its best refine),
+credit reads of it (the line it is on, its design's share and, for each run of it
+that did not fail, the go and the names of the pieces its report held and of those
+it brought back as the found thing itself; never the found things a second time),
 and "episodes_sheet" is the credit's sheet of them. A run that failed reported nothing: its last run is the request and
 the plain words under "failed", and a design that failed is shown by those
 words in place of what was found. Beside that stand the steps the root carried
@@ -142,7 +141,8 @@ import math
 import sys
 from typing import Any, Mapping, Sequence
 
-from gpal.episodic_workflow.episode_support.outcome_words import NOT_LOOKED
+from gpal.episodic_workflow.episode_support.outcome_words import FOUND, NOT_LOOKED
+from gpal.episodic_workflow.episode_support.report_reading import outcome_of
 from gpal.episodic_workflow.episode_support.statistical_tests import TESTS, single_measurement
 
 from .. import credit as root_credit
@@ -167,7 +167,7 @@ from ..credit import (
     situation,
 )
 from ..yield_estimator import ESTABLISHED, SECONDS, STOPPED, USES, WAYS, kept, seconds_taken, way_of
-from .msg_to_child import BUILT_AROUND, DESIGN_CHILD, NEEDS, OWN_CHILDREN, REFINE_CHILD, SCORES_FOR
+from .msg_to_child import BUILT_AROUND, DESIGN_CHILD, NEEDS, OWN_CHILDREN, SCORES_FOR
 from .read_from_child import design_held
 
 # Where a sussing go's outcome holds the parts it added to items sussed out before.
@@ -305,22 +305,53 @@ def _noted(outcomes: Sequence[Mapping[str, Any]], carried: Sequence[Mapping[str,
     return list(items.values())
 
 
+def _empty(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip()) or (isinstance(value, (Mapping, list, tuple)) and not value)
+
+
+def _found_thing(value: Any) -> bool:
+    """Whether a piece under a report's "found" is the found thing itself: not one of the outcome words for nothing
+    found (``report_reading.outcome_of``; with the word "found", what stands with it), and not empty. A list is a
+    found thing when one of its entries is, so a list of ways that each came to nothing is not. Nothing is looked up."""
+
+    word, held = outcome_of(value)
+    if word is not None and word != FOUND:
+        return False
+    thing = held if word == FOUND else value
+    if isinstance(thing, (list, tuple)):
+        return any(_found_thing(entry) for entry in thing)
+    return not _empty(thing)
+
+
+def _run_pieces(number: int, taken: Mapping[str, Any]) -> dict[str, Any]:
+    """What the credit reads of a run's report: the go of the run, the names of the pieces it held (under found or
+    not_settled: the runner has checked that every asked piece stands in one of them), and of those it brought back as
+    the found thing itself."""
+
+    found, not_settled = taken.get("found") or {}, taken.get("not_settled") or {}
+    return {
+        "go": number,
+        "asked": sorted({*found, *not_settled}),
+        "found": sorted(piece for piece, value in found.items() if piece not in not_settled and _found_thing(value)),
+    }
+
+
 def _built(outcomes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Each Episode built, in the order built, with what the credit reads of it: the line it is on (the Episode it
-    revised, followed back to the first, or itself), its design's share (``credit.designed_share``) and the best
-    credit a refining Episode earned for it, 0 while none has."""
+    revised, followed back to the first, or itself), its design's share (``credit.designed_share``) and, for each of
+    its runs that did not fail, the pieces its report held and those it brought back found (``_run_pieces``)."""
 
     built: dict[str, dict[str, Any]] = {}
-    for outcome in outcomes:
+    for number, outcome in enumerate(outcomes, start=1):
         for entry in outcome.get("commissioned", ()):
             if entry["child"] == DESIGN_CHILD:
                 name, revise = entry["request"]["name"], entry["request"].get("revise")
                 line = built[revise]["line"] if revise in built else name
                 design = None if "failed" in entry else design_held(entry["taken"])
-                built[name] = {"name": name, "line": line, "designed": designed_share(design), "refined": 0.0}
-            elif entry["child"] == REFINE_CHILD and "taken" in entry and outcome.get("episode") in built:
-                episode = built[outcome["episode"]]
-                episode["refined"] = max(episode["refined"], float(entry["taken"]["credit"]))
+                runs = built[name]["runs"] if name in built else []
+                built[name] = {"name": name, "line": line, "designed": designed_share(design), "runs": runs}
+            elif entry["child"] in built and "taken" in entry:
+                built[entry["child"]]["runs"].append(_run_pieces(number, entry["taken"]))
     return list(built.values())
 
 
@@ -359,27 +390,13 @@ def _standing(outcomes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 def _not_built() -> dict[str, Any]:
     """What is known of an Episode no design go of this run reported, as one recorded before designs were."""
 
-    return {"design": None, BUILT_AROUND: [], NEEDS: [], SCORES_FOR: [], "runs": 0, "last_run": None, "refines": []}
-
-
-# What a refine is shown by: the pieces of refine_child's report, and the credit the refining Episode ended with.
-REFINE_TAKEN = ("found", "not_settled", "needs", "credit")
-
-
-def _refined(number: int, entry: Mapping[str, Any]) -> dict[str, Any]:
-    """One refine of a built Episode: its go, the weights the root gave, and what came of it or how it failed."""
-
-    request = entry["request"]
-    came = {"failed": entry["failed"]} if "failed" in entry else {part: entry["taken"][part] for part in REFINE_TAKEN}
-    return {"go": number, "refine_for": request.get("refine_for"), **came}
+    return {"design": None, BUILT_AROUND: [], NEEDS: [], SCORES_FOR: [], "runs": 0, "last_run": None}
 
 
 def _episodes(outcomes: Sequence[Mapping[str, Any]]) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, int]]]:
     """Each built Episode by name: what came of its design (``read_from_child.design_held``), its count of runs, its last run or failure, with
-    the go it was and where it stopped, and its refines; and, by name, the go that brought its design ("design"), the
-    go of its last run ("last_run") and that of its latest refine ("refine"), the first go 1.
-
-    A refine is recorded under the Episode it named, never as a run of an Episode of its own."""
+    the go it was and where it stopped; and, by name, the go that brought its design ("design") and the go of its
+    last run ("last_run"), the first go 1."""
 
     episodes: dict[str, dict[str, Any]] = {}
     brought_by: dict[str, dict[str, int]] = {}
@@ -393,11 +410,6 @@ def _episodes(outcomes: Sequence[Mapping[str, Any]]) -> tuple[dict[str, dict[str
                 scores_for = entry["request"].get(SCORES_FOR)
                 episodes[entry["request"]["name"]] = {**_not_built(), "design": design, BUILT_AROUND: built_around, NEEDS: needs, SCORES_FOR: scores_for}
                 brought_by[entry["request"]["name"]] = {"design": number}
-                continue
-            if entry["child"] == REFINE_CHILD:
-                name = outcome["episode"]
-                episodes.setdefault(name, _not_built())["refines"].append(_refined(number, entry))
-                brought_by.setdefault(name, {})["refine"] = number
                 continue
             episode = episodes.setdefault(entry["child"], _not_built())
             episode["runs"] += 1

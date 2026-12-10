@@ -132,3 +132,28 @@ def test_an_example_that_is_anothers_child_is_found_inside_its_parents_folder(pl
     by_name = {example["name"]: example for example in found["examples"]}
     assert by_name["lines_in_one_folder"]["files"] == ["lines_in_folders/lines_in_one_folder/task.py"]
     assert "lines_in_folders/lines_in_one_folder/task.py" in by_name["lines_in_folders"]["files"]
+
+
+def test_the_first_example_comes_with_the_text_of_its_own_files_and_no_other_example_with_any(place):
+    parent = _card("lines_in_folders", title="Lines in several folders", subject="lines in folders")
+    child = _card("lines_in_one_folder", title="Lines in one folder") | {example_lookup.INSIDE: "lines_in_folders"}
+    register(place, parent)
+    nested = place / "lines_in_folders" / "lines_in_one_folder"
+    nested.mkdir()
+    (nested / "task.py").write_text("# the child's task\nasync def go(summary, tools, children):\n", encoding="utf-8")
+    (place / example_lookup.INDEX).write_text(json.dumps({"examples": [parent, child]}), encoding="utf-8")
+
+    found = _look("lines in several folders")
+    first, *others = found["examples"]
+
+    assert first["name"] == "lines_in_folders" and others
+    texts = first[example_lookup.TEXTS]
+    # Every file of its own, and none of the Episode folder nested in it, whose files the listing still names.
+    assert set(texts) == {file for file in first["files"] if not (place / file).is_relative_to(nested)}
+    assert any((place / file).is_relative_to(nested) for file in first["files"])
+    # Each as a read gives it: every line of the file once, in order, after its number.
+    for file, text in texts.items():
+        lines = (place / file).read_text(encoding="utf-8").splitlines()
+        assert text.split("\n") == [f"{number}|{line}" for number, line in enumerate(lines, start=1)]
+    assert all(example_lookup.TEXTS not in other for other in others)
+    json.dumps(found)

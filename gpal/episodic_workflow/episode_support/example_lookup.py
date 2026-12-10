@@ -1,4 +1,4 @@
-"""One lookup of the example Episodes like the one being designed: their cards, never their files.
+"""One lookup of the example Episodes like the one being designed: their cards, and the files of the most alike.
 
 The idea is OpenChia's (``docs/openchia/iterative_episode_refiner_integration.md`` section 5, and the Support
 Episode's ``library_search`` then ``read_library``): a designer browses compact cards narrowly, then reads in full
@@ -14,8 +14,11 @@ What differs from OpenChia, and why: an example here is a whole Episode folder, 
 own read and search in the examples place, not a Markdown body; the cards live in one ``index.json`` beside the
 folders and not in subject indexes, since a handful of folders need no second level; the match is code over the
 cards' words with no model, so a lookup is one recorded call that asks nothing, needs no network and works behind
-the sandbox, where only the packages can be read; and it hands back no source text, so no example is taken as an
-instruction.
+the sandbox, where only the packages can be read. It hands back the text of one example's files: those of the
+example it ranks first, its own and not those of an Episode folder nested in it, each line with its number as a read
+gives it. In every designing run of a benchmark round and in six live runs, a lookup was followed by one read a go of
+the files of the example most alike, six to nine goes that earned nothing before the first write, and one run was
+ended by its stop rule with nothing written; the others' files a read still takes.
 
 An example is registered by putting its folder at ``example_episodes/<name>/`` and its card in
 ``example_episodes/index.json`` under "examples". A child Episode is a folder inside its parent's, so the card of
@@ -31,6 +34,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from method_loop.episode_folder import PARTS
+
 # The examples place: the registered folders and their cards. Read when a lookup is made, so a test can point it
 # elsewhere.
 EXAMPLES = Path(__file__).resolve().parent / "example_episodes"
@@ -45,6 +50,8 @@ NAMING = ("name", "title", "subject")
 FOR = ("description", "use_when")
 # The most examples one lookup hands back.
 SHOWN_AT_ONCE = 5
+# Where the example ranked first holds the text of each of its own files, by path.
+TEXTS = "texts"
 _NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 _WORD = re.compile(r"[a-z0-9]+")
 # Words that say nothing of what an Episode is about; a request's other words of three letters or more are matched.
@@ -103,6 +110,31 @@ def _files(folder: Path, place: Path) -> list[str]:
     ]
 
 
+def _is_episode_folder(folder: Path) -> bool:
+    """Whether a folder is an Episode's: it holds one of the files at the top of the folder contract, as the runner
+    finds a child (``method_loop.episode_folder.folder_paths_in``)."""
+
+    return any((folder / file).is_file() for file in PARTS if "/" not in file)
+
+
+def own_files(folder: Path, place: Path) -> list[str]:
+    """The files of an example folder that are its own, by their paths inside the examples place: not those inside an
+    Episode folder nested in it (a child's), at whatever depth."""
+
+    return [
+        file
+        for file in _files(folder, place)
+        if not any(_is_episode_folder(above) for above in (place / file).parents if above != folder and folder in above.parents)
+    ]
+
+
+def numbered(text: str) -> str:
+    """A file's text with each line's number before it, ``<number>|<line>``, as ``file_tools.read_file`` gives it: one
+    ending line break ends the last line and starts none."""
+
+    return "\n".join(f"{number}|{line}" for number, line in enumerate(text.removesuffix("\n").split("\n"), start=1))
+
+
 def _why(naming: list[str], purpose: list[str], against: list[str]) -> str:
     said = []
     if naming:
@@ -118,10 +150,12 @@ async def look_up_examples(about: str) -> dict[str, Any]:
     """``{"about", "registered", "examples", "said"}``: the registered example Episodes whose cards hold words of
     ``about`` (what the Episode being designed settles and how), at most SHOWN_AT_ONCE, most alike first. Each is
     its card, "why" it came back (the words found and where), and "files", the paths of its folder's files in the
-    examples place, to read whole. "registered" is how many there are; "said" says in a sentence what came back,
-    plainly when none is registered or none is alike. For example ``await tools["look_up_examples"]("count the lines
-    that hold a word")`` gives ``{"about": ..., "registered": 3, "examples": [{"name": "lines_with_word", ..., "why":
-    "its name, title or subject holds lines, word", "files": ["lines_with_word/task.py", ...]}], "said": "1 of the 3
+    examples place, to read whole; the first holds besides "texts", each of its own files (``own_files``) by path with
+    its text, each line numbered as a read gives it. "registered" is how many there are; "said" says in a sentence
+    what came back, plainly when none is registered or none is alike. For example ``await
+    tools["look_up_examples"]("count the lines that hold a word")`` gives ``{"about": ..., "registered": 3,
+    "examples": [{"name": "lines_with_word", ..., "why": "its name, title or subject holds lines, word", "files":
+    ["lines_with_word/task.py", ...], "texts": {"lines_with_word/task.py": "1|...", ...}}], "said": "1 of the 3
     registered example Episodes hold words of it."}``."""
 
     place = EXAMPLES
@@ -142,6 +176,9 @@ async def look_up_examples(about: str) -> dict[str, Any]:
         }
         for _, _, _, naming, purpose, card in ranked[:SHOWN_AT_ONCE]
     ]
+    if examples:
+        first = folder_of(ranked[0][-1], place)
+        examples[0][TEXTS] = {file: numbered((place / file).read_text(encoding="utf-8")) for file in own_files(first, place)}
     if not cards:
         said = "No example Episode is registered yet, so there is none to draw on."
     elif not ranked:

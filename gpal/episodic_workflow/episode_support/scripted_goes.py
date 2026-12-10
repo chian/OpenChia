@@ -80,11 +80,6 @@ run tells it) and answered here:
   graders (``grade_all``) give every element the sheet of a grader that was
   not asked: failed, with no share, which a scoring sheet leaves out. The
   prebuilt tests (``tests_after_change``) come back with none made.
-- ``replay_settings``, which the refining Episode binds: no folder is loaded
-  and no rule replayed. It comes back as a replay under which the record
-  ends at its last go, with what that keeps and saves worked out from the
-  record by the library's own ``measure`` and ``score``; failing, as changes
-  that could not be tried, holding ``FAILURE_LINE``.
 - the support library's printed-number functions and statistical tests, which
   work on nothing but their arguments, are called for real, and so is its
   example lookup, which only reads the library's own examples. Any other bound
@@ -160,6 +155,7 @@ from gpal.episodic_workflow.episode_support.episode_graders import CRITERIA, ELE
 from gpal.episodic_workflow.episode_support.file_tools import (
     LINES_AT_ONCE,
     MATCHES_AT_ONCE,
+    line_said,
     patch_file,
     read_file,
     search_files,
@@ -168,7 +164,6 @@ from gpal.episodic_workflow.episode_support.file_tools import (
 from gpal.episodic_workflow.episode_support.information_flow import line_stands
 from gpal.episodic_workflow.episode_support.model_asking import Rejection, ask_model
 from gpal.episodic_workflow.episode_support.outcome_words import COULD_NOT_LOOK, FOUND, NOTHING_THERE, OUTCOME_WORDS
-from gpal.episodic_workflow.episode_support.settings_replay import last_gain, measure, replay_settings, score
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
 from method_loop.episode_folder import EpisodeFolder, EpisodeFolderError, content_hash, folder_paths_in, load, release
 from method_loop.episode_folder_messages import message_problems
@@ -294,13 +289,14 @@ def _recordable(value: Any, folder: Path) -> Any:
 
 
 def _at(exc: BaseException, folder: Path) -> str:
-    """" at <file> line <n>": the last place in the folder's own files the traceback passes; "" when none."""
+    """" at <file> line <n> (that line reads: <the line>)": the last place in the folder's own files the traceback passes;
+    "" when none."""
     found = ""
     trace = exc.__traceback__
     while trace is not None:
         file = Path(trace.tb_frame.f_code.co_filename)
         if file.is_relative_to(folder):
-            found = f" at {file.relative_to(folder).as_posix()} line {trace.tb_lineno}"
+            found = f" at {file.relative_to(folder).as_posix()} line {trace.tb_lineno}{line_said(file, trace.tb_lineno)}"
         trace = trace.tb_next
     return found
 
@@ -618,7 +614,6 @@ class _Script:
             _qualified(passes_on_what_matters): self.measured,
             _qualified(grade_all): self.graded,
             _TESTS_AFTER_CHANGE: self.tested,
-            _qualified(replay_settings): self.replayed,
         }
 
     def find(self, file: str, words: str) -> str:
@@ -879,24 +874,6 @@ class _Script:
 
     def tested(self, path: Any, message: Any, changed: Any, kept: Any = None) -> dict[str, Any]:
         return {"results": {}, "by_file": {}, "levels": dict.fromkeys(("static", "scripted", CRITERIA)), "not_made": {}}
-
-    # -- replay_settings: the record ends at its last go, and what that keeps and saves is the library's own measure --
-
-    def replayed(self, folder: Any, goes: list, changes: dict, weigh: Any = None, ran: Any = None) -> dict[str, Any]:
-        settings = {**(ran or {}), **changes}
-        if self.failing:
-            return {"refused": self.failed(), "settings": settings}
-        kept = measure(goes, None)
-        try:
-            scored = score(kept, weigh)
-        except ValueError as refused:  # a weight for something that is no measure, as replay_settings refuses it
-            return {"refused": str(refused), "settings": settings}
-        last = goes[-1]["go"] if goes else None
-        return {
-            "settings": settings, "stopped_at": last, "within_the_record": bool(goes), "ran_would_stop_at": last,
-            "last_gain": last_gain(goes), "stops_while_gaining": False, **kept, "score": scored, "fits": [],
-            "raised": None, "refused": None,
-        }
 
     # -- every bound tool --
 

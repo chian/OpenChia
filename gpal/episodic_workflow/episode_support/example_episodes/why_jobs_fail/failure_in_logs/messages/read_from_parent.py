@@ -7,5 +7,10 @@ REQUIRED = ("folder",)
 
 
 def read_from_parent(message):
-    # What the parent needs settled and what it will do with it are kept: the task shows both to its model.
-    return {"settle": message["settle"], "for": message["for"], **message["given"]}
+    # What the parent needs settled and what it will do with it are kept: the task shows both to its model. A piece
+    # ACCEPTS does not name is what the parent has learned, under a name of its own: it is kept as it came, under
+    # "passed", and shown too.
+    given = message["given"]
+    named = {piece: value for piece, value in given.items() if piece in ACCEPTS}
+    passed = {piece: value for piece, value in given.items() if piece not in ACCEPTS}
+    return {"settle": message["settle"], "for": message["for"], **named, "passed": passed}

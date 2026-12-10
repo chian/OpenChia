@@ -3,8 +3,7 @@
 The choices come in no fixed order and none is forced or forbidden: name the
 measures the task is judged on, note what the task provides, read the task
 statement, commission design_child to write a new Episode folder or a
-revision of one under a new name, run built Episodes, commission refine_child
-to tune the numbers of a built Episode's stop rule, carry out one exact
+revision of one under a new name, run built Episodes, carry out one exact
 command, or enter measurements that a carried-out command printed. No choice
 ends the Episode: only the yield estimator and stop rule do. An answer of the
 model that cannot be used as it stands is a go that did nothing too: its outcome holds
@@ -195,16 +194,6 @@ was seen in and the file that holds that command's whole output when it has a
 request: the seconds the task allows (None when it names none) and the
 seconds elapsed at the start of this go.
 
-A refine choice names a built Episode and "refine_for", the root's own
-weights between the credit a run keeps and the time it saves, which code has
-checked can be weighed (``settings_replay.balance``). Code adds the Episode's
-folder, the message its test runs are sent (its last run's, from
-``children.last_run``; for one never run, what a run choice of the choice's
-"run" would send it, made by the same msg_to_child) and where that last run is
-kept (the record file and the run's id, never the run itself: refine_child
-reads its goes from the record), and commissions refine_child. Whatever it takes is written to
-that Episode's folder, so its next run in this task runs under it.
-
 What the root tells a child is all the control there is, so the words below
 teach the model to give each child what its question needs and no more.
 
@@ -225,7 +214,7 @@ from method_loop.episode_folder_run import supplied
 
 from .credit import certainty_for
 from .messages.internal_summary import NOT_WEIGHED, weighable
-from .messages.msg_to_child import DESIGN_CHILD, DESIGN_PIECES, REFINE_CHILD, TIME, msg_to_child
+from .messages.msg_to_child import DESIGN_CHILD, DESIGN_PIECES, TIME
 from .task_admit import CHOICE_SCHEMA, MEETS, MEETS_SAID, _admitter, _read, marked, read_again, read_requirements_reply, refused, take_reading
 from .task_view import (
     VIEW_CHARS,
@@ -239,7 +228,7 @@ from .task_view import (
     _view_size,
     too_long,
 )
-from .task_saved import SAVED, go_seconds, record_place, save_output, saved_folder
+from .task_saved import SAVED, go_seconds, save_output, saved_folder
 from .task_words import (
     CLOCK,
     INSTRUCTIONS,
@@ -249,7 +238,6 @@ from .task_words import (
     READ_TASK_INSTRUCTIONS,
     READ_TASK_ROLE,
     READ_TASK_SCHEMA,
-    REFINE_FOR,
     ROOT,
     RUN_COMMAND,
     SECONDS,
@@ -320,27 +308,6 @@ async def _design(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]
 
 async def _run(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     return chosen
-
-
-async def _refine(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
-    # The folder is added here, by code, as design's directory is. The message a test run is sent is the one the
-    # Episode's last run was sent; for one never run, the one a run choice of "run" would send it.
-    name = chosen["episode"]
-    last = context.children.last_run(name)
-    request = {
-        "episode": name,
-        "folder": str(Path(context.children.folder).resolve() / name),
-        "message": last["message"] if last is not None else msg_to_child(name, context.summary, chosen["run"]),
-        # Where its last run is kept, never the run: the refining Episode reads the goes from the record itself.
-        **({"run": {"record": str(record_place()), "run": last["run"]}} if last is not None else {}),
-        REFINE_FOR: chosen[REFINE_FOR],
-    }
-    return {
-        "choice": "refine",
-        "episode": name,
-        REFINE_FOR: chosen[REFINE_FOR],
-        "commission": [{"child": REFINE_CHILD, "request": request}],
-    }
 
 
 HELD_BACK = (
@@ -467,7 +434,6 @@ CARRY: dict[str, Callable[[dict[str, Any], _GoContext], Awaitable[dict[str, Any]
     "take_reading": _take_reading,
     "design": _design,
     "run": _run,
-    "refine": _refine,
     "carry_out": _carry_out,
     "enter": _enter,
 }

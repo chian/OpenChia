@@ -13,7 +13,8 @@ import pytest
 
 from gpal.episodic_workflow.episode_support.episode_folder_checks_messages import COLUMN
 from gpal.episodic_workflow.root.design_child import task as design_task
-from tests.gpal.test_design_child import ALL_MET, ANSWERS, CHECK, COMMANDS, READ, TINY, _write, built_around, design, designing  # noqa: F401
+from gpal.episodic_workflow.root.design_child.messages.internal_summary_parts import OPEN, WHOLE
+from tests.gpal.test_design_child import ALL_MET, ANSWERS, CHECK, COMMANDS, READ, TINY, _write, built_around, design, designing, shown_section  # noqa: F401
 
 
 # TINY's read_from_parent taking the message the root's own code builds for a run: its needs under "given".
@@ -36,7 +37,8 @@ def test_a_check_go_that_gives_commands_and_answers_adds_the_measured_column_to_
     assert share is not None and measured["scoring"]["columns"][COLUMN] == share
     # It is in the credit as it is in the scoring sheet, and every later change is measured again on the same inputs.
     assert designing.credit() == measured["scoring"]["credit"]
-    again = designing.go(_write("goal.py", TINY["goal.py"] + "# again\n"), ALL_MET)
+    # What was measured is shown with the folder as a whole, which the write names to show next.
+    again = designing.go({**_write("goal.py", TINY["goal.py"] + "# again\n"), OPEN: WHOLE}, ALL_MET)
     assert again["measured"]["seen"]["share"] == share
     designing.go(READ, ALL_MET)
     assert f"WHAT WAS MEASURED\npasses_on_what_matters: {share:.2f}" in designing.shown()
@@ -55,7 +57,7 @@ def test_a_patch_changes_the_text_named_and_one_whose_text_is_not_there_changes_
     # The credit holds, and the next go is shown why the patch did not go through.
     assert designing.record[-1]["credit_after"] == designing.record[-2]["credit_after"]
     designing.go(READ, ALL_MET)
-    assert missing["error"] in designing.shown().split("WHAT YOU HAVE TRIED", 1)[1]
+    assert missing["error"] in shown_section(designing.shown(), "WHAT YOU HAVE TRIED")
 
 
 def test_an_answer_with_no_sentence_on_why_is_carried_out_and_one_given_unasked_is_carried_out_the_same(designing):
@@ -90,8 +92,8 @@ def test_a_read_or_a_search_changes_nothing_and_what_it_returned_is_still_shown_
     assert graded_after_looks == graded
     # What the read and the search returned was shown on the go after each, and still is after other goes.
     assert "prints: error N" in designing.service.chooser_saw[-3] and "prints: error N" in designing.shown()
-    assert "task.py:" in after_search.split("WHAT YOUR READS, SEARCHES AND LOOKUPS RETURNED", 1)[1]
-    assert "task.py:" in designing.shown().split("WHAT YOUR READS, SEARCHES AND LOOKUPS RETURNED", 1)[1]
+    assert "task.py:" in after_search.split("WHAT YOUR READS, SEARCHES, LOOKUPS AND REPLAYS RETURNED", 1)[1]
+    assert "task.py:" in designing.shown().split("WHAT YOUR READS, SEARCHES, LOOKUPS AND REPLAYS RETURNED", 1)[1]
 
 
 @pytest.mark.parametrize("path", ["../outside.py", "/tmp/outside.py"])

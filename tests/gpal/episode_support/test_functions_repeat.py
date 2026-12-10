@@ -10,7 +10,6 @@ from method_loop.episode_folder_messages import report_problems
 
 READER_FILE = "messages/read_from_parent.py"
 ESTIMATOR_FILE = "yield_estimator.py"
-REFINE_CHILD = Path(__file__).resolve().parents[3] / "gpal" / "episodic_workflow" / "root" / "refine_child"
 
 SOUND = {
     "goal.py": 'GOAL = "Count the goes."\nRESULT = "How many goes did something."\n',
@@ -211,18 +210,3 @@ def test_a_function_that_raises_does_not_make_the_reading_raise(tmp_path):
     assert raised_credit["findings"][CREDIT_FILE] == []
     assert any("because it raised" in said for said in raised_credit["skipped"][CREDIT_FILE])
     assert "RuntimeError: no fit" in " ".join(raised_fit["findings"][ESTIMATOR_FILE])
-
-
-def test_gpals_own_refining_episode_is_read_without_raising(tmp_path):
-    tuned = _write(tmp_path / "counter")
-    message = {
-        "settle": "the settings of counter's stop rule",
-        "for": "a test",
-        "asked": ["settings"],
-        "given": {"episode": "counter", "folder": str(tuned), "message": MESSAGE},
-    }
-    with loaded(REFINE_CHILD) as folder:
-        found = functions_repeat(folder, message, [])
-
-    assert set(found["by_file"]) == set(FILES)
-    assert all(found["by_file"][file].startswith(f"{file}: ") for file in FILES)

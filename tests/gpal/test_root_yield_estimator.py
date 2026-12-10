@@ -32,12 +32,15 @@ and the second lacking with what it lacks, the root is not stopped, and a way
 whose goes moved only the first shows nothing added to the second. When the task
 names a time, a lacking measure's sheet says how many more uses of the way that
 last moved it fit in the time left, or that none does, that way then shown
-closed; with no time named it says none of this.
+closed; with no time named it says none of this. A run go whose report brought
+an asked piece back found shows on the child way as a go that added credit, and
+one whose report held only words as a go that added nothing.
 """
 
 from __future__ import annotations
 
 import json
+import math
 
 import pytest
 
@@ -75,6 +78,8 @@ CONDITION = {"name": "adults_only", "quoted_from_task": "adults"}
 CARRY = {"choice": "carry_out", "command": "python3 work.py", "exit_code": 0, "output": "done\n"}
 RUN = {"choice": "run", "runs": [], "commissioned": []}
 DESIGN = {"choice": "design", "episode": "fit_model", "commissioned": []}
+# A go of each way of working that adds nothing.
+GO_OF = {root_estimator.BY_HAND: CARRY, root_estimator.DESIGN: DESIGN, root_estimator.CHILD: RUN}
 NOTHING = {"nothing_done": True, "rejected": {"gave": "?", "why": "at choice: unknown"}}
 SHOWN = {"shown_by": {"go": 2, "text": "it shows"}}
 NOT_LOOKED = {"word": "not_looked"}
@@ -139,15 +144,23 @@ def _stops(outcomes, seconds=SECONDS):
     return fitted["fitted"] and root_estimator.should_stop(fitted, dict(SETTINGS))
 
 
-def _flat_goes_to_stop(outcomes, most=60):
-    """How many goes that add nothing, after ``outcomes``, the root is stopped after; found by halving, the stop being
-    held once it comes."""
+def _stopped_moving(outcomes):
+    """Whether the measure's own estimator says it has stopped moving: the most the next go is expected to add to it
+    is known and at or under the cost of going on. Whether the root is stopped for it rests on the ways left too."""
+
+    line = _fit(outcomes)["measures"]["loss"]
+    return line["known"] and line["upper"] <= SETTINGS["continuation_cost"]
+
+
+def _flat_goes_to_stop_moving(outcomes, most=60):
+    """How many goes that add nothing, after ``outcomes``, until the measure's own estimator says it has stopped
+    moving; found by halving, the reading being held once it comes."""
 
     low, high = 0, most
-    assert _stops(outcomes + [CARRY] * high)
+    assert _stopped_moving(outcomes + [CARRY] * high)
     while high - low > 1:
         middle = (low + high) // 2
-        low, high = (low, middle) if _stops(outcomes + [CARRY] * middle) else (middle, high)
+        low, high = (low, middle) if _stopped_moving(outcomes + [CARRY] * middle) else (middle, high)
     return high
 
 
@@ -197,16 +210,15 @@ def test_a_measure_at_its_target_is_fulfilled_and_the_root_stopped_and_one_far_f
     assert far["established"] < 0.2 and not far["stop"] and not _stops(rising)
 
 
-def test_a_score_that_keeps_improving_is_not_stopped_and_once_it_stops_the_root_is_stopped_after_a_stretch():
+def test_a_score_that_keeps_improving_is_not_stopped_and_its_measure_is_read_as_stopped_moving_only_after_a_stretch():
     improving = [_named(LOSS)]
     for value in (1.0, 0.9, 0.8, 0.7, 0.6, 0.5):
         improving += [CARRY, _enter(LOSS, [value - 0.01, value, value + 0.01, value, value], len(improving) + 1)]
         assert not _stops(improving)
-    flat = _flat_goes_to_stop(improving)
-    # Stopped after a stretch of goes that add nothing, longer than the gaps between gains while it improved.
+    flat = _flat_goes_to_stop_moving(improving)
+    # Its own estimator says so after a stretch of goes that add nothing, longer than the gaps between gains while it
+    # improved; the root is stopped for it once no way of working is left besides (the tests further down).
     assert flat > 2
-    assert not _stops(improving + [CARRY] * (flat - 1)) and _stops(improving + [CARRY] * flat)
-    assert _fit(improving + [CARRY] * flat)["measures"]["loss"]["fulfilled"] == root_estimator.STOPPED_MOVING
 
 
 def test_a_forecast_that_is_not_known_is_never_a_stop():
@@ -215,7 +227,8 @@ def test_a_forecast_that_is_not_known_is_never_a_stop():
     line = untimed["measures"]["loss"]
     assert not line["known"] and line["why_not_known"] and not line["stop"]
     assert not root_estimator.should_stop(untimed, dict(SETTINGS))
-    assert _stops(outcomes)
+    # With the seconds each go took, the same record's forecast is known, and says the measure has stopped moving.
+    assert _stopped_moving(outcomes)
 
 
 @pytest.mark.parametrize("position", [1, 2, 3, 5])
@@ -255,6 +268,105 @@ def test_the_root_is_never_stopped_while_a_scarce_use_can_be_made_and_is_stopped
     assert stops == [False] * 4 + [True] * 3
 
 
+def test_a_go_that_leaves_a_measure_where_it_stood_changes_it_by_exactly_nothing_whatever_rounding_left_over():
+    # The values of a real run (spooky-author-identification, trial 13): the change at the fourth value cannot be
+    # written exactly, and what rounding left over was read as a change of the go after it, which changed nothing.
+    values = [0.0, 0.15823056174123348, 0.15823056174123348, 0.4746916852237004, 0.4746916852237004, 0.4746916852237004]
+    marks = root_estimator._marks(values)
+    assert [mark for mark, value, before in zip(marks, values, [None, *values]) if value == before] == [0.0, 0.0, 0.0]
+    assert math.fsum(marks) == pytest.approx(values[-1])
+    # So the latest go to have raised a measure is the entry that did, however many commands follow it, and the line
+    # of how many more uses fit in the time left is said of that way (and never fails for work by hand).
+    time = {"name": "time", "what": "the time", "unit": "seconds", "amount": SECONDS * 1000, "quoted_from_task": "hours"}
+    record = _record([_named(LOSS, limits=[time]), CARRY, _enter(LOSS, 0.9, 2), CARRY, _enter(LOSS, [0.5, 0.52, 0.48, 0.5, 0.5], 4), CARRY, CARRY])
+    assert root_estimator.fit(record, dict(SETTINGS))["measures"]["loss"]["moved_last_by"] == "calculated"
+    moved_by_hand = {"moved_last_by": root_estimator.BY_HAND}
+    said = root_view._time_said(moved_by_hand, {root_estimator.BY_HAND: {"seconds_per_use": 20.0}}, 100.0)
+    assert said["uses_that_fit"].startswith("5 more uses of work by hand fit")
+
+
+# -- short of its target, the stop waits for every way of working -------------------------------------------------
+
+
+def _until_no_way_is_left(outcomes, most=400):
+    """``outcomes`` carried on with goes that add nothing, each of the first way of working still left, until none
+    is: a go by hand of the usual length, a go of any other way as long as thirty of them. With the seconds of each."""
+
+    outcomes, seconds = list(outcomes), [SECONDS] * len(outcomes)
+    while left := _fit(outcomes, seconds)[root_estimator.WAYS_LEFT]:
+        assert len(outcomes) < most, left
+        outcomes.append(GO_OF[left[0]])
+        seconds.append(SECONDS if left[0] == root_estimator.BY_HAND else 30 * SECONDS)
+    return outcomes, seconds
+
+
+def test_short_of_its_target_the_root_is_not_stopped_while_a_way_of_working_it_can_choose_is_still_expected_to_add():
+    # Nothing established, and searching by hand until work by hand is no longer expected to add anything: the
+    # measure's own estimator has long said the next go will add next to nothing.
+    hand_only = [_named(LOSS), *[CARRY] * (_hand_goes_to_stopped_paying() + 40)]
+    fitted = _fit(hand_only)
+    line = fitted["measures"]["loss"]
+    assert line["established"] == 0.0 and line["known"] and line["upper"] <= SETTINGS["continuation_cost"]
+    # No Episode was ever built: that way stands at its starting value and is left, so the measure is still lacking.
+    assert fitted[root_estimator.WAYS_LEFT] == [root_estimator.DESIGN]
+    assert not line["stop"] and line["fulfilled"] is None and not _stops(hand_only)
+
+
+def test_once_no_way_of_working_is_left_a_measure_that_stopped_moving_is_fulfilled_and_the_root_is_stopped():
+    outcomes, seconds = _until_no_way_is_left([_named(LOSS), CARRY, _enter(LOSS, 0.6, 2)])
+    fitted = _fit(outcomes, seconds)
+    lines = {**fitted["ways"], root_estimator.BY_HAND: fitted[root_estimator.BY_HAND]}
+    # Every way of working was tried on the way there: one never tried stands at its starting value and is left.
+    assert all(lines[way]["uses"] > 0 for way in root_estimator.WAYS_OF_WORKING)
+    assert fitted[root_estimator.WAYS_LEFT] == []
+    assert 0.0 < fitted["measures"]["loss"]["established"] < 1.0
+    assert fitted["measures"]["loss"]["fulfilled"] == root_estimator.STOPPED_MOVING and _stops(outcomes, seconds)
+    # One go earlier a way was still left, and the root was not stopped.
+    assert _fit(outcomes[:-1], seconds[:-1])[root_estimator.WAYS_LEFT] and not _stops(outcomes[:-1], seconds[:-1])
+
+
+def test_a_measure_at_its_target_says_stop_whatever_ways_are_left():
+    at_target = _fit([_named(ANSWER), CARRY, _enter(ANSWER, [1.0, 1.0, 1.0, 1.0, 1.0], 2)])
+    assert root_estimator.DESIGN in at_target[root_estimator.WAYS_LEFT]
+    assert at_target["measures"]["answer_right"]["fulfilled"] == root_estimator.AT_TARGET
+    assert root_estimator.should_stop(at_target, dict(SETTINGS))
+
+
+def test_a_way_that_cannot_be_chosen_yet_or_is_closed_is_not_a_way_left():
+    hand_spent = [_named(LOSS), *[CARRY] * (_hand_goes_to_stopped_paying() + 1)]
+    # No Episode is built, so none can be run: running one is not left, though it was never tried.
+    assert _fit(hand_spent)[root_estimator.WAYS_LEFT] == [root_estimator.DESIGN]
+    # A design in the record, and a run can be chosen.
+    assert root_estimator.CHILD in _fit(hand_spent + [DESIGN])[root_estimator.WAYS_LEFT]
+    # The view names what cannot be chosen yet from the folders built, and that is what counts then.
+    named = root_estimator.fit(_record(hand_spent + [DESIGN]), dict(SETTINGS), cannot_yet=(root_estimator.CHILD,))
+    assert root_estimator.CHILD not in named[root_estimator.WAYS_LEFT]
+    # Once the time the task allows is used up every way is closed: none is left, and the root is stopped.
+    time = {"name": "time", "what": "the time", "unit": "seconds", "amount": SECONDS * 4, "quoted_from_task": "4 minutes"}
+    used_up = [_named(LOSS, limits=[time]), *[CARRY] * 6]
+    assert _fit(used_up)[root_estimator.WAYS_LEFT] == [] and _stops(used_up)
+
+
+def test_a_go_counts_for_the_real_time_it_took_in_goes_by_hand():
+    base = [_named(LOSS), CARRY, CARRY]
+
+    def design(outcomes, seconds):
+        return _fit(outcomes, seconds)["ways"]["design"]["expected_gain"]
+
+    # One design that took as long as ten goes by hand and added nothing counts as ten designs of a go's length.
+    one_long = design(base + [DESIGN], [SECONDS] * 3 + [10 * SECONDS])
+    ten_short = design(base + [DESIGN] * 10, [SECONDS] * 13)
+    assert one_long == pytest.approx(ten_short)
+    assert one_long < design(base + [DESIGN], [SECONDS] * 4)
+    # Work by hand is the measure of it: its own goes count as one each on the mean, however long they are.
+    quick = _fit(base + [CARRY] * 8, [SECONDS] * 3 + [5.0] * 8)[root_estimator.BY_HAND]["expected_gain"]
+    slow = _fit(base + [CARRY] * 8, [SECONDS] * 3 + [500.0] * 8)[root_estimator.BY_HAND]["expected_gain"]
+    assert quick == pytest.approx(slow)
+    # A record whose goes hold no seconds counts every go as one.
+    untimed = root_estimator.fit(internal_summary({"task": "made up"}, base + [DESIGN] * 10)["record"], dict(SETTINGS))
+    assert untimed["ways"]["design"]["expected_gain"] == pytest.approx(ten_short)
+
+
 # -- the ways, for steering ---------------------------------------------------------------------------------------
 
 
@@ -285,7 +397,7 @@ def _share(fitted, way):
 def test_every_way_never_tried_is_expected_to_add_the_starting_share_of_what_is_left_and_its_own_goes_move_it():
     base = [_named(LOSS), CARRY, RUN]
     fitted = _fit(base)
-    never = ("calculated", "simulated", "design", "refine", "situation")
+    never = ("calculated", "simulated", "design", "situation")
     for way in never:
         assert fitted["ways"][way]["uses"] == 0 and _share(fitted, way) == pytest.approx(SETTINGS["first_share"]), way
     # A go of a way that adds nothing lowers that way's expectation below the starting value, and no other way's.
@@ -307,6 +419,28 @@ def test_every_way_never_tried_is_expected_to_add_the_starting_share_of_what_is_
         assert _share(each, "child") == pytest.approx(_share(fitted, "child"))
 
 
+def _built_look():
+    """A design go whose report gives the Episode "look" a share of 0.6 at every level of its tests."""
+
+    found = {"episode": "look", "levels": dict.fromkeys(("static", "scripted", "real", "criteria"), 0.6)}
+    entry = {"child": "design_child", "request": {"name": "look"}, "taken": {"found": found, "not_settled": {}, "needs": []}}
+    return {"choice": "design", "episode": "look", "commissioned": [entry]}
+
+
+def _run_of_look(found, not_settled):
+    taken = {"found": found, "not_settled": not_settled, "needs": [], "rows": [], "written": []}
+    return {"choice": "run", "commissioned": [{"child": "look", "request": {}, "taken": taken}]}
+
+
+def test_the_child_way_registers_the_credit_a_run_go_added_by_bringing_a_piece_back_and_nothing_when_it_did_not():
+    base = [_named(LOSS), CARRY, _built_look()]
+    brought = _fit(base + [_run_of_look({"answer": "B, from page 4: 'the figure is 12'"}, {"passage": "not_looked"})])["ways"]["child"]
+    words = _fit(base + [_run_of_look({}, {"answer": "not_looked", "passage": "not_looked"})])["ways"]["child"]
+    assert brought["uses"] == words["uses"] == 1
+    assert brought["credit_added"] > 0 and brought["added_credit"] == 1 and brought["added_nothing_in_a_row"] == 0
+    assert words["credit_added"] == 0 and words["added_credit"] == 0 and words["added_nothing_in_a_row"] == 1
+
+
 def test_a_way_that_keeps_earning_nothing_loses_what_it_is_expected_to_add():
     base = [_named(LOSS), CARRY, _enter(LOSS, 0.6, 2)]
     designs = [_fit(base + [DESIGN] * count)["ways"]["design"] for count in (1, 3, 9)]
@@ -321,7 +455,7 @@ def _best_other(fitted, way):
     return max(line["expected_gain"] for name, line in lines.items() if name != way and line["open"])
 
 
-def _hand_goes_to_stopped_paying(settings=SETTINGS, most=60):
+def _hand_goes_to_stopped_paying(settings=SETTINGS, most=200):
     """How many goes by hand that add nothing, after the measures are named, work by hand is first read as having
     stopped paying after."""
 
@@ -331,7 +465,7 @@ def _hand_goes_to_stopped_paying(settings=SETTINGS, most=60):
 def test_work_by_hand_that_keeps_adding_nothing_is_read_as_stopped_paying_exactly_once_under_the_share_of_the_best_other_way():
     share = SETTINGS["stopped_paying_share"]
     readings = []
-    for count in range(1, 41):
+    for count in range(1, _hand_goes_to_stopped_paying() + 20):
         fitted = _fit([_named(LOSS), *[CARRY] * count])
         hand = fitted[root_estimator.BY_HAND]
         assert hand["added_nothing_in_a_row"] == hand["uses"] == count
@@ -342,8 +476,18 @@ def test_work_by_hand_that_keeps_adding_nothing_is_read_as_stopped_paying_exactl
     assert not any(readings[: first - 1]) and all(readings[first - 1 :])
     at_first = _fit([_named(LOSS), *[CARRY] * first])
     assert at_first["ways"]["design"]["uses"] == 0 and _share(at_first, "design") == pytest.approx(SETTINGS["first_share"])
-    # The reading follows the setting: a larger share reads it so sooner.
+    # The reading follows the settings: a larger share reads it so sooner, and a starting value that stands for more
+    # goes later, since goes that add nothing then bring a way down more slowly.
     assert _hand_goes_to_stopped_paying({**SETTINGS, "stopped_paying_share": 2 * share}) < first == _hand_goes_to_stopped_paying()
+    assert _hand_goes_to_stopped_paying({**SETTINGS, "first_share_goes": 2 * SETTINGS["first_share_goes"]}) > first
+
+
+def test_goes_that_add_nothing_bring_a_way_down_by_how_many_goes_its_starting_value_stands_for():
+    stands_for = SETTINGS["first_share_goes"]
+    start = _fit([_named(LOSS)])[root_estimator.BY_HAND]["expected_gain"]
+    for count in (1, 5, 30):
+        hand = _fit([_named(LOSS), *[CARRY] * count])[root_estimator.BY_HAND]
+        assert hand["expected_gain"] == pytest.approx(start * stands_for / (stands_for + count)), count
 
 
 def test_a_go_that_adds_credit_lifts_the_reading_at_once():

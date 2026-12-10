@@ -642,10 +642,11 @@ def test_a_read_from_parent_whose_given_the_summary_cannot_read_is_told_apart(tm
 
 
 def test_a_message_a_run_would_refuse_breaks_the_chain_before_any_file_reads_it():
-    message = {**CHILD_MESSAGE, "given": {**GIVEN, "where": "files"}}
+    # A piece ACCEPTS does not name ("where") is taken; a required piece left out ("files") is refused.
+    message = {**CHILD_MESSAGE, "given": {"word": GIVEN["word"], "where": "files"}}
     result = runs_its_own_chain(SOUND, message, CHILD_OUTCOMES, ASKED)
     assert not result["passed"]
-    assert "broke at the message" in result["reason"] and "'where'" in result["reason"]
+    assert "broke at the message" in result["reason"] and "'files'" in result["reason"] and "'where'" not in result["reason"]
     assert [step["step"] for step in result["seen"]["steps"]] == ["the message"]
 
 
@@ -1197,7 +1198,8 @@ def test_a_go_that_raises_on_the_form_run_command_returns_is_told_where(tmp_path
     for each in result["seen"].values():
         assert each["raised"].startswith("KeyError") and (each["file"], each["line"]) == ("task.py", line)
         assert all(call["fits"] for call in each["calls"])
-    assert f"task.py line {line}" in result["reason"]
+    # The reason says the line itself with its number: the file is shown to its writer without line numbers.
+    assert f'task.py line {line} (that line reads: return {{"file": file, "remark": ran["account"]}})' in result["reason"]
 
 
 def test_a_go_that_returns_what_is_not_a_dict_is_told_apart(tmp_path):

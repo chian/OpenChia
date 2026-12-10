@@ -24,13 +24,11 @@ susses out two things the task provides, one quoted from the statement and one
 seen in what the listing printed; susses out the first of them again; uses it
 in a command; has design_child build the folder around it with a list of needs
 (a write for each file, a check go on made-up inputs holding an unmistakable
-number, a write that fixes one file, a try that makes one real go of the folder,
+number, a write that fixes one file, whose version code gives one real go of its own,
 which runs its one real command, then reads until its own stop rule ends it); runs the folder, which counts the
 files holding the word with one real command and reports the share as the
 sheet of the library's count_out_of beside the same share as one number, and
-the lines of each file, which no need names; has refine_child tune that
-folder's stop rule on that run, weighing what a run keeps and saves evenly, its
-model trying settings until its own stop rule ends it; carries out a calculation and
+the lines of each file, which no need names; carries out a calculation and
 enters it through scores_over_splits; carries out a step that asks the truth
 and enters what it printed; reads the saved output of its listing with a
 command; and ends by its own stop rule once the seconds the task allows are
@@ -56,14 +54,9 @@ the sheet of the same share is taken once; the root's summary shows the
 design's sheets, the child's run and what came of it, the limits with what is
 left after the truth step, task scores in the right columns, the gap when both
 exist, and what the yield estimator expects of each way that has been used,
-the "design" line marked as the root's own estimate until the design and the
-"refine" line naming the Episode between its run and its refine and nothing
-after; the refine go commissions refine_child with the Episode, its folder, the
-message its run was sent, that run whole and the root's weights, takes its
-report as it stands with the credit it ended with, records it under the Episode
-and not as a run, and shows how the run ended and what the refine produced; the
-design go raises the root's credit, and the refine go does when the refine
-earned anything; at
+the "design" line marked as the root's own estimate until the design; the root
+is shown how the built Episode's run ended; the design go raises the root's
+credit; at
 no go is any way's cost above what is left to earn at that go; no number of a
 child reaches the root's sheet as observed; every carried-out command's output
 is in the file its outcome names, which a later command of the run reads, and
@@ -107,9 +100,11 @@ from gpal.episodic_workflow.root import task_words as root_words
 from gpal.episodic_workflow.root import yield_estimator
 from gpal.episodic_workflow.root.design_child import task as design_task
 from gpal.episodic_workflow.root.design_child.credit import checks_of
+from gpal.episodic_workflow.root.design_child.real_go_request import REAL_GO_SECONDS
+from gpal.episodic_workflow.root.design_child.versions import BEST, ON_VERSION, VERSIONS_AT_START, WORKING_AT_START
 from gpal.episodic_workflow.root.messages.final_to_parent import OFFERS
 from gpal.episodic_workflow.root.messages.internal_summary import internal_summary
-from gpal.episodic_workflow.root.messages.msg_to_child import DESIGN_ASKED, DESIGN_CHILD, REFINE_CHILD, SITUATION, SITUATION_PARTS
+from gpal.episodic_workflow.root.messages.msg_to_child import DESIGN_ASKED, DESIGN_CHILD, SITUATION, SITUATION_PARTS
 from gpal.episodic_workflow.episode_support.settings_replay import recorded_run
 from gpal.episodic_workflow.root.messages.read_from_child import design_held, read_from_child
 from gpal.episodic_workflow.root.task_admit import ADMIT
@@ -131,7 +126,7 @@ NAME = FIXED.name  # the folder the root has built
 START = 1000.0
 # A step that prints nothing: the last goes, which only let time pass.
 NOTHING_PRINTED = {"choice": "carry_out", "command": "true"}
-LOOK_GO, NOTE_GO, NOTED_AGAIN, FIRST_USE, DESIGN_GO, RUN_GO, REFINE_GO, TRUTH_STEP, READ_AGAIN = 3, 4, 5, 6, 7, 8, 9, 12, 14
+LOOK_GO, NOTE_GO, NOTED_AGAIN, FIRST_USE, DESIGN_GO, RUN_GO, TRUTH_STEP, READ_AGAIN = 3, 4, 5, 6, 7, 8, 11, 13
 # Two things the task provides: one quoted from the statement, one seen in what the listing of go 3 printed.
 COUNTER = {
     "name": "line_counter",
@@ -176,15 +171,6 @@ RUN = {
     "choice": "run",
     "runs": [{"episode": NAME, "settle": "what share of the files hold the word", "for": "weighing", "given": {}}],
 }
-# The root has the built Episode's stop rule tuned for its next run, weighing what a run keeps and saves evenly.
-REFINE = {"choice": "refine", "episode": NAME, "refine_for": {"kept": 0.5, "time_saved": 0.5}}
-# The refining Episode's tries, each a setting of the built Episode's stop rule, until its own stop rule ends it.
-REFINE_TRIES = [
-    {"choice": "try", "why": "stop sooner after the credit stops coming", "settings": {"worth": worth}}
-    for worth in (0.3, 0.5, 0.8, 1.2, 2.0, 3.0, 5.0, 8.0, 0.25, 0.22, 0.21, 0.4)
-]
-# The role refine_child asks its model under.
-REFINING = "refine_child"
 
 
 def _root_goes(saved: Path) -> list:
@@ -200,15 +186,14 @@ def _root_goes(saved: Path) -> list:
         ({"choice": "carry_out", "command": "cat b.txt | wc -l"}, 50.0),  # 6: its first use
         (DESIGN, 60.0),  # 7: design_child builds the folder around the counter, for the needs
         (RUN, 70.0),  # 8: the folder runs
-        (REFINE, 75.0),  # 9: refine_child tunes the folder's stop rule on that run
-        ({"choice": "carry_out", "command": PRINTS_SCORES}, 80.0),  # 10: a calculation
-        ({"choice": "enter", "from_go": 10, "entries": ENTRIES[:1]}, 90.0),  # 11: calculated
-        ({"choice": "carry_out", "command": PRINTS, "truth": SCORER["name"]}, 100.0),  # 12
-        ({"choice": "enter", "from_go": 12, "entries": [{"measure": MEASURE["name"], "value": 0.23}]}, 110.0),
-        # 14: the listing of go 3 is no longer shown; its saved output is read again by a command.
+        ({"choice": "carry_out", "command": PRINTS_SCORES}, 80.0),  # 9: a calculation
+        ({"choice": "enter", "from_go": 9, "entries": ENTRIES[:1]}, 90.0),  # 10: calculated
+        ({"choice": "carry_out", "command": PRINTS, "truth": SCORER["name"]}, 100.0),  # 11
+        ({"choice": "enter", "from_go": 11, "entries": [{"measure": MEASURE["name"], "value": 0.23}]}, 110.0),
+        # 13: the listing of go 3 is no longer shown; its saved output is read again by a command.
         ({"choice": "carry_out", "command": f"grep -n 'txt' {saved / f'go_{LOOK_GO}_output.txt'}"}, 120.0),
-        (NOTHING_PRINTED, 130.0),  # 15
-        (NOTHING_PRINTED, TIME["amount"] + 100.0),  # 16: the seconds the task allows are spent, so the stop rule ends the root
+        (NOTHING_PRINTED, 130.0),  # 14
+        (NOTHING_PRINTED, TIME["amount"] + 100.0),  # 15: the seconds the task allows are spent, so the stop rule ends the root
     ]
 
 
@@ -224,8 +209,7 @@ READ_TASK_ANSWER = {
         {"what": SCORER["what"], "about": MEASURE["meaning"], "uses_up": "one submission", "sentence": SCORER["quoted_from_task"]}
     ],
 }
-# design_child's goes after its writes and its check go: a try, then reads, to its stop.
-TRY = {"choice": "try", "why": "see what one real go of the folder does"}
+# design_child's goes after its writes, its check go and the write that fixes the folder: reads, to its stop.
 AGAIN = {"choice": "read", "why": "look again", "file": "task.py"}
 MOST_DESIGN_GOES = 40
 # The role the built Episode asks its model for the counting command under.
@@ -298,7 +282,6 @@ def _reporting_what_shows_it(files: dict[str, str]) -> dict[str, str]:
 WRONG = "goal.py names no command whose output settles it"
 
 ROOT, DESIGN_PATH, CHILD_PATH = ROOT_FOLDER.name, f"{ROOT_FOLDER.name}/{DESIGN_CHILD}", f"{ROOT_FOLDER.name}/{NAME}"
-REFINE_PATH = f"{ROOT}/{REFINE_CHILD}"
 GRADER = "episode_graders."
 TEXT_CHARS = settings_from({})["shown_text_chars"]
 
@@ -328,14 +311,14 @@ def _check():
 
 def _design_goes() -> list[dict]:
     """design_child's goes: a write for each file of the folder, read_from_parent with the fault; a check go; a write
-    of read_from_parent as it is; a try; then reads to its stop."""
+    of read_from_parent as it is, whose version code gives one real go; then reads to its stop."""
 
     files = _reporting_what_shows_it({path.relative_to(FIXED).as_posix(): path.read_text(encoding="utf-8") for path in sorted(FIXED.rglob("*.py"))})
     files["messages/read_from_parent.py"] = UNFIXED_READ
     writes = [{"choice": "write", "why": f"{file} is to be written", "file": file, "text": text} for file, text in files.items()]
     fixed = (FIXED / "messages" / "read_from_parent.py").read_text(encoding="utf-8")
     fix = {"choice": "write", "why": "the message the root builds is refused", "file": "messages/read_from_parent.py", "text": fixed}
-    return [*writes, _check(), fix, TRY] + [AGAIN] * MOST_DESIGN_GOES
+    return [*writes, _check(), fix] + [AGAIN] * MOST_DESIGN_GOES
 
 
 def _answered(request) -> dict:
@@ -411,7 +394,6 @@ class World:
         self.root_goes = [choice for choice, _ in self.table]
         self.readings = [START + at for _, at in self.table]
         self.design_goes = _design_goes()
-        self.refine_goes = list(REFINE_TRIES)
         self.asked: list = []
         # The time each go takes, as the runner measures it: one second a go, the same in every process.
         self.ticks = itertools.count()
@@ -427,7 +409,7 @@ class World:
         elif role == COUNTING:
             answer = {"command": COUNTS, "why": "it counts the files and prints the share"}
         else:
-            script = {root_task.ROLE: self.root_goes, design_task.ROLE: self.design_goes, REFINING: self.refine_goes}[role]
+            script = {root_task.ROLE: self.root_goes, design_task.ROLE: self.design_goes}[role]
             if not script:
                 raise ScriptEnded(role)
             answer = script.pop(0)
@@ -626,8 +608,7 @@ def test_the_binding_check_tries_the_roots_own_message_and_reader_failing_while_
 
 
 def test_a_run_is_read_back_from_where_the_record_is_kept_as_its_parent_was_handed_it(whole):
-    # The refining Episode is told where a run is kept, never handed it: this is the read it then makes, on a record
-    # the real runner wrote.
+    # An Episode told where a run is kept, never handed it, reads the run so, here on a record the real runner wrote.
     record = whole.out / folder_runner.RECORD
     run = whole.events("message", CHILD_PATH)[0]["run"]
     read = recorded_run(str(record), run)
@@ -650,9 +631,9 @@ def test_the_record_holds_the_design_run_with_code_checks_and_a_sheet_for_every_
     credits = whole.events("credit", DESIGN_PATH)
     given = whole.events("message", DESIGN_PATH)[0]["message"]["given"]
     assert len(every_go) == len(credits) > 2
-    assert {go["outcome"]["did"] for go in every_go} == {"write", "check", "read", "try"}
-    # A read or a try changed nothing and was not checked; every write and check go was.
-    goes, credits = zip(*((go, credit) for go, credit in zip(every_go, credits) if go["outcome"]["did"] not in ("read", "try")))
+    assert {go["outcome"]["did"] for go in every_go} == {"write", "check", "read"}
+    # A read changed nothing and was not checked; every write and check go was.
+    goes, credits = zip(*((go, credit) for go, credit in zip(every_go, credits) if go["outcome"]["did"] != "read"))
     for go, credit in zip(goes, credits):
         outcome = go["outcome"]
         assert outcome["checks"] and all(isinstance(found["passed"], bool) for found in outcome["checks"].values())
@@ -664,7 +645,23 @@ def test_the_record_holds_the_design_run_with_code_checks_and_a_sheet_for_every_
             for each in sheet["questions"]
             if each["by"] == "grader" and each["answer"] == "yes"
         )
-        assert credit["credit_after"] == outcome["scoring"]["credit"]
+    # Every change is a version, and the credit after every go is the best-judged version's score as the designing
+    # Episode's own summary works it out from its outcomes (the run began with no tree); it is a change's own scoring
+    # whenever that change is the best version, and more than that when the same go made the version's real go, whose
+    # real share the credit then holds too.
+    message = whole.events("message", DESIGN_PATH)[0]["message"]
+    with loaded(Path(design_task.__file__).resolve().parent) as design:
+        given = {**design.parts["read_from_parent"].read_from_parent(copy.deepcopy(message)), VERSIONS_AT_START: [], WORKING_AT_START: None}
+        outcomes = [go["outcome"] for go in every_go]
+        for count, credit in enumerate(whole.events("credit", DESIGN_PATH), start=1):
+            summary = design.parts["internal_summary"].internal_summary(copy.deepcopy(given), copy.deepcopy(outcomes[:count]))
+            assert credit["credit_after"] == design.parts["credit"].credit(summary)
+            outcome = outcomes[count - 1]
+            if "scoring" in outcome and summary[BEST] == outcome[ON_VERSION]:
+                if "commissioned" in outcome:
+                    assert credit["credit_after"] > outcome["scoring"]["credit"]
+                else:
+                    assert credit["credit_after"] == outcome["scoring"]["credit"]
     # The check go made every check this design has, and every write after it made them all again.
     first_check = next(index for index, go in enumerate(goes) if go["outcome"]["did"] == "check")
     assert all(set(go["outcome"]["checks"]) == set(checks_of(given)) for go in goes[first_check:])
@@ -714,21 +711,27 @@ def test_the_root_is_shown_of_a_design_its_levels_and_whether_it_is_ready_and_no
     assert quotes and not any(quote in text for quote in quotes for text in whole.views().values())
 
 
-def test_the_designs_try_makes_one_real_go_whose_reading_raises_its_credit_and_reaches_the_roots_view(whole):
+def test_the_version_the_fix_saved_gets_one_real_go_of_its_own_whose_reading_raises_the_credit_and_reaches_the_roots_view(whole):
     every_go = whole.events("go", DESIGN_PATH)
     credits = {event["go"]: event for event in whole.events("credit", DESIGN_PATH)}
-    [tried] = [go for go in every_go if go["outcome"]["did"] == "try"]
-    # The first try is given one second, which the runner turns into exactly one real go of the folder as it stood.
-    assert tried["outcome"]["seconds"] == design_task.FIRST_TRY_SECONDS
+    # Only the version the fix saved is whole and can make a scripted go, and the go whose write saved it made its
+    # real go, given the least time, which the runner turns into exactly one go.
+    [tried] = [go for go in every_go if "commissioned" in go["outcome"]]
+    assert tried["outcome"]["did"] == "write" and tried["outcome"]["file"] == "messages/read_from_parent.py"
+    [commission] = [event for event in whole.events("commission", DESIGN_PATH) if event["go"] == tried["go"]]
+    assert commission["commission"][0]["seconds"] == REAL_GO_SECONDS
     [entry] = tried["outcome"]["commissioned"]
     tried_path = f"{DESIGN_PATH}/{NAME}"
     assert len(whole.events("go", tried_path)) == 1 and entry["ended_by"] == "time_given"
     # It was sent what the root's own code gives a run of it: the same pieces under "given", every need asked.
     sent, real = (whole.events("message", path)[0]["message"] for path in (tried_path, CHILD_PATH))
     assert sent["given"] == real["given"] and sent["asked"] == real["asked"]
-    # What was kept of it is the tests' reading, never its goes; its share is a column of the design's credit.
+    # What was kept of it is the tests' reading and the go as its designer is shown it, which holds the command it
+    # really ran, never the record of its goes; its share is a column of the design's credit.
     taken = entry["taken"]
-    assert taken["goes"] == 1 and taken["levels"]["real"] is not None and "calls" not in json.dumps(taken)
+    [ran] = [event["arguments"]["command"] for event in whole.events("tool_call", tried_path) if event["tool"] == "run_command"]
+    assert taken["goes"] == 1 and taken["levels"]["real"] is not None and '"calls"' not in json.dumps(taken)
+    assert ran[:60] in taken["shown"]
     assert credits[tried["go"]]["credit_after"] > credits[tried["go"]]["credit_before"]
     found = whole.events("report", DESIGN_PATH)[0]["report"]["found"]
     assert found["levels"]["real"] == taken["levels"]["real"]
@@ -828,50 +831,27 @@ def test_the_root_is_shown_what_its_yield_estimator_expects_of_each_way_it_has_u
             assert ways[way]["one_more"]["expected_gain"] == pytest.approx(start), (go, way)
         assert all("not_tried" not in ways[way]["one_more"] for way in opened & used), go
         assert all(ways[way]["closed"] for way in set(ways) - opened - cannot), go
-        # Running a built Episode cannot be chosen until one is built, nor refining one until a built one has run.
+        # Running a built Episode cannot be chosen until one is built.
         assert (root_words.CHILD in cannot) == (go <= DESIGN_GO), go
-        assert (root_words.REFINE in cannot) == (go <= RUN_GO), go
         assert all("one_more" not in ways[way] for way in cannot), go
         forecast_for_every_used_way.append(used <= forecast)
     assert any(forecast_for_every_used_way)
-    # After the refine, the refine way has one go, and one more is expected to add what its own go shows.
-    after = shown[REFINE_GO + 1]["ways"][root_words.REFINE]
+    # After the run, the child way has one go, and one more is expected to add what its own go shows.
+    after = shown[RUN_GO + 1]["ways"][root_words.CHILD]
     assert after["goes"] == 1 and after["one_more"]["expected_gain"] is not None
-    # The ways used are noting and first using, the design, the child's run, the refine, the calculation and the truth.
+    # The ways used are noting and first using, the design, the child's run, the calculation and the truth.
     assert {way for way, so_far in whole.summary()["ways"].items() if so_far["uses"]} == {
-        root_words.SITUATION, root_words.DESIGN, root_words.CHILD, root_words.REFINE, root_words.CALCULATED, root_words.OBSERVED,
+        root_words.SITUATION, root_words.DESIGN, root_words.CHILD, root_words.CALCULATED, root_words.OBSERVED,
     }
 
 
-def test_the_refine_go_commissions_refine_child_with_where_the_built_episodes_last_run_is_kept_and_its_report_is_recorded_under_it(whole):
-    outcome = whole.outcomes()[REFINE_GO - 1]
-    [entry] = outcome["commissioned"]
-    assert entry["child"] == REFINE_CHILD and outcome["episode"] == NAME and outcome["refine_for"] == REFINE["refine_for"]
-    # Its message gives the Episode, its folder, the message its run was sent, where that run is kept (never the
-    # run itself), and the root's weights.
-    message = whole.events("message", REFINE_PATH)[0]["message"]
-    given = message["given"]
-    assert given["episode"] == NAME and Path(given["folder"]).name == NAME and (Path(given["folder"]) / "task.py").is_file()
-    assert given["message"] == whole.events("message", CHILD_PATH)[0]["message"]
-    assert given["run"] == {"record": str((whole.out / folder_runner.RECORD).resolve()), "run": whole.events("message", CHILD_PATH)[0]["run"]}
-    assert given["refine_for"] == REFINE["refine_for"] and "why" not in given
-    assert set(message["asked"]) == {"settings", "about_the_episode"}
-    # What is taken is the report as it stands and the credit the refining Episode ended with. The refining Episode
-    # read the run from the record itself: nothing in its report says it could not look.
-    report = whole.events("report", REFINE_PATH)[0]["report"]
-    assert set(report["found"]) | set(report["not_settled"]) == set(message["asked"]) and "could_not_look" not in json.dumps(report)
-    assert {part: entry["taken"][part] for part in report} == report
-    assert entry["taken"]["credit"] == whole.events("credit", REFINE_PATH)[-1]["credit_after"]
-    # It stands under the Episode it named, and is no run of an Episode of its own.
-    episodes = whole.summary()["episodes"]
-    assert REFINE_CHILD not in episodes and episodes[NAME]["runs"] == 1 and [each["go"] for each in episodes[NAME]["refines"]] == [REFINE_GO]
-    shown = whole.shown()[REFINE_GO + 1]["episodes"][NAME]
-    assert shown["refined"]["refine_for"] == REFINE["refine_for"] and shown["refined"]["credit"] == entry["taken"]["credit"]
+def test_the_root_is_shown_how_the_built_episodes_run_ended_and_the_design_go_raises_its_credit(whole):
+    # How the run ended, with the two figures a choice of the root turns on, stands under the Episode from the go after it.
+    shown = whole.shown()[RUN_GO + 1]["episodes"][NAME]
     assert shown["last_run_ended"]["by"] == "its own stop" and set(shown["last_run_ended"]) == {"by", "seconds", "after_last_gain"}
-    # The design go and the refine go each raise the root's credit by what the Episode built is worth to it.
+    # The design go raises the root's credit by what the Episode built is worth to it.
     credits = {event["go"]: event for event in whole.events("credit", ROOT)}
     assert credits[DESIGN_GO]["credit_after"] > credits[DESIGN_GO]["credit_before"]
-    assert (credits[REFINE_GO]["credit_after"] > credits[REFINE_GO]["credit_before"]) == (entry["taken"]["credit"] > 0)
 
 
 def test_no_way_ever_costs_more_than_what_is_left_to_earn(whole):
@@ -936,7 +916,7 @@ def test_every_output_is_kept_where_its_outcome_says_a_later_command_reads_it_an
     carried = [outcome for outcome in outcomes if outcome.get("choice") == "carry_out"]
     assert carried and all(Path(each["saved"]["path"]).read_text(encoding="utf-8") == each["output"] for each in carried)
     assert all(each["saved"]["chars"] == len(each["output"]) for each in carried)
-    # At go 14 the line of the listing of go 3 holds what it printed, a short output; the command of go 14 read the
+    # At go 13 the line of the listing of go 3 holds what it printed, a short output; the command of go 13 read the
     # file that keeps it.
     [listing] = [line for line in shown[READ_AGAIN]["tried"] if line.startswith("- 'ls':")]
     assert "printed: a.txt" in listing
@@ -958,9 +938,11 @@ def test_every_output_is_kept_where_its_outcome_says_a_later_command_reads_it_an
     printed = [step["go"] for step in standing["carried_out"]]
     assert printed[-1] == max(step["go"] for step in whole.summary(last - 1)["carried_out"])
     assert len(views[last]) - len(views[last - 1]) <= LINE
-    # And it is small beside the record it is worked out from: the whole outcomes of every go, the design's sheets
-    # and the child's report among them.
-    assert len(views[last]) < len(json.dumps(whole.summary(last - 1)["outcomes"]))
+    # And over the run it grows by less than the record it is worked out from: the whole outcomes of every go, the
+    # design's sheets and the child's report among them. The view at go 1 is made from no outcome.
+    first = min(views)
+    grown = len(json.dumps(whole.summary(last - 1)["outcomes"])) - len(json.dumps(whole.summary(first - 1)["outcomes"]))
+    assert len(views[last]) - len(views[first]) < grown
 
 
 # The most one thing tried takes in the view: its words, the start of its latest command, what it spent and printed (a

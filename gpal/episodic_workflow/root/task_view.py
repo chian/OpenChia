@@ -33,9 +33,8 @@ folder with what is wrong and never a quoted line, the share of each level of it
 real) and what the latest short real run its design made of it showed, and its latest run: what it found and what it could not settle,
 whole and as they came, never cut by length, what it says it needs, the task scores it brought and the credit that run
 added to the root's; how that run ended, by its own stop or the time given, with the seconds it took and the share
-of them after its credit last rose, the two figures a choice of the root turns on; once refined, the weights the root gave, the settings
-changed, where its rule stopped and now stops, the credit kept and the time saved, the refining Episode's credit
-and what it found relevant about the Episode; and what its design and its refines are worth to the credit). The
+of them after its credit last rose, the two figures a choice of the root turns on; and what its design is worth to the
+credit). The
 folder of those files stands once, under "saved_in". So a thing tried again costs no line of the view, whatever it
 carried, and the root reads more of it with a command when it needs it.
 
@@ -79,7 +78,7 @@ from .messages.internal_summary import (
     TIME_GIVEN,
     limits_left,
 )
-from .messages.msg_to_child import BUILT_AROUND, DESIGN_CHILD, NEEDS, OWN_CHILDREN, REFINE_CHILD, SEEN_IN
+from .messages.msg_to_child import BUILT_AROUND, DESIGN_CHILD, NEEDS, OWN_CHILDREN, SEEN_IN
 from .task_saved import SAVED
 from .task_shorter import applied, said_shorter, shortenings
 from .task_tried import credit_added, not_shown, tried
@@ -116,12 +115,10 @@ ONE_MORE = ("expected_gain", "cost", "uses_left", "seconds_per_use")
 NOT_TRIED = "not tried yet: this is the starting value, which its own goes will move"
 # What a way that cannot be chosen yet says in place of an expectation.
 NO_EPISODE_BUILT = "no Episode is built yet, so there is none to run: having one built comes first"
-NO_EPISODE_HAS_RUN = "no Episode built has run yet, so there is none to refine"
 # What the root is shown of where a built Episode's last run stopped: what a choice of its own turns on.
 ENDED_SHOWN = ("seconds", "after_last_gain")
 # How a built Episode's last run ended, in the root's words, by the system's.
 ENDED_BY = {OWN_STOP: "its own stop", TIME_GIVEN: "the time given"}
-# What the root is shown of a refine's replay: where the rule stopped before and stops now, what that keeps and saves.
 
 
 # -- what one go has in hand --------------------------------------------------
@@ -154,7 +151,7 @@ def _commissionable(name: str, path: Path) -> dict[str, Any]:
                 "loads": True,
                 "goal": folder.parts["goal"].GOAL,
                 "result": folder.parts["goal"].RESULT,
-                "accepts": dict(reader.ACCEPTS),
+                "knows_by_name": dict(reader.ACCEPTS),
                 "required": list(reader.REQUIRED),
                 "offers": dict(folder.parts["final_to_parent"].OFFERS),
             }
@@ -318,20 +315,17 @@ def _forecast(context: _GoContext, seconds: dict[int, float]) -> dict[str, Any]:
         "ways": ways,
         "time_left": fitted["time_left"],
         "measure_lines": fitted["measures"],
-        "way_lines": fitted["ways"],
+        "way_lines": {**fitted["ways"], yield_estimator.BY_HAND: fitted[yield_estimator.BY_HAND]},
         "last_lines": stopped_paying_said(fitted, cannot_yet, _left_to_hand_in(context.summary)),
     }
 
 
 def _cannot_yet(context: _GoContext) -> dict[str, str]:
-    """The ways that cannot be chosen yet, each with why: nothing is to be run before an Episode is built, and nothing
-    to refine before one has run."""
+    """The ways that cannot be chosen yet, each with why: nothing is to be run before an Episode is built."""
 
     cannot_yet = {}
     if not context.built:
         cannot_yet[yield_estimator.CHILD] = NO_EPISODE_BUILT
-    if not any(_has_run(context.summary, name) for name in context.built):
-        cannot_yet[yield_estimator.REFINE] = NO_EPISODE_HAS_RUN
     return cannot_yet
 
 
@@ -370,7 +364,6 @@ STOPPED_PAYING_SAID = {
         "Do not note another item on this go.",
     ),
     **{way: _ENTERED for way in (yield_estimator.OBSERVED, yield_estimator.CALCULATED, yield_estimator.SIMULATED)},
-    yield_estimator.REFINE: ("Your last {n} refines added nothing.", "Your last refine added nothing.", "Do not have another made on this go."),
 }
 # What to choose from, in plain words, each with the ways it stands for, in the order they are said. Handing in stands
 # for no way: it is said while something to hand in is named and not shown handed in.
@@ -379,7 +372,6 @@ CHOICES_SAID = (
     ((yield_estimator.OBSERVED, yield_estimator.CALCULATED, yield_estimator.SIMULATED), "entering a score from what you have"),
     ((yield_estimator.DESIGN,), "having an Episode built (design)"),
     ((yield_estimator.CHILD,), "running an Episode you built"),
-    ((yield_estimator.REFINE,), "having one refined"),
     ((yield_estimator.SITUATION,), "noting what the task provides"),
     ((yield_estimator.BY_HAND,), "carrying out a command"),
 )
@@ -415,7 +407,7 @@ def _facts_left_out(facts: dict[str, Any], go: int) -> dict[str, Any]:
     """What can be commissioned of a built Episode whose design is left out: only the names of its pieces."""
 
     kept = {part: facts[part] for part in ("episode", "loads", "required", BUILT_AROUND, "never_run") if part in facts}
-    for part in ("accepts", "offers"):
+    for part in ("knows_by_name", "offers"):
         if part in facts:
             kept[part] = sorted(facts[part])
     again = f"{SEE_DESIGN_AGAIN}; its goal, its result and what each of its pieces means are not shown, only their names"
@@ -523,10 +515,11 @@ def _lacks(sheet: dict[str, Any], handed_in: frozenset[str] = frozenset()) -> li
     return lacks
 
 
-# How near the stop a lacking measure is said to be: when the most the next go is expected to add to it is at or under
-# this many times the least worth another go, a few more goes that add nothing make it read as no longer moving (in a
-# made-up record the line first showed six goes before the stop). Two
-# so the root hears it while one go can still change it; to be tuned.
+# How near the stop a lacking measure is said to be: when no way of working is left that is still expected to add
+# something and the most the next go is expected to add to it is at or under this many times the least worth another
+# go, a few more goes that add nothing make it read as no longer moving (in a made-up record the line first showed six
+# goes before the stop). Two so the root hears it while one go can still change it; to be tuned. While a way of working
+# is left the measure is not read so, and nothing is said.
 NEAR_THE_STOP = 2.0
 NEAR_THE_STOP_SAID = (
     "after a few more goes that add nothing, this measure will count as no longer moving; when every measure does, "
@@ -535,10 +528,10 @@ NEAR_THE_STOP_SAID = (
 
 
 def _near_the_stop(line: dict[str, Any]) -> dict[str, Any]:
-    """For a lacking measure whose next go is expected to add at most NEAR_THE_STOP times the least worth another go,
-    the plain line that says so; {} otherwise."""
+    """For a lacking measure with no way of working left whose next go is expected to add at most NEAR_THE_STOP times
+    the least worth another go, the plain line that says so; {} otherwise."""
 
-    if line["known"] and line["upper"] <= NEAR_THE_STOP * line["continuation_cost"]:
+    if line["known"] and not line[yield_estimator.WAYS_LEFT] and line["upper"] <= NEAR_THE_STOP * line["continuation_cost"]:
         return {"near_the_stop": NEAR_THE_STOP_SAID}
     return {}
 
@@ -554,12 +547,13 @@ def _time_said(line: dict[str, Any], ways: dict[str, Any], time_left: float | No
     if way is None:
         return said
     took = ways[way]["seconds_per_use"]
+    named = "work by hand" if way == yield_estimator.BY_HAND else way
     if not took:
-        said["uses_that_fit"] = f"how long a use of {way} takes is not known yet"
+        said["uses_that_fit"] = f"how long a use of {named} takes is not known yet"
     elif time_left < took:
-        said["uses_that_fit"] = f"no further use of {way} fits in the time left: one has taken {took:.0f} seconds"
+        said["uses_that_fit"] = f"no further use of {named} fits in the time left: one has taken {took:.0f} seconds"
     else:
-        said["uses_that_fit"] = f"{math.floor(time_left / took)} more uses of {way} fit in the time left, at {took:.0f} seconds a use"
+        said["uses_that_fit"] = f"{math.floor(time_left / took)} more uses of {named} fit in the time left, at {took:.0f} seconds a use"
     return said
 
 
@@ -705,8 +699,8 @@ def _outputs_whole(shown: dict[str, Any], standing: dict[str, Any]) -> dict[str,
 def _ended_shown(last: dict[str, Any]) -> dict[str, Any] | None:
     """How a built Episode's last run ended, as two choices of the root turn on it: by its own stop or the time
     given; the seconds it took, which another run of it is weighed against the time left by; and the share of those
-    seconds after its credit last rose, which is what having its stop rule tuned would save. None for a run that
-    failed."""
+    seconds after its credit last rose, which a stop rule that ended the run at its last gain would have saved. None
+    for a run that failed."""
 
     stopped = last.get(yield_estimator.STOPPED)
     if stopped is None:
@@ -714,31 +708,10 @@ def _ended_shown(last: dict[str, Any]) -> dict[str, Any] | None:
     return {"by": ENDED_BY.get(last.get("ended_by"), last.get("ended_by")), **{part: stopped[part] for part in ENDED_SHOWN if part in stopped}}
 
 
-def _refined_shown(refine: dict[str, Any]) -> dict[str, Any]:
-    """A built Episode's latest refine as steering needs it: the weights the root gave, what came of the tuning,
-    whole as its report said it (what changed and what that does to the run replayed, or the word for a tuning
-    that found nothing better, or why it could not look), anything about the Episode that would change what the
-    root does with it, and the credit the refining Episode ended with; or how it failed."""
-
-    shown: dict[str, Any] = {"go": refine["go"], "refine_for": refine["refine_for"]}
-    if "failed" in refine:
-        return {**shown, "failed": _short(refine["failed"])}
-    found, not_settled = refine["found"], refine["not_settled"]
-    if "settings" in found:
-        shown["settings"] = found["settings"]
-    elif "settings" in not_settled:
-        shown["settings_not_settled"] = not_settled["settings"]
-    about = found.get("about_the_episode")
-    if isinstance(about, list):
-        shown["about_the_episode"] = [f"{each.get('what')}: {each.get('evidence')}" for each in about]
-    shown["credit"] = refine["credit"]
-    return shown
-
-
 def _episodes_shown(summary: dict[str, Any], left: set[int], saved_in: Path) -> dict[str, Any]:
     """Each built Episode as one entry: what it was built around, its needs by name, how many times it ran,
-    its design and its latest report as steering needs them, how its last run ended, its latest refine, and what its
-    design and its refines are worth to the credit; what a left-out go brought says so in its place."""
+    its design and its latest report as steering needs them, how its last run ended, and what its design is worth to
+    the credit; what a left-out go brought says so in its place."""
 
     brought = summary["brought_by"]["episodes"]
     worth = {episode["name"]: episode for episode in summary["built"]}
@@ -763,11 +736,8 @@ def _episodes_shown(summary: dict[str, Any], left: set[int], saved_in: Path) -> 
             ended = _ended_shown(last)
             if ended is not None:
                 entry["last_run_ended"] = ended
-        if episode["refines"]:
-            refined = by.get("refine") in left
-            entry["refined"] = {NOT_SHOWN: not_shown(by["refine"])} if refined else _refined_shown(episode["refines"][-1])
         if name in worth:
-            entry["worth"] = {part: worth[name][part] for part in ("designed", "refined")}
+            entry["worth"] = {part: worth[name][part] for part in ("designed",)}
         shown[name] = entry
     return shown
 
@@ -775,12 +745,11 @@ def _episodes_shown(summary: dict[str, Any], left: set[int], saved_in: Path) -> 
 # Where the last go's design is shown, in its place under "last".
 DESIGN_STANDS = 'shown under "episodes", "{name}"'
 RUN_STANDS = 'shown under "episodes", "{name}", "last_run"'
-REFINE_STANDS = 'shown under "episodes", "{name}", "refined"'
 
 
-def _commissioned_shown(entry: dict[str, Any], outcome: dict[str, Any]) -> dict[str, Any]:
-    """What came of one child the last go commissioned, as steering needs it: where its design, its refine or its
-    report is shown."""
+def _commissioned_shown(entry: dict[str, Any]) -> dict[str, Any]:
+    """What came of one child the last go commissioned, as steering needs it: where its design or its report is
+    shown."""
 
     shown: dict[str, Any] = {"child": entry["child"]}
     request = entry.get("request")
@@ -792,10 +761,6 @@ def _commissioned_shown(entry: dict[str, Any], outcome: dict[str, Any]) -> dict[
     if entry["child"] == DESIGN_CHILD:
         # The design stands under "episodes", as steering needs it, from this go on; it is not said twice.
         return {**shown, "design": DESIGN_STANDS.format(name=taken["found"].get("episode"))}
-    if entry["child"] == REFINE_CHILD:
-        # Of the request, what the root gave: the run and message code added for refine_child steer nothing here.
-        given = {part: request[part] for part in ("episode", "refine_for") if isinstance(request, dict) and part in request}
-        return {**shown, "request": given, "refine": REFINE_STANDS.format(name=outcome.get("episode"))}
     # The report stands under "episodes" as the Episode's latest, from this go on; it is not said twice.
     return {**shown, "report": RUN_STANDS.format(name=entry["child"])}
 
@@ -811,7 +776,7 @@ def _last_shown(summary: dict[str, Any], left: set[int]) -> Any:
     if last.get("choice") == "carry_out" and "output" in last:
         shown["output"] = f'shown under "carried_out", go {len(summary["outcomes"])}'
     if "commissioned" in last:
-        shown["commissioned"] = [_commissioned_shown(entry, last) for entry in last["commissioned"]]
+        shown["commissioned"] = [_commissioned_shown(entry) for entry in last["commissioned"]]
     return shown
 
 

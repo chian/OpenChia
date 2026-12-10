@@ -1,7 +1,8 @@
 """The tools the Episode that designs one child Episode folder uses, bound by name.
 
 The file tools read, write, change and search the files of the folder, one step a go, and look_up_examples finds
-the registered example Episodes like the one being designed, whose files a read or search then takes; the model
+the registered example Episodes like the one being designed, bringing the files of the most alike whole, whose
+files a read or search takes; the model
 chooses each go;
 the checks report facts about the folder, reports_rows only when the parent
 gave measures, needs_come_back and credit_rises_with_needs when it gave needs,
@@ -12,7 +13,8 @@ record; the graders judge the folder, one element of a proper Episode
 each, and are called through tools so every ask of theirs is recorded; ``now``
 is read when each go begins and when its step has finished, so the times its
 yield estimator fits against are recorded readings that a go made again after a
-cut sees as they were. Every
+cut sees as they were; save_version and attach_evidence keep each change as a version of the folder, beside it, with
+what was learned of it, and tie_real_runs ties the folder's real runs a record holds to the versions they ran. Every
 tool is the library's, imported from
 ``gpal.episodic_workflow.episode_support``; nothing is defined here and nothing
 is imported from another Episode.
@@ -45,6 +47,7 @@ from gpal.episodic_workflow.episode_support.example_lookup import look_up_exampl
 from gpal.episodic_workflow.episode_support.file_tools import patch_file, read_file, search_files, write_file
 from gpal.episodic_workflow.episode_support.folder_tests import tests_after_change
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
+from gpal.episodic_workflow.episode_support.version_tree import attach_evidence, save_version, tie_real_runs
 
 TOOLS = {
     "ask_model": ask_model,
@@ -74,4 +77,7 @@ TOOLS = {
     "tests_after_change": tests_after_change,
     "grade_all": grade_all,
     "now": now,
+    "save_version": save_version,
+    "attach_evidence": attach_evidence,
+    "tie_real_runs": tie_real_runs,
 }

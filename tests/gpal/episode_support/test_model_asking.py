@@ -237,14 +237,6 @@ def test_a_further_check_of_the_episodes_own_can_refuse_and_can_change_the_answe
     assert refused(admit, {**look, "command": "/bin/ls"}).detail == "the command works in the working folder"
 
 
-def test_the_form_made_for_what_the_refining_episodes_form_says_equals_that_form():
-    from gpal.episodic_workflow.root.refine_child.task import FORM
-
-    form, _ = form_and_check({"choices": {"try": {"requires": {"settings": "object"}}, "test": {}}})
-
-    assert form == FORM
-
-
 def test_a_description_with_no_choice_makes_a_form_with_no_branches_and_a_check_of_its_required_pieces():
     form, admit = form_and_check({"requires": {"found": "list", "count": "whole number"}, "may": {"note": "text"}})
 

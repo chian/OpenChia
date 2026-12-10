@@ -20,6 +20,7 @@ import re
 from typing import Any, Callable, Mapping
 
 from gpal.episodic_workflow.episode_support.statistical_tests import TESTS
+from gpal.episodic_workflow.episode_support.stop_rules import bound_rule
 from method_loop.episode_folder import PARTS
 
 __all__ = ["OWN_GRADER", "PRINCIPLE", "QUESTIONS", "VIOLATION", "own_graders"]
@@ -216,27 +217,56 @@ def _meaning_says_zero(files: Files, request: Mapping[str, Any]) -> Answer:
 # -- yield_estimator ----------------------------------------------------------------------------
 
 
+def _binds_a_ready_rule(files: Files, request: Mapping[str, Any]) -> Answer:
+    bound = bound_rule(files["yield_estimator.py"])
+    if bound is not None:
+        return _yes(bound[2], f"yield_estimator.py binds {bound[0]}, a stop rule the library gives.")
+    return _no("yield_estimator.py imports no rule from the library's stop_rules; its stop rule is its own.")
+
+
 def _fit_reads_credits(files: Files, request: Mapping[str, Any]) -> Answer:
+    bound = bound_rule(files["yield_estimator.py"])
+    if bound is not None:
+        return _yes(bound[2], f"yield_estimator.py binds the library's {bound[0]}, whose fit reads credit_before and credit_after.")
     line = _holding(files["yield_estimator.py"], r"credit_after|credit_before")
     if line is not None:
         return _yes(line, "yield_estimator.py reads the credits of the record.")
     return _no("yield_estimator.py never reads credit_before or credit_after.")
 
 
-def _formula_names_settings(files: Files, request: Mapping[str, Any]) -> Answer:
-    text = files["yield_estimator.py"]
+def _formula_and_settings(text: str) -> tuple[Any, Any, str | None, str]:
+    """FORMULA, SETTINGS, the line to quote and whose they are: those of the rule the file binds from the library, or
+    the file's own literals."""
+    bound = bound_rule(text)
+    if bound is not None:
+        return bound[1].FORMULA, bound[1].SETTINGS, bound[2], f"the FORMULA of {bound[0]}, the rule it binds,"
     settings, _ = _literal(text, "SETTINGS")
     formula, node = _literal(text, "FORMULA")
+    return formula, settings, None if node is None else _line(text, node), "FORMULA"
+
+
+def _formula_names_settings(files: Files, request: Mapping[str, Any]) -> Answer:
+    formula, settings, line, whose = _formula_and_settings(files["yield_estimator.py"])
     if not isinstance(settings, dict) or not isinstance(formula, str):
         return None
     unnamed = [name for name in settings if str(name) not in formula and str(name).replace("_", " ") not in formula]
     if not unnamed:
-        return _yes(_line(text, node), "FORMULA names every setting in SETTINGS.")
-    return _no(f"FORMULA does not name {', '.join(map(str, unnamed))}.")
+        return _yes(line, f"{whose[0].upper()}{whose[1:]} names every setting in SETTINGS.")
+    return _no(f"{whose[0].upper()}{whose[1:]} does not name {', '.join(map(str, unnamed))}.")
 
 
 def _hopes_before_gain(files: Files, request: Mapping[str, Any]) -> Answer:
     text = files["yield_estimator.py"]
+    bound = bound_rule(text)
+    if bound is not None:
+        named = [str(name) for name in bound[1].SETTINGS if re.search(r"initial|prior", str(name))]
+        why = (
+            f"the rule it binds, {bound[0]}, holds {named[0]}, what one go is hoped to add before any gain is seen."
+            if named
+            else f"the rule it binds, {bound[0]}, is the library's completion estimator, whose own prior gives what one "
+            "go is hoped to add before any gain is seen."
+        )
+        return _yes(bound[2], f"yield_estimator.py binds a library rule: {why}")
     settings, node = _literal(text, "SETTINGS")
     if isinstance(settings, dict) and any(re.search(r"initial|prior", str(name)) for name in settings):
         return _yes(_line(text, node), "SETTINGS holds what one go is hoped to add before any gain is seen.")
@@ -530,6 +560,10 @@ QUESTIONS: dict[str, list[dict[str, Any]]] = {
         ),
     ],
     "yield_estimator": [
+        _question(
+            "Is the stop rule one the library gives (bound from episode_support.stop_rules), not one written in the folder?",
+            PRINCIPLE, "yield_estimator.py", _binds_a_ready_rule,
+        ),
         _question(
             "Does fit() read the credits of the record (credit_before or credit_after)?",
             PRINCIPLE, "yield_estimator.py", _fit_reads_credits,

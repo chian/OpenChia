@@ -53,6 +53,9 @@ NEED_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*\Z")
 # Where a message gives a built Episode its needs, the noted items it was built around, the measures it was built for,
 # and the subject and conditions of the task's result.
 NEEDS, SITUATION, MEASURES, SUBJECT, CONDITIONS = "needs", "situation", "measures", "subject", "conditions"
+# Where a design request holds an example of what the parent would pass the Episode built under "given" when it runs
+# it, real values under the names it would use; every real go and try of the folder is sent them.
+PASS_IN = "pass_in"
 # The parts every message carries as its own; a piece of "given" by one of these names is another thing.
 MESSAGE_PARTS = ("settle", "for", "asked", "given")
 

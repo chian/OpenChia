@@ -13,6 +13,7 @@ import pytest
 
 from gpal.episodic_workflow.episode_support import folder_tests
 from gpal.episodic_workflow.episode_support.folder_tests import CHILD_RUNS, CRITERIA, LEVELS, LOADS, TESTS
+from gpal.episodic_workflow.episode_support.takes_in import NAME as TAKES_IN
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
 from gpal.episodic_workflow.episode_support.scripted_goes import scripted_goes
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
@@ -168,6 +169,8 @@ STOP_RULE, EACH_CHOICE, PASSES = (
     "a_go_can_be_made_of_each_choice",
     "credit_passes_through_children",
 )
+# Made only of a folder whose stop rule declares the most its credit can be; the sound folder's rule declares none.
+WITHIN = "credit_stays_within_the_declared_most"
 
 
 def write_folder(tmp_path, changed=None, without=()):
@@ -251,10 +254,16 @@ def test_a_folder_with_a_part_missing_gets_the_static_test_and_no_scripted_one(t
 def test_a_sound_folder_gets_every_static_and_scripted_test_made_with_a_share(tmp_path):
     result = after_change(write_folder(tmp_path))
 
-    # MESSAGE hands no criteria, so the criteria tests have nothing to try and wait.
-    assert set(result["not_made"]) == set(CRITERIA_TESTS)
+    # MESSAGE hands no criteria, so the criteria tests have nothing to try and wait; the stop rule declares no most, so
+    # the test of a credit within it waits too, saying for what.
+    assert WITHIN in result["not_made"] and "declare the most" in result["results"][WITHIN]["needs"][0]
+    # Whether what a parent passes is taken in reads no criteria, so it is made of any request.
+    assert set(result["not_made"]) - {WITHIN} == set(CRITERIA_TESTS) - {TAKES_IN}
+    assert result["results"][TAKES_IN]["made"] and result["results"][TAKES_IN]["share"] is not None
     for name in STATIC_AND_SCRIPTED:
         entry = result["results"][name]
+        if name == WITHIN:
+            continue
         assert entry["made"] and not entry["kept"] and entry["needs"] == []
         if name == FLOW_SCRIPTED:
             assert entry["share"] is None
@@ -281,7 +290,10 @@ def test_a_change_to_credit_alone_remakes_what_reads_credit_and_keeps_the_rest_f
     for name in STATIC_AND_SCRIPTED:
         entry = second["results"][name]
         reads = TESTS[name]["reads"]
-        if CREDIT in reads or "*" in reads:
+        if name == WITHIN:
+            # Remade, since it reads credit, and still waiting for a stop rule that declares a most.
+            assert not entry["made"] and not entry["kept"] and entry["needs"] == first["results"][name]["needs"]
+        elif CREDIT in reads or "*" in reads:
             assert entry["made"] and not entry["kept"] and "marked" not in entry["numbers"]
         else:
             assert entry["kept"] and not entry["made"]
@@ -873,3 +885,58 @@ def test_what_a_real_run_returns_is_json_and_holds_no_goes_calls_or_returned_lin
     held = {key for key, inner in _keys(result) if isinstance(inner, (list, dict))}
     assert not held & {"goes", "calls", "outcome", "asks", "tries", "findings", "runs", "returned_lines"}
     assert "a.csv holds the first site" not in written
+
+
+# --- what a failing test saw -------------------------------------------------------------------------------------------
+
+# A stop rule that is a count of goes in disguise: it ends any run at its third go, whatever it gains.
+STOPS_AT_THE_THIRD_GO = {
+    ESTIMATOR: textwrap.dedent(
+        """\
+        FORMULA = "Nothing more is expected once three goes are made."
+        SETTINGS = {"most": 3}
+
+
+        def fit(record, settings):
+            expected = 0.0 if len(record) >= settings["most"] else 1.0
+            return {"fitted": True, "expected_next_gain": expected, "upper": 1.0}
+
+
+        def should_stop(fit_result, settings):
+            return fit_result["expected_next_gain"] == 0.0
+        """
+    )
+}
+
+
+def test_a_summary_that_reads_nothing_the_task_returns_shows_the_outcome_beside_the_summary_after_it(tmp_path):
+    entry = after_change(write_folder(tmp_path, SUMMARY_READS_NOTHING))["results"]["summary_carries_what_the_task_returns"]
+
+    seen = "\n".join(entry["seen"][SUMMARY])
+    # What the task returned on the first go (the stood-in command's own text) and the summary that kept none of it.
+    assert "The outcome of scripted go 1" in seen and "scripted output of" in seen
+    assert 'Your summary after go 1: {"topic": "steps", "done": [1]}' in seen
+
+
+def test_a_stop_rule_that_ends_a_gaining_run_shows_the_go_its_fit_and_its_settings(tmp_path):
+    entry = after_change(write_folder(tmp_path, STOPS_AT_THE_THIRD_GO))["results"][STOP_RULE]
+
+    assert entry["share"] == 0.0
+    seen = "\n".join(entry["seen"][ESTIMATOR])
+    assert "at go 3" in seen and "expected 0 of the next go" in seen and "should_stop returned True" in seen
+    assert '{"most": 3}' in seen
+
+
+@pytest.mark.parametrize("changed", [{}, SUMMARY_READS_NOTHING, STOPS_AT_THE_THIRD_GO, COMMAND_OPTIONAL])
+def test_what_a_test_saw_changes_no_share_and_a_test_that_passes_shows_nothing(tmp_path, monkeypatch, changed):
+    from tests.gpal.episode_support.test_tells_apart import _verdicts, _without_what_was_seen
+
+    shown = after_change(write_folder(tmp_path / "shown", changed))
+    _without_what_was_seen(monkeypatch)
+    unshown = after_change(write_folder(tmp_path / "unshown", changed))
+
+    assert _verdicts(shown) == _verdicts(unshown) and shown["levels"] == unshown["levels"]
+    for entry in shown["results"].values():
+        if entry["share"] is None or entry["share"] >= 1.0:
+            assert entry["seen"] == {}
+        assert set(entry["seen"]) <= set(entry["by_file"])
