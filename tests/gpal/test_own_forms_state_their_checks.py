@@ -5,8 +5,9 @@ schema, and then check the answer in code. A check that refuses an answer its fo
 something it was never told. The contracts: for each of the two and each choice its form offers,
 the least answer that choice's branch of the form allows, the fullest, and each of the two made the other way at
 one place (a piece the form names without requiring it put in or left out, a list at its minimum or one above, an
-object of free keys with none or one, a piece of several kinds as another) is admitted, or refused only for the
-state of the run; what a check requires that the keywords the forms are written in cannot say is listed here rule
+object of free keys with none or one, a piece of several kinds as another, another branch of an "anyOf") is admitted, or refused only for the
+state of the run; the root's form of an entry takes each test's measurements under the names the library's table
+gives them and no other; what a check requires that the keywords the forms are written in cannot say is listed here rule
 by rule, each still required by the check and still reached by an answer the form allows; and each value the
 maker of answers is given, because a form does not say it, is still one the form does not say.
 
@@ -24,6 +25,7 @@ import copy
 from types import SimpleNamespace
 from typing import Any, Callable
 
+import jsonschema
 import pytest
 
 from gpal.episodic_workflow.episode_support.model_asking import Rejection
@@ -60,7 +62,7 @@ class Maker:
     piece the form names, and at least one entry in each list and each object of free keys. A place is where a
     form leaves a choice, said as (path, what): a piece put in or left out ("piece"), a list at its minimum or one
     above ("list"), an object of free keys with none or one ("keys"), a piece as another of its kinds (the kind),
-    a text that is not to be empty made empty ("empty").
+    a text that is not to be empty made empty ("empty"), a branch of an "anyOf" other than the first ("branch <n>").
     ``places`` gathers every place met; ``given`` holds, by path, a value to take as it is.
     """
 
@@ -81,6 +83,10 @@ class Maker:
     def made(self, schema: dict[str, Any], path: str = "") -> Any:
         if path in self.given:
             return copy.deepcopy(self.given[path])
+        if "anyOf" in schema:
+            branches = schema["anyOf"]
+            chosen = next((index for index in range(1, len(branches)) if self._other_way(path, f"branch {index}")), 0)
+            return self.made(branches[chosen], path)
         if "enum" in schema:
             return schema["enum"][0]
         kinds = schema.get("type", ANY_KIND)
@@ -255,11 +261,6 @@ def _no_item_says_where_from(answer: dict[str, Any]) -> bool:
     return bool(items) and all(item.get("quoted_from_task") is None and item.get("seen_in") is None for item in items)
 
 
-def _lacks_a_measurement(answer: dict[str, Any]) -> bool:
-    tests = [(entry, TESTS.get(entry.get("test", ONE_MEASUREMENT))) for entry in _entries(answer, "entries")]
-    return any(test is not None and any(name not in entry for name in test.measures) for entry, test in tests)
-
-
 def _pair_of_more(answer: dict[str, Any]) -> bool:
     pairs = [pair for part in ("unrelated_pairs", "better_pairs", "filled_pairs") for pair in answer.get(part) or ()]
     return any(isinstance(pair, list) and len(pair) > 2 for pair in pairs)
@@ -306,7 +307,6 @@ NOT_SAID: dict[tuple[str, str], dict[str, Callable[[dict[str, Any]], bool]]] = {
         and _names_no_other(answer, "needs", "measure", answer["scores_for"]),
     },
     ("root", "run"): {"each Episode is named once (a rule between entries)": lambda answer: _names_twice(answer, "runs", name="episode")},
-    ("root", "enter"): {"an entry gives the measurements of its test (a piece required by another's value, in a list)": _lacks_a_measurement},
     ("design_child", "check"): {
         "a pair is no more than two (no maxItems)": _pair_of_more,
         '"records" holds at least one kind (no minProperties)': lambda answer: answer.get("records") == {},
@@ -390,3 +390,16 @@ def test_each_text_listed_as_one_that_may_be_empty_is_a_text_of_the_form(episode
     form = EPISODES[episode][0]
     texts = {path for choice in form["properties"]["choice"]["enum"] for path in _texts_of(for_choice(form, choice))}
     assert MAY_BE_EMPTY[episode] <= texts
+
+
+@pytest.mark.parametrize(("test", "name"), [(test, name) for test, spec in TESTS.items() for name in spec.measures])
+def test_the_roots_form_of_an_entry_takes_each_measurement_of_its_test_under_the_name_the_test_gives_it(test, name):
+    # With every test's measurements named in one object and none required, the form let "count" stand beside
+    # "out_of" for a count out of a number tried, and the check refused it go after go.
+    validator = jsonschema.Draft202012Validator(root_admit.CHOICE_SCHEMA)
+    entry = {"measure": "m", "test": test, **{each: 1 for each in TESTS[test].measures}}
+    renamed = {("out_of" if part == name else part): value for part, value in entry.items()}
+    assert validator.is_valid({"choice": "enter", "from_go": 1, "entries": [entry]})
+    assert not validator.is_valid({"choice": "enter", "from_go": 1, "entries": [renamed]}), f"the form allows {renamed}"
+    if test == ONE_MEASUREMENT:
+        assert validator.is_valid({"choice": "enter", "from_go": 1, "entries": [{"measure": "m", name: 1}]})

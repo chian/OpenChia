@@ -10,6 +10,8 @@ apart, and no file of the root imports another in a circle.
 
 from __future__ import annotations
 
+from gpal.episodic_workflow.episode_support.statistical_tests import TESTS
+
 from . import credit as root_credit
 from . import yield_estimator
 from .messages.msg_to_child import DESIGN_CHILD, ENTRY_SAID, NOT_FOUND_SAID
@@ -36,6 +38,19 @@ SHOWS = ("result", "identifies", "neither")
 NAMED_WAYS = (CALCULATED, SIMULATED)
 # The test an enter's entry goes through when it names none.
 ONE_MEASUREMENT = "single_measurement"
+
+
+def parts_said(test: str) -> str:
+    """The names of the measurements ``test``, one of the library's TESTS, takes, in the order an entry gives them."""
+
+    return " then ".join(f'"{name}"' for name in TESTS[test].measures)
+
+
+# Each test with the names its measurements go under, from the library's own table, so the words cannot name other
+# ones. Told only "<its measurements>", the model wrote "out_of", "of", "passed" or "found" for a count out of a
+# number tried, and each such entry was refused.
+TEST_PARTS = "; ".join(f'"{test}" takes {parts_said(test)}' for test in TESTS)
+
 # The name a row carries when the number came from a command the root carried out itself.
 ROOT = "root"
 # The root's own bindings of the library's tools, as its episode.py names them and its tool calls are recorded.
@@ -225,7 +240,7 @@ FILE_NEEDS_EXAMPLE = (
 )
 FILE_FOUND_EXAMPLE = '{"tokenizer": "tok/bpe_v2.json", "heldout_error": ' + ROW_EXAMPLE + "}"
 ENTRY_GUIDE = (
-    "The tests are the library's, and you are given no list of them: when what you hold fits one you have not used, "
+    "The tests are the library's, and you are given no list of what each is for: when what you hold fits one you have not used, "
     'WHERE YOU STAND shows it under "library", with what it is for ("for"), when it fits as against the ones that '
     'look like it ("fits_when"), the form of an entry ("how"), one example, and why it is shown now '
     '("shown_because"). A test you have entered through is not shown again.\n'
@@ -416,7 +431,7 @@ Each go you make exactly one choice. They come in no fixed order and each can be
 - carry_out: run one exact command yourself, through the repository's terminal tool, in the run's working folder, with no model in between. It is how you take a step a child Episode prepared, ask one of the task's truths, or take one look that tells you where things are, for example "ls data". You get back its exit code and what it printed, and it stays in "tried" with the number of this go (your first go is 1); its whole output is kept in a file under "saved_in". "truth" names the truth the command asks, when it asks one; "spends" names what it uses up of a limit of uses, when that is not the 1 its truth's limit takes. Both are left out for a command that asks no truth and spends nothing.
   {{"choice": "carry_out", "command": "<the one exact command>", "truth": "<optional: the name of the truth it asks>", "spends": <optional: {{"limit": "<the name of a limit in uses>", "amount": <above 0>}}>}}
 
-- enter: name measurements that a command you carried out printed, each for one of your measures through a statistical test. "from_go" is that command's go, any go "tried" names. "way" is how they were learned, "{CALCULATED}" (when left out) or "{SIMULATED}"; when that command asked a truth they are "{OBSERVED}", whatever you say. When that command read what a truth returned after an earlier step of yours asked it (a file the scorer wrote, say, or that file compared with what your model wrote down before the asking), name that truth in "truth": they are "{OBSERVED}" and hold its name; code checks that it is one of your truths and that a step that asked it exited 0 at or before that go, and the enter spends nothing. "{OBSERVED}" for a command that asked no truth, with no truth named, is refused. Each entry names its measure, its "test" ("{ONE_MEASUREMENT}" when left out) and that test's measurements; one whose measurements the command all worked out and printed becomes a task score; any other is listed under "written" with why and what would count.
+- enter: name measurements that a command you carried out printed, each for one of your measures through a statistical test. "from_go" is that command's go, any go "tried" names. "way" is how they were learned, "{CALCULATED}" (when left out) or "{SIMULATED}"; when that command asked a truth they are "{OBSERVED}", whatever you say. When that command read what a truth returned after an earlier step of yours asked it (a file the scorer wrote, say, or that file compared with what your model wrote down before the asking), name that truth in "truth": they are "{OBSERVED}" and hold its name; code checks that it is one of your truths and that a step that asked it exited 0 at or before that go, and the enter spends nothing. "{OBSERVED}" for a command that asked no truth, with no truth named, is refused. Each entry names its measure, its "test" ("{ONE_MEASUREMENT}" when left out) and that test's measurements, under the names it takes, in this order and no other ({TEST_PARTS}); one whose measurements the command all worked out and printed becomes a task score; any other is listed under "written" with why and what would count.
   {{"choice": "enter", "from_go": <the go of a command you carried out>, "way": "{CALCULATED}" or "{SIMULATED}", "truth": "<optional: the name of the truth whose returned results that command read>", "entries": [{{"measure": "<name>", "test": "<a test>", <its measurements>, "meets": <optional>}}]}}
   An entry says under "meets", for "subject" and for each condition and each "handed_in" entry by its name, where a command you carried out printed what shows it met, {{"go": <its go>, "text": "<words it printed, copied exactly>"}}, as "seen_in" says it, or one word: "nothing_there" (looked, and it is not met), "not_looked" or "could_not_look"; one left out is "not_looked". Code looks for the words in that output. What shows the subject or a condition met is a line your searches, papers or measurements returned, never the task's own words or words you typed into a command; what shows a thing handed in is its content printed back. When the subject or a condition is refused again and again, it may have been named wrongly: the reason on its sheet says what to do then. A task score you worked out yourself counts in part before its requirements are shown, each one not shown counting {_NOTHING_SHOWN:g} of its share, and whole once all are; an observed one counts whole. For the otter count, with go 7 printing "Survey: Mill Brook, 2015" and "adults: 14" and go 8 printing "answer.txt: 14", {{"measure": "otter_count", "value": 14, "meets": {{"subject": {{"go": 7, "text": "Survey: Mill Brook, 2015"}}, "adults_only": {{"go": 7, "text": "adults: 14"}}, "answer_file": {{"go": 8, "text": "answer.txt: 14"}}}}}} counts whole; with "answer_file": "not_looked" it counts {_TWO_OF_THREE:.3g}, and its sheet says the result is not shown handed in and what it would stand at shown. The sheet shows each under "requirements", with how many task scores show it met ("rows_showing_it").
 

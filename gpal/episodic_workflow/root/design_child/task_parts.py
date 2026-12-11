@@ -131,7 +131,7 @@ SECTIONS: dict[str, tuple[tuple[str, ...], tuple[tuple[str, tuple[str, ...]], ..
             ("Credit is how the Episode, and its parent, tell", ("credit",)),
             ("Credit that rises with the work reads", ("credit",)),
             ("A parent's credit reads what its children's reports brought", ("credit", "children")),
-            ("The stop rule ends the Episode by its own evidence.", ("stop_rule",)),
+            ("The stop rule ends the Episode by its own evidence,", ("stop_rule",)),
             ("Whatever the rule, it ends an Episode that never earns anything", ("stop_rule",)),
             ("A child Episode knows its goal and what its message gives it", ("from_parent",)),
             ('Its message\'s "settle" and "for" say', ("from_parent", "task")),

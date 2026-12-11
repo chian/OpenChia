@@ -659,10 +659,13 @@ range from 0.145 to 0.519. Five runs that gave 0.21, 0.19, 0.22, 0.20 and 0.23
 give `average_of_repeats` the value 0.21 and a range from 0.190 to 0.230, and
 give `one_more_run` the same value and a range from 0.162 to 0.258.
 
-**The library describing itself: `library_entries.py`.** An Episode is not told
-of the library's tests by a list written into its instructions, and it does not
-go looking for them: code puts an entry in front of it on the goes where it can
-use it and leaves it out on the others. Each test has one entry, saying what it
+**The library describing itself: `library_entries.py`.** The root's words name
+each test of the library with the names of its measurements, in order, worked
+out from the library's table of tests, so the names an entry must use are always
+in front of it. What each test is for and when it fits is not written into
+anyone's instructions, and an Episode does not go looking for it: code puts a
+test's entry in front of it on the goes where it can use it and leaves it out on
+the others. Each test has one entry, saying what it
 is for, when it fits as against the ones that look like it, the form it is
 entered through, one example, and the condition under which it is shown. The
 condition reads plain facts about what the Episode holds, worked out by that
@@ -676,7 +679,8 @@ both lie from 0 to 1; and `"used"`, the tests already entered through.
 `relevant(facts)` gives the entries to show, each with why it is shown now, and
 leaves out a test the Episode has already used. Adding a test to
 `statistical_tests.py` with its entry is all it takes: the root can enter
-through it and is shown it when it fits, and nobody's instructions change. The
+through it, its measurements are named in the root's words by code, and it is
+shown when it fits; nobody's instructions are edited by hand. The
 root's view works the facts out in `task_view.library_facts` and shows the
 entries under `"library"` when there are any. For the designing Episode,
 `FOR_DESIGN` holds one entry, the ready stop rules (below), whose condition

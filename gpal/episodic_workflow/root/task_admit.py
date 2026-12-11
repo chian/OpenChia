@@ -9,6 +9,8 @@ carries anything out.
 
 from __future__ import annotations
 
+import itertools
+import json
 import math
 import re
 import sys
@@ -52,6 +54,7 @@ from .task_words import (
     SUBJECT_FORM,
     TRUTH_FORM,
     USES,
+    parts_said,
 )
 
 FOLDER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*\Z")
@@ -982,6 +985,38 @@ def _meets(meets: dict[str, Any], context: _GoContext, refused: dict[str, int]) 
     }
 
 
+def _measured(value: Any) -> bool:
+    """A measurement as an entry gives it: a finite number, or a non-empty list of them."""
+
+    return _measurement(value) or (isinstance(value, list) and bool(value) and all(map(_measurement, value)))
+
+
+def _parts_refused(entry: dict[str, Any], test: str) -> str:
+    """Why an entry for ``test`` that lacks one of the test's measurements is refused: the names the test takes, the
+    parts of the entry that hold measurements under other names, and the entry under the test's names when code can
+    write it without guessing: as many such parts as names lacking, and every way of putting those parts under the
+    names lacking giving the same entry.
+
+    Told only the one name lacking, the model wrote its other part under a new name the next go ("count" and
+    "out_of", then "passed" and "tried_total", then "tried" and "found"): one root lost seven goes in a row so.
+    """
+
+    names = TESTS[test].measures
+    lacking = [name for name in names if not _measured(entry.get(name))]
+    other = {name: value for name, value in entry.items() if name not in ("measure", "test", MEETS, *names) and _measured(value)}
+    each, under = ("each a", "those names") if len(names) > 1 else ("a", "that name")
+    said = f'the test "{test}" takes {parts_said(test)}, {each} finite number or a list of them, under {under} and no other'
+    if other:
+        said += "; " + " and ".join(f'"{name}"' for name in other) + (" is no name it takes" if len(other) == 1 else " are no names it takes")
+    readings = {json.dumps(order) for order in itertools.permutations(other.values())} if len(other) == len(lacking) else set()
+    if len(readings) != 1:
+        return said
+    placed = dict(zip(lacking, json.loads(readings.pop())))
+    meets = {MEETS: entry[MEETS]} if isinstance(entry.get(MEETS), dict) else {}
+    written = {"measure": entry["measure"], "test": test, **{name: placed.get(name, entry.get(name)) for name in names}, **meets}
+    return f"{said}. Your entry under those names: {json.dumps(written)}"
+
+
 def _entry(entry: Any, where: str, measures: list[str], context: _GoContext, refused: dict[str, int]) -> dict[str, Any]:
     """One entry of an enter choice: its measure, its test, and each of that test's measurements, a finite number or a
     non-empty list of them, with what code reads of its "meets" for each requirement named, and that "meets" as given.
@@ -998,8 +1033,8 @@ def _entry(entry: Any, where: str, measures: list[str], context: _GoContext, ref
     admitted = {"measure": entry["measure"], "test": test}
     for name in TESTS[test].measures:
         measured = entry.get(name)
-        if not (_measurement(measured) or (isinstance(measured, list) and measured and all(map(_measurement, measured)))):
-            raise Rejection("malformed_part", f"{where}.{name}", f'the test "{test}" takes "{name}", a finite number or a list of them')
+        if not _measured(measured):
+            raise Rejection("malformed_part", f"{where}.{name}", _parts_refused(entry, test))
         admitted[name] = measured
     meets = entry.get(MEETS)
     if meets is not None and not isinstance(meets, dict):
@@ -1195,12 +1230,8 @@ _NEED_SCHEMA = _object_schema({**{part: _TEXT for part in NEED_PARTS}, "measure"
 # What one entry of a run choice holds beside the Episode it names.
 _RUN_PIECES = {"settle": _TEXT, "for": _TEXT, "asked": _TEXTS, "given": {"type": "object"}}
 _RUN_OPTIONAL = ("asked", "given")
-# A measurement of a test: a number, or a list of at least one. Which of them an entry needs turns on its test,
-# which the keywords the form is written in cannot say inside a list, so each is named and none required.
-_MEASUREMENTS = {
-    name: {"type": ["number", "array"], "minItems": 1, "items": _NUMBER}
-    for name in dict.fromkeys(name for test in TESTS.values() for name in test.measures)
-}
+# A measurement of a test: a number, or a list of at least one.
+_MEASUREMENT = {"type": ["number", "array"], "minItems": 1, "items": _NUMBER}
 # What an entry says each requirement named (the subject, each condition by its name) is shown met by: where the words
 # stand in what a command printed, or one word. The names are the run's own, so they are no piece the form can name.
 _MET_SCHEMA = {
@@ -1209,15 +1240,25 @@ _MET_SCHEMA = {
         {"type": "string", "enum": list(MEETS_WORDS)},
     ]
 }
-_ENTRY_SCHEMA = _object_schema(
-    {
-        "measure": _NAME,
-        "test": {"type": "string", "enum": list(TESTS)},
-        **_MEASUREMENTS,
-        MEETS: {"type": "object", "additionalProperties": _MET_SCHEMA},
-    },
-    optional=("test", *_MEASUREMENTS, MEETS),
-)
+# An entry is one branch a test, as a choice is one branch of CHOICE_SCHEMA: its measure, the test, the test's own
+# measurements under the names TESTS gives them, in that order and each required, and what shows each requirement
+# met; the test may be left out only in the branch of the one an entry goes through when it names none. A form that
+# named every test's measurements in one object, none required, never said which names a test takes, and the
+# model wrote "out_of", "passed" or "found" beside "count" again and again.
+_ENTRY_SCHEMA = {
+    "anyOf": [
+        _object_schema(
+            {
+                "measure": _NAME,
+                "test": {"type": "string", "enum": [test]},
+                **{name: _MEASUREMENT for name in TESTS[test].measures},
+                MEETS: {"type": "object", "additionalProperties": _MET_SCHEMA},
+            },
+            optional=(*(("test",) if test == ONE_MEASUREMENT else ()), MEETS),
+        )
+        for test in TESTS
+    ]
+}
 
 # What each choice holds beyond "choice", in the order the words show it: each piece with its form, and
 # the pieces its admitter does without.
@@ -1290,7 +1331,7 @@ def _branch(choice: str) -> dict[str, Any]:
 # carried out, a reading made. So does what the keywords the form is written in cannot say: text that is more than spaces, a
 # number above 0, a name in its pattern or its own within a list, an object with no key but those named, and what
 # one piece requires of another (a measure's target of its without_work, a truth's measure and limit of those named
-# with it, a need's measure of "scores_for", an entry's measurements of its test, an item's "mark" of its "how",
+# with it, a need's measure of "scores_for", an item's "mark" of its "how",
 # and its "quoted_from_task" or "seen_in", one of which it gives).
 CHOICE_SCHEMA = {
     "type": "object",

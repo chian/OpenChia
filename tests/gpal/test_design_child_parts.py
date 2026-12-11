@@ -371,6 +371,29 @@ def test_nothing_of_the_words_is_lost_each_piece_goes_always_with_a_part_or_unde
             assert not any(text in task_parts.instructions(words, plain, part) for part in FOLDER_PARTS), piece[:80]
 
 
+def test_every_opener_of_a_section_opens_a_line_of_that_section_of_the_words():
+    """An opener that opens no line routes nothing: its paragraph stays with the piece before it. In a recorded round
+    the paragraph naming the library's ready stop rules was listed with a full stop where its line has a comma, so it
+    went with the credit part on 44 goes and with the stop rule's part on none."""
+
+    lines_of: dict[str, list[str]] = {task_parts.OPENING: []}
+    heading = task_parts.OPENING
+    for line in design_task._choosing().split("\n"):
+        if line and line in task_parts.SECTIONS:
+            heading = line
+            lines_of[heading] = []
+        else:
+            lines_of[heading].append(line)
+    assert set(lines_of) == set(task_parts.SECTIONS)
+    unmatched = [
+        (heading, opener)
+        for heading, (_, openers) in task_parts.SECTIONS.items()
+        for opener, _ in openers
+        if not any(line.startswith(opener) for line in lines_of[heading])
+    ]
+    assert unmatched == []
+
+
 def test_the_words_with_any_part_open_are_fewer_than_the_words_whole_whatever_holds(worked):
     words = design_task._choosing()
     summary = worked.summary()

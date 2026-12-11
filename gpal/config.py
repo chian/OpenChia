@@ -37,6 +37,11 @@ FEWEST_SHOWN_TEXT_CHARS = 200
 # The root's own instructions, about 36,000 characters, come on top of its view, and the model needs room to
 # reason and answer, so its view is brought under about half of what the model reads.
 WHOLE_VIEW_CHARS = 200_000
+# The seconds a command of the run may take when GPAL_TERMINAL names no "timeout", in place of the wrapped tool's own
+# 180. A day: long enough that it ends only a command that is stuck, never one that is working (a search, a training
+# run). In 23,210 recorded commands none hung, and the short limit ended 179 that were still working. A run whose task
+# allows a known time sets that time here through GPAL_TERMINAL, as the MLE-bench launcher does.
+COMMAND_SECONDS = 86_400
 
 
 class ConfigError(ValueError):
@@ -106,7 +111,7 @@ def terminal_from(env: Mapping[str, str]) -> dict[str, Any]:
         raise ConfigError("GPAL_TERMINAL must be a JSON object of terminal settings, e.g. {\"backend\": \"docker\"}")
     if "cwd" in further:
         raise ConfigError("GPAL_TERMINAL must not set cwd: the working folder is GPAL_WORKING_DIRECTORY")
-    terminal = {"backend": "local", **further, "cwd": folder}
+    terminal = {"backend": "local", "timeout": COMMAND_SECONDS, **further, "cwd": folder}
     if terminal["backend"] == "local":
         path = Path(folder).expanduser().resolve()
         if not path.is_dir():

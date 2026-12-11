@@ -41,7 +41,7 @@ import gpal.episodic_workflow.episode_support.file_tools
 import gpal.episodic_workflow.episode_support.terminal_command
 import gpal.__main__ as entry
 import gpal.run
-from gpal.config import ConfigError, settings_from, terminal_from
+from gpal.config import COMMAND_SECONDS, ConfigError, settings_from, terminal_from
 from gpal.run import RESULT, STATE, recorded_run, run_task
 from hermes_constants import get_hermes_home
 from method_loop.episode_folder_run import supplied
@@ -350,6 +350,41 @@ def test_the_working_folder_is_the_terminal_directory_and_further_terminal_setti
         terminal_from({"GPAL_WORKING_DIRECTORY": str(tmp_path), "GPAL_TERMINAL": json.dumps({"cwd": "/elsewhere"})})
     with pytest.raises(ConfigError, match="not a directory"):
         terminal_from({"GPAL_WORKING_DIRECTORY": str(tmp_path / "absent")})
+
+
+def _limit_the_wrapped_tool_reads(terminal, state_dir):
+    """The seconds the terminal tool gives a command that names no time of its own, under ``terminal``."""
+    with gpal.episodic_workflow.episode_support.terminal_command.acting_in(state_dir, terminal):
+        from tools.terminal_tool import _get_env_config
+
+        return _get_env_config()["timeout"]
+
+
+def test_a_command_of_the_run_may_take_gpal_s_own_time_unless_gpal_terminal_names_one(tmp_path):
+    working = tmp_path / "work"
+    working.mkdir()
+    built = terminal_from({"GPAL_WORKING_DIRECTORY": str(working)})
+    named = terminal_from({"GPAL_WORKING_DIRECTORY": str(working), "GPAL_TERMINAL": json.dumps({"timeout": 60})})
+    wrapped_own = _limit_the_wrapped_tool_reads({"backend": "local", "cwd": str(working)}, tmp_path / "state")
+
+    assert _limit_the_wrapped_tool_reads(built, tmp_path / "state") == COMMAND_SECONDS > wrapped_own
+    assert _limit_the_wrapped_tool_reads(named, tmp_path / "state") == 60
+
+
+def test_the_time_the_run_s_terminal_gives_is_the_time_a_command_has(tmp_path, monkeypatch):
+    working = tmp_path / "work"
+    working.mkdir()
+    longer_than_short, short, long = 4, 2, 60
+    command = f"sleep {longer_than_short}; echo finished"
+    ran = {}
+    for limit in (short, long):
+        terminal = terminal_from({"GPAL_WORKING_DIRECTORY": str(working), "GPAL_TERMINAL": json.dumps({"timeout": limit})})
+        supplies = {"terminal": terminal, "state_dir": str(tmp_path / "state")}
+        monkeypatch.setattr(gpal.episodic_workflow.episode_support.terminal_command, "supplied", supplies.__getitem__)
+        ran[limit] = asyncio.run(gpal.episodic_workflow.episode_support.terminal_command.run_command(command))
+
+    assert ran[short]["exit_code"] == 124 and "finished" not in ran[short]["output"]
+    assert ran[long]["exit_code"] == 0 and "finished" in ran[long]["output"]
 
 
 # Each way --out can be written that the parser takes, given the run's folder and another folder.

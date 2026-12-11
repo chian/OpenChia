@@ -33,8 +33,10 @@ reads is what the stop rule read; in a whole run evidence stands in its
 way's column, the gap is there once an observed and a calculated value are, a
 scarce use costs less as time runs out with nothing else changing and nothing
 when there is no time to spare, a free use then costs something, and in that
-run the root is not stopped while the scarce way is open with a use left; and the words name
-every part of every form.
+run the root is not stopped while the scarce way is open with a use left; an entry with a measurement under a
+name its test does not take is refused with every name the test takes and, where what it gave goes under them one
+way only, the entry written under them, which is then taken; the words give each of the library's tests the names
+of its measurements and name none by hand; and the words name every part of every form.
 """
 
 from __future__ import annotations
@@ -512,11 +514,48 @@ def test_a_report_whose_numbers_standing_together_were_not_taken_is_a_fact_of_th
     assert root_view.library_facts(_summary([NAMED, run, {"choice": "read_task", "found": {}}]))["last_report_unused"] == []
 
 
-def test_the_words_hold_no_list_of_the_librarys_tests():
-    # A test added to the library reaches the root through what it is shown, so the words need never name it.
-    newest = [name for name in TESTS if name not in root_words.INSTRUCTIONS]
+def test_the_words_name_the_librarys_tests_by_hand_nowhere_and_give_each_the_names_of_its_measurements():
+    # A test added to the library reaches the root through what it is shown, and through the line of the words
+    # worked out from the library's table that gives each test the names its measurements go under, in their order;
+    # no word is written for it by hand.
+    by_hand = root_words.INSTRUCTIONS.replace(root_words.TEST_PARTS, "")
+    newest = [name for name in TESTS if name not in by_hand]
     assert "average_of_repeats" in newest and "one_more_run" in newest
     assert '"library"' in root_words.INSTRUCTIONS
+    for test, spec in TESTS.items():
+        assert f'"{test}" takes ' + " then ".join(f'"{name}"' for name in spec.measures) in root_words.INSTRUCTIONS
+
+
+# A command that works out and prints five scores and a count out of a number tried, and entries for them the model
+# wrote in recorded runs with one measurement under a name its test does not take, each with the entry it meant, or
+# None where the parts it gave can be put under the test's names more than one way.
+NAMED_WRONGLY = {
+    "out_of for tried": ({"test": "count_out_of", "count": 6, "out_of": 20, "meets_note": "6 of 20"}, {"count": 6, "tried": 20}),
+    "found for count": ({"test": "count_out_of", "tried": 20, "found": 6}, {"count": 6, "tried": 20}),
+    "repeats for values": ({"test": "average_of_repeats", "repeats": PRINTED[:5]}, {"values": PRINTED[:5]}),
+    "a share and a count for a count out of a number tried": ({"test": "count_out_of", "value": 0.3, "tried_count": 20}, None),
+    "both numbers as the count": ({"test": "count_out_of", "count": [6, 20]}, None),
+}
+
+
+@pytest.mark.parametrize(("given", "meant"), NAMED_WRONGLY.values(), ids=NAMED_WRONGLY)
+def test_an_entry_with_a_measurement_under_another_name_is_refused_with_the_names_its_test_takes_and_written_under_them(root, given, meant):
+    entry = {"measure": "error_on_heldout", **given}
+    root.run([NAMED, _carry_out(PRINTS_SCORES), _enter(2, [entry])])
+    refused = root.outcomes()[2]
+    why = refused["rejected"]["why"]
+
+    assert refused["nothing_done"]
+    assert all(f'"{name}"' in why for name in TESTS[given["test"]].measures), why
+    if meant is None:
+        assert "Your entry under those names" not in why
+        return
+    written = json.loads(why.split("Your entry under those names: ", 1)[1])
+    assert written == {"measure": "error_on_heldout", "test": given["test"], **meant}
+
+    root.run([_enter(2, [written])], continued=True)
+    [row] = root.outcomes()[3]["rows"]
+    assert row["test"] == given["test"] and row["sheet"]["value"] is not None
 
 
 # -- what the root is shown --------------------------------------------------------
