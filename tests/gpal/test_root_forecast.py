@@ -10,9 +10,9 @@ nothing when there is no time to spare, never more than what is left to earn div
 large the forecast and long the time, and with no time limit the best free way's expected gain divided by the uses
 left; where nothing is scarce every cost is
 0; a free use costs something only when it would take time the remaining
-scarce uses need; the root is never stopped while a scarce use that can still
-be made is left, and is stopped once its measure has stopped moving with nothing
-scarce left to use, or once its time is used up; a go on which nothing could
+scarce uses need; the root is not stopped while a scarce way it has not tried
+is open, and is stopped once its measure has stopped moving with no way left
+that is expected to add something, or once its time is used up; a go on which nothing could
 happen is still no observation; what a way is expected to add is the library's
 accumulation estimator on that way's own goes, with what was left to earn before
 each, the most the credit holds as its limit; a way never tried is expected to

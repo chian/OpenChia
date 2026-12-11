@@ -74,7 +74,7 @@ from gpal.episodic_workflow.episode_support.episode_folder_checks_work import OW
 from gpal.episodic_workflow.episode_support.outcome_words import ENTRY, FOUND, OUTCOME_WORDS
 from gpal.episodic_workflow.episode_support.report_reading import CONDITIONS, MEASURES, NEEDS, PASS_IN, SUBJECT, asked_of, code_given
 
-from ..credit import CAN_SHOW, COVERS, LEAVES_OUT
+from ..credit import CAN_SHOW, COVERS, LEAVES_OUT, held_by_judge
 
 # The root's child that writes and checks one Episode folder, found in the root's own folder.
 DESIGN_CHILD = "design_child"
@@ -204,11 +204,14 @@ MEASURES_FOR = (
 
 
 def _scores_for(summary: dict[str, Any], scores_for: Any) -> list[dict[str, Any]]:
-    """The measures an Episode is built for, in the order they were named: those ``scores_for`` names, or all when None."""
+    """The measures an Episode is built for, in the order they were named: those ``scores_for`` names, or all when
+    None; never one held by the judge, whose score code alone works out, so no Episode is told the root counts a number
+    reported for it."""
 
+    measures = [measure for measure in summary["measures"] if not held_by_judge(measure)]
     if scores_for is None:
-        return list(summary["measures"])
-    return [measure for measure in summary["measures"] if measure["name"] in scores_for]
+        return measures
+    return [measure for measure in measures if measure["name"] in scores_for]
 
 
 def measures_handed(measures: list[dict[str, Any]]) -> list[dict[str, Any]]:

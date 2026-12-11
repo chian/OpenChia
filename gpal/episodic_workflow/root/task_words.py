@@ -41,6 +41,7 @@ ROOT = "root"
 # The root's own bindings of the library's tools, as its episode.py names them and its tool calls are recorded.
 RUN_COMMAND = "run_command"
 CLOCK = "now"
+READ_FILE = "read_text"
 # How many of the latest lines of what was tried and of rows, and of built Episodes, are kept when even the compact
 # view must be shown shorter.
 KEPT_WHOLE = 3
@@ -75,7 +76,7 @@ You do the spending yourself. A step that uses up something finite or cannot be 
 
 Each go of yours is one choice, and it is carried out at once. Most choices are short steps of your own: naming measures, reading the task, carrying out a command, entering measurements. A design or run choice commissions child Episodes: your go names them, each with what it is asked, and as part of that same go each one is sent its message, works until its own stop rule ends it, and sends its one report, which is read and comes back to you. When several Episodes are named in one run choice they run at the same time, each its own run, and the go is over when all of them have ended. So when you are next asked, every child you commissioned has ended: there is nothing running, nothing to wait for and nothing to stop. A child can never ask you anything. When a report says what it could not settle or what was missing, you respond by what you commission next: run the same Episode again with what was missing in its message, or commission a different Episode.
 
-After each go your yield estimator reads, for each measure, how far it is established toward its target and whether more goes are likely to move it further. Your stop rule ends you when none is, and until then you are asked again and may choose anything. It never ends you while a use of something limited that you could still make is left.
+After each go your yield estimator reads, for each measure, how far it is established toward its target and whether more goes are likely to move it further. Your stop rule ends you when none is, and until then you are asked again and may choose anything.
 """
 
 CONDITION_FORM = '{"name": "<short name>", "quoted_from_task": "<the words of the task statement that put this condition, copied exactly>"}'
@@ -86,7 +87,32 @@ MEASURE_FORM = (
     '"target": <the best result the task could ask for: the threshold the task statement states, when it states one, otherwise the best value possible; not what you expect to reach, since reaching it ends the work on this measure>, '
     '"change_that_matters": <the smallest change in it worth a go of work, above 0>, '
     '"weight": <how much this measure counts beside the others, above 0>, '
-    '"quoted_from_task": "<the words of the task statement that say the work is judged on this quantity, copied exactly>"}'
+    '"quoted_from_task": "<the words of the task statement that say the work is judged on this quantity, copied exactly>", '
+    '"held_by_judge": true for a measure whose truth is with the judge, left out otherwise}'
+)
+
+# Whether the statement says how the work is scored, or the judge is read from what it says of the work.
+JUDGE_SAID = ("stated", "inferred")
+JUDGE_FORM = (
+    '{"who": "<who or what will score the work, and against what, in your own words>", '
+    '"file": "<the file in the working folder the judge will read>", '
+    f'"said": "{JUDGE_SAID[0]}" when the statement says how the work is scored, "{JUDGE_SAID[1]}" when it does not, '
+    '"quoted_from_task": "<the words of the statement that say how it is scored, or that you read the judge from, '
+    'copied exactly>"}'
+)
+# One general example of a statement that states only the form of what is handed in: the judge read from it, and a
+# measure held by the judge beside a measure of the form.
+JUDGE_EXAMPLE = (
+    'A statement that asks "For each of the 12 ponds listed in ponds.csv, give the bird species seen there, as a JSON '
+    'object with one key per pond, in birds.json." says nothing of how the species are scored. It gives the judge '
+    '{"who": "someone who knows which species were recorded at each pond, comparing each entry with that record", '
+    '"file": "birds.json", "said": "inferred", "quoted_from_task": "give the bird species seen there"}, the measure of '
+    'the form {"name": "ponds_given", "meaning": "how many of the 12 ponds birds.json has a key for", "better": '
+    '"higher", "without_work": 0, "target": 12, "change_that_matters": 1, "weight": 1, "quoted_from_task": "For each '
+    'of the 12 ponds listed in ponds.csv"}, and beside it the measure held by the judge {"name": "species_counted", '
+    '"meaning": "the share of the entries of birds.json the judge would count as right", "better": "higher", '
+    '"without_work": 0, "target": 1, "change_that_matters": 0.05, "weight": 2, "quoted_from_task": "give the bird '
+    'species seen there", "held_by_judge": true}.'
 )
 
 MEASURE_EXAMPLE = (
@@ -234,8 +260,11 @@ A truth is
 for example
 {TRUTH_EXAMPLE}
 What the task returns can tell about a measure in two ways. Directly: the scorer returns the measure itself. Indirectly: it tests something of yours on cases it had not seen. A scorer returns the error of a submission; compared with the error your own hold-out test forecast for that submission, it tells how far your hold-out test can be trusted, and so tells about every measure you can only test that way. Name every measure a truth tells about, either way: with a second measure error_of_final, the error of the tokenizer you hand in at the end on files the judge keeps and never returns, the scorer above tells about both, "measure": ["error_on_heldout", "error_of_final"]. A task score entered through a truth counts as observed only for a measure a truth names: for any other measure it counts as calculated.
+The judge is
+{JUDGE_FORM}
+When the statement does not say how the work is scored, say who will judge it and against what, from the statement's own words: agreement among your own drafts is the most a hidden judge's score can be, and only evidence you did not write raises what is established. A measure held by the judge is a share from 0 to 1 of what the judge would count, and you enter no score for it: at the end of each of your goes code reads the judge's file (what an Episode you ran wrote, at the end of your next go), and when it holds content not judged yet a stand-in judge reads it. Its sheet then shows, under "judged", the low end (the share of the file's statements backed by words a command of the run printed), the high end (the share backed or said by an answer written blind from the statement and the judge alone) and the first few statements neither backed nor said blind; the score stands between them, as certain as they are close. {JUDGE_EXAMPLE}
 Beside your measures you name, once, the subject and the conditions on what counts, which stand unless you take another reading of the task (take_reading) and which code hands to every Episode built, and each run of it, whatever its "scores_for"; and "handed_in", what the statement says must be handed in for the work to be judged (where, in what form), each in the form of a condition, [] when it names nothing, which code keeps to you. {SUBJECT_AND_CONDITIONS_EXAMPLE} {SUBJECT_IS_NOT_A_NAME}
-Code checks each: within each list the names differ; a measure's target is on the better side of without_work, and its change_that_matters and weight are above 0; a limit's unit is "{USES}" or "{SECONDS}" and its amount is above 0 or null, and at most one limit is in seconds; a truth's measure is one of the measures named with it, or a list of them with none given twice, and its limit is one of the limits named with it, in "{USES}", or null; and the quoted_from_task of every measure, limit and truth is in the task statement as written (a run of spaces and line breaks counts as one space).
+Code checks each: within each list the names differ; a measure's target is on the better side of without_work, and its change_that_matters and weight are above 0; a limit's unit is "{USES}" or "{SECONDS}" and its amount is above 0 or null, and at most one limit is in seconds; a truth's measure is one of the measures named with it, or a list of them with none given twice, and its limit is one of the limits named with it, in "{USES}", or null; and the quoted_from_task of every measure, limit, truth and the judge is in the task statement as written (a run of spaces and line breaks counts as one space); a measure held by the judge is "{HIGHER}", from without_work 0 or more to a target of at most 1, with the judge named beside it.
 """
 
 SITUATION_WORDS = f"""\
@@ -247,7 +276,7 @@ An item is
 {ITEM_FORM}
 for example
 {ITEM_EXAMPLE}
-Code checks each: the name is not one already in your situation; "kind" is one of {", ".join(ITEM_KINDS)}; "mark" stands in "how"; "quoted_from_task" is in the task statement as written, or "seen_in" names a command you carried out that printed those words, not words its own text holds; and "spends" is null or a limit in "{USES}" you named. {ITEM_PARTS_EXAMPLE} Each part whose words code finds (in the statement, or in what the item's "seen_in" command printed) adds {root_credit.SETTINGS["part"]:g} to the weights: what an item can show for each measure, what it covers, what it leaves out; the subject (once), and each condition. Every part is kept as you gave it, and "parts_found" names the entries whose words code found, the only ones paid for; "parts_not_found" says of each other where code looked. Naming an item again adds only the parts it does not hold yet ("parts_added"), and "situation_sheet" says what one more part adds ("a_part_adds").
+Code checks each: the name is not one already in your situation; "kind" is one of {", ".join(ITEM_KINDS)}; "mark" stands in "how"; "quoted_from_task" is in the task statement as written, or "seen_in" names a command you carried out that printed those words, not words its own text holds; and "spends" is null or a limit in "{USES}" you named. {ITEM_PARTS_EXAMPLE} Each part whose words code finds (in the statement, or in what the item's "seen_in" command printed) adds {root_credit.SETTINGS["part"]:g} to the weights: what an item can show for each measure, what it covers, what it leaves out; the subject (once), each condition, and the judge. Every part is kept as you gave it, and "parts_found" names the entries whose words code found, the only ones paid for; "parts_not_found" says of each other where code looked. Naming an item again adds only the parts it does not hold yet ("parts_added"), and "situation_sheet" says what one more part adds ("a_part_adds").
 An item that does not pass is listed under "not_noted" with why, and the others are taken; one whose "quoted_from_task" is found is taken on those words, and a "seen_in" beside it that does not hold is left out, "seen_in_left_out" saying why. The go best named in "seen_in" is one whose command printed the item's own account of how it is used (a listing, a help text), because that command and the file its whole output is kept in then go with the item to whatever is built around it.
 
 For example, a statement that says "You can search the documents with python tools/search.py. The cases are in data/cases.csv." offers a search tool and a file of cases. Sussing out the search tool with the statement's words, as above, adds 0.024 to a credit of 0 while no measure is named; a command you carry out that holds tools/search.py and exits 0 adds 0.013 more, its first use; sussing out the file of cases adds 0.008. A design that names "built_around": ["search"] has the tool handed, by code, to the Episode it builds and to every run of that Episode. What an Episode is built around is handed to it by code, each item as {{"name", "kind", "what", "how", "mark"}}, with the command it was seen in and the file that holds that command's whole output when it has a "seen_in", so the Episode can be built to use it and need not be told of it in your words. An item that uses up something limited ("spends" not null) is never handed to an Episode: each use of it is a step you take yourself.
@@ -259,6 +288,7 @@ YOUR TASK SCORES AND WHAT THEY HOLD
 Task credit pays for the task scores your measures hold. A measurement reaches a measure only as a task score, a row, in one of two ways:
 - From a built Episode you run: its report puts {{"measure": "<name>", "value": <number>, "go": <go>, "shown_by": {{"command": <the command>, "line": <the printed line that holds the number>}}}} inside a piece it found, where go is the go of its run, counted from 1, in which that command printed the number, for example {ROW_EXAMPLE}. The message it gets names your measures and this form, so it can. Code reads what the report itself holds: the number stands in the line, and the line shows it worked out, not written in the command; no go of the child is read. Such a task score is one measurement. A report may instead put the sheet of the test that measured a result, {{"measure": "<name>", "sheet": <the sheet a library test returned>, "go": <go>, "shown_by": {{"command", "line": <the line or lines>}}}}: the child measured, so the child graded, and the task score holds that sheet with the certainty its test reads it as, when the lines under "shown_by" hold every measurement it was filled from and it is what the library's test gives for them. A sheet of a grader the built Episode wrote for a kind of result no library test covers is taken when its measurements were printed and it has every part of a sheet with its certainty; its task score is marked "graded_by" that Episode's own grader, so you can see which pieces rest on a grader written during the run. Any other is listed as written, with why.
 - From a command you carried out yourself: in an enter choice you name measurements from that command's output for your measures, each through a statistical test, and code looks for each in what that command printed.
+A measure held by the judge takes neither: only the stand-in judge's reading of the judge's file, made by code, stands on it.
 Either way, a number counts when the command worked it out and printed it. It was written in the command, not worked out, when the line that shows it stands whole in the command's own text (an echo or a print of fixed words, as echo "count: 2"), or when it has three or more digits and the command's own text holds it written the same way (a script that holds 0.142 and prints 0.142). A one- or two-digit number elsewhere in a script's text shows nothing ("count above 2.0: 2" was worked out), and a number is best printed with words beside it. A number only written, in an account, a report or the command that printed it, counts for nothing. What a child expects of a step it prepared, as a plain number such as {{"expected_accuracy": 0.71}}, is not a task score either, but part of the step. One measurement given twice, alone and inside the sheet of its test, is counted once. A number of an enter that does not count is listed under "written" with why.
 
 THREE WAYS OF LEARNING
@@ -359,8 +389,8 @@ YOUR CHOICES
 
 Each go you make exactly one choice. They come in no fixed order and each can be made at any go.
 
-- name_measures: name the quantities the task is judged on, what it limits and the truths it returns, as above. "subject", "conditions", "handed_in", "limits" and "truths" left out are [].
-  {{"choice": "name_measures", "measures": [<measures, each in the form above>], "subject": <in the form above>, "conditions": [<each in the form above>], "handed_in": [<each in the form of a condition>], "limits": [<limits, each in the form above>], "truths": [<truths, each in the form above>]}}
+- name_measures: name the quantities the task is judged on, what it limits, the truths it returns and the judge, as above. "subject", "conditions", "handed_in", "limits" and "truths" left out are [], and "judge" left out names none.
+  {{"choice": "name_measures", "measures": [<measures, each in the form above>], "subject": <in the form above>, "conditions": [<each in the form above>], "handed_in": [<each in the form of a condition>], "limits": [<limits, each in the form above>], "truths": [<truths, each in the form above>], "judge": <in the form above>}}
 
 - note: suss out what the task provides, each item in the form under WHAT THE TASK PROVIDES. You get back under "noted" the items taken and under "not_noted" each item not taken with why and what would count.
   {{"choice": "note", "items": [<items, each in the form above>]}}
@@ -416,7 +446,7 @@ None of these is a rule. What you commission, and how, is yours to choose.
 REPLY_FORM = """\
 THE FORM OF YOUR REPLY
 
-One JSON object, in one of the forms under YOUR CHOICES, and nothing else. A reply that cannot be used as it stands (not one of the forms, a measure, limit or truth whose quoted words are not in the task statement, a sussing out none of whose items can be taken, a design built around an item not in your situation or one that spends a limit, needs that cannot be used, a truth whose "measure" names one you did not name or one twice, a folder name already taken, an Episode you did not build, "observed" for a command that asked no truth with no truth named, a truth not asked by the go entered from) makes a go that does nothing: "last" then shows under "rejected" what you gave ("gave") and why it could not be used ("why"), and you choose again."""
+One JSON object, in one of the forms under YOUR CHOICES, and nothing else. A reply that cannot be used as it stands (not one of the forms, a measure, limit or truth whose quoted words are not in the task statement, a sussing out none of whose items can be taken, a design built around an item not in your situation or one that spends a limit, needs that cannot be used, a truth whose "measure" names one you did not name or one twice, a folder name already taken, an Episode you did not build, "observed" for a command that asked no truth with no truth named, a truth not asked by the go entered from, an entry for a measure held by the judge) makes a go that does nothing: "last" then shows under "rejected" what you gave ("gave") and why it could not be used ("why"), and you choose again."""
 
 INSTRUCTIONS = "\n".join(
     (

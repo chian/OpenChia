@@ -9,7 +9,7 @@ import asyncio
 import pytest
 
 from gpal.episodic_workflow.episode_support import file_tools, terminal_command
-from gpal.episodic_workflow.episode_support.file_tools import patch_file, read_file, search_files, write_file
+from gpal.episodic_workflow.episode_support.file_tools import patch_file, read_file, read_text, search_files, write_file
 
 
 @pytest.fixture
@@ -35,6 +35,24 @@ def test_a_read_gives_the_lines_asked_for_with_their_numbers_and_how_long_the_fi
     assert whole["found"] and whole["lines_in_file"] == 30 and whole["text"].splitlines()[0] == "1|line 1"
     assert part["text"].splitlines() == ["10|line 10", "11|line 11", "12|line 12"]
     assert part["lines_in_file"] == whole["lines_in_file"]
+
+
+def test_the_whole_text_comes_back_as_written_where_a_read_by_lines_shortens_a_long_line(working_folder):
+    # A table handed in as one line of JSON: the judge of it has to see all of it, and the read by lines shows a part.
+    written = '{"cells": [' + ", ".join(f'"value {number}"' for number in range(1, 900)) + "]}"
+    (working_folder / "answer.txt").write_text(written)
+
+    whole = do(read_text("answer.txt"))
+    by_lines = do(read_file("answer.txt"))
+
+    assert whole["found"] and whole["text"] == written and not whole["cut"] and whole["error"] is None
+    assert len(by_lines["text"]) < len(written)
+
+
+def test_the_whole_text_of_a_file_that_is_not_there_is_said_to_be_missing(working_folder):
+    missing = do(read_text("nowhere.txt"))
+
+    assert not missing["found"] and missing["text"] == "" and missing["error"]
 
 
 def test_a_file_that_is_not_there_is_said_to_be_missing_and_nothing_is_made(working_folder):

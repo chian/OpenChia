@@ -44,6 +44,8 @@ from method_loop.episode_folder_run import supplied
 LINES_AT_ONCE = 400
 # The most characters of a line a message quotes when it names the line.
 LINE_SAID = 160
+# The most characters ``read_text`` answers with.
+TEXT_AT_MOST = 400_000
 
 
 def line_said(path: Path, number: int) -> str:
@@ -85,6 +87,28 @@ async def read_file(path: str, first_line: int = 1, lines: int = LINES_AT_ONCE) 
         "lines_in_file": answered.get("total_lines"),
         "cut": bool(answered.get("truncated")),
         "error": answered.get("error"),
+    }
+
+
+async def read_text(path: str) -> dict:
+    """``{"path", "found", "text", "cut", "error"}``: the whole text of the file at ``path`` exactly as it is written,
+    with no line numbers and no line shortened, for code that has to see a file as whoever reads it afterwards will
+    (a judge reading what is handed in). ``read_file`` shortens a line past 2000 characters, so a table written as one
+    line of JSON came back as its first part only. "cut" is True when the file is longer than ``TEXT_AT_MOST``
+    characters and only that much came back; when it cannot be read as text, "found" is False, "text" is "" and
+    "error" says why. For example ``await tools["read_text"]("answer.txt")`` gives ``{"path": "answer.txt",
+    "found": True, "text": "{\"answer\": \"B\"}", "cut": False, "error": None}``."""
+    terminal = dict(supplied("terminal"))
+    state_dir = Path(supplied("state_dir"))
+    answered = await asyncio.to_thread(_read_raw, path, terminal, state_dir)
+    text = answered.get("content")
+    found = isinstance(text, str) and not answered.get("error")
+    return {
+        "path": path,
+        "found": found,
+        "text": text[:TEXT_AT_MOST] if found else "",
+        "cut": bool(found and len(text) > TEXT_AT_MOST),
+        "error": None if found else str(answered.get("error") or f"{path} could not be read as text"),
     }
 
 
@@ -196,6 +220,16 @@ def _run(tool: str, arguments: dict, terminal: dict, state_dir: Path) -> dict:
     except ValueError:
         return {"error": str(answered)}
     return value if isinstance(value, dict) else {"error": str(answered)}
+
+
+def _read_raw(path: str, terminal: dict, state_dir: Path) -> dict:
+    with acting_in(state_dir, terminal) as task_id:
+        from tools import file_tools
+
+        read = file_tools._get_file_ops(task_id).read_file_raw(path)
+    if getattr(read, "is_binary", False) and not read.error:
+        return {"error": f"{path} is not a text file"}
+    return {"content": read.content, "error": read.error}
 
 
 async def _tested(path: str, answered: dict) -> dict | None:

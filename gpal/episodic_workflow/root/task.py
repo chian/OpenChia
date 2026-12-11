@@ -98,6 +98,19 @@ each, writes "not_looked" for one left out, and the row keeps that reading
 beside what was said. Nothing said there refuses the entry: the credit counts a
 row the run worked out itself by the share shown met.
 
+The naming may name the judge too: who or what will score the work and against
+what, the file it reads, and the statement's words that say how the work is
+scored or that the judge is read from, checked and fixed as the rest. A measure
+it marks held by the judge has its truth with the judge, not returned during the
+work; an enter for it is refused, with why. At the end of every go, whatever was
+chosen, code reads that file through ``tools["read_text"]`` (``judged``), and when
+it holds content the stand-in judge was not last asked about, the library's
+``judging.judge_file`` reads it, its asks through ``tools["ask_model"]`` so each is
+recorded: the outcome holds the reading under "judged", with a row on each
+measure held by the judge, or why it could not be made, which leaves the go as
+it was. What an Episode a go commissions writes is read at the end of the next
+go, since the commission runs after the go's own code has returned.
+
 The root is shown where it stands with what its yield estimator reads of each
 measure (how far it is established, whether it is fulfilled or lacking and what
 it lacks) and expects of each way of learning and of its work by hand, and what
@@ -204,17 +217,19 @@ task_view.py), so it can be tuned with the root and with nothing else.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from gpal.episodic_workflow.episode_support import judging
 from gpal.episodic_workflow.episode_support.model_asking import Rejection, RefusedByFirewall, RequestRefused
 from gpal.episodic_workflow.episode_support.printed_numbers import printed_in
 from gpal.episodic_workflow.episode_support.statistical_tests import TESTS
 from method_loop.episode_folder_run import supplied
 
-from .credit import certainty_for
-from .messages.internal_summary import NOT_WEIGHED, weighable
-from .messages.msg_to_child import DESIGN_CHILD, DESIGN_PIECES, TIME
+from .credit import CALCULATED, JUDGE, JUDGED, certainty_for, held_by_judge, scale_of
+from .messages.internal_summary import JUDGING, NOT_WEIGHED, weighable
+from .messages.msg_to_child import DESIGN_CHILD, DESIGN_PIECES, OWN_CHILDREN, TIME
 from .task_admit import CHOICE_SCHEMA, MEETS, MEETS_SAID, _admitter, _read, marked, read_again, read_requirements_reply, refused, take_reading
 from .task_view import (
     VIEW_CHARS,
@@ -237,6 +252,7 @@ from .task_words import (
     READ_REQUIREMENTS_SCHEMA,
     READ_TASK_INSTRUCTIONS,
     READ_TASK_ROLE,
+    READ_FILE,
     READ_TASK_SCHEMA,
     ROOT,
     RUN_COMMAND,
@@ -426,6 +442,113 @@ async def _enter(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     }
 
 
+# -- the stand-in judge's reading of the file the judge reads ------------------------------------------------------------
+
+# What a row made from the stand-in judge's reading says graded it.
+GRADED_BY_JUDGE = "the stand-in judge"
+# The parts of the stand-in judge's sheet a row keeps: the pieces and which failed stand once, in the reading.
+_SHEET_IN_ROW_LEFT_OUT = ("pieces", "failed")
+
+
+def _judged_by(summary: dict[str, Any], outcome: dict[str, Any]) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """The judge and the measures held by it, as they stand after this go (a first naming names them in its own
+    outcome); (None, []) while no measure is held by a judge."""
+
+    if outcome.get("choice") == "name_measures" and not outcome.get("already_fixed") and outcome.get("measures"):
+        judge, measures = outcome.get(JUDGE), outcome["measures"]
+    else:
+        judge, measures = summary.get(JUDGE), summary["measures"]
+    held = [measure for measure in measures if held_by_judge(measure)]
+    return (judge, held) if judge and held else (None, [])
+
+
+def _shown_lines(value: Any) -> list[tuple[str, str]]:
+    """Every line a report says a command printed, with that command: each line under a "shown_by" {"command",
+    "line"} of the report's found pieces, wherever it stands."""
+
+    found: list[tuple[str, str]] = []
+    if isinstance(value, dict):
+        shown = value.get("shown_by")
+        if isinstance(shown, dict) and isinstance(shown.get("command"), str):
+            lines = shown.get("line")
+            found += [(line, shown["command"]) for line in (lines if isinstance(lines, list) else [lines]) if isinstance(line, str)]
+        for item in value.values():
+            found += _shown_lines(item)
+    elif isinstance(value, list):
+        for item in value:
+            found += _shown_lines(item)
+    return found
+
+
+def printed_and_typed(summary: dict[str, Any], outcome: dict[str, Any]) -> tuple[list[dict[str, str]], list[str]]:
+    """What commands of the run printed, as the stand-in judge reads it, each {"where", "text"}: the whole output of
+    each command the root carried out, this go's among them, and each line a built Episode's report shows its command
+    printed; and the texts the run typed: each of those commands and the task statement."""
+
+    carried = list(summary["carried_out"])
+    if outcome.get("choice") == "carry_out" and "output" in outcome:
+        carried.append({"go": len(summary["outcomes"]) + 1, "command": outcome["command"], "output": outcome["output"]})
+    printed = [{"where": f"the output of the command of go {step['go']}", "text": step["output"]} for step in carried]
+    typed = [*(step["command"] for step in carried), summary["task"]]
+    for number, past in enumerate(summary["outcomes"], start=1):
+        for entry in past.get("commissioned", ()):
+            if entry["child"] in OWN_CHILDREN or "taken" not in entry:
+                continue
+            for line, command in _shown_lines(entry["taken"].get("found")):
+                printed.append({"where": f"a line the report of {entry['child']} (go {number}) shows its command printed", "text": line})
+                typed.append(command)
+    return printed, typed
+
+
+def judged_row(measure: dict[str, Any], sheet: dict[str, Any], go: int, reading: int) -> dict[str, Any]:
+    """The row the stand-in judge's sheet makes on a measure held by the judge, at go ``go``, its ``reading``-th
+    reading made: calculated, worked out by code, with the certainty its range gives on the measure's scale."""
+
+    return {
+        "measure": measure["name"],
+        "value": sheet["value"],
+        "lower": sheet["lower"],
+        "upper": sheet["upper"],
+        "test": judging.TEST,
+        "sheet": {part: value for part, value in sheet.items() if part not in _SHEET_IN_ROW_LEFT_OUT},
+        **judging.certainty_of_judging(sheet, scale_of(measure)),
+        "graded_by": GRADED_BY_JUDGE,
+        "way": CALCULATED,
+        "truth": None,
+        "episode": judging.TEST,
+        "run": reading,
+        "go": go,
+    }
+
+
+async def judged(summary: dict[str, Any], tools: dict[str, Callable[..., Any]], outcome: dict[str, Any]) -> dict[str, Any] | None:
+    """The stand-in judge's reading of the file the judge reads, when this go leaves it with content it was not last
+    asked about; None when no measure is held by a judge, the file holds nothing, or its content was last asked
+    about. The reading holds the file, the content's hash and the content, and the judging's sheet with a row for each
+    measure held by the judge, or "failed" with why; the answers written blind when they were made in it."""
+
+    judge, held = _judged_by(summary, outcome)
+    if judge is None:
+        return None
+    read = await judging.read_whole(tools[READ_FILE], judge["file"])
+    content = read["text"]
+    if not content or not content.strip():
+        return None
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    state = summary.get(JUDGING)
+    if state is not None and state["latest_hash"] == digest:
+        return None
+    printed, typed = printed_and_typed(summary, outcome)
+    drafts = [*(state["contents"] if state else ()), content]
+    blind = state["blind"] if state else None
+    result = await judging.judge_file(summary["task"], judge, content, printed, typed, drafts, blind, read, tools["ask_model"])
+    reading = {"file": judge["file"], "hash": digest, "content": content, **result}
+    if "sheet" in result:
+        go, count = len(summary["outcomes"]) + 1, (state["made"] if state else 0) + 1
+        reading["rows"] = [judged_row(measure, result["sheet"], go, count) for measure in held]
+    return reading
+
+
 CARRY: dict[str, Callable[[dict[str, Any], _GoContext], Awaitable[dict[str, Any]]]] = {
     "name_measures": _name_measures,
     "note": _note,
@@ -483,6 +606,9 @@ async def go(summary: dict[str, Any], tools: dict[str, Callable[..., Any]], chil
         outcome = _refused_as_too_long(refusal, len(text))
     else:
         outcome = await CARRY[chosen["choice"]](chosen, context)
+    reading = await judged(summary, tools, outcome)
+    if reading is not None:
+        outcome[JUDGED] = [reading]
     if VIEW_CHARS not in outcome and size is not None and size != setting:
         outcome[VIEW_CHARS] = size
     cut_off = _cut_off_here(summary)

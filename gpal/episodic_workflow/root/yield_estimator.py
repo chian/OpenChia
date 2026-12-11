@@ -41,9 +41,8 @@ expected to add, with one more go, no more than ``stopped_paying_share`` of
 the starting value. A way never tried stands at the starting value, so a root
 is never stopped short of its target with a way of working it can choose
 untried. The root is stopped when every measure it named says stop, and
-never before a measure is named. Two things are kept from before: the root is
-never stopped while a use of something scarce can still be made, and it is
-stopped once the time the task allows is used up, when every way has closed.
+never before a measure is named. It is stopped once the time the task allows
+is used up, when every way has closed.
 No choice of the root's model stops it, and nothing counts goes.
 
 Each way the root works by (observed, calculated, simulated, child, situation,
@@ -830,13 +829,11 @@ def fit(record: list[dict[str, Any]], settings: dict[str, Any], *, cannot_yet: C
 
 def should_stop(fit_result: dict[str, Any], settings: dict[str, Any]) -> bool:
     """Stop when every measure named says stop: each is fulfilled, at its target, or no longer moving with no way of
-    working left that is still expected to add something. Never before a measure is named, never while a scarce use
-    can still be made; and once the time the task allows is used up."""
+    working left that is still expected to add something. Never before a measure is named; and once the time the
+    task allows is used up."""
 
     if not fit_result["measures"]:
         return False
     if fit_result["time_left"] is not None and fit_result["time_left"] <= 0:
         return True
-    if fit_result["scarce_left"]:
-        return False
     return all(line["stop"] for line in fit_result["measures"].values())

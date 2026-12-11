@@ -1196,7 +1196,8 @@ elements left out: 2 * 1.5 * 1 * 1.75 - 1 = 4.25, of a most of 2 ** 4 - 1 = 15.
 The root stays for the whole task. It is given the task statement (`ACCEPTS`
 holds only `"task"`) and works by having child Episodes built, running them and
 reading the report each sends at its end. Its `TOOLS` bind `ask_model`,
-`run_command` and the clock as `"now"`. Every word its model is shown is in its
+`run_command`, the clock as `"now"` and `read_file`, with which code reads the
+file the judge reads at the end of every go. Every word its model is shown is in its
 own folder: `task.py` holds `go` and the carrying out of each choice;
 `task_words.py` the instructions (`INSTRUCTIONS`), the forms and their examples
 (`READ_TASK_SCHEMA`); `task_view.py` what it is shown at a go (`as_of_now`, the
@@ -1210,7 +1211,7 @@ asks for one choice with `CHOICE_SCHEMA`, whose names are those of `ADMIT`. The
 choices come in no fixed order, and each can be made at any go:
 
 - `name_measures`: name the measures, the subject and the conditions, what must
-  be handed in, the limits and truths (below).
+  be handed in, the limits and truths, and the judge (below).
 - `note`: suss out what the task provides, as items of the root's situation (below).
 - `read_task`: one fixed question is put to the task statement, with
   `READ_TASK_SCHEMA`; each entry found is marked with whether the sentence it
@@ -1345,6 +1346,75 @@ the scorer at most 3 times."; and the truth `scorer`, which tells about `error_o
 spends one of `submissions`.
 
 A `name_measures` whose measures cannot be used is a go that did nothing.
+
+**The judge, and a measure held by it.** A statement may say what to hand in and
+in what form, and nothing of how its content is scored. Ten roots given such
+statements named only what the statement states with a number (how many columns,
+how many rows, a valid form), or scored the content by their own judgement;
+every measure stood at its target with the first draft, and the stop rule ended
+them with nothing of the content established. So `name_measures` may name
+`"judge"`, `{"who", "file", "said", "quoted_from_task"}`: who or what will score
+the work and against what (the root's own words), the file in the working folder
+it reads, `"stated"` when the statement says how the work is scored or
+`"inferred"` when it does not, and the statement's words it is read from, found
+in the statement or the naming is refused, as for a measure. It is fixed once
+made, and sussing credit pays for it as a part found (`credit.SETTINGS["part"]`).
+A measure may say `"held_by_judge": true`: its truth is with the judge and is not
+returned during the work. It is a share from 0 to 1 of what the judge would
+count (`"better": "higher"`, `"without_work"` 0 or more, a target of at most 1),
+and the judge is named beside it or the naming is refused. Measures of form stay
+as they are. An `enter` whose entry names a measure held by the judge is refused,
+saying why; a number a built Episode reports for one is listed as written, with
+why, and a built Episode is not told the root counts one (`msg_to_child`).
+
+Its rows are made by code outside the root's choice. At the end of every go,
+whatever was chosen (a go that did nothing too), `task.judged` reads the judge's
+file through `read_file`, in parts to its end, so it works whatever the run's
+terminal is; when it holds content whose hash is not the one last asked about,
+the library's stand-in judge reads it (`episode_support/judging.py`,
+`judge_file`), each ask through the root's own `ask_model` binding, so recorded
+and answered from the record when a go is made again. Its asks are made by code
+with roles and instructions of their own, shown nothing of the root's reasoning:
+once a run, one ask shown only the statement and the judge for three different
+complete answers in the file's form, written without the run's evidence (as the
+`read_requirements` reader, one reply holds three, since the same model asked
+again is no second look), kept for the run; one ask that lists the separate
+statements the file makes (at most `SETTINGS["most_pieces"]`, the sheet saying
+when more were listed); for each statement, several to an ask, yes or no, does an
+answer written blind say the same; and yes or no, with the exact words of a
+passage, is it supported by what a command of the run printed. Each statement is
+shown the few printed passages that share most words with it: every line of the
+whole output of each command the root carried out, this go's among them, and each
+line a built Episode's report shows under a `"shown_by"` its command printed,
+leaving out a passage that stands whole in a text the run typed or in any content
+the file has had (the file read back is no evidence for itself). Code admits a yes
+only where the quoted words stand in the passage named and in no text the run
+typed: `judging.typed_in`, the one reading of "typed by the Episode, not printed",
+which `task_admit` reads a requirement's `"seen_in"` by too. The sheet holds how
+many statements, how many backed (the low end, as a share), how many backed or
+said blind (the high end), the value between them, how each count was made, what
+it assumes (the blind answers come from one model, so the high end is a ceiling;
+a backed statement is true of what was printed but need not be one the judge
+counts), what is missing (a cap, lines longer than the file tool reads), and the
+statements that failed each question. The reading stands in the go's outcome under
+`"judged"`, with a calculated row on each measure held by the judge, graded by
+the stand-in judge, whose certainty is read from the range between the two ends by
+the rule the statistical tests read a range by (`certainty_of_judging`: 1 less
+the range as a share of the scale, never below one measurement's). Only the rows
+of the latest reading made stand among the rows, so the measure is of the file as
+it is now and can fall when the file gets worse. An ask that fails or answers what
+cannot be used leaves the reading unmade with why, the go as it was, and the same
+content is not asked about again; the root is shown so, and it is read again when
+the file next changes. What an Episode a go commissions writes is read at the end
+of the next go, since the commission runs after the go's own code returns. The
+root is shown, on the sheet of a measure held by the judge, under `"judged"`: the
+go of the latest reading, its low and high ends, how many statements, the first
+few neither backed nor said blind, what is missing, and why the latest content could not
+be judged when it could not. A measure held by the judge reaches the stop rule as
+any other, through its rows: the yield estimator is unchanged. The root's words
+say the judge's line and give one invented example (`task_words.JUDGE_EXAMPLE`):
+a statement that states only the form of a file of bird species by pond, the
+judge read from it, and a measure held by the judge beside a measure of the form.
 
 **What it susses out of its situation.** What the root establishes about what
 the task provides becomes items of its situation, beside its measures for the
@@ -1506,7 +1576,7 @@ pays for what the root has sussed out of its situation: an item weighs 0.5
 once sussed out and 0.5 more once a command has used it, and each part whose
 words code found weighs 0.25 more (`"part"`, read from `"parts_found"`): of an
 item, its `"can_show"` for each measure, its `"covers"` and its `"leaves_out"`;
-the subject, once, each condition, and each `handed_in` entry. The situation's share is `1 - 1/sqrt(1 + held)`, and its
+the subject, once, each condition, each `handed_in` entry, and the judge. The situation's share is `1 - 1/sqrt(1 + held)`, and its
 sheet says what one more part adds (`"a_part_adds"`), and under
 `"subject_and_conditions"` the weight and number of those parts. With one
 measure of weight 1 named (scale 3) and nothing else, a subject and two
@@ -1692,10 +1762,7 @@ gain: with goes of equal length, about 35 from nothing established and 25 from
 0.8.
 
 The root is stopped when every measure it named says stop, and never before a
-measure is named. Two things are kept besides: it is never stopped while a limit
-of uses with a known amount has uses left and the time the task allows is
-unknown or not used up, since a scarce use left unused at the end is worth
-nothing; and it is stopped once the time the task allows is known and used up.
+measure is named. It is also stopped once the time the task allows is known and used up.
 No choice of the root's model stops it and nothing counts goes. `fit` gives
 `"fitted"` when a measure is named and a go is registered, and its
 `"expected_next_gain"` and `"upper"` are the largest over the measures whose band

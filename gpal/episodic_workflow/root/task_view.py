@@ -5,7 +5,9 @@ to itself. However much the model could take, the root is shown, always whole: t
 limits with what is left, and its truths; each measure's sheet in compact form (each column's pieces, knowing, latest
 piece and what one more piece would add; the measure's knowing, moving, counts, moving_counted, gap, and where it
 stands beside its without_work and target, each forecast its trial has answered, and, once a task score the run
-worked out reads them, each requirement named with what shows it met, its word, or why it is not shown, never cut; how far it is established with
+worked out reads them, each requirement named with what shows it met, its word, or why it is not shown, never cut; for a
+measure held by the judge, what the stand-in judge last read of the judge's file (its low and high ends and the first
+few statements neither holds) or why the latest content could not be read (``judged_shown``); how far it is established with
 the parts it is made of, what the stop reads for it in one line, and whether it is fulfilled, and how, or lacking,
 with what it lacks (and where showing its best score's requirements would bring it), a line when it is near the stop
 and, when the task names a time, the time left and how many more uses of the way that last moved
@@ -61,13 +63,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from gpal.episodic_workflow.episode_support import library_entries
+from gpal.episodic_workflow.episode_support import judging, library_entries
 from gpal.episodic_workflow.episode_support.model_asking import RefusedByFirewall, RequestRefused
 from method_loop.episode_folder import EpisodeFolderError, loaded
 
 from . import credit as root_credit
 from . import yield_estimator
 from .messages.internal_summary import (
+    JUDGING,
     LEFT_OUT_GOES,
     OWN_STOP,
     READINGS_MADE,
@@ -92,7 +95,7 @@ SMALLER = 0.5
 # The parts of an outcome that are code's bookkeeping, left out of "last" where the model is shown it: the readings
 # of the task read again and what a taking left are shown as what the root holds, beside it (READ_AGAIN_SHOWN), and in
 # plain words.
-BOOKKEEPING = ("started", VIEW_CHARS, READINGS_MADE, READINGS_SHOWN, REQUIREMENTS_HELD)
+BOOKKEEPING = ("started", VIEW_CHARS, READINGS_MADE, READINGS_SHOWN, REQUIREMENTS_HELD, root_credit.JUDGED)
 # Where the view shows the readings of the task read again, beside the subject and conditions the root holds.
 READ_AGAIN_SHOWN = "task_read_again"
 # How long a text of an older thing is kept, where it is kept short.
@@ -501,7 +504,13 @@ def _lacks(sheet: dict[str, Any], handed_in: frozenset[str] = frozenset()) -> li
             f"a better score: its best, {best['score']:.6g}, is {best['progress']:.3g} of the way from "
             f"{sheet['without_work']:g} to the target {sheet['target']:g}"
         )
-    if best["certainty"] < 1.0:
+    if best["certainty"] < 1.0 and best.get("test") == judging.TEST:
+        lacks.append(
+            f"more certainty: the stand-in judge gives that score certainty {best['certainty']:.3g}, from how far its "
+            "low end lies below its high end; each statement of the file backed by words a command of the run printed "
+            "raises the low end"
+        )
+    elif best["certainty"] < 1.0:
         lacks.append(f"more certainty: its test gives that score certainty {best['certainty']:.3g}; repeat it or test it")
     for name in best["not_shown"]:
         if name in handed_in:
@@ -563,23 +572,57 @@ def _sheet_shown(
     ways: dict[str, Any] | None = None,
     time_left: float | None = None,
     handed_in: frozenset[str] = frozenset(),
+    judged: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """A measure's sheet with what steering needs of it: each column's pieces, knowing, latest piece and what one more
-    piece would add, and the measure's knowing, moving, counts, moving_counted, gap and where it stands; how far it is
-    established with its parts; and, with ``line``, what the stop reads for it and whether it is fulfilled or lacking,
-    with what it lacks and what the time left allows."""
+    piece would add, and the measure's knowing, moving, counts, moving_counted, gap and where it stands; for a measure
+    held by the judge, what the stand-in judge read (``judged``); how far it is established with its parts; and, with
+    ``line``, what the stop reads for it and whether it is fulfilled or lacking, with what it lacks and what the time
+    left allows."""
 
     columns = {way: {part: column[part] for part in COLUMN_SHOWN} for way, column in sheet["columns"].items()}
     # Each requirement named, with what shows it met or its word, once a task score the run worked out reads it.
     required = {REQUIREMENTS: sheet[REQUIREMENTS]} if sheet[REQUIREMENTS] else {}
     established = {part: sheet["established"][part] for part in ESTABLISHED_SHOWN if part in sheet["established"]}
-    shown = {"columns": columns, **{part: sheet[part] for part in SHEET_SHOWN}, **required, "established": established}
+    read = {root_credit.JUDGED: judged} if judged is not None else {}
+    shown = {"columns": columns, **{part: sheet[part] for part in SHEET_SHOWN}, **required, **read, "established": established}
     if line is None:
         return shown
     shown["stop_reads"] = _stop_said(line)
     if line["fulfilled"] is not None:
         return {**shown, "fulfilled": FULFILLED_SAID[line["fulfilled"]]}
     return {**shown, "lacking": _lacks(sheet, handed_in), **_near_the_stop(line), **_time_said(line, ways or {}, time_left)}
+
+
+def judged_shown(summary: dict[str, Any]) -> dict[str, Any]:
+    """What the root is shown, on a measure held by the judge, of what the stand-in judge read of the judge's file:
+    the go of the latest reading made, its low end (the share of the file's statements backed by words a command
+    printed) and its high end (the share backed or said by an answer written blind), how many statements, and the
+    first few neither backed nor said blind, where the measure is weakest; what is missing from that reading; and, when the
+    file's latest content could not be judged, why."""
+
+    state, judge = summary.get(JUDGING), summary.get(root_credit.JUDGE) or {}
+    if state is None:
+        return {"not_judged_yet": f"{judge.get('file')} has held no content at the end of any go of yours since the judge was named"}
+    shown: dict[str, Any] = {}
+    made = state["latest_made"]
+    if made is not None:
+        sheet = made["sheet"]
+        neither = sheet["failed"]["neither"]
+        most = judging.SETTINGS["weakest_shown"]
+        shown = {
+            "read_at_go": made["go"],
+            "low_end": sheet["lower"],
+            "high_end": sheet["upper"],
+            "statements": sheet["measured"]["pieces"],
+            "neither_backed_nor_said_blind": neither[:most],
+            **({"neither_more": f"{len(neither) - most} more statements neither backed nor said blind"} if len(neither) > most else {}),
+            **({"missing": sheet["missing"]} if sheet["missing"] else {}),
+        }
+    if state["latest_failed"] is not None:
+        failed = state["latest_failed"]
+        shown["not_made"] = f"the content the file held at the end of go {failed['go']}: {failed['failed']}"
+    return shown
 
 
 def _item_shown(item: dict[str, Any]) -> dict[str, Any]:
@@ -830,8 +873,10 @@ def _standing(
     forecast = _forecast(context, seconds)
     lines, way_lines, last_lines = forecast.pop("measure_lines"), forecast.pop("way_lines"), forecast.pop("last_lines")
     handed_in = frozenset(entry["name"] for entry in summary[root_credit.HANDED_IN])
+    held = {measure["name"] for measure in summary["measures"] if root_credit.held_by_judge(measure)}
+    judged = judged_shown(summary) if held and summary.get(root_credit.JUDGE) else None
     sheets = {
-        name: _sheet_shown(sheet, lines.get(name), way_lines, forecast["time_left"], handed_in)
+        name: _sheet_shown(sheet, lines.get(name), way_lines, forecast["time_left"], handed_in, judged if name in held else None)
         for name, sheet in summary["sheets"].items()
     }
     standing: dict[str, Any] = {
@@ -839,6 +884,7 @@ def _standing(
         "subject": summary["subject"],
         "conditions": summary["conditions"],
         **({root_credit.HANDED_IN: summary[root_credit.HANDED_IN]} if summary[root_credit.HANDED_IN] else {}),
+        **({root_credit.JUDGE: summary[root_credit.JUDGE]} if summary.get(root_credit.JUDGE) else {}),
         **({root_credit.PARTS_FOUND: summary[root_credit.PARTS_FOUND]} if summary[root_credit.PARTS_FOUND] else {}),
         **({READ_AGAIN_SHOWN: summary[READINGS_SHOWN]} if summary[READINGS_SHOWN] is not None else {}),
         "situation": [_item_shown(item) for item in summary["situation"]],

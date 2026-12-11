@@ -14,13 +14,14 @@ import re
 import sys
 from typing import Any, Callable
 
+from gpal.episodic_workflow.episode_support.judging import typed_in
 from gpal.episodic_workflow.episode_support.model_asking import Rejection
 from gpal.episodic_workflow.episode_support.outcome_words import COULD_NOT_LOOK, NOT_LOOKED, NOTHING_THERE
 from gpal.episodic_workflow.episode_support.report_reading import NEED_PARTS, PASS_IN, admitted_needs, need_problems
 from gpal.episodic_workflow.episode_support.statistical_tests import TESTS
 
 from . import credit as root_credit
-from .credit import CAN_SHOW, CONDITIONS, COVERS, HANDED_IN, LEAVES_OUT, PARTS_FOUND, SUBJECT
+from .credit import CAN_SHOW, CONDITIONS, COVERS, HANDED_IN, HELD_BY_JUDGE, JUDGE, LEAVES_OUT, PARTS_FOUND, SUBJECT, held_by_judge
 from .messages.internal_summary import NAMED_FIRST, PARTS_ADDED, READ_AT, READINGS_MADE, READINGS_SHOWN, REQUIREMENTS_HELD
 from .messages.msg_to_child import BUILT_AROUND, NEEDS, SCORES_FOR
 from .task_saved import SAVED
@@ -32,6 +33,8 @@ from .task_words import (
     HIGHER,
     ITEM_FORM,
     ITEM_KINDS,
+    JUDGE_FORM,
+    JUDGE_SAID,
     LIMIT_FORM,
     LOWER,
     MEASURE_FORM,
@@ -207,8 +210,34 @@ def _measure(value: Any, where: str, statement: str) -> dict[str, Any]:
     for name in ("change_that_matters", "weight"):
         if measure[name] <= 0:
             raise Rejection("malformed_part", f"{where}.{name}", f'"{name}" is above 0')
+    held = value.get(HELD_BY_JUDGE)
+    if held is not None and not isinstance(held, bool):
+        raise Rejection("malformed_part", f"{where}.{HELD_BY_JUDGE}", f'"{HELD_BY_JUDGE}" is true, false or left out')
+    if held and not (measure["better"] == HIGHER and 0.0 <= measure["without_work"] and measure["target"] <= 1.0):
+        raise Rejection(
+            "malformed_part",
+            where,
+            "a measure held by the judge is a share from 0 to 1 of what the judge would count: \"better\": "
+            f'"{HIGHER}", without_work 0 or more and a target of at most 1 (1 is all of it)',
+        )
     measure["quoted_from_task"] = _quoted(value, where, statement, "the work is judged on this quantity")
-    return {name: measure[name] for name in ("name", "meaning", "better", *MEASURE_NUMBERS, "quoted_from_task")}
+    kept = {name: measure[name] for name in ("name", "meaning", "better", *MEASURE_NUMBERS, "quoted_from_task")}
+    return {**kept, HELD_BY_JUDGE: True} if held else kept
+
+
+def _judge(value: dict[str, Any], statement: str) -> dict[str, Any] | None:
+    """The judge as named, its words found in the task statement; None when none is named."""
+
+    judge = value.get(JUDGE)
+    if judge is None:
+        return None
+    if not isinstance(judge, dict):
+        raise Rejection("malformed_part", JUDGE, f"the judge is left out or {JUDGE_FORM}")
+    named = {part: _text(judge, part, f"{JUDGE}.{part}") for part in ("who", "file")}
+    if judge.get("said") not in JUDGE_SAID:
+        raise Rejection("malformed_part", f"{JUDGE}.said", f'"said" is one of: {", ".join(JUDGE_SAID)}')
+    says = "how the work is scored" if judge["said"] == JUDGE_SAID[0] else "what this reading of the judge is inferred from"
+    return {**named, "said": judge["said"], "quoted_from_task": _quoted(judge, JUDGE, statement, says)}
 
 
 def _limit(value: Any, where: str, statement: str) -> dict[str, Any]:
@@ -290,6 +319,7 @@ def _admit_name_measures(value: dict[str, Any], context: _GoContext) -> dict[str
             **({PARTS_FOUND: list(summary[PARTS_FOUND])} if summary[PARTS_FOUND] else {}),
             "limits": [{part: limit[part] for part in LIMIT_PARTS} for limit in summary.get("limits", [])],
             "truths": [{part: truth[part] for part in TRUTH_PARTS} for truth in summary.get("truths", [])],
+            **({JUDGE: dict(summary[JUDGE])} if summary.get(JUDGE) else {}),
             "already_fixed": True,
         }
     statement = summary["task"]
@@ -298,6 +328,10 @@ def _admit_name_measures(value: dict[str, Any], context: _GoContext) -> dict[str
         raise Rejection("missing_part", "measures", "measures is a list of at least one measure")
     measures = [_measure(entry, f"measures[{index}]", statement) for index, entry in enumerate(named)]
     _names_differ(measures, "measures")
+    judge = _judge(value, statement)
+    held = [measure["name"] for measure in measures if held_by_judge(measure)]
+    if held and judge is None:
+        raise Rejection("missing_part", JUDGE, f"{held} are held by the judge, so the judge is named beside them: {JUDGE_FORM}")
     subject = _subject(value)
     conditions = _conditions(value)
     handed_in = _conditions(value, HANDED_IN)
@@ -318,6 +352,7 @@ def _admit_name_measures(value: dict[str, Any], context: _GoContext) -> dict[str
         HANDED_IN: handed_in,
         "limits": limits,
         "truths": truths,
+        **({JUDGE: judge} if judge is not None else {}),
         **({PARTS_FOUND: found} if found else {}),
         **({PARTS_NOT_FOUND: not_found} if not_found else {}),
     }
@@ -861,20 +896,28 @@ def _kind(name: str, summary: dict[str, Any]) -> tuple[str, str]:
     raise KeyError(name)
 
 
+def typed_texts(summary: dict[str, Any]) -> list[str]:
+    """The texts the root typed itself, in the order ``_planted`` names them: the command of each go it carried out,
+    then the task statement."""
+
+    return [*(step["command"] for step in summary["carried_out"]), summary["task"]]
+
+
 def _planted(seen: dict[str, Any], context: _GoContext) -> str | None:
     """Why the words a "seen_in" names show nothing of the evidence because the root put them there: they stand in the
-    text of a command it carried out, or they are words of the task statement; None when neither."""
+    text of a command it carried out, or they are words of the task statement; None when neither. The library's
+    ``judging.typed_in`` is the one reading of it, which the stand-in judge reads a passage by too."""
 
-    text = _spaced(seen["text"]).casefold()
-    typed = [step["go"] for step in context.summary["carried_out"] if text in _spaced(step["command"]).casefold()]
-    if typed:
+    carried = context.summary["carried_out"]
+    place = typed_in(seen["text"], typed_texts(context.summary))
+    if place is None:
+        return None
+    if place < len(carried):
         return (
-            f"these are words you typed yourself: they stand in the text of the command of go {typed[0]}, so a command "
-            "printing them shows nothing of the evidence"
+            f"these are words you typed yourself: they stand in the text of the command of go {carried[place]['go']}, "
+            "so a command printing them shows nothing of the evidence"
         )
-    if text in _spaced(context.summary["task"]).casefold():
-        return "these are the task's own words, so a command printing them shows nothing of the evidence"
-    return None
+    return "these are the task's own words, so a command printing them shows nothing of the evidence"
 
 
 def _met(said: Any, name: str, context: _GoContext, refused_before: int) -> dict[str, Any]:
@@ -1013,6 +1056,20 @@ def _way_and_truth(value: dict[str, Any], step: dict[str, Any], summary: dict[st
     return way, None
 
 
+HELD_SAID = (
+    '"{name}" is held by the judge: its truth is with the judge and is not returned during the work, so no score you '
+    "enter for it is taken. Its score is worked out by code outside you: at the end of each of your goes code reads "
+    "{file}, and when it holds content not judged yet a stand-in judge reads it, and its reading stands on the "
+    'measure\'s sheet under "judged". Enter scores for your other measures; this one rises as the file states what '
+    "a command of the run printed"
+)
+
+
+def _held_said(name: str, summary: dict[str, Any]) -> str:
+    judge = summary.get(JUDGE) or {}
+    return HELD_SAID.format(name=name, file=judge.get("file", "the file the judge reads"))
+
+
 def _admit_enter(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     carried = {step["go"]: step for step in context.summary["carried_out"]}
     from_go = value.get("from_go")
@@ -1023,9 +1080,12 @@ def _admit_enter(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     if not isinstance(entries, list) or not entries:
         raise Rejection("missing_part", "entries", '"entries" is a list of at least one {"measure", "test", <its measurements>}')
     measures = [measure["name"] for measure in context.summary["measures"]]
+    held = [measure["name"] for measure in context.summary["measures"] if held_by_judge(measure)]
     # An entry earlier in this enter counts as an earlier entry of the run.
     refused, admitted = _refused_so_far(context.summary), []
     for index, entry in enumerate(entries):
+        if isinstance(entry, dict) and entry.get("measure") in held:
+            raise Rejection("held_by_judge", f"entries[{index}].measure", _held_said(entry["measure"], context.summary))
         admitted.append(_entry(entry, f"entries[{index}]", measures, context, refused))
         _refused(refused, admitted[-1][MEETS])
     return {"from_go": from_go, "way": way, "truth": truth, "entries": admitted}
@@ -1081,7 +1141,12 @@ _MEASURE_SCHEMA = _object_schema(
         "better": {"type": "string", "enum": [HIGHER, LOWER]},
         **{name: _NUMBER for name in MEASURE_NUMBERS},
         "quoted_from_task": _TEXT,
-    }
+        HELD_BY_JUDGE: {"type": "boolean"},
+    },
+    optional=(HELD_BY_JUDGE,),
+)
+_JUDGE_SCHEMA = _object_schema(
+    {"who": _TEXT, "file": _TEXT, "said": {"type": "string", "enum": list(JUDGE_SAID)}, "quoted_from_task": _TEXT}
 )
 _CONDITION_SCHEMA = _object_schema({"name": _TEXT, "quoted_from_task": _ANY_TEXT}, optional=("quoted_from_task",))
 _LIMIT_SCHEMA = _object_schema(
@@ -1165,8 +1230,9 @@ CHOICE_PIECES: dict[str, tuple[dict[str, Any], tuple[str, ...]]] = {
             HANDED_IN: _list_schema(_CONDITION_SCHEMA),
             "limits": _list_schema(_LIMIT_SCHEMA),
             "truths": _list_schema(_TRUTH_SCHEMA),
+            JUDGE: _JUDGE_SCHEMA,
         },
-        (SUBJECT, CONDITIONS, HANDED_IN, "limits", "truths"),
+        (SUBJECT, CONDITIONS, HANDED_IN, "limits", "truths", JUDGE),
     ),
     "note": ({"items": _list_schema(_ITEM_SCHEMA, fewest=1)}, ()),
     "read_task": ({}, ()),

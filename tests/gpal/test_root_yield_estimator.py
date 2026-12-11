@@ -25,8 +25,9 @@ paying exactly once what it is expected to add is under the setting's share of w
 while a way never tried stands at its starting value, a go that adds credit lifts that at once, and no way is read
 so with no other way to choose or with no go of its own; a forecast that is not known is never a stop; a go on which
 nothing could happen, its seconds whatever they are, changes nothing; a fall
-reopens the distance left; the root is never stopped while a scarce use can
-still be made and is stopped once its time is used up. Of two measures, one at
+reopens the distance left; a way never tried, a scarce one among them, keeps the
+root going, a limit of uses nothing spends holds nothing open, and the root is
+stopped once its time is used up. Of two measures, one at
 its target and one a fifth of the way and rising, the first is shown fulfilled
 and the second lacking with what it lacks, the root is not stopped, and a way
 whose goes moved only the first shows nothing added to the second. When the task
@@ -256,9 +257,10 @@ def test_a_fall_in_established_reopens_the_distance_left():
     assert after["established"] == 0.2 and after["left_to_target"] > before["left_to_target"]
 
 
-def test_the_root_is_never_stopped_while_a_scarce_use_can_be_made_and_is_stopped_once_its_time_is_used_up():
+def test_an_untried_scarce_way_keeps_the_root_going_and_the_root_is_stopped_once_its_time_is_used_up():
     uses = {"name": "submissions", "what": "submissions", "unit": "uses", "amount": 3, "quoted_from_task": "3"}
     scorer = {"name": "scorer", "what": "the loss", "measure": "loss", "limit": "submissions", "quoted_from_task": "scored"}
+    # Asking the scorer is a way of working never tried here, and a way never tried stands at its starting value.
     idle = [_named(LOSS, limits=[uses], truths=[scorer]), *[CARRY] * 40]
     assert not any(_stops(idle[:count]) for count in (5, 20, 41))
     time = {"name": "time", "what": "the time", "unit": "seconds", "amount": SECONDS * 4, "quoted_from_task": "4 minutes"}
@@ -266,6 +268,16 @@ def test_the_root_is_never_stopped_while_a_scarce_use_can_be_made_and_is_stopped
     stops = [_stops(timed[:count]) for count in range(1, len(timed) + 1)]
     # The fifth go begins when the four minutes have passed.
     assert stops == [False] * 4 + [True] * 3
+
+
+def test_a_limit_of_uses_that_is_left_does_not_by_itself_keep_the_root_from_being_stopped():
+    # A real run named "You may submit up to 250 papers" as 250 uses. Nothing in the task spends one, so they were
+    # all still left when every measure said stop, and a flat rule then kept the root going for 107 more goes.
+    allowance = {"name": "papers", "what": "papers that may be handed in", "unit": "uses", "amount": 250, "quoted_from_task": "250"}
+    done = [_named(ANSWER, limits=[allowance]), CARRY, _enter(ANSWER, [1.0, 1.0, 1.0, 1.0, 1.0], 2)]
+    fitted = _fit(done)
+    assert fitted["scarce_left"] == ["papers"] and all(line["stop"] for line in fitted["measures"].values())
+    assert root_estimator.should_stop(fitted, dict(SETTINGS))
 
 
 def test_a_go_that_leaves_a_measure_where_it_stood_changes_it_by_exactly_nothing_whatever_rounding_left_over():

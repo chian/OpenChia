@@ -32,8 +32,8 @@ differs from what the stop rule read, and what each measure's sheet says the sto
 reads is what the stop rule read; in a whole run evidence stands in its
 way's column, the gap is there once an observed and a calculated value are, a
 scarce use costs less as time runs out with nothing else changing and nothing
-when there is no time to spare, a free use then costs something, and the root
-is never stopped while a use it could still make is left; and the words name
+when there is no time to spare, a free use then costs something, and in that
+run the root is not stopped while the scarce way is open with a use left; and the words name
 every part of every form.
 """
 
@@ -650,7 +650,7 @@ def test_a_whole_run_puts_evidence_in_its_column_and_prices_a_scarce_use_by_the_
     assert all(later < earlier for earlier, later in zip(costs, costs[1:]) if earlier > 0.0)
     assert outcomes[13]["spent"] == 1 and outcomes[14]["way"] == "observed"
 
-    # The root is never stopped while a use it could still make is left.
+    # In this run the root is not stopped while the scarce way is open with a use left: the way is still worth choosing.
     stops = {event["go"]: event["stop"] for event in root.events("stop")}
     for go, fitted in ((event["go"], event["fit"]) for event in root.events("fit")):
         observed = fitted["ways"]["observed"]

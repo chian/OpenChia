@@ -23,7 +23,9 @@ into task scores (rows) and numbers only written, each with why, and counts one
 measurement once; it reads what the report itself holds, each task score with
 the command and the printed line that show it, and no go of the child. A child never asks the task's own truth, since the root takes
 every step that uses up something itself, so its row is never "observed":
-"simulated" when its row form says so, "calculated" otherwise. Beside them it
+"simulated" when its row form says so, "calculated" otherwise. A number reported
+for a measure held by the judge is listed as written, with why: code alone
+works out that measure's score. Beside them it
 takes where the run stopped, from its goes, as two choices of the root turn on
 it: the seconds they took, and the share of the run's time after the last go
 that gained (``settings_replay.last_gain``), each go counting the same when a
@@ -38,8 +40,15 @@ from typing import Any, Mapping
 from gpal.episodic_workflow.episode_support.report_reading import read_report
 from gpal.episodic_workflow.episode_support.settings_replay import last_gain
 
+from ..credit import held_by_judge
 from ..yield_estimator import STOPPED
 from .msg_to_child import DESIGN_CHILD
+
+# Why a number a built Episode reported for a measure held by the judge is not a task score.
+HELD_SAID = (
+    "the measure is held by the judge: its score is worked out by code, by the stand-in judge's reading of the file the "
+    "judge reads, so a number reported for it is not a task score"
+)
 
 
 def _run(child: str, summary: Mapping[str, Any]) -> int:
@@ -105,4 +114,7 @@ def read_from_child(child: str, report: Mapping[str, Any], summary: Mapping[str,
     if child == DESIGN_CHILD:
         return taken
     read = read_report(child, report, summary["measures"], _run(child, summary))
-    return {**taken, "rows": read["rows"], "written": read["written"], STOPPED: where_it_stopped(goes)}
+    held = {measure["name"] for measure in summary["measures"] if held_by_judge(measure)}
+    rows = [row for row in read["rows"] if row["measure"] not in held]
+    judged = [{"where": row["measure"], "value": row["value"], "why": HELD_SAID} for row in read["rows"] if row["measure"] in held]
+    return {**taken, "rows": rows, "written": [*read["written"], *judged], STOPPED: where_it_stopped(goes)}

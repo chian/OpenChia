@@ -9,7 +9,9 @@ its own grader, its own sheet and its own reading of that sheet as certainty,
 ``library_entries`` what each of those says of itself and the condition under
 which code shows it to an Episode, ``report_reading`` what a parent takes from
 a child's report (the one reading both the root and the design checks use),
-``outcome_words`` the four words for how what an Episode tried came out (found, ``nothing_there``, ``not_looked``,
+``judging`` the stand-in judge, which reads a file to be handed in for how much of it a hidden judge would count (its
+statements backed by words a command printed, and said by answers written blind from the statement alone, each a
+yes-or-no ask, tabulated in its own sheet), ``outcome_words`` the four words for how what an Episode tried came out (found, ``nothing_there``, ``not_looked``,
 ``could_not_look``), ``example_lookup`` one lookup of the registered example Episodes like the one being designed
 (their cards, ranked by the words asked about, their files, and the text of the first one's own files), ``tells_apart`` the pairs of scripted runs that
 show whether a folder's report tells apart what its parent must choose between, ``episode_folder_checks`` the code tests

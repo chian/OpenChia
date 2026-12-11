@@ -38,6 +38,14 @@ whose value is larger in size than a float holds is not among the rows: it
 stands under "not_weighed" with why, and adds nothing. The sheets, what is held and the most that can be held
 are worked out on those measures, rows and truths, with the situation's share.
 
+"judge" is who or what the root named, with its measures, as scoring the work,
+with the file it reads (None when it named none). "judging" is what the stand-in
+judge has read of that file, as the goes' outcomes hold each reading under
+"judged" (``judging``): the answers written blind, kept for the run, the latest
+reading made with its sheet, and the latest asked for when it could not be made.
+Of its rows only those of the latest reading made are among the rows: the file
+is judged as it is now.
+
 "situation" holds what the root has sussed out that the task provides, in the
 order sussed out, each item as its go took it ({"name", "kind", "what", "how",
 "mark", "quoted_from_task", "seen_in", "spends"} and, when the model gave
@@ -152,6 +160,8 @@ from ..credit import (
     CONDITIONS,
     COVERS,
     HANDED_IN,
+    JUDGE,
+    JUDGED,
     LEAVES_OUT,
     MEETS,
     OBSERVED,
@@ -189,6 +199,8 @@ ROW_BEFORE_WAYS = {"way": CALCULATED, "test": "single_measurement", "truth": Non
 REFUSED, LEFT_OUT_GOES = "refused", "left_out_goes"
 # Where the summary lists the goes whose own ask was refused so: they added nothing to what is shown.
 REFUSED_GOES = "refused_goes"
+# Where the summary holds what the stand-in judge has read of the judged file (``judging``).
+JUDGING = "judging"
 
 NOT_WEIGHED = (
     f"the number is larger in size than {sys.float_info.max:.4g}, the largest number your credit can weigh, so it is "
@@ -270,10 +282,20 @@ def _with_certainty(row: dict[str, Any], measures: Sequence[Mapping[str, Any]]) 
     return {**row, **stated}
 
 
+def _judgings(outcomes: Sequence[Mapping[str, Any]]) -> list[tuple[int, dict[str, Any]]]:
+    """Every reading of the judged file the stand-in judge was asked for, made or not, with the go whose outcome holds
+    it (the first go is 1), in order."""
+
+    return [(number, entry) for number, outcome in enumerate(outcomes, start=1) for entry in outcome.get(JUDGED, ())]
+
+
 def _brought(outcomes: Sequence[Mapping[str, Any]]) -> list[tuple[int, dict[str, Any]]]:
     """Every row traced, with the go that brought it (the first go is 1), in the order the goes brought them: from a
-    run's report, or from the root's own carried-out output."""
+    run's report, from the root's own carried-out output, or, of the stand-in judge's readings, from the latest made,
+    the reading of the file as it is now."""
 
+    made = [(number, entry) for number, entry in _judgings(outcomes) if "sheet" in entry]
+    latest = made[-1] if made else None
     rows: list[tuple[int, dict[str, Any]]] = []
     for number, outcome in enumerate(outcomes, start=1):
         for entry in outcome.get("commissioned", ()):
@@ -281,7 +303,31 @@ def _brought(outcomes: Sequence[Mapping[str, Any]]) -> list[tuple[int, dict[str,
                 rows.extend((number, row) for row in entry["taken"]["rows"])
         if outcome.get("choice") == "enter":
             rows.extend((number, row) for row in outcome["rows"])
+        if latest is not None and latest[0] == number:
+            rows.extend((number, row) for row in latest[1].get("rows", ()))
     return [(number, {**ROW_BEFORE_WAYS, **row}) for number, row in rows]
+
+
+def judging(outcomes: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """What the stand-in judge has read of the judged file: the answers written blind (made once a run; None before),
+    the hash of the content last asked about (the next reading is made once the file holds other content), the
+    latest reading made with its go and sheet, the latest asked about when it could not be made with why, how many
+    were made, and every content read; None before any reading was asked for."""
+
+    asked = _judgings(outcomes)
+    if not asked:
+        return None
+    made = [(number, entry) for number, entry in asked if "sheet" in entry]
+    blind = next((entry["blind"] for _, entry in asked if entry.get("blind")), None)
+    last_number, last = asked[-1]
+    return {
+        "blind": blind,
+        "latest_hash": last["hash"],
+        "latest_made": {"go": made[-1][0], "hash": made[-1][1]["hash"], "sheet": made[-1][1]["sheet"]} if made else None,
+        "latest_failed": {"go": last_number, "failed": last["failed"]} if "failed" in last else None,
+        "made": len(made),
+        "contents": [entry["content"] for _, entry in asked],
+    }
 
 
 def _noted(outcomes: Sequence[Mapping[str, Any]], carried: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -377,6 +423,7 @@ def _standing(outcomes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         PARTS_FOUND: list(required.get(PARTS_FOUND, ())),
         **{key: readings[key] for key in (READ_AT, READINGS_MADE, TAKEN, READINGS_SHOWN)},
         NAMED_FIRST: {part: list(naming.get(part, ())) for part in (SUBJECT, CONDITIONS, HANDED_IN)},
+        JUDGE: naming.get(JUDGE),
         "truths": truths,
         "built": _built(outcomes),
         "situation": _noted(outcomes, _carried_out(outcomes, truths)),
@@ -584,6 +631,8 @@ def internal_summary(given: Mapping[str, Any], outcomes: Sequence[Mapping[str, A
         "conditions": standing["conditions"],
         HANDED_IN: standing[HANDED_IN],
         PARTS_FOUND: standing[PARTS_FOUND],
+        JUDGE: standing[JUDGE],
+        JUDGING: judging(outcomes),
         **{key: standing[key] for key in (READ_AT, READINGS_MADE, TAKEN, READINGS_SHOWN, NAMED_FIRST)},
         "situation": standing["situation"],
         "situation_sheet": situation_sheet,

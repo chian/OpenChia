@@ -15,8 +15,9 @@ mark stood in the command and the command exited 0). Each part whose quoted
 words code found weighs SETTINGS["part"] more: of an item, what it can show
 for each measure (a result for it, which thing is the subject, or neither), what
 it says it covers and what it says it leaves out; the subject, once, each
-condition the statement puts on what counts, and each entry of what it says must
-be handed in. The situation's held is
+condition the statement puts on what counts, each entry of what it says must
+be handed in, and the judge (who or what will score the work, named once with
+the statement's words it is read from). The situation's held is
 the sum of the weights and its share is 1 - 1/sqrt(1 + held), so the same item
 or part again adds nothing and each further one adds less than the one before.
 With one measure of weight 1 named (scale 3) and nothing else, the subject
@@ -102,6 +103,14 @@ one number of the run's own cannot mark a measure reached. "moving_counted" is
 moving * counts. The measures' part weighs learning more than scoring:
 held = sum over measures of weight * (learning * knowing + scoring * moving_counted),
 at most ``most``, (learning + scoring) times the sum of the weights.
+
+A measure held by the judge (HELD_BY_JUDGE) is read the same way, through its
+rows; code alone makes them, one each time the stand-in judge reads the file
+the judge reads (``episode_support.judging``), a calculated row whose value lies
+between the share of the file's pieces backed by what a command printed and the
+share backed or said by an answer written blind, with the certainty that range
+gives. Only the rows of the latest reading made stand: they are of the file as
+it is now.
 
 Established is how far a measure is established toward its target, from 0 to
 1, and it is what the root's stop rule reads: the highest, over the task scores
@@ -243,6 +252,18 @@ PARTS_FOUND = "parts_found"
 # Where a row of the root's own enter holds, for the subject and each condition named, what code read of what the
 # entry said shows it met: "shown_by" (the go and the words of what a command printed, found there by code), or a word.
 MEETS = "meets"
+# Who or what will score the work and against what, the file it reads and the statement's words that say how it scores
+# or that it is inferred from: named once beside the measures, fixed once made, and a part sussing credit pays for.
+# A measure marked HELD_BY_JUDGE has its truth with that judge, not returned during the work: a share from 0 to 1 of
+# what the judge would count, whose rows code makes from the stand-in judge's reading of the file (JUDGED, where a go's
+# outcome holds each reading made after it), never from an enter.
+JUDGE, HELD_BY_JUDGE, JUDGED = "judge", "held_by_judge", "judged"
+
+
+def held_by_judge(measure: Mapping[str, Any]) -> bool:
+    """Whether a measure's truth is with the judge."""
+
+    return measure.get(HELD_BY_JUDGE) is True
 
 
 def requirement_names(held: Mapping[str, Any]) -> list[str]:
@@ -296,7 +317,7 @@ MEANING = (
     "provides that you sussed out (a tool, a file of data, anything else) is an item of your situation, quoted from "
     "the task statement or from what a command printed; it weighs 0.5 once sussed out and 0.5 more once a command you "
     "carried out used it and exited 0; each part whose words code found weighs 0.25 more (what an item can show for "
-    "each measure, what it covers, what it leaves out; the subject, once, and each condition); the "
+    "each measure, what it covers, what it leaves out; the subject, once, each condition, and the judge); the "
     "situation's share is 1 - 1/sqrt(1 + the sum of the weights), and the same item or part again adds nothing. Task credit: how many task scores your measures hold and how far they have shown them "
     "toward their targets. A task score reached a measure through its statistical test, whose grader filled that "
     "test's sheet, by one of three ways of learning, each a column of the measure's sheet: observed (the task's own "
@@ -707,9 +728,10 @@ def item_parts(item: Mapping[str, Any]) -> int:
 
 def subject_and_conditions_parts(summary: Mapping[str, Any]) -> int:
     """How many parts of the subject and the conditions code found the quoted words of: the subject, once, each
-    condition, and each entry of what must be handed in."""
+    condition, each entry of what must be handed in, and the judge, which is held only once its words are found."""
 
-    return bool(_found(summary, SUBJECT)) + len(_found(summary, CONDITIONS)) + len(_found(summary, HANDED_IN))
+    judged = bool(summary.get(JUDGE))
+    return bool(_found(summary, SUBJECT)) + len(_found(summary, CONDITIONS)) + len(_found(summary, HANDED_IN)) + judged
 
 
 def _situation_held(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
