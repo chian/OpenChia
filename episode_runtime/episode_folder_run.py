@@ -125,7 +125,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional, Sequence
+from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 from method_loop.episode import (
     ClosedRecord,
@@ -143,6 +143,8 @@ from .episode_folder import EpisodeFolder, EpisodeFolderError, content_hash, fol
 from .episode_folder_messages import MessageRefused, ReportRefused, message_problems, report_problems
 
 __all__ = [
+    "CallsInRecord",
+    "EventInRecord",
     "RecordedRun",
     "check_fit",
     "run_episode",
@@ -385,6 +387,56 @@ def _number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+@dataclass(frozen=True, slots=True)
+class EventInRecord:
+    """Where one event stands in the record file: what ``on_event`` gives back for an event it has written there, so
+    the event can be left on disk and read when it is wanted."""
+
+    record: Path
+    at: int
+    size: int
+
+    def read(self) -> dict[str, Any]:
+        with open(self.record, "rb") as written:
+            written.seek(self.at)
+            return json.loads(written.read(self.size).decode("utf-8"))
+
+
+class CallsInRecord(Sequence[dict[str, Any]]):
+    """The calls of a finished go, left in the record and read from it each time they are asked for.
+
+    What a run's tools return adds up to far more than anything else it holds, the record has every word of it
+    already, and only a parent ever reads it, once its child has ended. So a run keeps where its calls stand and not
+    the calls. A copy (``copy.deepcopy``, which is how goes are handed to a parent) is the plain list of them.
+    """
+
+    def __init__(self, places: Sequence[tuple[EventInRecord, Optional[EventInRecord]]]) -> None:
+        self._places = tuple(places)
+
+    def __len__(self) -> int:
+        return len(self._places)
+
+    def __getitem__(self, index: Any) -> Any:
+        if isinstance(index, slice):
+            return [self._read(*places) for places in self._places[index]]
+        return self._read(*self._places[index])
+
+    def __iter__(self) -> Iterator[dict[str, Any]]:
+        return (self._read(*places) for places in self._places)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> list[dict[str, Any]]:
+        return list(self)
+
+    @staticmethod
+    def _read(called: EventInRecord, came_back: Optional[EventInRecord]) -> dict[str, Any]:
+        event = called.read()
+        call = {"call": event["call"], "tool": event["tool"], "library": event.get("library"), "arguments": event["arguments"]}
+        if came_back is not None:
+            event = came_back.read()
+            call.update({key: event[key] for key in ("returned", "raised", _REJECTED) if key in event})
+        return call
+
+
 @dataclass(frozen=True)
 class RecordedRun:
     """One run of one Episode as the record of an earlier process that was cut off holds it.
@@ -431,6 +483,13 @@ class RecordedRun:
     def ended_at(self) -> Optional[int]:
         """Where the event that ended the run sits in the events; None when it has not ended."""
         return self.finished_at if self.finished_at is not None else self.failed_at
+
+
+def _already_made(entry: Mapping[str, Any], what: str) -> dict[str, Any]:
+    """A recorded go as a resumed run holds it: its own copy, but for calls left in the record."""
+    if not isinstance(entry.get("calls"), CallsInRecord):
+        return _json(entry, what)
+    return {**_json({**entry, "calls": None}, what), "calls": entry["calls"]}
 
 
 def _resumed(recorded: RecordedRun) -> dict[str, Any]:
@@ -578,6 +637,14 @@ class _Answers:
             if earlier["tool"] == tool and earlier["arguments"] == arguments:
                 return self._unused.pop(index)
         return None
+
+
+def _left_in_record(calls: list[Optional[dict[str, Any]]], places: Sequence[Sequence[Optional[EventInRecord]]]) -> Sequence[dict[str, Any]]:
+    """A finished go's calls as its run keeps them: where they stand in the record, when every event of them was
+    written there (a call already let go was); else the calls themselves."""
+    written = all(call is None or (called is not None and (came_back is not None or not {"returned", "raised"} & set(call)))
+                  for call, (called, came_back) in zip(calls, places))
+    return CallsInRecord([(called, came_back) for called, came_back in places]) if written else copy.deepcopy(calls)
 
 
 class _Children:
@@ -757,7 +824,7 @@ class _Run:
         self._clock_started = 0.0
         # One entry per go made, as a parent is handed them: {"go", "outcome", "calls", "seconds", "credit_before",
         # "credit_after", "fit", "stop"}, the last four filled in as the go's credit is read and the estimator fitted.
-        self.made = [_json(entry, f"{path}: a go already made") for entry in goes_already_made]
+        self.made = [_already_made(entry, f"{path}: a go already made") for entry in goes_already_made]
         self.made_before = len(self.made)
         self._kept_record = kept_record
         self._decided = decided
@@ -789,27 +856,35 @@ class _Run:
         self.given = given
         self.received = True
 
-    def emit(self, event: str, **fields: Any) -> None:
-        self.send({"event": event, "episode": self.path, "run": self.ident, **fields})
+    def emit(self, event: str, **fields: Any) -> Optional[EventInRecord]:
+        return self.send({"event": event, "episode": self.path, "run": self.ident, **fields})
 
-    def send(self, entry: dict[str, Any]) -> None:
+    def send(self, entry: dict[str, Any]) -> Optional[EventInRecord]:
+        """Hand the event to ``on_event``; where it was written, when ``on_event`` says so."""
         if self.on_event is None:
-            return
+            return None
         try:
             entry = json.loads(json.dumps(entry, allow_nan=False))
         except (TypeError, ValueError) as exc:
             raise EpisodeFolderError([f"{entry['episode']}: the {entry['event']} event is not JSON: {exc}."]) from exc
-        if inspect.isawaitable(self.on_event(entry)):
+        written = self.on_event(entry)
+        if inspect.isawaitable(written):
             raise TypeError("on_event must be a plain function; it is called from inside the controller step.")
+        return written if isinstance(written, EventInRecord) else None
 
-    def _tools(self, number: int, answers: _Answers, calls_made: list[dict[str, Any]]) -> dict[str, Callable[..., Any]]:
+    def _tools(
+        self, number: int, answers: _Answers, calls_made: list[Optional[dict[str, Any]]], places: list[list[Optional[EventInRecord]]]
+    ) -> dict[str, Callable[..., Any]]:
         """The folder's tools as go ``number`` is handed them.
 
         A go calls every tool the same way, ``await tools["name"](...)``,
         whether the library function bound under that name is a plain function
         or an async one: an Episode binds a tool by name and does not have to
         know which it is. Each call is recorded when it is made and when it
-        comes back, and entered in ``calls_made``. A call ``answers`` holds a
+        comes back, and entered in ``calls_made``, with where both events were
+        written in ``places``; once both are written the call itself is let go
+        (None in its place), so a go of many large calls holds none but those
+        it is making. A call ``answers`` holds a
         return for is answered with it and not made. A call the tool cannot
         take raises as the Episode's own mistake; what a tool raises once
         called, other than a ValueError or TypeError, is marked as a failure of
@@ -833,14 +908,24 @@ class _Run:
                 index = next(calls)
                 made = {"call": index, "tool": name, "library": library, "arguments": arguments}
                 calls_made.append(made)
+                place: list[Optional[EventInRecord]] = [None, None]
+                places.append(place)
+                at = len(places) - 1
+
+                def came_back(event: Optional[EventInRecord]) -> None:
+                    place[1] = event
+                    # A call nested too deep for a parent is kept for the check of that when the go ends.
+                    if None not in place and (self.parent is None or not _too_deep("", (None, [made]))):
+                        calls_made[at] = None
+
                 earlier = answers.answer(name, arguments)
                 said = dict(go=number, call=index, tool=name)
                 if earlier is not None:
                     made["returned"] = earlier["returned"]
-                    self.emit("tool_call", **said, library=library, arguments=arguments, replayed=True)
-                    self.emit("tool_return", **said, returned=made["returned"], replayed=True)
+                    place[0] = self.emit("tool_call", **said, library=library, arguments=arguments, replayed=True)
+                    came_back(self.emit("tool_return", **said, returned=made["returned"], replayed=True))
                     return copy.deepcopy(made["returned"])
-                self.emit("tool_call", **said, library=library, arguments=arguments)
+                place[0] = self.emit("tool_call", **said, library=library, arguments=arguments)
                 try:
                     returned = tool(*args, **kwargs)
                     if inspect.isawaitable(returned):
@@ -854,10 +939,10 @@ class _Run:
                         setattr(exc, _RAISED_BY_TOOL, name)
                     stops = {"stops_the_run": True} if hasattr(exc, _RAISED_BY_TOOL) else {}
                     kept = {_REJECTED: made[_REJECTED]} if _REJECTED in made else {}
-                    self.emit("tool_return", **said, raised=made["raised"], **kept, **stops)
+                    came_back(self.emit("tool_return", **said, raised=made["raised"], **kept, **stops))
                     raise
                 made["returned"] = _recordable(returned, folder)
-                self.emit("tool_return", **said, returned=made["returned"])
+                came_back(self.emit("tool_return", **said, returned=made["returned"]))
                 return returned
 
             return call
@@ -1065,9 +1150,10 @@ class _Run:
         if self._interrupted:
             self.summary["interrupted"] = self._interrupted
         answers, self._answers, self._interrupted = self._answers, _Answers(), []
-        calls_made: list[dict[str, Any]] = []
+        calls_made: list[Optional[dict[str, Any]]] = []
+        places: list[list[Optional[EventInRecord]]] = []
         task = self.folder.parts["task"]
-        returned = await task.go(copy.deepcopy(self.summary), self._tools(number, answers, calls_made), self.children)
+        returned = await task.go(copy.deepcopy(self.summary), self._tools(number, answers, calls_made, places), self.children)
         where = f"{self.path}: task.py go {number}"
         if not isinstance(returned, dict):
             raise EpisodeFolderError([f"{where} returned {returned!r}; it must return a JSON dict."])
@@ -1088,7 +1174,7 @@ class _Run:
             {
                 "go": number,
                 "outcome": outcome,
-                "calls": copy.deepcopy(calls_made),
+                "calls": _left_in_record(calls_made, places),
                 "seconds": seconds,
                 "credit_before": None,
                 "credit_after": None,

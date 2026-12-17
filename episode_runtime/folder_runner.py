@@ -44,10 +44,10 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
+from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, Sequence
 
 from episode_runtime.episode_folder import EpisodeFolder, EpisodeFolderError, content_hash, loaded
-from episode_runtime.episode_folder_run import _SUPPLIES, RecordedRun, run_episode
+from episode_runtime.episode_folder_run import _SUPPLIES, CallsInRecord, EventInRecord, RecordedRun, run_episode
 
 RECORD = "record.jsonl"
 LOG = "log.txt"
@@ -134,14 +134,19 @@ class _Recorder:
     """Writes each event to the record, and its line to the log, as it comes."""
 
     def __init__(self, record_dir: Path) -> None:
-        self._record = (record_dir / RECORD).open("a", encoding="utf-8")
+        self._place = record_dir / RECORD
+        self._record = self._place.open("ab")
         self._log = (record_dir / LOG).open("a", encoding="utf-8")
 
-    def __call__(self, event: dict[str, Any]) -> None:
-        self._record.write(json.dumps(event, allow_nan=False) + "\n")
+    def __call__(self, event: dict[str, Any]) -> EventInRecord:
+        line = json.dumps(event, allow_nan=False).encode("utf-8")
+        self._record.write(line + b"\n")
         self._record.flush()
+        # Where the line ended up: another process may add a parent's message to the same record between two events.
+        written = EventInRecord(self._place, self._record.tell() - len(line) - 1, len(line))
         self._log.write(event_line(event) + "\n")
         self._log.flush()
+        return written
 
     def close(self) -> None:
         self._record.close()
@@ -232,8 +237,7 @@ def recorded_runs(record: str | os.PathLike[str]) -> list[RecordedRun]:
     This is how continuing reads a record, so whoever asks what a record holds
     before deciding to continue it is told what continuing would be told.
     """
-    events, _ = _events(Path(record))
-    return _read_back(events)
+    return _read_back(_events(Path(record)))
 
 
 def send_to_run(record_dir: str | os.PathLike[str], episode: str, said: str, *, by: str) -> dict[str, Any]:
@@ -293,8 +297,12 @@ class RecordTail:
         EpisodeFolderError, as continuing refuses it, and so is a record that
         is now shorter than what was already read: it is another record.
         """
+        return list(self.new())
+
+    def new(self) -> Iterator[dict[str, Any]]:
+        """The events ``read`` gives, one at a time, so a long record is never held whole."""
         if not self.record.is_file():
-            return []
+            return
         with self.record.open("rb") as written:
             written.seek(0, os.SEEK_END)
             if written.tell() < self._read_to:
@@ -302,16 +310,14 @@ class RecordTail:
                     [f"{self.record} is shorter than what was already read of it: it is another record. Follow it anew."]
                 )
             written.seek(self._read_to)
-            data = written.read()
-        whole = data.rfind(b"\n") + 1
-        events = []
-        for line in data[:whole].split(b"\n")[:-1]:
-            event = _event(line)
-            if event is None:
-                raise EpisodeFolderError([f"{self.record} holds a line that is not a JSON event: the record is damaged."])
-            events.append(event)
-        self._read_to += whole
-        return events
+            for line in written:
+                if not line.endswith(b"\n"):
+                    return  # a line still being written is read once it is whole
+                event = _event(line)
+                if event is None:
+                    raise EpisodeFolderError([f"{self.record} holds a line that is not a JSON event: the record is damaged."])
+                self._read_to += len(line)
+                yield event
 
 
 class ParentMessages:
@@ -328,7 +334,7 @@ class ParentMessages:
         self._to: dict[str, list[dict[str, Any]]] = {}
 
     def to(self, run: str) -> list[dict[str, Any]]:
-        for event in self._tail.read():
+        for event in self._tail.new():
             if event.get("event") == "message" and SAID in event:
                 self._to.setdefault(event["run"], []).append({key: event[key] for key in (SAID, BY, AFTER_GO)})
         return [dict(message) for message in self._to.get(run, ())]
@@ -358,8 +364,8 @@ def _event(line: bytes) -> Optional[dict[str, Any]]:
     return event if isinstance(event, dict) else None
 
 
-def _events(record: Path) -> tuple[list[dict[str, Any]], int]:
-    """The events of ``record`` and how many of its bytes they take, each with its line end.
+def _events(record: Path) -> Iterator[tuple[dict[str, Any], EventInRecord]]:
+    """The events of ``record``, one at a time, each with where it stands there, so a long record is never held whole.
 
     Only the last line may hold no event: it was cut short when a process ended
     while writing it, and it is left out. A line before the last that holds no
@@ -367,26 +373,22 @@ def _events(record: Path) -> tuple[list[dict[str, Any]], int]:
     """
     if not record.is_file():
         raise FileNotFoundError(f"There is no record at {record}.")
-    data = record.read_bytes()
-    lines = data.split(b"\n")
-    if not lines[-1]:
-        lines.pop()  # what follows the last line end: nothing
-    events: list[dict[str, Any]] = []
-    end = 0
-    for number, line in enumerate(lines, start=1):
-        event = _event(line)
-        if event is None:
-            if number == len(lines):
-                break
-            raise EpisodeFolderError(
-                [
-                    f"{record} line {number} is not a JSON event, and only the last line of a record can be cut "
-                    "short. The record is damaged and cannot be continued: start a new run directory."
-                ]
-            )
-        events.append(event)
-        end += len(line) + 1
-    return events, end
+    at, damaged = 0, None
+    with record.open("rb") as lines:
+        for number, line in enumerate(lines, start=1):
+            if damaged is not None:
+                raise EpisodeFolderError(
+                    [
+                        f"{record} line {damaged} is not a JSON event, and only the last line of a record can be cut "
+                        "short. The record is damaged and cannot be continued: start a new run directory."
+                    ]
+                )
+            event = _event(line)
+            if event is None:
+                damaged = number
+                continue
+            yield event, EventInRecord(record, at, len(line.rstrip(b"\n")))
+            at += len(line)
 
 
 def _ready_for_more(record: Path) -> None:
@@ -395,7 +397,9 @@ def _ready_for_more(record: Path) -> None:
     A last line cut short is removed; a complete last event whose line end was
     not written yet has its line ended.
     """
-    _, end = _events(record)
+    end = 0
+    for _, place in _events(record):
+        end = place.at + place.size + 1
     size = record.stat().st_size
     if end < size:
         with record.open("r+b") as written:
@@ -405,7 +409,7 @@ def _ready_for_more(record: Path) -> None:
             written.write(b"\n")
 
 
-def _read_message(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
+def _read_message(found: dict[str, Any], event: Mapping[str, Any], index: int, place: EventInRecord) -> None:
     if SAID in event:
         return  # a further message from the parent: the run takes it at its next go through ParentMessages
     found.update(
@@ -418,57 +422,53 @@ def _read_message(found: dict[str, Any], event: Mapping[str, Any], index: int) -
     )
 
 
-def _read_continued(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
+def _read_continued(found: dict[str, Any], event: Mapping[str, Any], index: int, place: EventInRecord) -> None:
     found["attempt"] += 1
 
 
-def _read_go(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
+def _read_go(found: dict[str, Any], event: Mapping[str, Any], index: int, place: EventInRecord) -> None:
     # A record written before goes were timed holds no seconds.
     found["goes"][event["go"]] = {"outcome": event["outcome"], "attempt": found["attempt"], "seconds": event.get("seconds")}
 
 
-def _read_credit(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
+def _read_credit(found: dict[str, Any], event: Mapping[str, Any], index: int, place: EventInRecord) -> None:
     found["credits"][event["go"]] = (event["credit_before"], event["credit_after"])
 
 
-def _read_decision(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
+def _read_decision(found: dict[str, Any], event: Mapping[str, Any], index: int, place: EventInRecord) -> None:
     """What the fit or stop event decided for its go, under the event's name."""
     kind = event["event"]
     found["decided"].setdefault(event["go"], {})[kind] = event[kind]
 
 
-def _read_report(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
+def _read_report(found: dict[str, Any], event: Mapping[str, Any], index: int, place: EventInRecord) -> None:
     found["finished_at"] = index
     found["reported"] = {key: event[key] for key in _RESULT}
 
 
-def _read_failed(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
+def _read_failed(found: dict[str, Any], event: Mapping[str, Any], index: int, place: EventInRecord) -> None:
     found["failed_at"] = index
     found["failed"] = event["failed"]
 
 
-def _read_tool_call(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
-    calls = found["calls"].setdefault((event["go"], found["attempt"]), {})
-    calls[event["call"]] = {
-        "call": event["call"],
-        "tool": event["tool"],
-        "library": event.get("library"),
-        "arguments": event["arguments"],
-    }
+def _read_tool_call(found: dict[str, Any], event: Mapping[str, Any], index: int, place: EventInRecord) -> None:
+    """Where the call stands; what it holds stays in the record (``CallsInRecord``)."""
+    event["tool"], event["arguments"]  # a call without them is a damaged one
+    found["calls"].setdefault((event["go"], found["attempt"]), {})[event["call"]] = (place, None)
     if event.get("replayed"):
         found["replayed"].add((event["go"], found["attempt"], event["call"]))
 
 
-def _read_tool_return(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
+def _read_tool_return(found: dict[str, Any], event: Mapping[str, Any], index: int, place: EventInRecord) -> None:
     """Attach what came back to its call, the one of that go, attempt and number."""
-    call = found["calls"].get((event["go"], found["attempt"]), {}).get(event["call"])
-    if call is not None:
-        call.update({key: event[key] for key in ("returned", "raised", "rejected") if key in event})
+    calls = found["calls"].get((event["go"], found["attempt"]), {})
+    if event["call"] in calls:
+        calls[event["call"]] = (calls[event["call"]][0], place)
         if event.get("stops_the_run"):
             found["stopped"].add((event["go"], found["attempt"], event["call"]))
 
 
-_READ: dict[str, Callable[[dict[str, Any], Mapping[str, Any], int], None]] = {
+_READ: dict[str, Callable[[dict[str, Any], Mapping[str, Any], int, EventInRecord], None]] = {
     "message": _read_message,
     "continued": _read_continued,
     "go": _read_go,
@@ -482,7 +482,7 @@ _READ: dict[str, Callable[[dict[str, Any], Mapping[str, Any], int], None]] = {
 }
 
 
-def _read_back(events: Sequence[Mapping[str, Any]]) -> list[RecordedRun]:
+def _read_back(events: Iterable[tuple[Mapping[str, Any], EventInRecord]]) -> list[RecordedRun]:
     """The runs the events describe, each with what it had made when the events end.
 
     A run resumed by a later process keeps its name, so its events from every
@@ -490,7 +490,7 @@ def _read_back(events: Sequence[Mapping[str, Any]]) -> list[RecordedRun]:
     with EpisodeFolderError naming its line.
     """
     runs: dict[str, dict[str, Any]] = {}
-    for index, event in enumerate(events):
+    for index, (event, place) in enumerate(events):
         run = event.get("run")
         kind = event.get("event")
         if run not in runs:
@@ -499,7 +499,7 @@ def _read_back(events: Sequence[Mapping[str, Any]]) -> list[RecordedRun]:
             runs[run] = _started()
         if kind in _READ:
             try:
-                _READ[kind](runs[run], event, index)
+                _READ[kind](runs[run], event, index, place)
             except (KeyError, TypeError, AttributeError) as exc:
                 raise EpisodeFolderError(
                     [
@@ -527,10 +527,10 @@ def _started() -> dict[str, Any]:
     }
 
 
-def _calls(found: Mapping[str, Any], go: int, attempt: int) -> list[dict[str, Any]]:
-    """The calls one attempt at a go made, in the order it made them."""
+def _calls(found: Mapping[str, Any], go: int, attempt: int) -> CallsInRecord:
+    """The calls one attempt at a go made, in the order it made them, left in the record."""
     made = found["calls"].get((go, attempt), {})
-    return [made[number] for number in sorted(made)]
+    return CallsInRecord([made[number] for number in sorted(made)])
 
 
 @dataclass(frozen=True)
