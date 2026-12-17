@@ -7,7 +7,7 @@ Plain words are a message to an Episode, in the seat of that Episode's parent:
 - with a folder open, they go to the designing Episode working on that folder;
 - with nothing open, they are the task of a new run of GPAL's root Episode.
 
-Every run is a separate ``python -m gpal`` process inside the repository, so
+Every run is a separate process of the one launch command, ``python -m episode_runtime``, on the folder that is open, or GPAL's root when none is, so
 closing the interface never stops one. The turn follows the run's record and
 streams each event as it is written; it closes only when the Episode it is
 about reports, with its stop rule's decision in words, or, when the run's
@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import datetime
 import importlib
+import json
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -27,28 +29,28 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from gpal.config import ConfigError
-from gpal.run import recorded_run, run_to_continue
+from gpal.run import ROOT_FOLDER, recorded_run, run_to_continue
 from episode_runtime.episode_folder import EpisodeFolderError
 from episode_runtime.folder_runner import RECORD
+from episode_runtime.launch import STARTED
 
 from openchia_cli.cli_chat_error_copy import turn_failure_text
 from openchia_cli.inspector.gpal_record import RecordTail, Runs, stop_in_words
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 TASK_FILE = "openchia_task.txt"  # the task a run started here was given, kept beside its record
-MESSAGE_FILE = "openchia_message.txt"  # the human's words a design run was started with
 CONSOLE_FILE = "openchia_console.txt"  # what the run's process printed
-# The settings a GPAL run reads from its environment (gpal/config.py).
-GPAL_SETTINGS = (
-    "GPAL_MODEL_URL",
-    "GPAL_MODEL_NAME",
-    "GPAL_MODEL_EFFORT",
-    "GPAL_MODEL_TOKEN_COMMAND",
-    "GPAL_WORKING_DIRECTORY",
-    "GPAL_TERMINAL",
-    "GPAL_SHOWN_TEXT_CHARS",
-    "GPAL_WHOLE_VIEW_CHARS",
-)
+# The settings of a run the human chose, each with the launch command's argument it is given as.
+GPAL_SETTINGS = {
+    "GPAL_MODEL_URL": "--model-url",
+    "GPAL_MODEL_NAME": "--model",
+    "GPAL_MODEL_EFFORT": "--effort",
+    "GPAL_MODEL_TOKEN_COMMAND": "--token-command",
+    "GPAL_WORKING_DIRECTORY": "--work",
+    "GPAL_TERMINAL": "--terminal",
+    "GPAL_SHOWN_TEXT_CHARS": "--shown-text-chars",
+    "GPAL_WHOLE_VIEW_CHARS": "--whole-view-chars",
+}
 POLL_SECONDS = 0.5
 
 
@@ -65,6 +67,26 @@ def run_environment(config: Mapping[str, Any], environ: Mapping[str, str] = os.e
 
     saved = ((config.get("openchia") or {}).get("gpal") or {}) if isinstance(config, Mapping) else {}
     return {**environ, **{key: str(value) for key, value in saved.items() if key in GPAL_SETTINGS and value is not None}}
+
+
+def launch_command(episodes: Path, task_file: Path, out: Path, env: Mapping[str, str]) -> list[str]:
+    """The launch command that runs the Episodes in ``episodes`` on the task in ``task_file`` with the settings ``env``
+    holds. A setting that is not there is left to the command, which says what it needs."""
+
+    chosen = {name: env[name].strip() for name in GPAL_SETTINGS if env.get(name, "").strip()}
+    if "GPAL_MODEL_TOKEN_COMMAND" in chosen:  # kept as a JSON list; the command takes it as one is typed
+        chosen["GPAL_MODEL_TOKEN_COMMAND"] = shlex.join(json.loads(chosen["GPAL_MODEL_TOKEN_COMMAND"]))
+    return [
+        sys.executable, "-m", "episode_runtime", "--episodes", str(episodes), "--problem", str(task_file), "--out", str(out),
+        *(f"{GPAL_SETTINGS[name]}={value}" for name, value in chosen.items()),
+    ]
+
+
+def episodes_of(run_dir: Path) -> Path:
+    """The folder of Episodes the run kept in ``run_dir`` was launched on."""
+
+    started = run_dir / STARTED
+    return Path(json.loads(started.read_text(encoding="utf-8"))["episodes"]) if started.is_file() else ROOT_FOLDER
 
 
 def new_run_dir(runs_dir: Path) -> Path:
@@ -117,17 +139,10 @@ class CLIEpisodeTurnMixin:
         out.mkdir(parents=True, exist_ok=True)
         task_file = out / TASK_FILE
         task_file.write_text(task, encoding="utf-8")
-        self._launch(["--task-file", str(task_file), "--out", str(out)], out)
+        self._launch(Path(self.folder) if self.folder is not None else ROOT_FOLDER, task_file, out)
 
     def _start_design(self, words: str) -> None:
-        if gpal_entry("gpal.run", "run_design") is None:
-            self._say("error", turn_failure_text("no_design_entry"))
-            return
-        out = new_run_dir(self._runs_dir())
-        out.mkdir(parents=True, exist_ok=True)
-        message = out / MESSAGE_FILE
-        message.write_text(words, encoding="utf-8")
-        self._launch(["--design", str(self.folder), "--message-file", str(message), "--out", str(out)], out)
+        self._say("error", turn_failure_text("no_design_entry"))
 
     def _continue_run(self, run_dir: Path) -> None:
         try:
@@ -144,25 +159,27 @@ class CLIEpisodeTurnMixin:
         task_file = run_dir / TASK_FILE
         if not task_file.is_file():
             task_file.write_text(held["task"], encoding="utf-8")
+        episodes = episodes_of(run_dir)
         try:
-            run_to_continue(held["task"], run_dir)  # refuses a root changed since the run began, before anything starts
+            run_to_continue(held["task"], run_dir, episodes)  # refuses a root changed since the run began, before anything starts
         except (ConfigError, EpisodeFolderError) as refused:
             self._say("error", turn_failure_text("cannot_continue", str(refused)))
             return
-        self._launch(["--task-file", str(task_file), "--out", str(run_dir)], run_dir)
+        self._launch(episodes, task_file, run_dir)
 
-    def _launch(self, arguments: list[str], out: Path) -> None:
-        """Start ``python -m gpal`` with these arguments in its own process and session, and follow its record."""
+    def _launch(self, episodes: Path, task_file: Path, out: Path) -> None:
+        """Start the Episodes in ``episodes`` on the task in their own process and session, and follow their record."""
 
         if self._turn_open():
             self._say("error", f"a turn is open on {self.run_dir}; its Episode is still at work")
             return
+        env = run_environment(self.config)
         console = (out / CONSOLE_FILE).open("ab")
         try:
             process = subprocess.Popen(
-                [sys.executable, "-m", "gpal", *arguments],
+                launch_command(episodes, task_file, out, env),
                 cwd=REPOSITORY,
-                env=run_environment(self.config),
+                env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=console,
                 stderr=subprocess.STDOUT,

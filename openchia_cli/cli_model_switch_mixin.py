@@ -2,7 +2,7 @@
 
 The pick becomes the run's ``ModelTransport`` (``openchia_cli.runtime_provider_transport``),
 held on the interface as ``model_transport`` and passed to every run it starts: in its
-own process through ``gpal.run``, or to a ``python -m gpal`` process through
+own process through ``gpal.run``, or to a run's own process through
 ``gpal_environment``. A pick never reaches a run that is already going; it is the model
 of the runs started after it. ``--global`` also saves it as the config's ``model:``
 section, which is what first-run setup writes and what the next session starts with.

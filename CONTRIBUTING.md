@@ -61,8 +61,8 @@ Activation defines `openchia` (the interface) and `hermes` (PM only:
 `hermes pm lock`, `hermes pm install`, `hermes pm repair`) as functions for this
 checkout; they refuse outside it. `deactivate` restores the prior shell.
 
-A GPAL run needs no interface: `python -m gpal --task-file F --out DIR`, with
-the model and terminal read from the environment (see `gpal/config.py`).
+A GPAL run needs no interface: `python -m episode_runtime --episodes gpal/episodic_workflow/root --problem F
+--work DIR --out DIR --model-url URL --model NAME` (`--help` lists the rest).
 
 ### Test environment
 

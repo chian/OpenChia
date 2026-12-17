@@ -1,6 +1,6 @@
 """The approval request of a command an Episode runs, carried between the run's process and the interface.
 
-A run is always its own ``python -m gpal`` process; the human sits at the
+A run is always a process of its own; the human sits at the
 interface, another process that follows the run. When the interface starts or
 follows a run it names a folder in the run's directory through
 ``OPENCHIA_APPROVALS`` (``env_for``) and keeps its approval settings there. In
@@ -8,7 +8,7 @@ the run's process a command that needs approval is written into that folder as
 a request, and the command waits for the answer; the answer goes back to the
 command as its result, recorded like any other, so the Episode's credit, not the
 prompt, decides what it does next. Without the variable (a benchmark run, or any
-run started with ``python -m gpal`` alone) no human can answer, and the
+run launched without the interface) no human can answer, and the
 configured mode applies.
 
 The folder::

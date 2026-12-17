@@ -1,6 +1,6 @@
 """The settings a GPAL run is started with, as setup saves them and doctor and status read them.
 
-The interface starts every run as its own ``python -m gpal`` process, and that
+The interface starts every run as a process of its own, by the launch command, and that
 process reads its settings from ``GPAL_*`` variables (``gpal/config.py``).
 Setup keeps the human's choices in ``config.yaml``: the model in ``model:``,
 where the provider picker writes it and ``runtime_provider_transport`` resolves
@@ -20,7 +20,7 @@ from typing import Any, Mapping
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SECTION = "gpal"
-# Run records stay inside the repository, untracked (``python -m gpal`` refuses an --out outside it).
+# Run records stay inside the repository, untracked.
 DEFAULT_RECORDS = "runs"
 
 

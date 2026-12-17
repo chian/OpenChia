@@ -2,7 +2,7 @@
 setup.py — wheel/sdist build guard.
 
 OpenChia runs from a git checkout (``source ./activate``, then ``openchia``;
-a GPAL run is ``python -m gpal --task-file F --out DIR``) or from the Nix
+a run is ``python -m episode_runtime``) or from the Nix
 build. A wheel built elsewhere would ship without the data the checkout
 layout supplies at run time, so this file overrides the ``bdist_wheel`` and
 ``sdist`` setuptools commands to raise an error outside a Nix build. The PEP

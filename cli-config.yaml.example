@@ -9,8 +9,8 @@
 # policy. Copy what you need into ~/.hermes/config.yaml (the config home keeps
 # its process-basics name), or set it with /setup and /model.
 #
-# A GPAL run itself (`python -m gpal --task-file F --out DIR`, or /run in the
-# interface) is set by environment variables, documented in gpal/config.py:
+# A run the interface starts (/run) takes these settings, from the environment or
+# as saved by /setup, and gives them to the launch command as its arguments:
 #   GPAL_MODEL_URL, GPAL_MODEL_NAME     the Responses service and the model
 #   GPAL_MODEL_EFFORT                   reasoning effort (default: medium)
 #   GPAL_WORKING_DIRECTORY              where every command and file tool act

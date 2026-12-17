@@ -1,7 +1,7 @@
 """``openchia doctor`` (and ``/doctor`` in the conversation): can a GPAL run start, and where does it keep its record.
 
 Four checks, in order, each printing its own rows and returning a ``Finding``:
-the settings a ``python -m gpal`` process is started with (``setup_gpal``), as
+the settings a run is started with (``setup_gpal``), as
 ``gpal/config.py`` reads them; that the chosen model answers one short request
 through the transport made from the provider choice; that the run's terminal
 backend runs one command in the working directory, through the same terminal

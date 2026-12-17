@@ -8,7 +8,8 @@ conversation, and do not substitute another word to sound plainer.
 
 **GPAL (general purpose agentic loop)** lives in `gpal/`. It is a standalone tool
 for long benchmark tasks with no human in the loop. Run it with
-`python -m gpal --task-file F --out DIR`; run records stay untracked inside the
+`python -m episode_runtime --episodes gpal/episodic_workflow/root --problem F --work DIR --out DIR --model-url URL --model NAME`,
+the command that launches any Episode folder; run records stay untracked inside the
 repository, and nothing is written outside it. What its Episodes do when they run
 is not described here: the folder contract, the tools, the checks and graders, and
 both Episodes are described in `docs/openchia/episode_folder.md`.
@@ -54,7 +55,8 @@ both Episodes are described in `docs/openchia/episode_folder.md`.
   `episode_runtime/` is the runner, apart from it: the folder runner GPAL and the
   hand designs run on (folder loading, message checks, `folder_runner.py`, the
   tree of versions of a folder) and the runner of Episodes declared as classes
-  (`runner.py` with its journal, store and services). `yield_control/` holds the
+  (`runner.py` with its journal, store and services). `python -m episode_runtime`
+  is the one way a tree of Episodes is launched. `yield_control/` holds the
   yield controllers the Episode type binds.
 
 **The library** is `function_library/` at the repository root, where both
@@ -192,6 +194,7 @@ OpenChia/
 ├── episode_runtime/      # the runner, apart from the loop: folder contract, message checks, folder_runner.py, version_tree.py, and the runner of Episodes declared as classes
 ├── yield_control/        # the yield controllers the Episode type binds
 ├── function_library/     # reference shelves by type that a designer copies from
+├── benchmark/            # one folder a benchmark suite, one inside it for each benchmark: its own setup and its own grading, nothing of launching; common/ is what suites share
 ├── llm_call_library/     # the model transport GPAL calls
 ├── cli.py, openchia_cli/ # the openchia interface, its providers, and the config the wrapped tools read
 ├── providers/            # model provider profiles the interface resolves to a transport

@@ -7,7 +7,7 @@ and the run's terminal (which backend runs commands, and the run's one working
 folder), set once when the run starts and used by every single command and
 every file tool. This package names
 neither a model provider nor a host. A run starts at ``run_task``, or from the
-command line as ``python -m gpal``, which continues an interrupted run when
+command line as ``python -m episode_runtime --episodes gpal/episodic_workflow/root``, which continues an interrupted run when
 started again on the same directory.
 """
 
@@ -15,7 +15,7 @@ __all__ = ["run_task"]
 
 
 def __getattr__(name: str):
-    # run_task is loaded when first asked for, not when the package is imported: `python -m gpal` has to
+    # run_task is loaded when first asked for, not when the package is imported: the launch command has to
     # point the wrapped tools' process-wide files inside the run's folder before any of that code is imported.
     if name == "run_task":
         from .run import run_task

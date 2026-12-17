@@ -125,7 +125,7 @@ Write-Host '  2. Open the OpenChia conversation, where everything acts on Episod
 Write-Host '     openchia'
 Write-Host ''
 Write-Host '  Or run GPAL on a task with no human in the loop:'
-Write-Host '     python -m gpal --task-file F --out DIR'
+Write-Host '     python -m episode_runtime --help'
 Write-Host ''
 Write-Host 'Environment commands:'
 Write-Host '  hermes pm <command>   # PM: lock, install, repair, doctor (dependencies only)'

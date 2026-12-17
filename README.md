@@ -50,14 +50,15 @@ The folder contract is in
 ## Run GPAL on a task
 
 ```bash
-python -m gpal --task-file F --out DIR
+python -m episode_runtime --episodes gpal/episodic_workflow/root \
+  --problem F --work DIR --out DIR --model-url URL --model NAME
 ```
 
-The model and the terminal are read from the environment (`GPAL_MODEL_URL`,
-`GPAL_MODEL_NAME`, `GPAL_WORKING_DIRECTORY`, `GPAL_TERMINAL`, and the others
-listed in `gpal/config.py`). `DIR` stays inside the repository and holds the
-record, the log, the working files and `result.json`. Running the same task on
-a `DIR` that already holds its record continues that run.
+This is the one command that launches any folder of Episodes; GPAL's root is one
+such folder, and another is run by naming it after `--episodes`. `F` holds the
+task statement, `--work` is the folder the run works in, and `--out` holds the
+record, the log and `result.json`. The same command given again takes up a run
+that was cut off. `--help` lists the other options.
 
 ## The interface
 
@@ -82,7 +83,7 @@ with is always an Episode at its goes, never a chat assistant:
 The Episode's goes stream into the conversation: each choice, tool call, file
 written as a diff and the version it was saved as, test, credit, fit, and each
 child's report. The turn closes with the stop decision in words, as that
-Episode's stop rule gave it. A run is always its own `python -m gpal` process,
+Episode's stop rule gave it. A run is always a process of its own,
 so closing the interface stops nothing.
 
 | Command | What it does |

@@ -85,7 +85,7 @@ saved as, each test or check and its result, its credit, its fit, and its
 children's reports as it took them. The turn closes with the stop decision in
 words, as the Episode's stop rule gave it. There is no other way for it to
 close, and no turn timeout. Closing the interface does not stop a run either:
-a run is always a separate `python -m gpal` process inside the repository,
+a run is always a separate process of the launch command (`python -m episode_runtime`),
 which the conversation follows from its record.
 
 ## Commands
@@ -259,8 +259,8 @@ Still to be added:
    files accept that piece). This is the one widening of "One message in, one
    report out" in [`episode_folder.md`](episode_folder.md); a child still has
    no way to ask its parent anything.
-2. **A design as its own process:** `python -m gpal --design FOLDER
-   --message-file F --out DIR`, so the conversation can follow a design as it
+2. **A design as its own process:** the designing Episode launched on an open
+   folder by the launch command, so the conversation can follow a design as it
    follows a task run.
 3. **A level for `/test`:** the table of which test a change triggers has no
    level filter yet.
@@ -268,8 +268,31 @@ Still to be added:
    reading `GPAL_MODEL_PROVIDER`, so a run of a provider that needs a
    credential can start.
 
-**Later option, not built now: a human seat.** A model transport that, for a
-chosen Episode, writes the request to `DIR/seat/<n>.json` and waits for the
-human's answer, checked by that Episode's own form. It needs `episode_path`
-stamped on `ModelTransportRequest` and an `answered_by` label on `ask_model`
-returns.
+## Where this is going (the user's, 2026-12-17; not designed yet, not built)
+
+OpenChia is to be the interface to episodic workflows in general, not to GPAL
+alone: any valid Episode folder, GPAL's root or one designed by hand, can be
+opened, run and watched in it, and run semi-automated, with a person able to
+step in. Nothing of the interface has been used or tried as a whole yet; it is
+a placeholder for this.
+
+What is there now: `/run` launches the folder that is open, or GPAL's root when
+none is, by the one launch command, and follows its record.
+
+The direction for stepping in: every choice an Episode makes goes out as one
+ask, through `ask_model` and the run's one model transport, with the form its
+answer must have. A person can take that seat for an ask: see what the Episode
+is shown, answer it in its form, or let the model answer. Because it is done at
+the transport, no Episode is changed for it, and a folder runs the same with a
+person there or without. The pieces it needs: the Episode's path stamped on
+`ModelTransportRequest`, a way to choose which asks come to the person (one
+Episode, one kind of choice, or all), and who answered kept in the record.
+
+To be thought out before it is built:
+
+- whether the person is asked only where they chose to be, or an Episode can
+  also offer them a choice it finds hard. An Episode asks its parent nothing;
+  a person at the transport is in the model's seat, not the parent's;
+- what a run does while it waits, and what time a person's answer counts as in
+  a stop rule that reads time;
+- whether what a person chose is credited as the model's choices are.

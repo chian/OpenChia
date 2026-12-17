@@ -3,7 +3,7 @@
 A session is one of two things, both of which already live on disk:
 
 - **A run directory**: a directory holding a ``record.jsonl`` written by the
-  runner (``episode_runtime/folder_runner.py``), as ``python -m gpal`` writes one.
+  runner (``episode_runtime/folder_runner.py``), as every run writes one.
   The conversation's history is that record, event by event: the human's
   words are its ``message`` events (the root's task, and every further
   message the human sent), and everything else is what the Episodes did
@@ -36,7 +36,7 @@ from episode_runtime.episode_folder import problems
 from episode_runtime.folder_runner import RECORD, WORK
 from episode_runtime.version_tree import STORE, VERSIONS, read_tree
 
-# The repository: GPAL keeps every run record inside it (``python -m gpal`` refuses an --out outside it),
+# The repository: run records are kept inside it,
 # so it is where sessions are looked for.
 REPOSITORY = Path(__file__).resolve().parents[1]
 # Directories that never hold a session: Python's caches and installed packages. A directory whose name
@@ -44,7 +44,7 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 _NEVER_SESSIONS = frozenset({"__pycache__", "node_modules", "venv"})
 # How deep under the repository a run directory or a folder with a tree is looked for.
 _DEPTH = 8
-# Where ``python -m gpal`` keeps the wrapped tools' own files inside a run directory: never a session.
+# Where a run keeps the wrapped tools' own files inside a run directory: never a session.
 _RUN_STATE = "state"
 _RUN_RESULT = "result.json"
 _LISTED = 10

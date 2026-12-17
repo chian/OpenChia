@@ -54,7 +54,7 @@ them at its goes yet.
 ## GPAL: `gpal/`
 
 GPAL (general purpose agentic loop) is the system OpenChia is based on.
-`python -m gpal --task-file F --out DIR` runs its root Episode
+`python -m episode_runtime --episodes gpal/episodic_workflow/root ...`, the one launch command, runs its root Episode
 (`gpal/episodic_workflow/root/`) on a task until the root's own stop rule ends
 it. The root commissions its designing Episode (`root/design_child/`), which
 writes or revises one Episode folder, tests it, saves each change as a version,
@@ -94,7 +94,7 @@ The interface is OpenChia's own, conversational the way a coding assistant
 is: the human types, the model works, and both are seen in one conversation.
 Everything in it acts on Episodes. The model the human talks with is always an
 Episode at its goes, and a turn ends when that Episode's yield estimator and
-stop rule end it. A run is a separate `python -m gpal` process the conversation
+stop rule end it. A run is a separate process of the launch command the conversation
 follows; a human edit is saved as a version through
 `episode_runtime/version_tree.py`; the library is browsed and copied
 from through its shelves.

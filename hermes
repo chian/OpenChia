@@ -13,7 +13,7 @@ if __name__ == "__main__":
     if sys.argv[1:2] != ["pm"]:
         raise SystemExit(
             "hermes runs only PM in OpenChia: hermes pm <command>. "
-            "The interface is openchia; a GPAL run is python -m gpal --task-file F --out DIR."
+            "The interface is openchia; a run is launched by python -m episode_runtime --help."
         )
     del sys.argv[1]
     from pm.launch import main

@@ -2633,8 +2633,21 @@ not a verdict.
 
 ## Running a tree and reading its record
 
-`episode_runtime/folder_runner.py` runs a root folder and every child it
-commissions:
+A tree of Episodes is launched with one command, whatever the Episodes and
+whatever the problem:
+
+    python -m episode_runtime --episodes FOLDER --problem FILE --work DIR --out DIR --model-url URL --model NAME
+
+`--episodes` is the root's folder, read where it stands and never copied;
+`--problem` the file holding the problem's statement, which the root gets as
+`task` under `given`; `--work` the working folder every Episode acts in; `--out`
+the `record_dir` below, which also gets `result.json` once the root has
+reported. The same command given again takes up a run that was cut off. Another
+problem on the same `--out` is refused, and so is the same one while its run is
+going on. `--help` lists the rest (`episode_runtime/launch.py`).
+
+Inside, it calls `episode_runtime/folder_runner.py`, which runs a root folder
+and every child it commissions:
 
     from episode_runtime.folder_runner import run_tree, continue_tree
 

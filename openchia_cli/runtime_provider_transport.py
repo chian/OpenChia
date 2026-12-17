@@ -11,7 +11,7 @@ model answers it.
 
 The interface holds the transport while it runs GPAL in its own process (the
 designing Episode on a folder the human opened, through ``gpal.run``). A run
-started as ``python -m gpal`` reads its model from its environment instead, so
+started by the interface is given its model as the launch command's arguments instead, so
 ``gpal_environment`` writes the same choice there, without the credential: the
 run's process resolves its own credential from the same config.
 """
@@ -85,7 +85,7 @@ def model_transport(provider: str | None = None, model: str | None = None) -> Mo
 
 
 def gpal_environment(resolved: ResolvedModel) -> dict[str, str]:
-    """The variables that give a ``python -m gpal`` process this model, never holding its credential.
+    """The variables that give a run this model, never holding its credential.
 
     A Responses endpoint that needs no credential is named the way ``gpal/config.py``
     reads it today. Any other provider is named by provider and model, and the run's

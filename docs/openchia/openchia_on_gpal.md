@@ -70,7 +70,7 @@ a version is not added now.
 
 - **GPAL additions:** a run taking further messages at its goes
   (`episode_runtime/episode_folder_run.py` and both `read_from_parent.py`); a design
-  mode for `python -m gpal`; a level for `/test`; `gpal/config.py` reading
+  mode of its own for a design; a level for `/test`; `gpal/config.py` reading
   `GPAL_MODEL_PROVIDER`; a public "judge this version" in `design_child/task.py`
   in place of the private helpers `version_tested` calls. The list is kept in
   [`openchia_interface.md`](openchia_interface.md), "What GPAL exposes".
@@ -190,7 +190,7 @@ version it was saved as, each test or check and its result, its credit,
 its fit, and its children's reports as it took them. The turn closes with
 the stop decision in words, as the Episode's stop rule gave it. There is
 no other way for it to close. Closing the interface does not stop a run
-either: a run is always a separate `python -m gpal` process inside the
+either: a run is always a separate process of the launch command inside the
 repository, which the conversation follows.
 
 ### Commands (one dispatch table)
@@ -540,7 +540,7 @@ Carried out through step 6 except the real-conversation test, with the removals
 of step 3 made before the shell cut of step 2 had landed, which is why they
 took a second pass (Status).
 
-Each step is its own commit and leaves `python -m gpal` importable. Check
+Each step is its own commit and leaves `gpal.run` importable. Check
 this with a fresh `.venv/bin/python -B -c "import gpal.run"`, plus
 `scripts/run_tests.sh tests/gpal/ tests/method_loop/
 tests/function_library/`, after every step. No live run is stopped for any
