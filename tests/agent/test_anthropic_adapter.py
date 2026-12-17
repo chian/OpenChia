@@ -8,7 +8,6 @@ from unittest.mock import patch, MagicMock
 
 import pytest
 
-from agent.prompt_caching import apply_anthropic_cache_control
 from agent.anthropic_adapter import build_anthropic_client, build_anthropic_kwargs
 from agent.anthropic_credentials import _is_oauth_token, _refresh_oauth_token, _write_claude_code_credentials, is_claude_code_token_valid, read_claude_code_credentials, resolve_anthropic_token, run_oauth_setup_token
 from agent.credential_pool import PooledCredential
@@ -729,162 +728,6 @@ class TestConvertMessages:
         assert system[0]["cache_control"] == {"type": "ephemeral"}
 
 
-    def test_assistant_cache_control_blocks_are_preserved(self):
-        messages = apply_anthropic_cache_control([
-            {"role": "system", "content": "System prompt"},
-            {"role": "assistant", "content": "Hello from assistant"},
-        ])
-
-        _, result = convert_messages_to_anthropic(messages)
-        assistant_msg = next(m for m in result if m["role"] == "assistant")
-        assistant_blocks = assistant_msg["content"]
-
-        assert assistant_blocks[0]["type"] == "text"
-        assert assistant_blocks[0]["text"] == "Hello from assistant"
-        assert assistant_blocks[0]["cache_control"] == {"type": "ephemeral"}
-
-    def test_assistant_tool_use_cache_control_is_preserved(self):
-        messages = apply_anthropic_cache_control([
-            {"role": "system", "content": "System prompt"},
-            {"role": "user", "content": "Run the tool"},
-            {
-                "role": "assistant",
-                "content": "",
-                "tool_calls": [
-                    {"id": "tc_1", "function": {"name": "test_tool", "arguments": "{}"}},
-                ],
-            },
-            {"role": "tool", "tool_call_id": "tc_1", "content": "result"},
-        ], native_anthropic=True)
-
-        _, result = convert_messages_to_anthropic(messages)
-        assistant_msg = [m for m in result if m["role"] == "assistant"][0]
-        tool_use = assistant_msg["content"][-1]
-
-        assert tool_use["type"] == "tool_use"
-        assert tool_use["id"] == "tc_1"
-        assert tool_use["cache_control"] == {"type": "ephemeral"}
-
-    def test_ordered_replay_keeps_cache_control_from_nonempty_content(self):
-        """An assistant turn that interleaves signed thinking with a tool_use
-        AND has preamble text carries its cache_control INSIDE ``content``
-        (apply_anthropic_cache_control marks the last content block, not the
-        top level). The ordered-replay branch rebuilds the message from
-        ``anthropic_content_blocks`` alone, so without harvesting that marker
-        the breakpoint is dropped -- and it is *burned*, because
-        _can_carry_marker already spent a budget slot on this message.
-
-        #56195 covers the blank-content shape; this is the non-empty one, which
-        is what a Claude thinking+tools turn normally looks like.
-        """
-        preamble = "I will read a.py now."
-        messages = apply_anthropic_cache_control([
-            {"role": "system", "content": "System prompt"},
-            {"role": "user", "content": "Read a.py"},
-            {
-                "role": "assistant",
-                "content": preamble,
-                "anthropic_content_blocks": [
-                    {"type": "thinking", "thinking": "Need a tool.", "signature": "sig_1"},
-                    {"type": "text", "text": preamble},
-                    {"type": "tool_use", "id": "tc_1", "name": "test_tool", "input": {}},
-                ],
-                "tool_calls": [
-                    {
-                        "id": "tc_1",
-                        "type": "function",
-                        "function": {"name": "test_tool", "arguments": "{}"},
-                    }
-                ],
-            },
-            {"role": "tool", "tool_call_id": "tc_1", "content": "contents"},
-        ])
-
-        _system, converted = convert_messages_to_anthropic(messages)
-        assistant = next(m for m in converted if m.get("role") == "assistant")
-        marked = [
-            b for b in assistant["content"]
-            if isinstance(b, dict) and b.get("cache_control")
-        ]
-        assert marked, (
-            "the assistant cache breakpoint was dropped by the ordered-replay "
-            "path and the budget slot is burned"
-        )
-        # The signed thinking block must still lead the replayed message.
-        assert assistant["content"][0]["type"] == "thinking"
-
-    def test_ordered_replay_tool_use_cache_control_is_preserved(self):
-        messages = apply_anthropic_cache_control([
-            {"role": "system", "content": "System prompt"},
-            {"role": "user", "content": "Run the tool"},
-            {
-                "role": "assistant",
-                "content": "",
-                "anthropic_content_blocks": [
-                    {
-                        "type": "thinking",
-                        "thinking": "Need a tool.",
-                        "signature": "sig_1",
-                    },
-                    {
-                        "type": "tool_use",
-                        "id": "tc_1",
-                        "name": "test_tool",
-                        "input": {"query": "raw"},
-                    },
-                ],
-                "tool_calls": [
-                    {
-                        "id": "tc_1",
-                        "function": {
-                            "name": "test_tool",
-                            "arguments": '{"query":"redacted"}',
-                        },
-                    },
-                ],
-            },
-            {"role": "tool", "tool_call_id": "tc_1", "content": "result"},
-        ], native_anthropic=True)
-
-        _, result = convert_messages_to_anthropic(messages)
-        assistant_msg = [m for m in result if m["role"] == "assistant"][0]
-        thinking, tool_use = assistant_msg["content"]
-
-        assert thinking["type"] == "thinking"
-        assert "cache_control" not in thinking
-        assert tool_use["type"] == "tool_use"
-        assert tool_use["id"] == "tc_1"
-        assert tool_use["input"] == {"query": "redacted"}
-        assert tool_use["cache_control"] == {"type": "ephemeral"}
-
-    def test_tool_cache_control_is_preserved_on_tool_result_block(self):
-        messages = apply_anthropic_cache_control([
-            {"role": "system", "content": "System prompt"},
-            {
-                "role": "assistant",
-                "content": "",
-                "tool_calls": [
-                    {"id": "tc_1", "function": {"name": "test_tool", "arguments": "{}"}},
-                ],
-            },
-            {"role": "tool", "tool_call_id": "tc_1", "content": "result"},
-        ], native_anthropic=True)
-
-        _, result = convert_messages_to_anthropic(messages)
-        user_msg = next(
-            m for m in result
-            if m["role"] == "user"
-            and isinstance(m["content"], list)
-            and any(b.get("type") == "tool_result" for b in m["content"])
-        )
-        tool_block = user_msg["content"][0]
-
-        assert tool_block["type"] == "tool_result"
-        assert tool_block["tool_use_id"] == "tc_1"
-        assert tool_block["content"] == "result"
-        assert tool_block["cache_control"] == {"type": "ephemeral"}
-
-
     def test_empty_user_message_string_gets_placeholder(self):
         """Empty user message strings should get '(empty message)' placeholder.
 
@@ -1026,11 +869,6 @@ class TestBuildAnthropicKwargs:
         # No fast-mode beta header should be added either
         beta_header = (kwargs.get("extra_headers") or {}).get("anthropic-beta", "")
         assert "fast-mode-2026-02-01" not in beta_header
-
-
-# ---------------------------------------------------------------------------
-# Model output limit lookup
-# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
@@ -1835,22 +1673,3 @@ def test_oauth_system_prompt_sanitizer_preserves_docs_url():
     assert "built by claude-code." in system_text  # a sentence-final dot is prose
     assert "claude-code's docs" in system_text  # so is a possessive
     assert kwargs["system"][-1]["text"].count("claude-code") == 3  # the caller's block, not the CC prefix
-
-
-def test_unsupported_inline_image_subtype_downgrades_to_text_for_anthropic(monkeypatch):
-    """Sibling of the Responses guard: a data:image/svg+xml (or bmp/tiff) part forwarded verbatim as
-    ``media_type`` 400s the Anthropic request on every replay — it must become a text placeholder
-    while the valid PNG still goes as an image block and ``image/jpg`` is normalized to JPEG."""
-    import tools.vision_tools_image_prep as prep
-    monkeypatch.setattr(prep, "_rasterize_svg_to_png", lambda svg_path, out_path: False)
-    messages = [{"role": "user", "content": [
-        {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}},
-        {"type": "image_url", "image_url": {"url": "data:image/svg+xml;base64,PHN2Zy8+"}},
-        {"type": "image_url", "image_url": {"url": "data:image/jpg;base64,/9j/4AAQ"}},
-    ]}]
-    _, result = convert_messages_to_anthropic(messages)
-    blocks = result[0]["content"]
-    assert [b["type"] for b in blocks] == ["image", "text", "image"]
-    assert blocks[0]["source"] == {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}
-    assert "image/svg+xml" in blocks[1]["text"]
-    assert blocks[2]["source"]["media_type"] == "image/jpeg"

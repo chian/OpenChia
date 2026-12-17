@@ -15,7 +15,6 @@ from pathlib import Path
 import hermes_constants
 
 
-
 # ---------------------------------------------------------------------------
 # get_subprocess_home()
 # ---------------------------------------------------------------------------
@@ -32,7 +31,6 @@ class TestGetSubprocessHome:
         monkeypatch.setattr(hermes_constants, "is_container", lambda: True)
         monkeypatch.delenv("TERMINAL_HOME_MODE", raising=False)
         monkeypatch.delenv("HERMES_REAL_HOME", raising=False)
-
 
 
     def test_host_auto_keeps_real_home_when_profile_home_exists(self, tmp_path, monkeypatch):
@@ -138,7 +136,6 @@ class TestGetSubprocessHome:
         assert Path(home_b).parts[-2:] == ("beta", "home")
 
 
-
 # ---------------------------------------------------------------------------
 # _make_run_env() injection
 # ---------------------------------------------------------------------------
@@ -205,7 +202,6 @@ class TestMakeRunEnvHomeInjection:
         assert result["HOME"] == "/home/user"
 
 
-
 # ---------------------------------------------------------------------------
 # _sanitize_subprocess_env() injection
 # ---------------------------------------------------------------------------
@@ -256,30 +252,3 @@ class TestSanitizeSubprocessEnvHomeInjection:
         result = _sanitize_subprocess_env(base_env)
 
         assert result["HOME"] == "/root"
-
-
-
-# ---------------------------------------------------------------------------
-# Profile bootstrap
-# ---------------------------------------------------------------------------
-
-class TestProfileBootstrap:
-    """Verify new profiles get a home/ subdirectory."""
-
-
-    def test_create_profile_bootstraps_home_dir(self, tmp_path, monkeypatch):
-        """create_profile() should create home/ inside the profile dir."""
-        home = tmp_path / ".hermes"
-        home.mkdir()
-        monkeypatch.setattr(Path, "home", lambda: tmp_path)
-        monkeypatch.setenv("HERMES_HOME", str(home))
-
-        from openchia_cli.profiles import create_profile
-        profile_dir = create_profile("testbot", no_alias=True)
-        assert (profile_dir / "home").is_dir()
-
-
-# ---------------------------------------------------------------------------
-# Python process HOME unchanged
-# ---------------------------------------------------------------------------
-

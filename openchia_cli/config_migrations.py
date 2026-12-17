@@ -431,85 +431,6 @@ def _migrate_to_33(results: Dict[str, Any], quiet: bool) -> None:
         "delegations too.")
 
 
-def _migrate_to_34(results: Dict[str, Any], quiet: bool) -> None:
-    # 33 → 34: one-time personality reset. Persistence used to be split (TUI/desktop wrote the
-    # NAME to display.personality, CLI/gateway wrote rendered TEXT to agent.system_prompt), so
-    # once display.personality became authoritative, stale names resurrected personalities users
-    # had turned off. Reset display.personality → "" and scrub agent.system_prompt ONLY when it
-    # verbatim-equals a known personality's rendered text; any other text is user-owned.
-    from openchia_cli.personality import (
-        available_personalities, normalize_personality_name, prompt_text, render_personality_prompt)
-
-    config = read_raw_config()
-    touched = False
-
-    raw_display = config.get("display")
-    old_name = ""
-    if isinstance(raw_display, dict):
-        old_name = normalize_personality_name(raw_display.get("personality", ""))
-        if old_name:
-            raw_display["personality"] = ""
-            config["display"] = raw_display
-            touched = True
-
-    raw_agent = config.get("agent")
-    scrubbed_text = False
-    if isinstance(raw_agent, dict):
-        manual = prompt_text(raw_agent.get("system_prompt", ""))
-        if manual:
-            rendered = {
-                render_personality_prompt(defn) for defn in available_personalities(config).values()
-            }
-            if manual in rendered:
-                raw_agent["system_prompt"] = ""
-                config["agent"] = raw_agent
-                touched = True
-                scrubbed_text = True
-
-    if not touched:
-        return
-    _commit(config, results, quiet, "display.personality=none (one-time reset)", None)
-    if quiet:
-        return
-    if old_name:
-        print(
-            f"  ✓ Personality reset to none (was '{old_name}'). Personality "
-            "state was previously saved inconsistently across surfaces and "
-            "could re-enable a personality you had turned off. "
-            f"Run /personality {old_name} to turn it back on.")
-    if scrubbed_text:
-        print(
-            "  ✓ Removed personality text from agent.system_prompt (written "
-            "by an older /personality). That field is now reserved for "
-            "manual system prompts; personalities live in display.personality.")
-
-
-def _migrate_to_38(results: Dict[str, Any], quiet: bool) -> None:
-    # 37 → 38: the bundled observability/nemo_relay plugin was removed (Relay lifecycle moved
-    # into the agent core); drop it from plugins.enabled.
-    from openchia_cli.relay_plugin_cutover import legacy_relay_plugin_keys
-
-    config = read_raw_config()
-    plugins = config.get("plugins")
-    if not isinstance(plugins, dict):
-        return
-    enabled = plugins.get("enabled")
-    removed = legacy_relay_plugin_keys(enabled)
-    if not removed or not isinstance(enabled, list):
-        return
-
-    plugins["enabled"] = [value for value in enabled if value not in removed]
-    config["plugins"] = plugins
-    _persist_migration(config)
-    message = (
-        "Removed legacy Relay plugin from plugins.enabled: "
-        f"{', '.join(removed)}. Configure native Relay plugins with "
-        "HERMES_NEMO_RELAY_PLUGINS_TOML.")
-    results["warnings"].append(message)
-    if not quiet:
-        print(f"  ⚠ {message}")
-
-
 def _migrate_to_39(results: Dict[str, Any], quiet: bool) -> None:
     # 38 → 39: strip the retired `bfl` toolset wherever a backfill/picker save wrote it, so stale
     # config can't resurrect an unknown toolset.
@@ -532,103 +453,6 @@ def _migrate_to_39(results: Dict[str, Any], quiet: bool) -> None:
             "  ✓ Removed the retired BFL FLUX 3 toolset from saved toolset "
             "lists — video generation now lives under `hermes tools` → "
             "Video Generation (Nous Subscription or FAL).")
-
-
-def _migrate_to_41(results: Dict[str, Any], quiet: bool) -> None:
-    # 40 → 41: drop the plugin-era "## Messaging other agents" append from every SOUL.md. The
-    # server injects the live Bot Mode section in Bot Chat sessions; the frozen SOUL copy taxed
-    # every other session (~600 tok) and shadowed the live roster in Bot Chat itself.
-    from hermes_constants import get_hermes_home
-    from tools.bot_mode_probe import _PROTOCOL_HEADING, _hermes_root, _roster, strip_legacy_protocol
-
-    cleaned: List[str] = []
-    for name, profile_dir in _roster(_hermes_root(get_hermes_home())):
-        soul = profile_dir / "SOUL.md"
-        try:
-            text = soul.read_text(encoding="utf-8-sig") if soul.is_file() else ""
-            if _PROTOCOL_HEADING in text:
-                soul.write_text(strip_legacy_protocol(text), encoding="utf-8")
-                cleaned.append(name)
-        except OSError:
-            continue
-    if cleaned:
-        results["config_added"].append(f"removed legacy Bot Mode section from SOUL.md ({', '.join(cleaned)})")
-        if not quiet:
-            print(f"  ✓ Removed the plugin-era 'Messaging other agents' section from SOUL.md "
-                  f"({', '.join(cleaned)}) — Bot Chat sessions now get the live roster instead.")
-
-
-def _migrate_to_45(results: Dict[str, Any], quiet: bool) -> None:
-    # 44 → 45: append `connections` to every saved `platform_toolsets` list that predates it
-    # (an explicit list treats absence as unchecked). Skipped when `known_builtin_toolsets`
-    # already records `connections` (a decline) or `agent.disabled_toolsets` names it (the
-    # resolver subtracts that list last, so the append would have no effect).
-    from agent.skill_utils import parse_config_string_list
-    from openchia_cli.tools_config import _configurable_keys, _get_plugin_toolset_keys
-    from openchia_cli.toolset_scope import toolset_allowed_for_platform
-
-    config = read_raw_config()
-    saved = config.get("platform_toolsets")
-    if not isinstance(saved, dict):
-        return
-    if "connections" in parse_config_string_list(_dict_at(config, "agent").get("disabled_toolsets")):
-        return
-    known = _dict_at(config, "known_builtin_toolsets")
-    # Same predicate the resolver uses to pick its explicit branch: any configurable or plugin key.
-    explicit_keys = _configurable_keys() | _get_plugin_toolset_keys()
-    enabled_for: List[str] = []
-    for platform, toolsets in saved.items():
-        if not isinstance(toolsets, list) or "connections" in toolsets:
-            continue
-        if not toolset_allowed_for_platform("connections", platform):
-            continue
-        # A composite like [hermes-cli] already inherits every core tool at read time.
-        if not any(str(ts) in explicit_keys for ts in toolsets):
-            continue
-        offered = known.get(platform)
-        if isinstance(offered, list) and "connections" in offered:
-            continue
-        saved[platform] = sorted({*map(str, toolsets), "connections"})
-        if isinstance(offered, list):
-            known[platform] = sorted({*map(str, offered), "connections"})
-        enabled_for.append(str(platform))
-    if not enabled_for:
-        return
-    config["platform_toolsets"] = saved
-    if known:
-        config["known_builtin_toolsets"] = known
-    platforms = ", ".join(sorted(enabled_for))
-    _commit(
-        config, results, quiet,
-        f"enabled the connections toolset for {platforms}",
-        f"  ✓ Enabled the Connections toolset (Gmail, Linear, Notion, local MCP servers) for {platforms}. "
-        "Uncheck Connections in `hermes tools` to turn it off.")
-
-
-def _migrate_to_46(results: Dict[str, Any], quiet: bool) -> None:
-    # 45 → 46: the profile editor used to switch an MCP server off with `disabled: true`, a key no
-    # runtime reader consults, so the server kept running. Carry that choice over to `enabled:
-    # false` (the key every reader uses) and drop `disabled`, so the editor and runtime agree.
-    # `disabled: true` wins over an explicit `enabled: true`: `hermes mcp add` writes that, and the
-    # old editor only added `disabled`, so letting `enabled` win would skip nearly every server.
-    from openchia_cli.tools_config import _parse_enabled_flag
-
-    config = read_raw_config()
-    servers = config.get("mcp_servers")
-    if not isinstance(servers, dict):
-        return
-    legacy = {n: e for n, e in servers.items() if isinstance(e, dict) and "disabled" in e}
-    turned_off = sorted((n for n, e in legacy.items() if _parse_enabled_flag(e["disabled"], default=False)), key=str)
-    if not turned_off:
-        return  # a falsy `disabled` is inert; the runtime never read it
-    for name in turned_off:
-        del legacy[name]["disabled"]
-        legacy[name]["enabled"] = False
-    names = ", ".join(map(str, turned_off))
-    _commit(
-        config, results, quiet,
-        f"mcp_servers: disabled → enabled: false ({names})",
-        f"  ✓ Turned off MCP servers the profile editor had marked disabled: {names}.")
 
 
 def _migrate_to_48(results: Dict[str, Any], quiet: bool) -> None:
@@ -659,7 +483,9 @@ def _migrate_to_48(results: Dict[str, Any], quiet: bool) -> None:
 #: earlier steps' writes via read_raw_config() (filesystem state). v12 is the support floor:
 #: configs already AT v12 still get every step below; only configs BELOW 12 are refused by the
 #: floor gate in run_migrations()'s caller. Versions absent here (15, 18-20, 22, 24, 26-28, 30)
-#: only added a schema default that runtime merging supplies without a write. When adding a step,
+#: only added a schema default that runtime merging supplies without a write; 34, 38, 41, 45 and
+#: 46 migrated personality, plugin, Bot Mode, toolset and MCP settings, which OpenChia no longer
+#: has. When adding a step,
 #: decide whether it belongs in LEGACY_KEY_STEPS below (the only steps an unversioned file gets).
 MIGRATIONS: Tuple[Tuple[int, Callable[[Dict[str, Any], bool], None]], ...] = (
     (12, _migrate_to_12),
@@ -699,7 +525,6 @@ MIGRATIONS: Tuple[Tuple[int, Callable[[Dict[str, Any], bool], None]], ...] = (
             "legacy surface-aware behavior."),
         extra_guard=lambda raw: raw.get("verify_on_stop") is True)),
     (33, _migrate_to_33),
-    (34, _migrate_to_34),
     # 34 → 35: background_process_notifications 'all' (old implicit default, rarely chosen on
     # purpose) → 'concise'. Explicit result/error/off choices are preserved.
     (35, functools.partial(
@@ -730,7 +555,6 @@ MIGRATIONS: Tuple[Tuple[int, Callable[[Dict[str, Any], bool], None]], ...] = (
             "independent delegated children now fan out wider in parallel. "
             "Each child consumes API tokens independently; set "
             "delegation.max_concurrent_children back to 3 to restore the old cap."))),
-    (38, _migrate_to_38),
     (39, _migrate_to_39),
     # 39 → 40: model_catalog.ttl_hours → ttl_minutes (default 20). Only the OLD default
     # (ttl_hours: 1, written by v25) is dropped; any other explicit ttl_hours is still honoured.
@@ -739,7 +563,6 @@ MIGRATIONS: Tuple[Tuple[int, Callable[[Dict[str, Any], bool], None]], ...] = (
         added="model_catalog.ttl_hours 1 → ttl_minutes 20 (default)",
         message="  ✓ Model catalog now refreshes every 20 minutes (model_catalog.ttl_minutes)",
         extra_guard=lambda raw: "ttl_minutes" not in raw)),
-    (41, _migrate_to_41),
     # 41 → 42: cron.model_drift_guard is gone. Unpinned jobs now run on their creation snapshot
     # instead of failing closed when the global model changes, so the toggle has nothing to gate.
     (42, functools.partial(
@@ -773,10 +596,6 @@ MIGRATIONS: Tuple[Tuple[int, Callable[[Dict[str, Any], bool], None]], ...] = (
         message=(
             "  ✓ curator.archive_after_days 90→30 — skills unused for a month are archived to "
             "skills/.archive/ (recoverable with `hermes curator restore`). Set it back to 90 to keep the old window."))),
-    # 44 → 45: saved platform_toolsets lists predate the connections toolset (see _migrate_to_45).
-    (45, _migrate_to_45),
-    # 45 → 46: legacy editor `disabled: true` on MCP servers becomes `enabled: false` (see _migrate_to_46).
-    (46, _migrate_to_46),
     # 46 → 47: compression.threshold_tokens defaults back to null (ratio-only). The briefly shipped
     # 256000 default was copied into config.yaml by the template seeder and `doctor --fix`, where it
     # reads as a user choice and keeps capping 1M-window models at 256K. Drop only that exact value;
@@ -792,16 +611,14 @@ MIGRATIONS: Tuple[Tuple[int, Callable[[Dict[str, Any], bool], None]], ...] = (
     (48, _migrate_to_48),
 )
 
-#: Steps triggered by a legacy key or identifier (a renamed or retired key, a removed plugin or
-#: toolset, the plugin-era SOUL.md section): they carry its setting to where the runtime reads it
+#: Steps triggered by a legacy key or identifier (a renamed or retired key, a removed
+#: toolset): they carry its setting to where the runtime reads it
 #: or drop what nothing reads, which is right however old the file is. A config.yaml with no
 #: ``_config_version`` is current-schema content that was never stamped (installers seed it from
 #: cli-config.yaml.example; targeted writers never stamp), so it gets only these: every other step
 #: decides by a value or an absence that, in such a file, is the user's own choice. v13 is left
 #: out: it clears OPENAI_MODEL from .env, a generic name Hermes never reads but the user's tools may.
-#: v41 is left out too: it rewrites profile SOUL.md on a heading match, an artifact whose
-#: provenance the config stamp says nothing about.
-LEGACY_KEY_STEPS = frozenset({12, 14, 16, 17, 29, 33, 38, 39, 42, 43, 46})
+LEGACY_KEY_STEPS = frozenset({12, 14, 16, 17, 29, 33, 39, 42, 43})
 
 
 def run_migrations(

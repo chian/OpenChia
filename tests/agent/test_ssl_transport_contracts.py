@@ -11,7 +11,6 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
-import httpx
 import pytest
 from truststore._ssl_constants import _original_SSLContext
 
@@ -90,45 +89,3 @@ def test_provider_ca_reaches_the_real_probe_transport(local_tls, monkeypatch, pr
     settings["ssl_ca_cert"] = certifi.where()
     settings["ssl_verify"] = False
     assert discover() == ["test-model"]
-
-
-@pytest.mark.parametrize("variable", ["HERMES_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR"])
-def test_ambient_ca_cannot_break_the_shared_client(variable, tmp_path, monkeypatch):
-    from run_agent import AIAgent
-
-    monkeypatch.setenv(variable, str(tmp_path / "missing-ca"))
-    for _ in range(2):
-        assert ssl_verify.install_truststore() is True
-    verify = ssl_verify.resolve_httpx_verify()
-    with httpx.Client(verify=verify) as client:
-        context = client._transport._pool._ssl_context
-        assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
-        assert type(context).__module__.startswith("truststore")
-    client = AIAgent._build_keepalive_http_client("https://example.invalid", verify=verify)
-    assert client is not None
-    client.close()
-
-
-@pytest.mark.parametrize("insecure", [False, True])
-def test_pinned_clients_share_transport_not_close_state(local_tls, insecure):
-    from run_agent import AIAgent
-    url, bundle = local_tls
-    first = ssl_verify.resolve_httpx_verify(ca_bundle=str(bundle), ssl_verify=not insecure)
-    second = ssl_verify.resolve_httpx_verify(ca_bundle=str(bundle), ssl_verify=not insecure)
-    if not insecure:
-        assert isinstance(first, _original_SSLContext)
-        assert not type(first).__module__.startswith("truststore")
-        assert first.verify_mode == ssl.CERT_REQUIRED and first.check_hostname
-        assert len(first.get_ca_certs()) == 1
-    assert first is second
-    a = AIAgent._build_keepalive_http_client(url, verify=first)
-    b = process_bootstrap.build_keepalive_http_client(url, verify=second)
-    assert a is not None and b is not None
-    try:
-        assert a._transport._inner is b._transport._inner
-        assert a.get(url, timeout=5).status_code == 200
-        a.close()
-        assert b.get(url, timeout=5).status_code == 200
-    finally:
-        a.close()
-        b.close()

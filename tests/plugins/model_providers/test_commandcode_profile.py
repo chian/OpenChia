@@ -24,7 +24,6 @@ import pytest
 @pytest.fixture
 def commandcode_profile():
     """Resolve the registered CommandCode (chat_completions) profile."""
-    import model_tools  # noqa: F401 — triggers discovery
     import providers
 
     profile = providers.get_provider_profile("commandcode")
@@ -35,7 +34,6 @@ def commandcode_profile():
 @pytest.fixture
 def commandcode_anthropic_profile():
     """Resolve the registered CommandCode Anthropic profile."""
-    import model_tools  # noqa: F401 — triggers discovery
     import providers
 
     profile = providers.get_provider_profile("commandcode-anthropic")
@@ -44,7 +42,6 @@ def commandcode_anthropic_profile():
 
 
 # ── Chat Completions profile ──────────────────────────────────────────────────
-
 
 
 class TestCommandCodeReasoningWireControls:
@@ -58,26 +55,9 @@ class TestCommandCodeReasoningWireControls:
         assert extra_body.get("thinking") == {"type": "disabled"}
         assert top_level == {}
 
-    def test_deepseek_effort_matches_native_profile_and_others_noop(self, commandcode_profile):
-        from plugins.model_providers.deepseek import deepseek
-
-        rc = {"enabled": True, "effort": "low"}
-        expected = deepseek.build_api_kwargs_extras(reasoning_config=rc, model="deepseek-v4.1-flash")
-        assert expected[1].get("reasoning_effort") == "low"  # equality below must not be ({}, {}) == ({}, {})
-        assert commandcode_profile.build_api_kwargs_extras(
-            reasoning_config=rc, model="deepseek/deepseek-v4.1-flash"
-        ) == expected
-        assert commandcode_profile.build_api_kwargs_extras(
-            reasoning_config=rc, model="Qwen/Qwen3.7-Max"
-        ) == ({}, {})
-
 
 class TestCommandCodeAnthropicProfileIdentity:
     """Anthropic-compatible profile metadata."""
-
-
-
-
 
 
     def test_fallback_models_are_claude_family(self, commandcode_anthropic_profile):
@@ -85,9 +65,6 @@ class TestCommandCodeAnthropicProfileIdentity:
             assert model.startswith("claude-"), (
                 f"All anthropic fallback models should be claude-*: got {model}"
             )
-
-
-
 
 
 # ── Bearer Auth Recognition ───────────────────────────────────────────────────
@@ -117,14 +94,6 @@ class TestCommandCodeAnthropicBearerAuth:
         from agent.anthropic_endpoints import _requires_bearer_auth
 
         assert _requires_bearer_auth("https://API.COMMANDCODE.AI/provider/v1") is True
-
-
-# ── Registry integrity ───────────────────────────────────────────────────────
-
-
-
-# ── Model list filtering ──────────────────────────────────────────────────────
-
 
 
 # ── Picker contract ──────────────────────────────────────────────────────────

@@ -5,7 +5,10 @@ of a command that ran. Only the library's terminal tools run a command of the
 run, so a go's commands are read from the tool calls the run recorded for it,
 never from what the go's own outcome says it ran: an outcome is written by the
 Episode's task, and a function written in the Episode's own folder runs
-nothing through the run's terminal, whatever it is named.
+nothing through the run's terminal, whatever it is named, unless it is the
+folder's own copy of run_command in its support, which a run records as
+``support.terminal_command.run_command`` and which is known by its key as the
+library's own is.
 
 A number shown on an output line was written in the command, not worked out
 by it, when either of two things holds:
@@ -65,6 +68,7 @@ from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
+from gpal.episodic_workflow.episode_support.library_copies import tool_key
 
 
 def _library_name(function):
@@ -74,8 +78,11 @@ def _library_name(function):
 _RUN_COMMAND = _library_name(run_command)
 
 # The tools whose recorded returns are commands of the run, by the name a
-# recorded call carries under "library".
+# recorded call carries under "library"; a call is read as one of them by its key
+# (``library_copies.tool_key``), so a copy of run_command in an Episode's own
+# support counts as the library's own does.
 TERMINAL_TOOLS = (_RUN_COMMAND,)
+_TERMINAL_KEYS = frozenset(tool_key(name) for name in TERMINAL_TOOLS)
 
 _NUMBER = re.compile(r"(?<![\w.])[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?(?![\w])")
 
@@ -182,7 +189,7 @@ def commands_of(go_entry):
         return []
     found = []
     for call in calls:
-        if not isinstance(call, dict) or "returned" not in call or call.get("library") not in TERMINAL_TOOLS:
+        if not isinstance(call, dict) or "returned" not in call or tool_key(call.get("library")) not in _TERMINAL_KEYS:
             continue
         command = _command(call["returned"])
         if command is not None:

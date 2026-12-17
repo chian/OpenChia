@@ -9,38 +9,11 @@ from __future__ import annotations
 
 import os
 import stat
-from pathlib import Path
 
 import pytest
 
 import utils
 from utils import rmtree_readonly
-
-
-def _read_only_object_dir(root: Path) -> Path:
-    """A clone-shaped tree whose loose object and its directory are read-only."""
-    obj_dir = root / ".git" / "objects" / "4b"
-    obj_dir.mkdir(parents=True)
-    obj = obj_dir / "825dc642cb6eb9a060e54bf8d69288fbee4904"
-    obj.write_text("blob", encoding="utf-8")
-    obj.chmod(0o444)
-    obj_dir.chmod(0o555)  # POSIX unlink needs a writable parent
-    return obj_dir
-
-
-def test_checkpoint_clear_all_removes_tree_with_read_only_object(tmp_path):
-    """Driven through a production call site (#117170): ``checkpoint_maintenance.clear_all`` must
-    reach ``rmtree_readonly`` — a bare ``shutil.rmtree`` there reports ``deleted=False``."""
-    from tools.checkpoint_maintenance import clear_all
-
-    root = tmp_path / "checkpoints"
-    obj_dir = _read_only_object_dir(root)
-    assert not (obj_dir / "825dc642cb6eb9a060e54bf8d69288fbee4904").stat().st_mode & stat.S_IWUSR
-
-    out = clear_all(root)
-
-    assert out["deleted"] is True
-    assert not root.exists()
 
 
 @pytest.mark.platforms("windows")

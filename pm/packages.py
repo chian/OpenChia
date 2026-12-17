@@ -246,11 +246,6 @@ class Python(_BionicDebArm, BinaryPackage, DebPackage):
 
     def stage(self, store: Store, staged: Path, version: str, target: str) -> None:
         super().stage(store, staged, version, target)
-        binary = self.binary(staged, target)
-        if binary is not None and sys.platform == "darwin":
-            from openchia_cli.macos_signing import sign_managed_python
-
-            sign_managed_python(binary)
         # python-build-standalone ships the x64 VC runtime (vcruntime140_1.dll)
         # beside ARM64 Windows Python; it cannot load on ARM64 and would fail
         # the arch guard. Drop it HERE, before publish: the tree digest is
@@ -889,12 +884,7 @@ class CuaDriver(BinaryPackage):
 
     def _probe_env(self) -> dict:
         """The probe IS a first run: it must not mint telemetry state."""
-        try:
-            from tools.computer_use.cua_backend import cua_driver_child_env
-
-            return cua_driver_child_env()
-        except Exception:
-            return dict(os.environ, CUA_DRIVER_RS_TELEMETRY_ENABLED="0")
+        return dict(os.environ, CUA_DRIVER_RS_TELEMETRY_ENABLED="0")
 
 
 @register

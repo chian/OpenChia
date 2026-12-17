@@ -14,9 +14,9 @@ import json
 
 import pytest
 
-from gpal.episodic_workflow.episode_support import example_lookup
+from gpal.episodic_workflow.episode_support import example_lookup, library_search
 from gpal.episodic_workflow.episode_support.example_lookup import CARD, look_up_examples
-from method_loop.episode_folder import problems
+from episode_runtime.episode_folder import problems
 
 
 def _card(name, **said):
@@ -112,10 +112,15 @@ def test_a_card_that_does_not_declare_every_part_or_names_no_folder_is_refused_w
             _look("lines")
 
 
-def test_every_example_registered_in_the_librarys_own_place_is_a_folder_that_loads():
+def test_every_example_built_here_and_registered_in_the_librarys_own_place_is_a_folder_that_loads():
     found = asyncio.run(look_up_examples(""))
+    # An example that is a copy of another system's Episodes runs on that system and is there to read: only those
+    # built here load as folders of this one.
+    copied = library_search.copied_examples()
     for card in json.loads((example_lookup.EXAMPLES / example_lookup.INDEX).read_text(encoding="utf-8"))["examples"]:
-        assert problems(example_lookup.folder_of(card, example_lookup.EXAMPLES)) == [], card["name"]
+        top = (card.get(example_lookup.INSIDE) or card["name"]).split("/")[0]
+        if top not in copied:
+            assert problems(example_lookup.folder_of(card, example_lookup.EXAMPLES)) == [], card["name"]
     assert found["examples"] == []
 
 
@@ -157,3 +162,33 @@ def test_the_first_example_comes_with_the_text_of_its_own_files_and_no_other_exa
         assert text.split("\n") == [f"{number}|{line}" for number, line in enumerate(lines, start=1)]
     assert all(example_lookup.TEXTS not in other for other in others)
     json.dumps(found)
+
+
+def test_every_example_whose_card_holds_a_word_of_the_request_comes_back_most_alike_first(place):
+    named = [_card(f"lines_{number}", title="Lines that hold a word", subject="counting lines") for number in range(12)]
+    serving = _card("only_serves", title="Other", use_when="counting lines of output")
+    unlike = _card("unlike", title="Survey", subject="survey", description="answers", use_when="answers")
+    register(place, serving, unlike, *named)
+
+    found = _look("count the lines that hold a word")
+
+    names = [example["name"] for example in found["examples"]]
+    assert sorted(names[:12]) == sorted(card["name"] for card in named)
+    assert names[12:] == ["only_serves"]
+    assert "13 of the 14" in found["said"]
+
+
+def test_a_copy_of_another_systems_episode_comes_with_its_own_files_named_and_none_whole(place, monkeypatch):
+    parent = _card("lines_in_folders", title="Lines in several folders", subject="lines in folders")
+    register(place, parent)
+    nested = place / "lines_in_folders" / "lines_in_one_folder"
+    nested.mkdir()
+    (nested / "task.py").write_text("# the child's task\n", encoding="utf-8")
+    built_here = _look("lines in several folders")["examples"][0]
+    monkeypatch.setattr(library_search, "copied_examples", lambda: {"lines_in_folders"})
+    copied = _look("lines in several folders")["examples"][0]
+
+    assert built_here["ready"] and example_lookup.TEXTS in built_here
+    # The copy is read, not copied from: its own files are named, those of the Episode inside it are counted.
+    assert not copied["ready"] and example_lookup.TEXTS not in copied
+    assert copied["nested_files"] == 1 and not any((place / file).is_relative_to(nested) for file in copied["files"])

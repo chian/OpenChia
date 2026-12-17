@@ -51,15 +51,12 @@ def _responses_payload(text: str, annotations=None, citations=None) -> dict:
 # ---------------------------------------------------------------------------
 
 
-
-
 class TestXAIProviderIsAvailable:
     """``is_available()`` MUST be cheap — no network, no token refresh, no
     auth-store lock. It runs on every ``hermes tools`` repaint and at
     tool-registration time, so any I/O regression here would surface as
     visible CLI latency.
     """
-
 
 
     def test_unavailable_when_auth_store_corrupted(self, monkeypatch, tmp_path):
@@ -388,20 +385,6 @@ class TestXAIProviderSearchErrors:
 class TestXAIBackendWiring:
 
 
-    def test_is_backend_available_does_not_call_resolver(self, monkeypatch):
-        """Regression guard — `_is_backend_available` runs on every web_search
-        dispatch and every `hermes tools` repaint. It must not invoke the
-        OAuth resolver (which can trigger a network refresh)."""
-        from tools import web_tools
-
-        monkeypatch.setenv("XAI_API_KEY", "sk-xai-test")
-        with patch(
-            "tools.xai_http.resolve_xai_http_credentials",
-            side_effect=AssertionError("must not call resolver"),
-        ):
-            assert web_tools._is_backend_available("xai") is True
-
-
     def test_xai_not_in_legacy_backend_candidate_chain(self, monkeypatch):
         """The hardcoded ``backend_candidates`` tuple in ``_get_backend()``
         does not include xAI — by design, since the no-config legacy
@@ -475,88 +458,3 @@ class TestXAIProviderOAuthPath:
         assert result["success"] is True
         assert captured["url"] == "https://proxy.x.ai/v1/responses"
         assert captured["headers"].get("Authorization") == "Bearer ya29.fake-oauth-access-token"
-
-    def test_pool_only_direct_refresh_updates_main_runtime(self, monkeypatch, tmp_path):
-        """A direct 401 refresh must rotate the exact manual pool row.
-
-        xAI refresh tokens are one-time credentials. Persisting the refreshed
-        pair only to ``providers.xai-oauth`` leaves the manual row stale and
-        breaks the next main-runtime load.
-        """
-        from openchia_cli.runtime_provider import resolve_runtime_provider
-        from tools.xai_http import resolve_xai_http_credentials
-
-        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
-        monkeypatch.delenv("XAI_API_KEY", raising=False)
-        monkeypatch.delenv("XAI_OAUTH_ACCESS_TOKEN", raising=False)
-        (tmp_path / "config.yaml").write_text(
-            "credential_pool_strategies:\n  xai-oauth: round_robin\n"
-        )
-        auth_path = tmp_path / "auth.json"
-        auth_path.write_text(json.dumps({
-            "version": 1,
-            "active_provider": "xai-oauth",
-            "providers": {},
-            "credential_pool": {
-                "xai-oauth": [{
-                    "id": "manual-xai",
-                    "label": "pool-only",
-                    "auth_type": "oauth",
-                    "priority": 0,
-                    "source": "manual:device_code",
-                    "access_token": "rejected-access",
-                    "refresh_token": "one-time-refresh",
-                    "base_url": "https://api.x.ai/v1",
-                }, {
-                    "id": "backup-xai",
-                    "label": "backup",
-                    "auth_type": "oauth",
-                    "priority": 1,
-                    "source": "manual:device_code",
-                    "access_token": "backup-access",
-                    "refresh_token": "backup-refresh",
-                    "base_url": "https://api.x.ai/v1",
-                }],
-            },
-        }))
-
-        refresh_calls = []
-
-        def fake_refresh(access_token, refresh_token, **_kwargs):
-            refresh_calls.append((access_token, refresh_token))
-            return {
-                "access_token": "fresh-access",
-                "refresh_token": "rotated-refresh",
-                "last_refresh": "2026-07-12T12:00:00Z",
-            }
-
-        monkeypatch.setattr(
-            "openchia_cli.auth.refresh_xai_oauth_pure",
-            fake_refresh,
-        )
-
-        initial = resolve_xai_http_credentials()
-        assert initial["api_key"] == "rejected-access"
-
-        refreshed = resolve_xai_http_credentials(
-            force_refresh=True,
-            api_key_hint=initial["api_key"],
-        )
-        assert refreshed["api_key"] == "fresh-access"
-        assert refresh_calls == [("rejected-access", "one-time-refresh")]
-
-        stored = json.loads(auth_path.read_text())
-        entries = {
-            item["id"]: item
-            for item in stored["credential_pool"]["xai-oauth"]
-        }
-        entry = entries["manual-xai"]
-        assert entry["access_token"] == "fresh-access"
-        assert entry["refresh_token"] == "rotated-refresh"
-        assert entries["backup-xai"]["access_token"] == "backup-access"
-        assert entries["backup-xai"]["refresh_token"] == "backup-refresh"
-        assert "xai-oauth" not in stored.get("providers", {})
-
-        runtime = resolve_runtime_provider(requested="xai-oauth")
-        assert runtime["api_key"] == "backup-access"
-        assert refresh_calls == [("rejected-access", "one-time-refresh")]

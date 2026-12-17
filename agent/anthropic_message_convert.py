@@ -8,9 +8,8 @@ import copy
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from agent.image_eviction_policy import outbound_image_retire_count
 from agent.anthropic_endpoints import (
     _is_deepseek_anthropic_endpoint, _is_kimi_family_endpoint, _is_nous_portal_endpoint,
     _is_third_party_anthropic_endpoint, _model_name_is_deepseek_thinking,
@@ -169,15 +168,12 @@ def convert_tools_to_anthropic(tools: List[Dict]) -> List[Dict]:
 
 def _image_block_from_openai_url(url: str) -> Dict[str, Any]:
     """OpenAI image URL / data URL -> Anthropic ``image`` block. An inline subtype the API rejects
-    (svg+xml, bmp, tiff) 400s every replay once in history: an SVG is rasterized to PNG when a
-    rasterizer is installed, anything else unsupported becomes a text placeholder."""
-    from tools.vision_tools_image_prep import rasterize_svg_data_url, unsupported_inline_image_media_type
+    (svg+xml, bmp, tiff) 400s every replay once in history, so it becomes a text placeholder."""
+    from agent.message_sanitization import unsupported_inline_image_media_type
     url = str(url or "").strip()
     if not url.startswith("data:"):
         return {"type": "image", "source": {"type": "url", "url": url}}
     unsupported = unsupported_inline_image_media_type(url)
-    if unsupported == "image/svg+xml" and (png_url := rasterize_svg_data_url(url)) is not None:
-        url, unsupported = png_url, None
     if unsupported is not None:
         return _text_block(f"[image omitted: {unsupported} is not a supported image format]")
     header, _, data = url.partition(",")
@@ -602,13 +598,79 @@ def _manage_thinking_signatures(result: List[Dict[str, Any]], base_url: str | No
         m.pop("_thinking_signature_invalidated", None)  # internal flag, never on the wire
 
 
+# Send-path image retire policy. Why the trigger is a provider limit, not a keep-newest count: retiring an
+# image edits a message the provider has already cached, and Anthropic matches its prompt cache on an exact
+# byte prefix, so a keep-newest-N window would make every turn a full-prefix miss. 20 is the documented
+# threshold at which Anthropic applies a stricter per-image dimension cap (2000 px) to every image in the
+# request, tool_result images included.
+_OUTBOUND_IMAGE_LIMIT = 20
+_IMAGE_EVICTION_BATCH = 8
+# Satisfiability floor — see _outbound_image_retire_count.
+_OUTBOUND_IMAGE_FLOOR = 3
+
+
+def _outbound_image_retire_count(
+    carrier_blocks_newest_first: Sequence[int],
+    reserved_blocks: int,
+    *,
+    limit: int = _OUTBOUND_IMAGE_LIMIT,
+    batch: int = _IMAGE_EVICTION_BATCH,
+    floor: int = _OUTBOUND_IMAGE_FLOOR,
+) -> int:
+    """How many of the OLDEST image-bearing tool results to retire.
+
+    ``carrier_blocks_newest_first`` is the image-block count per image-bearing tool result,
+    newest first; ``reserved_blocks`` counts images the pass must never rewrite (user
+    uploads).
+
+    The retire count must be a STEP FUNCTION of the overshoot, because the pass is recomputed
+    on every request: an exact ``count - limit`` target moves the frontier on every new image,
+    and a fixed one-batch retire stops enforcing the limit after the first batch. So the count
+    advances in quanta until the request fits.
+
+    The quantum is ``batch`` capped at ``window - floor``, where ``window`` is how many newest
+    carriers fit under the ceiling. A quantum wider than that would step past the newest frames
+    on every advance; cutting each step back to exactly ``total - floor`` instead makes the
+    retire count track ``total`` again — the per-image frontier this policy exists to avoid,
+    visible whenever a tool result carries several images or uploads fill most of the ceiling.
+    Holding for ``window - floor`` turns per advance is the most the floor allows.
+
+    The floor is a SATISFIABILITY floor: it shelters the newest frames only when reserved
+    uploads alone breach the block ceiling (no retirement can fix that).
+    """
+    total = len(carrier_blocks_newest_first)
+    blocks_kept = [0] * (total + 1)
+    for i in range(total):
+        blocks_kept[i + 1] = blocks_kept[i] + carrier_blocks_newest_first[i]
+
+    def _fits(kept: int) -> bool:
+        return reserved_blocks + blocks_kept[kept] <= limit
+
+    if _fits(total):
+        return 0
+
+    floor = min(max(floor, 0), total)
+    max_retire = total - floor if not _fits(0) else total
+    if max_retire <= 0:
+        return 0
+    window = max(k for k in range(total + 1) if _fits(k)) if _fits(0) else 0
+    quantum = max(1, min(batch, window - floor))
+
+    retire = 0
+    while retire < max_retire:
+        retire = min(retire + quantum, max_retire)
+        if _fits(total - retire):
+            break
+    return retire
+
+
 def _evict_old_screenshots(result: List[Dict[str, Any]]) -> None:
     """Retire screenshot payloads once the request would cross the API's per-request image limit.
 
     Mutates ``result`` in place. This wire pass has no byte sizes, so it enforces the block
     ceiling only; the auxiliary Anthropic client (``agent.auxiliary_client`` via
     ``anthropic_adapter.build_anthropic_kwargs``) reaches it without the compressor's
-    send-path pass, so it must hold the invariant alone. Policy: :mod:`agent.image_eviction_policy`.
+    send-path pass, so it must hold the invariant alone. Policy: ``_outbound_image_retire_count``.
     """
     reserved = sum(
         1
@@ -627,7 +689,7 @@ def _evict_old_screenshots(result: List[Dict[str, Any]]) -> None:
         and isinstance(block.get("content"), list)
         and _has_block_type(block["content"], {"image"})
     ]
-    retire = outbound_image_retire_count([n for _, n in carriers], reserved)
+    retire = _outbound_image_retire_count([n for _, n in carriers], reserved)
     for block, _ in carriers[len(carriers) - retire:]:
         placeholder = _text_block("[screenshot removed to save context]")
         block["content"] = [

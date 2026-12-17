@@ -12,11 +12,24 @@ import uuid
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, TypeGuard
 
-from agent.message_sanitization import coerce_tool_name, deterministic_call_id
-from agent.prompt_builder import DEFAULT_AGENT_IDENTITY
+from agent.message_sanitization import (
+    coerce_tool_name, deterministic_call_id, unsupported_inline_image_media_type,
+)
 from openchia_cli.route_identity import normalize_route_base_url
 
 logger = logging.getLogger(__name__)
+
+# The Responses endpoints reject a request with empty ``instructions``; this fills an empty one.
+DEFAULT_AGENT_IDENTITY = (
+    # A behavior spec (sizing rule, named prohibitions, earned-depth escape hatch), not a trait list — trait
+    # lists change nothing. Maintainer rule: models UNDER-explore by default; never re-add an exploration-thrift line.
+    "You are Hermes Agent, built by Nous Research. Be direct: match the length of your reply to the weight of the ask "
+    "— a one-line question gets a one-line answer, and finished work gets a short report of what changed, what's "
+    "verified, and what's left, never a replay of the process. No filler (\"Great question,\" \"I'd be happy to\"), no "
+    "restating the request back, no re-summarizing what you already said, no narrating tool calls the user can see. "
+    "Plain claims over adjectives; when unsure, say so plainly. Agree because it's right, not because the user said "
+    "it. Depth is earned — give it when the user asks for detail, teaches, or the stakes demand it, not by default."
+)
 
 
 def _classify_responses_issuer(
@@ -218,9 +231,8 @@ def _iter_content_parts(content: list) -> Iterator[tuple[str, Any]]:
 def _input_image_part(part: Dict[str, Any], role: str = "user", *, keep_empty_url: bool) -> Optional[Dict[str, Any]]:
     """Responses image part from a chat/Responses image part (``image_url`` may be a str or
     ``{url, detail}``). Assistant → text placeholder (an assistant ``input_image`` 400s every
-    replay); user → ``input_image``, None for an empty url unless ``keep_empty_url``; an inline
-    SVG is rasterized to PNG when a rasterizer is installed, any other unsupported inline
-    subtype (or an SVG with no rasterizer) → text placeholder."""
+    replay); user → ``input_image``, None for an empty url unless ``keep_empty_url``; an
+    unsupported inline subtype (svg+xml, bmp, tiff) → text placeholder."""
     if role == "assistant":
         return {"type": "output_text", "text": _ASSISTANT_IMAGE_PLACEHOLDER}
     url, detail = part.get("image_url"), part.get("detail")
@@ -229,15 +241,7 @@ def _input_image_part(part: Dict[str, Any], role: str = "user", *, keep_empty_ur
     if not _nonempty_str(url) and not keep_empty_url:
         return None
     url = str(url or "")
-    # Lazy import: the prep module only depends on hermes_constants at import time (no cycle).
-    from tools.vision_tools_image_prep import rasterize_svg_data_url, unsupported_inline_image_media_type
     mime = unsupported_inline_image_media_type(url)
-    if mime == "image/svg+xml":
-        # Rasterize so the model still sees the drawing; the placeholder is the fallback only
-        # when no rasterizer (cairosvg / svglib / rsvg-convert / inkscape) is available.
-        png_url = rasterize_svg_data_url(url)
-        if png_url is not None:
-            url, mime = png_url, None
     if mime is not None:
         return {"type": "input_text", "text": f"[image omitted: {mime} is not a supported image format]"}
     image_part: Dict[str, Any] = {"type": "input_image", "image_url": url}
@@ -685,64 +689,6 @@ def classify_responses_route(agent: Any) -> ResponsesRouteFlags:
         is_xai_responses=provider in {"xai", "xai-oauth"} or hostname == "api.x.ai",
         is_github_responses=_host_is("models.github.ai") or _host_is("githubcopilot.com"),
     )
-
-
-def _native_responses_replay_items(
-    agent: Any, messages: List[Dict[str, Any]]
-) -> Optional[List[Dict[str, Any]]]:
-    """Build the native-compaction-eligible wire items, or ``None`` when ineligible."""
-    if getattr(agent, "api_mode", None) != "codex_responses" or not isinstance(messages, list):
-        return None
-    route = classify_responses_route(agent)._asdict()
-    from agent.native_compaction import native_compaction_context_management
-    from agent.fast_mode import effective_request_overrides
-    if not native_compaction_context_management(agent, **route):
-        return None
-    # The wire model may be rewritten per request (fast mode); provenance must match what the transport stamps.
-    effective_model = effective_request_overrides(agent).get("model", getattr(agent, "model", None))
-    try:
-        items = _chat_messages_to_responses_input(
-            messages, is_xai_responses=route["is_xai_responses"], is_github_responses=route["is_github_responses"],
-            replay_encrypted_reasoning=bool(getattr(agent, "_codex_reasoning_replay_enabled", True)),
-            current_issuer_kind=_classify_responses_issuer(base_url=getattr(agent, "base_url", None), **route),
-            current_issuer_model=_wire_model_identity(effective_model),
-            native_compaction_eligible=True,
-        )
-    except Exception:
-        logger.debug(
-            "native Responses replay conversion failed; using the generic fallback",
-            exc_info=True,
-        )
-        return None
-    return items
-
-
-def has_replayable_native_compaction_checkpoint(
-    agent: Any, messages: List[Dict[str, Any]]
-) -> bool:
-    """Whether the current route would replay a persisted native checkpoint."""
-    items = _native_responses_replay_items(agent, messages)
-    if items is None:
-        return False
-    from agent.native_compaction import has_compaction_checkpoint
-    return has_compaction_checkpoint(items)
-
-
-def estimate_native_responses_preflight_tokens(
-    agent: Any, messages: List[Dict[str, Any]], *, system_prompt: str = "", tools: Optional[List[Dict[str, Any]]] = None,
-) -> Optional[int]:
-    """Estimate tokens for the checkpoint-pruned Responses payload (the full transcript overstates a natively compacted
-    session and fires local compression needlessly). None when native compaction is not proven eligible or conversion fails.
-
-    Automatic preflight previously counted the full durable transcript. On a natively compacted Codex
-    session that overstates the wire by several times and fires local compression against history the main
-    request will never send (#96155).
-    """
-    items = _native_responses_replay_items(agent, messages)
-    if items is None:
-        return None
-    from agent.model_metadata import estimate_request_tokens_rough
-    return estimate_request_tokens_rough(items, system_prompt=system_prompt or "", tools=tools)
 
 
 # --- Input preflight / validation --------------------------------------------

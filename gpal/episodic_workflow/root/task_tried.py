@@ -450,6 +450,13 @@ def _enter(outcome: dict[str, Any]) -> tuple[tuple, str, str]:
     return key, f"enter {', '.join(measures) or 'nothing'} from go {outcome.get('from_go')}", "; ".join(came) or "nothing entered"
 
 
+def _connect(outcome: dict[str, Any]) -> tuple[tuple, str, str]:
+    measures = tuple(outcome["measures"])
+    now = len(outcome.get("registered_now", ()))
+    came = f"its task scores for these count from then on; {now} it brought earlier counted at once"
+    return ("connect", outcome["episode"], measures), f"connect {outcome['episode']} for {', '.join(measures)}", came
+
+
 # What a go that did nothing is, by what its outcome holds, in the order looked for.
 NOTHING_SAID = (
     ("rejected", "answers that could not be used"),
@@ -489,6 +496,7 @@ THING_OF: dict[str, Callable[[dict[str, Any]], tuple[tuple, str, str]]] = {
     "design": _design,
     "run": _run,
     "enter": _enter,
+    "connect": _connect,
 }
 
 
@@ -649,10 +657,13 @@ def _file_notes(entry: _Entry, written: dict[str, int], working: Path | None) ->
     return notes
 
 
-def _carried_came(entry: _Entry, entered: dict[int, list[dict[str, Any]]], shown: set[int], notes: list[str]) -> str:
+def _carried_came(
+    entry: _Entry, entered: dict[int, list[dict[str, Any]]], shown: set[int], notes: list[str], outcome: dict[str, Any]
+) -> str:
     """What came of a carried-out command's latest try: the command when the thing is not its text, its exit code when
     it failed, the truth it asked and what it spent, how much it printed and the file that keeps it, whether that is
-    still shown, the task scores entered from its goes, and the files it wrote."""
+    still shown, the task scores entered from its goes, what the latest registered for the measures its carry_out named
+    (``outcome``, its go's outcome) and for which it registered nothing, and the files it wrote."""
 
     step = entry.step
     said = [f"latest {command_start(step['command'])} at go {step['go']}"] * (entry.kind in (READING, RUNNING))
@@ -677,6 +688,10 @@ def _carried_came(entry: _Entry, entered: dict[int, list[dict[str, Any]]], shown
     rows = [(go, row) for go in entry.goes for row in entered.get(go, ())]
     if rows:
         said.append("entered from it: " + ", ".join(f"{row['measure']} {_value(row['value'])} (go {go})" for go, row in rows[-3:]))
+    if outcome.get("rows"):
+        said.append("registered: " + ", ".join(f"{row['measure']} {_value(row['value'])}" for row in outcome["rows"]))
+    if outcome.get("not_registered"):
+        said.append("registered nothing for " + ", ".join(dict.fromkeys(each["measure"] for each in outcome["not_registered"])))
     return "; ".join([*said, *notes])
 
 
@@ -713,7 +728,8 @@ def tried(summary: dict[str, Any], saved_in: Path, working: Path | None, longest
             continue
         came = entry.came
         if entry.step is not None:
-            came = _carried_came(entry, entered, set(shown), _file_notes(entry, written, working))
+            outcome = summary["outcomes"][entry.step["go"] - 1]
+            came = _carried_came(entry, entered, set(shown), _file_notes(entry, written, working), outcome)
         latest_said = "latest: " if len(entry.goes) > 1 and entry.step is None and came else ""
         lines.append(f"- {entry.words}: {_times(entry.goes)}" + (f"; {latest_said}{came}" if came else "") + f"; {_added(entry.added)}")
     kind_lines = [f"- {kind}: {len(line.goes)} go{'es' * (len(line.goes) != 1)}: {_spans(line.goes)}; {_added(line.added)}" for kind, line in kinds.items()]

@@ -16,7 +16,6 @@ These tests pin the contracts that make that routing correct:
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -137,7 +136,6 @@ class TestRuntimeResolution:
         assert resolved["api_mode"] == "anthropic_messages"
 
 
-
 class TestPoolRuntimeResolution:
     """Portal credential pools take a separate resolution path."""
 
@@ -170,7 +168,6 @@ class TestPoolRuntimeResolution:
         )
 
         assert resolved["api_mode"] == "anthropic_messages"
-
 
 
 # ── 2. Client shape: endpoint + auth ────────────────────────────────────────
@@ -223,7 +220,6 @@ class TestClientShape:
             assert headers.get("authorization", "").startswith("Bearer portal-invoke-jwt")
 
 
-
 # ── 3. Portal catalog ids are forwarded verbatim ─────────────────────────────
 
 
@@ -254,80 +250,11 @@ class TestModelIdPassthrough:
         assert self._kwargs(model, PORTAL_URL)["model"] == model
 
 
-
     def test_native_anthropic_still_gets_the_normalized_slug(self):
         """The Portal carve-out must not leak into real Anthropic, which needs
         the bare hyphenated slug."""
         kwargs = self._kwargs("anthropic/claude-opus-4.8", "https://api.anthropic.com")
         assert kwargs["model"] == "claude-opus-4-8"
-
-
-
-# ── 4. Portal body fields survive onto the Messages wire ─────────────────────
-
-
-class TestPortalBodyFields:
-    """``tags`` and ``session_id`` are top-level Portal body fields.
-
-    They are produced by the Nous provider profile, which only the OpenAI-wire
-    transport consults — so the Anthropic branch has to merge them in itself.
-    """
-
-    def _build(self, provider="nous", session_id="sess-abc123"):
-        from agent.chat_completion_helpers import build_api_kwargs
-        from agent.transports.anthropic import AnthropicTransport
-
-        transport = AnthropicTransport()
-        agent = SimpleNamespace(
-            api_mode="anthropic_messages",
-            provider=provider,
-            model="anthropic/claude-opus-4.8",
-            session_id=session_id,
-            tools=None,
-            max_tokens=1024,
-            reasoning_config=None,
-            request_overrides={},
-            context_compressor=None,
-            _ephemeral_max_output_tokens=None,
-            _is_anthropic_oauth=False,
-            _anthropic_base_url=PORTAL_URL,
-            _oauth_1m_beta_disabled=False,
-            _get_transport=lambda: transport,
-            _prepare_anthropic_messages_for_api=lambda msgs: msgs,
-            _anthropic_preserve_dots=lambda: False,
-        )
-        return build_api_kwargs(agent, [{"role": "user", "content": "hi"}])
-
-    def test_portal_tags_reach_the_messages_request(self):
-        from agent.portal_tags import hermes_client_tag
-
-        tags = self._build()["extra_body"]["tags"]
-
-        assert "product=hermes-agent" in tags
-        assert hermes_client_tag() in tags
-        assert all(isinstance(tag, str) for tag in tags), (
-            "Portal skips non-string tag entries unpredictably"
-        )
-
-    def test_session_id_reaches_the_messages_request(self):
-        extra_body = self._build(session_id="sess-abc123")["extra_body"]
-
-        assert extra_body["session_id"] == "sess-abc123"
-        assert "conversation=sess-abc123" in extra_body["tags"]
-
-
-
-
-
-    def test_helper_merge_is_a_no_op_for_non_nous(self):
-        from agent.chat_completion_helpers import (
-            _merge_nous_portal_messages_extra_body,
-        )
-
-        kwargs = {"model": "claude-opus-4-8", "messages": []}
-        agent = SimpleNamespace(provider="anthropic", session_id="s")
-        assert _merge_nous_portal_messages_extra_body(agent, kwargs) is kwargs
-        assert "extra_body" not in kwargs
 
 
 # ── 5. Thinking signatures replay like native Anthropic ──────────────────────
@@ -427,108 +354,3 @@ class TestPortalThinkingReplay:
         ]
 
         assert thinking == []
-
-
-# ── 6. Auxiliary clients inherit the dual-wire split ─────────────────────────
-
-
-class TestAuxiliaryDualWire:
-    """``resolve_provider_client('nous', …)`` must wrap Claude onto Messages."""
-
-
-    def test_non_anthropic_catalog_model_stays_on_chat_completions(self):
-        from agent.auxiliary_client import (
-            AnthropicAuxiliaryClient,
-            resolve_provider_client,
-        )
-
-        plain = MagicMock(name="openai-client")
-        plain.api_key = "portal-invoke-jwt"
-        plain.base_url = PORTAL_URL
-
-        with (
-            patch(
-                "agent.auxiliary_client._try_nous",
-                return_value=(plain, "hermes-4-405b"),
-            ),
-            patch(
-                "agent.anthropic_adapter.build_anthropic_client",
-                side_effect=AssertionError("must not build Anthropic client"),
-            ),
-        ):
-            client, model = resolve_provider_client("nous", "hermes-4-405b")
-
-        assert model == "hermes-4-405b"
-        assert client is plain
-        assert not isinstance(client, AnthropicAuxiliaryClient)
-
-
-
-    def test_build_call_kwargs_includes_sticky_session_id(self):
-        """Aux Messages calls must pin session_id, not just tags."""
-        from agent.auxiliary_client import _build_call_kwargs
-        from agent.portal_tags import (
-            reset_conversation_context,
-            set_conversation_context,
-        )
-
-        token = set_conversation_context("sess-sticky-aux")
-        try:
-            # Alias spelling + profile stubbed out so the fallback path is the
-            # one under test (profile success already covers session_id).
-            with patch(
-                "providers.get_provider_profile",
-                side_effect=ImportError("no profile"),
-            ):
-                kwargs = _build_call_kwargs(
-                    "nous-portal",
-                    "anthropic/claude-opus-4.8",
-                    [{"role": "user", "content": "hi"}],
-                    max_tokens=64,
-                    base_url=PORTAL_URL,
-                )
-        finally:
-            reset_conversation_context(token)
-
-        extra = kwargs.get("extra_body", {})
-        assert "tags" in extra
-        assert extra.get("session_id") == "sess-sticky-aux"
-
-
-    def test_aux_create_forwards_portal_catalog_id_verbatim(self):
-        """Regression: adapter must pass base_url into build_anthropic_kwargs.
-
-        Without it the Portal carve-out never fires and
-        ``anthropic/claude-opus-4.8`` is normalized to ``claude-opus-4-8``,
-        which Portal's Messages route cannot resolve.
-        """
-        from agent.auxiliary_client import AnthropicAuxiliaryClient
-
-        captured = {}
-
-        def _fake_create(client, api_kwargs, **kwargs):
-            captured["model"] = api_kwargs.get("model")
-            return SimpleNamespace(
-                content=[],
-                stop_reason="end_turn",
-                usage=SimpleNamespace(
-                    input_tokens=1, output_tokens=1, total_tokens=2
-                ),
-            )
-
-        client = AnthropicAuxiliaryClient(
-            MagicMock(name="anthropic-sdk"),
-            "anthropic/claude-opus-4.8",
-            "portal-invoke-jwt",
-            PORTAL_URL,
-        )
-        with patch(
-            "agent.anthropic_adapter.create_anthropic_message",
-            side_effect=_fake_create,
-        ):
-            client.chat.completions.create(
-                model="anthropic/claude-opus-4.8",
-                messages=[{"role": "user", "content": "hi"}],
-            )
-
-        assert captured["model"] == "anthropic/claude-opus-4.8"

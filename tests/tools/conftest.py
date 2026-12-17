@@ -8,69 +8,7 @@ depend on the registry being populated should use it explicitly or via
 ``@pytest.mark.usefixtures("web_registry_populated")``.
 """
 
-from unittest.mock import patch
-
 import pytest
-
-
-@pytest.fixture(autouse=True)
-def _no_host_browser_use_cli():
-    """Keep the host's PM-managed browser-use install out of tests.
-
-    Browser Use mode is default-on when the CLI is runnable, so a developer
-    machine with the CLI installed would silently flip every built-in-browser test
-    into CLI mode. Pin discovery to "not installed"; tests that exercise the
-    CLI path monkeypatch ``bu_cli._find_cli`` themselves.
-    """
-    try:
-        import tools.browser_use_cli as bu_cli
-    except Exception:
-        yield
-        return
-    # Keep a handle to the real discovery function so TestFindCli (and any
-    # test that wants genuine PM discovery) can restore it explicitly.
-    if not hasattr(bu_cli, "_find_cli_unpatched"):
-        bu_cli._find_cli_unpatched = bu_cli._find_cli
-    with patch.object(bu_cli, "_find_cli", lambda: None):
-        yield
-
-
-@pytest.fixture(autouse=True)
-def _no_host_bot_desktop_autostart():
-    """Keep the host's TigerVNC/Xfce install out of tests.
-
-    ``computer_use`` auto-starts the profile's Bot Desktop on a headless Linux
-    host with the packages installed, so a developer box that has them would
-    launch a real Xvnc + Xfce session per test. Pin the binaries to "missing";
-    tests that exercise the desktop path monkeypatch ``runtime`` themselves.
-    """
-    try:
-        from tools.bot_desktop import runtime as bd_runtime
-    except Exception:
-        yield
-        return
-    with patch.object(bd_runtime, "missing_binaries", lambda: ["Xvnc"]):
-        yield
-
-
-@pytest.fixture(autouse=True)
-def _materialize_mcp_sdk_symbols():
-    """Materialize the lazily-imported MCP SDK before each tools test.
-
-    ``tools/mcp_tool.py`` defers the ~260ms ``mcp`` SDK import until first
-    real use (CLI startup perf). Tests in this directory patch SDK symbols
-    (``ClientSession``, ``stdio_client``, ``_MCP_HTTP_AVAILABLE``, ...) on
-    the module and expect the pre-lazy eager-import world: symbols bound,
-    availability flags reflecting the installed SDK. Ensure that state up
-    front so ``mock.patch`` sees real originals and ``_ensure_mcp_sdk()``
-    can never clobber a patched flag mid-test (it no-ops once attempted).
-    """
-    try:
-        from tools import mcp_tool
-        mcp_tool._ensure_mcp_sdk()
-    except Exception:
-        pass
-    yield
 
 
 @pytest.fixture(autouse=True)
@@ -123,43 +61,9 @@ def register_all_web_providers():
 
 
 @pytest.fixture
-def grant_computer_use_approvals(monkeypatch):
-    """Answer every computer_use approval prompt with "once" through the shared gate.
-
-    computer_use fails CLOSED when nobody can answer (no interactive user, no
-    gateway), so dispatch tests that only care about routing must present an
-    interactive CLI with a granting callback. "once" persists nothing, so no
-    grant leaks into ``tools.approval``'s session/permanent stores.
-    """
-    from tools.computer_use import tool as cu_tool
-
-    monkeypatch.setenv("HERMES_INTERACTIVE", "1")
-    cu_tool.set_approval_callback(lambda command, description, **kw: "once")
-    yield
-    cu_tool.set_approval_callback(None)
-
-
-@pytest.fixture
 def web_registry_populated():
     """Populate the web-search-provider registry for one test, then reset."""
     register_all_web_providers()
     yield
     from agent.web_search_registry import _reset_for_tests
     _reset_for_tests()
-
-
-@pytest.fixture
-def disable_lazy_stt_install():
-    """Disarm the runtime lazy-install probe so static ``_HAS_FASTER_WHISPER``
-    patches accurately simulate 'faster-whisper not installed'.
-
-    Without this, ``_try_lazy_install_stt()`` calls
-    ``importlib.util.find_spec("faster_whisper")``, which returns truthy
-    whenever the package is installed in the dev / CI environment —
-    defeating the test's ``_HAS_FASTER_WHISPER=False`` patch.
-
-    Opt in at module scope with
-    ``pytestmark = pytest.mark.usefixtures("disable_lazy_stt_install")``.
-    """
-    with patch("tools.transcription_tools._try_lazy_install_stt", return_value=False):
-        yield

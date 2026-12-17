@@ -114,23 +114,11 @@ def _patch_httpx_client(monkeypatch, response):
 # ---------------------------------------------------------------------------
 
 
-
-
 def test_resolve_provider_normalizes_xai_oauth_aliases():
     assert resolve_provider("xai-oauth") == "xai-oauth"
     assert resolve_provider("grok-oauth") == "xai-oauth"
     assert resolve_provider("x-ai-oauth") == "xai-oauth"
     assert resolve_provider("xai-grok-oauth") == "xai-oauth"
-
-
-# ---------------------------------------------------------------------------
-# JWT expiry detection
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Device-code flow
-# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
@@ -243,20 +231,6 @@ def test_resolve_xai_runtime_credentials_refreshes_expiring_token(tmp_path, monk
     creds = resolve_xai_oauth_runtime_credentials()
     assert called["count"] == 1
     assert creds["api_key"] == new_access
-
-
-# ---------------------------------------------------------------------------
-# Inference base-URL host guard (xai-oauth bearer leak protection)
-#
-# The xAI OAuth bearer is a high-value, long-lived SuperGrok credential.
-# ``XAI_BASE_URL`` / ``HERMES_XAI_BASE_URL`` are a credential-leak vector
-# unless the host is pinned to the xAI origin. These tests cover the
-# accept/reject matrix for `_xai_validate_inference_base_url` and confirm
-# the runtime resolver falls back to the default on rejection rather than
-# leaking the bearer to an attacker-controlled endpoint.
-# ---------------------------------------------------------------------------
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -383,8 +357,6 @@ def test_refresh_xai_oauth_pure_403_marked_tier_denied_not_relogin(monkeypatch):
     assert exc.value.relogin_required is False
 
 
-
-
 def test_xai_oauth_discovery_raises_typed_error_on_malformed_json(monkeypatch):
     """Discovery is a cold-start, one-time fetch.  If the response is HTTP
     200 with a non-JSON body (corporate proxy / captive portal returning
@@ -424,8 +396,6 @@ def test_refresh_xai_oauth_pure_rejects_non_https_token_endpoint(monkeypatch):
             "at", "rt", token_endpoint="http://auth.x.ai/oauth2/token"
         )
     assert exc.value.code == "xai_discovery_invalid"
-
-
 
 
 def test_refresh_xai_oauth_pure_accepts_apex_and_subdomain_endpoints(monkeypatch):
@@ -479,8 +449,6 @@ def test_xai_oauth_discovery_validates_endpoints(monkeypatch):
     with pytest.raises(AuthError) as exc:
         _xai_oauth_discovery()
     assert exc.value.code == "xai_discovery_invalid"
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -654,13 +622,6 @@ def test_login_xai_oauth_relogin_clears_suppression_and_reseeds(tmp_path, monkey
 
 
 # ---------------------------------------------------------------------------
-# Pool sync-back to singleton after refresh
-# ---------------------------------------------------------------------------
-
-
-
-
-# ---------------------------------------------------------------------------
 # Runtime provider routing
 # ---------------------------------------------------------------------------
 
@@ -680,8 +641,6 @@ def test_runtime_provider_uses_pool_entry_for_xai_oauth(tmp_path, monkeypatch):
     assert runtime["api_mode"] == "codex_responses"
     assert runtime["api_key"] == fresh
     assert runtime["base_url"] == DEFAULT_XAI_OAUTH_BASE_URL
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -790,65 +749,6 @@ def test_pool_manual_entry_does_not_sync_back_to_singleton(tmp_path, monkeypatch
     # Singleton must be untouched — manual refresh shouldn't leak across.
     assert tokens["access_token"] == singleton_at
     assert tokens["refresh_token"] == "rt-singleton"
-
-
-# ---------------------------------------------------------------------------
-# Auxiliary client routing
-# ---------------------------------------------------------------------------
-
-
-def test_auxiliary_client_routes_xai_oauth_through_responses_api(tmp_path, monkeypatch):
-    """Without explicit xai-oauth handling in ``resolve_provider_client``, an
-    xai-oauth main provider falls through to the generic ``oauth_external``
-    arm and returns ``(None, None)`` — silently re-routing every auxiliary
-    task (compression, curator, web extract, session search, ...) to
-    whatever Step-2 fallback chain the user has configured (OpenRouter,
-    Nous, etc.).  Users on xAI Grok OAuth would then see surprise charges
-    on those side providers for side tasks they thought were running on
-    their xAI subscription.
-
-    Pin the routing contract: ``resolve_provider_client("xai-oauth", model)``
-    must return a non-None client wrapping the xAI Responses API."""
-    from agent.auxiliary_client import (
-        CodexAuxiliaryClient,
-        resolve_provider_client,
-    )
-
-    hermes_home = tmp_path / "hermes"
-    fresh = _jwt_with_exp(int(time.time()) + 2 * 60 * 60)
-    _setup_hermes_auth(hermes_home, access_token=fresh)
-    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
-    monkeypatch.delenv("HERMES_XAI_BASE_URL", raising=False)
-    monkeypatch.delenv("XAI_BASE_URL", raising=False)
-
-    client, model = resolve_provider_client("xai-oauth", model="grok-4")
-    assert client is not None, (
-        "xai-oauth must route to a Responses-API client; falling through to "
-        "the generic oauth_external branch silently swaps providers for "
-        "every auxiliary task."
-    )
-    assert isinstance(client, CodexAuxiliaryClient)
-    assert model == "grok-4"
-    # The wrapper preserves base_url + api_key so async wrappers and cache
-    # eviction can introspect them.  Pin both to the live xAI runtime.
-    assert str(client.base_url).rstrip("/") == DEFAULT_XAI_OAUTH_BASE_URL
-    assert client.api_key == fresh
-
-
-def test_auxiliary_client_xai_oauth_requires_explicit_model(tmp_path, monkeypatch):
-    """xAI's Responses API has no safe "cheap aux model" default —
-    pinning one would silently rot the same way Codex's did.  Callers
-    must pass an explicit model (auxiliary.<task>.model in config.yaml)."""
-    from agent.auxiliary_client import resolve_provider_client
-
-    hermes_home = tmp_path / "hermes"
-    fresh = _jwt_with_exp(int(time.time()) + 2 * 60 * 60)
-    _setup_hermes_auth(hermes_home, access_token=fresh)
-    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
-
-    client, model = resolve_provider_client("xai-oauth", model=None)
-    assert client is None
-    assert model is None
 
 
 # ---------------------------------------------------------------------------

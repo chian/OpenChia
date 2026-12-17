@@ -4,7 +4,6 @@ import json
 import os
 import subprocess
 import sys
-import threading
 from pathlib import Path
 from unittest.mock import patch
 
@@ -146,64 +145,6 @@ def test_force_prefix_is_not_plugin_passthrough(child_env, monkeypatch, builder,
         assert "AUXILIARY_VISION_API_KEY" not in factories[builder]()
 
 
-@pytest.mark.parametrize("managed,platform,allowed", [(True, "telegram", True), (False, "buzz", True), (False, "telegram", False)])
-@pytest.mark.parametrize("scope", [None, {"BUZZ_PRIVATE_KEY": "fake-scoped"}])
-def test_buzz_context_and_plain_process_value(child_env, monkeypatch, managed, platform, allowed, scope):
-    from agent import secret_scope as ss
-    from gateway.session_context import _SESSION_PLATFORM
-    from tools.code_execution_env import _scrub_child_env
-    from tools.env_passthrough import register_env_passthrough, is_env_passthrough
-    buzz = {"BUZZ_PRIVATE_KEY": "fake-process", "BUZZ_AUTH_TAG": "fake-tag", "BUZZ_RELAY_URL": "fake-relay"}
-    for k, v in buzz.items():
-        monkeypatch.setenv(k, v)
-    if managed:
-        monkeypatch.setenv("BUZZ_MANAGED_AGENT", "1")
-    platform_token = _SESSION_PLATFORM.set(platform)
-    ss.set_multiplex_active(True)
-    scope_token = ss.set_secret_scope(scope) if scope is not None else None
-    try:
-        register_env_passthrough(buzz)
-        assert not any(is_env_passthrough(k) for k in buzz)
-        for result in (local._make_run_env({}), local._sanitize_subprocess_env(dict(os.environ))):
-            assert {k: result.get(k) for k in buzz} == (buzz if allowed else dict.fromkeys(buzz))
-        for result in (local.hermes_subprocess_env(), _scrub_child_env(os.environ)):
-            assert not set(buzz) & result.keys()
-    finally:
-        if scope_token is not None:
-            ss.reset_secret_scope(scope_token)
-        ss.set_multiplex_active(False)
-        _SESSION_PLATFORM.reset(platform_token)
-
-
-@pytest.mark.platforms("linux", "macos", "windows")
-@pytest.mark.parametrize("first_platform,first_value", [("buzz", "fake-profile-a"), ("telegram", None)], ids=["buzz", "other"])
-def test_buzz_secret_never_reaches_second_profile_via_snapshot(child_env, monkeypatch, first_platform, first_value):
-    from agent import secret_scope as ss
-    from gateway.session_context import _SESSION_PLATFORM
-    monkeypatch.setenv("BUZZ_PRIVATE_KEY", "fake-profile-a")
-    ss.set_multiplex_active(True)
-    platform = _SESSION_PLATFORM.set(first_platform)
-    env = None
-    try:
-        env = local.LocalEnvironment(cwd=str(child_env), timeout=30)
-        snap = Path(env._snapshot_path)
-        assert snap.exists()
-        assert "BUZZ_PRIVATE_KEY" not in snap.read_text(encoding="utf-8")
-        assert observe_terminal(env, ["BUZZ_PRIVATE_KEY"]) == {"BUZZ_PRIVATE_KEY": first_value}
-        assert "fake-profile-a" not in snap.read_text(encoding="utf-8")
-        monkeypatch.delenv("BUZZ_PRIVATE_KEY")
-        _SESSION_PLATFORM.reset(platform)
-        platform = _SESSION_PLATFORM.set("telegram")
-        assert observe_terminal(env, ["BUZZ_PRIVATE_KEY"]) == {"BUZZ_PRIVATE_KEY": None}
-        assert "BUZZ_PRIVATE_KEY" in env._snapshot_passthrough_names
-        assert "BUZZ_PRIVATE_KEY" not in snap.read_text(encoding="utf-8")
-    finally:
-        if env is not None:
-            env.cleanup()
-        _SESSION_PLATFORM.reset(platform)
-        ss.set_multiplex_active(False)
-
-
 @pytest.mark.parametrize("scoped,expected", [({"SERVICE_TOKEN": "fake-routed"}, "fake-routed"), ({}, None)])
 def test_profile_passthrough_in_terminal_child(child_env, monkeypatch, scoped, expected):
     from agent import secret_scope as ss
@@ -254,46 +195,6 @@ def test_pythonpath_descendants_are_not_owned():
     env = {"PYTHONPATH": os.pathsep.join(entries)}
     pp._strip_hermes_owned_pythonpath(env)
     assert env["PYTHONPATH"].split(os.pathsep) == entries
-
-
-@pytest.mark.platforms("linux", "macos", "windows")
-@pytest.mark.parametrize("link_at", ["home", "repo", "unrelated"])
-@pytest.mark.parametrize("profile", [False, True])
-def test_launcher_alias_provenance(child_env, monkeypatch, link_at, profile):
-    from openchia_cli.gateway_windows import _preserve_hermes_home_path
-    from openchia_cli.profiles import resolve_profile_env
-    physical_home = child_env / "physical-home"
-    physical_root = physical_home / "hermes-agent"
-    physical_root.mkdir(parents=True)
-    configured = child_env / "configured-home"
-    if link_at == "home":
-        _make_directory_link(configured, physical_home)
-    else:
-        configured.mkdir()
-        if link_at == "repo":
-            _make_directory_link(configured / "hermes-agent", physical_root)
-        else:
-            (configured / "hermes-agent").mkdir()
-    (configured / "profiles/coder").mkdir(parents=True)
-    (configured / "profiles/coder/config.yaml").write_text("{}\n", encoding="utf-8")
-    unrelated = child_env / "user-tools/hermes-agent"
-    unrelated.mkdir(parents=True)
-    lexical_root = configured / "hermes-agent"
-    monkeypatch.setenv("HERMES_HOME", str(configured))
-    assert Path(resolve_profile_env("default")) == configured
-    assert Path(resolve_profile_env("coder")) == configured / "profiles/coder"
-    if link_at == "home":
-        assert Path(_preserve_hermes_home_path(physical_root)) == lexical_root
-    active_home = configured / "profiles/coder" if profile else configured
-    aliases = pp._build_hermes_repo_root_aliases(physical_root.resolve(), physical_root, active_home)
-    monkeypatch.setattr(local, "_hermes_repo_root_aliases", aliases)
-    nested = lexical_root / "user-data"
-    entries = [str(lexical_root), str(nested), str(unrelated), str(active_home / "not-the-repo")]
-    env = {"PYTHONPATH": os.pathsep.join(entries)}
-    pp._strip_hermes_owned_pythonpath(env)
-    assert env["PYTHONPATH"].split(os.pathsep) == (entries if link_at == "unrelated" else entries[1:])
-    if profile:
-        assert active_home / "hermes-agent" not in aliases
 
 
 @pytest.mark.parametrize("has_facts", [True, False])
@@ -549,131 +450,6 @@ class TestNativeEnvironmentContracts:
         assert venv_sp not in entries
         assert "/home/user/my-lib" in entries
 
-    def test_scrub_child_env_strips_hermes_venv_pythonpath(self):
-        """execute_code's _scrub_child_env path: after scrubbing, Hermes venv
-        site-packages entries should be stripped when
-        _strip_hermes_owned_pythonpath is applied (as the spawn path does),
-        while user entries (even for another Python version) are preserved.
-        """
-        from tools.code_execution_env import _scrub_child_env
-        from tools.environments.local_pythonpath import _strip_hermes_owned_pythonpath
-
-        venv_sp = str(_running_venv_site_packages())
-        other_sp = "/opt/other-venv/lib/python3.99/site-packages"
-        source = {
-            "PATH": "/usr/bin",
-            "HOME": "/home/user",
-            "PYTHONPATH": os.pathsep.join([venv_sp, other_sp, "/home/user/my-lib"]),
-        }
-        scrubbed = _scrub_child_env(source)
-        # The scrubber passes PYTHONPATH through (it's in _SAFE_ENV_PREFIXES).
-        assert "PYTHONPATH" in scrubbed
-        # Now apply the selective strip (as the spawn path does).
-        _strip_hermes_owned_pythonpath(scrubbed)
-        pp = scrubbed.get("PYTHONPATH", "")
-        entries = pp.split(os.pathsep) if pp else []
-        assert venv_sp not in entries
-        assert other_sp in entries
-        assert "/home/user/my-lib" in entries
-
-    @pytest.mark.parametrize("same_env", [True, False])
-    def test_execute_code_composition_strips_inherited_hermes_entries(self, same_env):
-        """Integration: execute_code's real spawn path composes a clean PYTHONPATH.
-
-        Seeds a contaminated inherited PYTHONPATH (Hermes repo root + Hermes
-        venv site-packages + user entries) through os.environ and drives
-        execute_code all the way to Popen.  Proves the #84500 conditional
-        composition and the #82581 selective strip compose correctly:
-
-        * inherited Hermes venv site-packages never survive into the sandbox;
-        * the staging tmpdir stays the first entry;
-        * the repo root is deliberately re-added exactly once for a same-env
-          child (the single occurrence proves the inherited copy was stripped
-          first) and stays absent for an external-environment child;
-        * user entries survive after the controlled entries.
-        """
-        import tools.code_execution_tool as cet
-        from tools.code_execution_tool import execute_code
-
-        def _mock_handle_function_call(function_name, function_args, task_id=None, user_task=None):
-            return '{"output": "mock", "exit_code": 0}'
-
-        hermes_root = str(Path(cet.__file__).resolve().parents[1])
-        venv_sp = str(_running_venv_site_packages())
-        user_a = "/home/user/my-lib"
-        user_b = "/opt/project/lib"
-        captured = {}
-
-        def _fake_popen(cmd, **kwargs):
-            captured["env"] = kwargs.get("env", {})
-            captured["staging"] = os.path.dirname(cmd[1])
-            proc = MagicMock()
-            # The kernel's reader threads drain with read1(); a bare MagicMock never returns
-            # EOF there, so the stderr thread spins forever appending mocks (a 1 GB/min leak
-            # that outlived the test and OOM-killed the worker five times).
-            proc.stdout.read.return_value = b""
-            proc.stdout.read1.return_value = b""
-            proc.stderr.read.return_value = b""
-            proc.stderr.read1.return_value = b""
-            proc.wait.return_value = 0
-            proc.returncode = 0
-            proc.poll.return_value = 0
-            return proc
-
-        with patch("tools.code_execution_tool._load_config",
-                   return_value={"mode": "strict"}), \
-             patch("model_tools.handle_function_call",
-                   side_effect=_mock_handle_function_call), \
-             patch("tools.code_execution_env._uses_hermes_python_environment",
-                   return_value=same_env), \
-             patch("subprocess.Popen", side_effect=_fake_popen), \
-             patch.dict(os.environ, {
-                 "PYTHONPATH": os.pathsep.join(
-                     [hermes_root, venv_sp, user_a, user_b]),
-             }):
-            execute_code(code="pass", task_id="test-int", enabled_tools=[])
-
-        assert "PYTHONPATH" in captured["env"], \
-            "execute_code never reached Popen"
-        parts = captured["env"]["PYTHONPATH"].split(os.pathsep)
-        # Windows path comparison is case-insensitive: the inherited entries
-        # and the re-added repo root can carry a different case than the
-        # resolve()/abspath()-derived spellings used in this test (e.g. a
-        # launcher-written lowercase PYTHONPATH).  Normalize with
-        # os.path.normcase so a case-only difference never fails the
-        # composition contract (identity on POSIX).
-        norm_parts = [os.path.normcase(p) for p in parts]
-        norm_staging = os.path.normcase(captured["staging"])
-        norm_root = os.path.normcase(hermes_root)
-        norm_venv = os.path.normcase(venv_sp)
-        norm_user_a = os.path.normcase(user_a)
-        norm_user_b = os.path.normcase(user_b)
-        assert norm_parts[0] == norm_staging, \
-            "staging tmpdir must be the first PYTHONPATH entry"
-        assert norm_venv not in norm_parts, \
-            "inherited Hermes venv site-packages must be stripped"
-        assert norm_user_a in norm_parts and norm_user_b in norm_parts, \
-            "user PYTHONPATH entries must survive"
-        assert norm_parts.index(norm_user_a) > norm_parts.index(norm_staging), \
-            "user entries must come after the staging tmpdir"
-        if same_env:
-            assert norm_parts.count(norm_root) == 1, \
-                "repo root must be re-added exactly once for a same-env child"
-            assert norm_parts.index(norm_user_a) > norm_parts.index(norm_root), \
-                "user entries must come after the re-added repo root"
-        else:
-            assert norm_root not in norm_parts, \
-                "repo root must stay absent for an external-env child"
-        # The fake streams must hit EOF: the kernel's reader threads consume
-        # ``read1()``, and an unconfigured MagicMock there is a truthy value
-        # forever — the stderr reader spins after the test returns, growing
-        # the pytest process by hundreds of MB per second (#115912).
-        for thread in threading.enumerate():
-            if "_reader" in thread.name:
-                thread.join(timeout=2)
-                assert not thread.is_alive(), \
-                    f"{thread.name} is still spinning on the fake kernel stream"
-
 
     def test_repo_root_direct_child_preserved(self):
         """A direct child of the repo root (depth=1) is PRESERVED.
@@ -702,94 +478,6 @@ class TestNativeEnvironmentContracts:
         entries = pp.split(os.pathsep) if pp else []
         assert direct_child in entries
         assert "/home/user/my-lib" in entries
-
-    def test_configured_home_alias_matches_launcher_output(self, tmp_path, monkeypatch):
-        """The real producer spelling is derived and consumed end to end."""
-        import tools.environments.local as local
-        from tools.environments import local_pythonpath
-        from openchia_cli.gateway_windows import _preserve_hermes_home_path
-
-        physical_home = tmp_path / "physical-home"
-        physical_root = _physical_repo_root(tmp_path)
-        configured_home = tmp_path / "configured-home"
-        try:
-            _make_directory_link(configured_home, physical_home)
-        except OSError as exc:
-            pytest.skip(f"directory link unavailable on this host: {exc}")
-        monkeypatch.setenv("HERMES_HOME", str(configured_home))
-
-        launcher_entry = Path(_preserve_hermes_home_path(physical_root))
-        aliases = local_pythonpath._build_hermes_repo_root_aliases(
-            physical_root.resolve(),
-            physical_root,
-            configured_home,
-        )
-
-        assert launcher_entry == configured_home / "hermes-agent"
-        assert launcher_entry in aliases
-
-        monkeypatch.setattr(local, "_hermes_repo_root_aliases", aliases)
-        nested_user_path = launcher_entry / "user-data"
-        env = {
-            "PYTHONPATH": os.pathsep.join([
-                str(launcher_entry),
-                str(nested_user_path),
-                "/home/user/my-lib",
-            ])
-        }
-        local_pythonpath._strip_hermes_owned_pythonpath(env)
-
-        assert env["PYTHONPATH"].split(os.pathsep) == [
-            str(nested_user_path),
-            "/home/user/my-lib",
-        ]
-
-    def test_profile_rehome_keeps_junction_lexical_alias(self, tmp_path, monkeypatch):
-        """Profile re-home must not lose the launcher's lexical repo-root spelling.
-
-        The desktop/CLI spawn children with HERMES_HOME and PYTHONPATH in the
-        configured (junction) spelling, but --profile / sticky active_profile
-        re-home HERMES_HOME through resolve_profile_env() before the
-        sanitizer loads.  Regression (junction + profile re-home): the alias
-        builder must still recover the lexical root so the inherited lexical
-        repo-root entry is stripped.
-        """
-        import tools.environments.local as local
-        from tools.environments import local_pythonpath
-        from openchia_cli.profiles import resolve_profile_env
-
-        physical_home = tmp_path / "physical-home"
-        physical_root = physical_home / "hermes-agent"
-        physical_root.mkdir(parents=True)
-        (physical_home / "profiles" / "coder").mkdir(parents=True)
-        (physical_home / "profiles" / "coder" / "config.yaml").write_text("{}\n")  # identity marker
-        configured_home = tmp_path / "configured-home"
-        try:
-            _make_directory_link(configured_home, physical_home)
-        except OSError as exc:
-            pytest.skip(f"directory link unavailable on this host: {exc}")
-
-        # Launcher contract: the configured spelling is the env and the root.
-        monkeypatch.setenv("HERMES_HOME", str(configured_home))
-        lexical_root = configured_home / "hermes-agent"
-
-        # Profile re-home keeps the configured spelling (physically identical
-        # through the link; lexically the launcher spelling is preserved).
-        assert Path(resolve_profile_env("default")) == configured_home
-        assert Path(resolve_profile_env("coder")) == configured_home / "profiles" / "coder"
-
-        # The sanitizer now runs under the re-homed (profile) HERMES_HOME.
-        aliases = local_pythonpath._build_hermes_repo_root_aliases(
-            physical_root.resolve(),
-            physical_root,
-            configured_home / "profiles" / "coder",
-        )
-        assert any(local_pythonpath._same_path(a, lexical_root) for a in aliases)
-
-        monkeypatch.setattr(local, "_hermes_repo_root_aliases", aliases)
-        env = {"PYTHONPATH": os.pathsep.join([str(lexical_root), "/home/user/my-lib"])}
-        local_pythonpath._strip_hermes_owned_pythonpath(env)
-        assert env["PYTHONPATH"].split(os.pathsep) == ["/home/user/my-lib"]
 
 
     def test_repo_level_junction_recovers_lexical_alias(self, tmp_path, monkeypatch):
@@ -927,9 +615,6 @@ class TestNativeEnvironmentContracts:
         ]), "VIRTUAL_ENV": str(lexical_venv)}
         local_pythonpath._strip_hermes_owned_pythonpath(env)
         assert env["PYTHONPATH"].split(os.pathsep) == ["/home/user/my-lib"]
-
-
-
 
 
 class TestPythonhomeSanitized:
@@ -1188,7 +873,6 @@ class TestSanePathIncludesHomebrew:
         local_mod._HERMES_BIN_DIR = None  # resolved -> no dir to inject
         yield
         local_mod._HERMES_BIN_DIR = saved
-
 
 
     def test_make_run_env_appends_homebrew_on_minimal_path(self, monkeypatch):

@@ -44,7 +44,7 @@ import gpal.run
 from gpal.config import COMMAND_SECONDS, ConfigError, settings_from, terminal_from
 from gpal.run import RESULT, STATE, recorded_run, run_task
 from hermes_constants import get_hermes_home
-from method_loop.episode_folder_run import supplied
+from episode_runtime.episode_folder_run import supplied
 
 NUMBERS = 4
 TASK = f"Write the numbers from 1 to {NUMBERS} into numbers.txt, one a line."

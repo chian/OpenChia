@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
 from pathlib import Path
 
 from openchia_cli.steward import UPDATE_MECHANISMS
@@ -101,8 +100,6 @@ def publish_launchers(project_root: Path, *, create: bool = True) -> None:
 
 def sync(project_root: Path | None = None, *, check: bool = False) -> dict:
     """Report or sync dependencies. A malformed install stamp is a build error."""
-    from openchia_cli.update_stage import publish_stage
-
     root = Path(project_root) if project_root is not None else _project_root()
     if _is_sealed(root):
         return {"state": "sealed", "ok": True}
@@ -117,7 +114,6 @@ def sync(project_root: Path | None = None, *, check: bool = False) -> dict:
             return {"state": "current", "ok": True}
         if check:
             return {"state": "would-sync", "ok": True}
-        publish_stage("Updating Python dependencies")
         refuse_foreign_owned_venv(root)
         pm.sync_venv(explicit=True, project_root=root, evict_incompatible_plugins=True)
         collect_superseded_generations(root)
@@ -152,32 +148,8 @@ def collect_superseded_generations(project_root: Path) -> None:
 
 
 #: Answered from the tree alone; a metadata query must never wait on (or fail with)
-#: a network-bound source-update completion.
+#: a network-bound dependency sync.
 _METADATA_FLAGS = frozenset({"-h", "--help", "-V", "--version"})
-
-
-def completion_pending_path(project_root: Path) -> Path:
-    """Marker for a source update whose dependency sync committed but whose tail
-    (launchers, products, maintenance) has not finished.
-
-    Lives beside PM's facts, not in the checkout: it is per-install state, and a
-    root-level file would trip the ZIP updater's dirty-tree check.
-    """
-    from pm.environments import install_state_dir
-
-    return install_state_dir(project_root) / "source-completion-pending"
-
-
-def arm_completion(project_root: Path) -> Path:
-    """Persist the tail obligation before selecting a new dependency generation."""
-    pending = completion_pending_path(project_root)
-    pending.parent.mkdir(parents=True, exist_ok=True)
-    pending.write_text("source update tail not finished\n", encoding="utf-8")
-    return pending
-
-
-def clear_completion(project_root: Path) -> None:
-    completion_pending_path(project_root).unlink(missing_ok=True)
 
 
 def refuse_foreign_owned_venv(project_root: Path) -> None:
@@ -212,18 +184,13 @@ def refuse_foreign_owned_venv(project_root: Path) -> None:
 
 
 def prepare_launch(project_root: Path, argv: list[str]) -> Path | None:
-    """Finish a self-managed source update before importing app dependencies.
+    """Bring a self-managed checkout's dependencies current before importing app dependencies.
 
-    PM's successful input stamp signals a finished dependency sync; the
-    ``source-completion-pending`` marker signals the tail still owed after it,
-    so a tail that failed is retried on the next launch WITHOUT rebuilding
-    dependencies that are already current. Old updaters need not write a
-    marker (and cannot accidentally clear this obligation).
     Return the store interpreter when this process must restart cleanly.
     """
     import os
     import sys
-    from openchia_cli._parser import command_argv
+    from openchia_cli._early_recovery import command_argv
     from openchia_cli.steward import read_install_stamp
 
     root = Path(project_root).resolve()
@@ -233,46 +200,21 @@ def prepare_launch(project_root: Path, argv: list[str]) -> Path | None:
             or not (root / ".git").exists()
             or not (root / "pyproject.toml").is_file()):
         return None
-    stamp = read_install_stamp(root)
-    if not stamp:
-        from openchia_cli.post_update import step_adopt_blessed_checkout
-
-        step_adopt_blessed_checkout(root)
-        stamp = read_install_stamp(root)
-    if stamp.get("updateMechanism") != "self":
+    if read_install_stamp(root).get("updateMechanism") != "self":
         return None  # Developer checkouts and packaged runtimes retain their owner.
 
     import pm
     from openchia_cli._launchers import resolve_store_python
-    from openchia_cli.update_lock import UpdateLock, read_live_update
 
     current = pm.venv_is_current(project_root=root)
-    pending = completion_pending_path(root)
-    if not current or pending.is_file():
-        lock = UpdateLock()
-        if not lock.acquire():
-            raise RuntimeError("an update is still running; wait for it to exit, then relaunch Hermes")
-        try:
-            # The tail imports the application, whose entry point runs this very function:
-            # under the launching process's own claim (its pid is our ancestor) we ARE that
-            # tail and owe nothing — without this, a pending marker recurses forever.
-            if not lock.acquired and read_live_update() is not None:
-                if current:
-                    return None
-                # A process the update spawns before its dependencies are current (a restarted
-                # gateway) would boot on a tree built for another interpreter. Sync — never the
-                # tail, which is the updater's — then relaunch below into a current install.
-                _sync_source_dependencies(root, arm=False)
-                if not pm.venv_is_current(project_root=root):
-                    # Relaunching would land back here and sync again, forever.
-                    raise RuntimeError("dependency sync left this install out of date")
-            else:
-                _finish_source_update(root, current=current, pending=pending)
-        finally:
-            lock.release()
+    if not current:
+        _sync_source_dependencies(root)
+        if not pm.venv_is_current(project_root=root):
+            # Relaunching would land back here and sync again, forever.
+            raise RuntimeError("dependency sync left this install out of date")
     python = resolve_store_python(root)
     if python is None:
-        raise RuntimeError("source update has no managed Python; run `hermes pm install`")
+        raise RuntimeError("this install has no managed Python; run `hermes pm install`")
     # Lexical identity, never resolve(): PM spells the store path through
     # HERMES_HOME (which may carry '..') while sys.executable arrives
     # normalized, so a raw compare re-execs every child forever (#122513). A
@@ -285,73 +227,25 @@ def prepare_launch(project_root: Path, argv: list[str]) -> Path | None:
     return None
 
 
-def _finish_source_update(root: Path, *, current: bool, pending: Path) -> None:
-    """Sync dependencies when they are stale, then run the tail the marker still owes."""
-    import sys
-    from openchia_cli._early_recovery import _marker_owner_is_live
-    from pm.environments import activation_environment
-
-    if not current:
-        # Existing markers guard liveness, never create the completion obligation.
-        # Current post-sync verification children can boot under a live updater.
-        legacy_markers = (root / ".update-incomplete", root / ".lazy-refresh-incomplete")
-        if any(_marker_owner_is_live(marker) for marker in legacy_markers):
-            raise RuntimeError("an update is still running; wait for it to exit, then relaunch Hermes")
-        print("hermes: completing source-update dependencies...", file=sys.stderr, flush=True)
-        _sync_source_dependencies(root, arm=True)
-    else:
-        print("hermes: finishing an interrupted source update...", file=sys.stderr, flush=True)
-    # Sync commits the dependency generation, but a source update also owes
-    # the product builds and the post-build maintenance -- the tail every
-    # install and finished update shares (openchia_cli/source_completion.py).
-    # Those builds need PM's selected interpreter with its dependencies
-    # activated, so hand that file THIS interpreter and let it re-exec
-    # itself, exactly as the installers do.
-    desktop_app = root / "apps/desktop"
-    desktop = ((desktop_app / "dist/index.html").is_file()
-               or any((desktop_app / "release").glob("*")))
-    # The tail's progress lines go to stderr: this is an automatic repair in
-    # front of whatever command the user ran, and that command may be
-    # emitting machine-readable stdout (a JSON probe, a piped query).
-    code = subprocess.call(
-        [sys.executable, "-I", "-B", "-u",
-         str(root / "openchia_cli/source_completion.py"),
-         "--source", str(root), "--finish-update",
-         *(("--desktop",) if desktop else ())],
-        cwd=root, env=activation_environment(root), stdout=sys.__stderr__,
-    )
-    if code != 0:
-        raise RuntimeError(
-            "source update completion failed; run `hermes update` to finish it"
-        )
-    clear_completion(root)
-
-
-def _sync_source_dependencies(root: Path, *, arm: bool) -> None:
-    """Commit the tree's dependency generation; *arm* also owes the tail afterwards."""
+def _sync_source_dependencies(root: Path) -> None:
+    """Commit the tree's dependency generation."""
     import sys
     import pm
     from pm.client import ensure_tools_for_sync
     from pm.environments import runtime_facts_path
     from pm.extras import legacy_selection
 
-    if not arm:
-        print("hermes: preparing dependencies for this update...", file=sys.stderr, flush=True)
+    print("hermes: bringing dependencies up to date...", file=sys.stderr, flush=True)
     refuse_foreign_owned_venv(root)
-    if arm:
-        # Owed from before the sync commits: a crash between the commit and the
-        # tail must leave the tail, not a "current" install with nothing built.
-        arm_completion(root)
     # Main-era installs have no PM ledger; carry what their venv held.
     # Established PM installs retain their recorded extras and plugin union instead.
     extras = legacy_selection(root) if not runtime_facts_path(root).is_file() else None
-    # Same order as `hermes update`: an interrupted update or a hand-run
-    # `git pull` leaves this tree's lockfile ahead of the installed tools.
+    # A hand-run `git pull` leaves this tree's lockfile ahead of the installed tools.
     ensure_tools_for_sync()
     pm.sync_venv(extras, explicit=True, project_root=root, evict_incompatible_plugins=True)
     collect_superseded_generations(root)
-    # These can predate the swap. Once PM commits the replacement they
-    # must not make early recovery immediately rebuild it a second time.
+    # Markers an interrupted older update left; once PM commits the replacement
+    # they must not make early recovery immediately rebuild it a second time.
     for name in (".update-incomplete", ".lazy-refresh-incomplete"):
         (root / name).unlink(missing_ok=True)
 

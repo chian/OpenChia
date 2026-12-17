@@ -20,7 +20,7 @@ from gpal.episodic_workflow.episode_support import scripted_goes as scripting
 from gpal.episodic_workflow.episode_support.model_asking import Rejection
 from gpal.episodic_workflow.root.design_child import task as design_task
 from gpal.episodic_workflow.root.design_child.yield_estimator import ACTIONS, actions
-from method_loop.episode_folder import loaded
+from episode_runtime.episode_folder import loaded
 from tests.gpal.episode_support.test_example_lookup import _card, register
 from tests.gpal.test_design_child import ALL_MET, DESIGN_CHILD_FOLDER, READ, TINY, _message, _write, design, designing, shown_section  # noqa: F401
 
@@ -69,7 +69,9 @@ def test_a_lookup_go_makes_one_call_and_the_next_go_is_shown_the_like_example_fi
     assert shown.index("errors_of_tokenizers") < shown.index("lines_with_word")
     assert "errors_of_tokenizers/task.py" in shown and LIKE["shown_by"] in shown
     tried = shown_section(designing.service.chooser_saw[-1], "WHAT YOU HAVE TRIED")
-    assert "lookup that brought back errors_of_tokenizers, lines_with_word: once; asked about 'the error of each tokenizer" in tried
+    # The line names the examples brought back, then how many lessons of the library came with them, if any did.
+    [line] = [line for line in tried.splitlines() if "lookup that brought back errors_of_tokenizers, lines_with_word" in line]
+    assert ": once; asked about 'the error of each tokenizer" in line
 
 
 def test_with_no_example_registered_the_lookup_says_so_and_does_not_fail(designing, examples):

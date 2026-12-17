@@ -262,25 +262,6 @@ if [ "$os" != win32 ]; then
 fi
 
 # ============================================================================
-# Seed bundled skills into ~/.hermes/skills/
-# ============================================================================
-
-HERMES_SKILLS_DIR="${HERMES_HOME:-$HOME/.hermes}/skills"
-mkdir -p "$HERMES_SKILLS_DIR"
-
-echo ""
-echo "Syncing bundled skills into the OpenChia runtime ..."
-if "$boot_py" -m tools.skills_sync 2>/dev/null; then
-    echo -e "${GREEN}✓${NC} Skills synced"
-else
-    # Fallback: copy if sync script fails (missing deps, etc.)
-    if [ -d "$SCRIPT_DIR/skills" ]; then
-        cp -rn "$SCRIPT_DIR/skills/"* "$HERMES_SKILLS_DIR/" 2>/dev/null || true
-        echo -e "${GREEN}✓${NC} Skills copied"
-    fi
-fi
-
-# ============================================================================
 # Done
 # ============================================================================
 
@@ -292,9 +273,13 @@ echo ""
 echo "  1. Activate the dev environment (venv-style, in THIS shell):"
 echo "     source ./activate"
 echo ""
-echo "  2. Start an OpenChia Duet:"
+echo "  2. Open the OpenChia conversation, where everything acts on Episodes:"
 echo "     openchia"
 echo ""
-echo "Environment command:"
+echo "  Or run GPAL on a task with no human in the loop:"
+echo "     python -m gpal --task-file F --out DIR"
+echo ""
+echo "Environment commands:"
+echo "  hermes pm <command>   # PM: lock, install, repair, doctor (dependencies only)"
 echo "  deactivate            # Undo the activation (restore PATH etc.)"
 echo ""

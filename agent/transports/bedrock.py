@@ -1,7 +1,7 @@
 """AWS Bedrock Converse API transport.
 
 Delegates format conversion to agent/bedrock_adapter.py. Bedrock uses its own
-boto3 client, so client construction and calls stay on AIAgent.
+boto3 client, built by the run's model transport (llm_call_library.provider_transport).
 """
 
 from typing import Any, Dict, List, Optional

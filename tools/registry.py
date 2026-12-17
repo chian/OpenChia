@@ -240,15 +240,9 @@ _CHECK_FN_FAILURE_GRACE_SECONDS = 60.0
 _CHECK_FN_CACHE_MAX = 512
 _check_fn_cache: Dict[tuple[Callable, Optional[str]], tuple[float, bool]] = {}
 _check_fn_last_good: Dict[tuple[Callable, Optional[str]], float] = {}
-_check_fn_ever_good: Set[tuple[Callable, Optional[str]]] = set()  # probes that admitted tools this process
-_check_fn_core_drop_warned: Set[tuple[Callable, Optional[str]]] = set()  # once-per-process WARNING gate
 _check_fn_cache_lock = threading.Lock()
 CHECK_FN_CACHE_BYPASS = ""
 _NO_CACHE_CHECK_FNS: Set[Callable] = set()
-_BROWSER_IDENTITY_KEYS = (
-    "HERMES_SESSION_ID",
-    "HERMES_BROWSER_CONTROL_PRINCIPAL",
-    "HERMES_BROWSER_CONTROL_TRANSPORT_FAMILY")
 
 
 def no_cache_check_fn(fn: Callable) -> Callable:
@@ -274,23 +268,9 @@ def _prune_check_fn_caches(now: float) -> None:
 
 
 def check_fn_cache_scope() -> Optional[str]:
-    """Return the active profile key when availability is profile-scoped. Browser-controller
-    availability is request-bound (changes on every attach/detach), so a fully bound
-    browser-control request bypasses this cache AND model_tools' outer definition cache (same
-    sentinel) — one Browser session's live tools must not leak into another. Single-profile
-    processes keep the process-wide cache; a multiplex gateway installs a Hermes-home override
-    per profile turn, so the canonical profile key is the boundary."""
-    try:
-        from gateway.session_context import get_session_env
-        if all(str(get_session_env(k, "") or "").strip() for k in _BROWSER_IDENTITY_KEYS):
-            # api_server binds a server-derived principal + transport family on EVERY request, so
-            # identity-present != controller-attached; only bypass when the extension-control
-            # feature is actually on (#79047).
-            from gateway.browser_control_broker import browser_control_enabled
-            if browser_control_enabled():
-                return CHECK_FN_CACHE_BYPASS
-    except Exception:
-        pass
+    """Return the active profile key when availability is profile-scoped. Single-profile
+    processes keep the process-wide cache; a routed profile installs a Hermes-home override,
+    so the canonical profile key is the boundary."""
     try:
         from agent.secret_scope import serves_routed_profile
         from hermes_constants import get_hermes_home_override
@@ -357,13 +337,10 @@ def _check_fn_cached(fn: Callable) -> bool:
         # ``exc_info=True`` would resolve to nothing): a check_fn that raises is a bug in the probe
         # or its resolver, and a bare "raised" verdict reads as "nothing configured" (#87950).
         value, outcome, exc_info = False, "raised", exc
-    # Resolved outside the cache lock: the registry snapshot takes its own lock.
-    core_dropped = sorted(_core_tools_gated_by(fn)) if not value else []
     with _check_fn_cache_lock:
         _prune_check_fn_caches(now)
         if value:
             _check_fn_last_good[cache_key] = now
-            _check_fn_ever_good.add(cache_key)
             _check_fn_cache[cache_key] = (now, True)
             return True
         last_good = _check_fn_last_good.get(cache_key)
@@ -377,35 +354,12 @@ def _check_fn_cached(fn: Callable) -> bool:
 
         # No recent success (or grace expired) — honor the failure. A False verdict is the
         # expected state for optional, unconfigured toolsets; only a raised probe is actionable.
-        # Core (non-deferrable) tools are the exception when they were available earlier in
-        # this process and the probe now fails: dropped, they leave neither the schema nor the
-        # tool_search catalog, so the model's "no such tool" is accurate and nothing points at
-        # the probe. That regression is a WARNING once per probe per process (#112649). A core
-        # tool whose probe never succeeded (browser, image_gen, HA unconfigured on a stock home)
-        # is the expected state and keeps the INFO verdict.
-        if core_dropped and cache_key in _check_fn_ever_good and cache_key not in _check_fn_core_drop_warned:
-            _check_fn_core_drop_warned.add(cache_key)
-            logger.warning(
-                "check_fn %s %s; previously available core tool(s) %s dropped (non-deferrable, "
-                "so not searchable either); dependent tools will be unavailable this turn",
-                _fn_label(fn), outcome, ", ".join(core_dropped), exc_info=exc_info)
-        else:
-            log = logger.warning if exc_info else logger.info
-            log(
-                "check_fn %s %s; dependent tools will be unavailable this turn", _fn_label(fn), outcome,
-                exc_info=exc_info)
+        log = logger.warning if exc_info else logger.info
+        log(
+            "check_fn %s %s; dependent tools will be unavailable this turn", _fn_label(fn), outcome,
+            exc_info=exc_info)
         _check_fn_cache[cache_key] = (now, False)
         return False
-
-
-def _core_tools_gated_by(fn: Callable) -> Set[str]:
-    """Names of ``_HERMES_CORE_TOOLS`` members whose registered ``check_fn`` is *fn*."""
-    try:
-        from toolsets import _HERMES_CORE_TOOLS
-        core = frozenset(_HERMES_CORE_TOOLS)
-    except Exception:
-        return set()
-    return {e.name for e in registry._snapshot_entries() if e.check_fn is fn and e.name in core}
 
 
 def _memo_check(fn: Callable, memo: Dict[Callable, bool]) -> bool:
@@ -420,8 +374,6 @@ def invalidate_check_fn_cache() -> None:
     with _check_fn_cache_lock:
         _check_fn_cache.clear()
         _check_fn_last_good.clear()
-        _check_fn_ever_good.clear()
-        _check_fn_core_drop_warned.clear()
 
 
 def get_cached_check_fn_result(fn: Callable) -> Optional[bool]:

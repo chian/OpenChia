@@ -1,4 +1,4 @@
-"""What the designing Episode takes from a real run of the folder it designs (a try): the tests' reading of that run.
+"""What the designing Episode takes from a real run of the folder it designs: the tests' reading of that run.
 
 It keeps what ``tests_of_real_run`` read of the run, with how many goes it
 made, the seconds they took and how it ended, and never the goes themselves:
@@ -22,33 +22,46 @@ showed is added to that version's evidence in the store, the same evidence the
 summary adds from this reading (adding it again adds nothing). The run may make
 that version the best, so the folder is then left at the best again.
 
-How the run ended is read from its goes: one its own stop rule ended has
-``"stop": true`` on its last go, and one given a time that ran out has not.
+The real go code makes of each new version (real_go_due) is given no bound:
+it runs until the folder's own stop rule ends it. A try is a real go with a
+failsafe bound the designing Episode set in its choice, a number of goes, of
+seconds, or both, and the runner ends it between goes once the bound is
+reached unless its own stop rule ended it first. How a run ended is read from
+its goes and the bound it was given: its own stop rule ended it when its last
+go has ``"stop": true``; otherwise the bound it was given did, its goes when
+it made that many, else its seconds.
 
-The same way serves the real go code makes of each new version (real_go_due):
-the version a change saved in this very go is not yet in the tree this go was
-handed, so it is found in the store. Beside the reading, the run is kept as its
-designer is shown it (``real_go_shown``: the one go as it happened, or a line a
-go of a longer run), what it came to in a few words, and the go of this design
-that made it; they go with the reading into the version's evidence, so a
-revision of the folder finds them there.
+The same way serves both. For the real go, the version a change saved in this
+very go is not yet in the tree this go was handed, so it is found in the store.
+Which of the two a run was, and the bound a try was given, are kept beside the
+files it is put in place with (``give_source``) and taken with the reading. Beside the reading, the run is
+kept as its designer is shown it (``real_go_shown``: a run of one go as it
+happened, or a line a go of a longer run), what it came to in a few words, and
+the go of this design that made it; they go with the reading into the
+version's evidence, so a revision of the folder finds them there.
 """
 
+import json
 from pathlib import Path
 
 from gpal.episodic_workflow.episode_support.folder_tests import tests_of_real_run
 from gpal.episodic_workflow.episode_support.version_tree import attach, check_out, files_of, identity, read_tree, store_of
 
 from ..real_go_shown import go_words, shown_of
-from ..versions import UNDER_TRY, VERSION, VERSIONS, best_version, grown, reading_evidence, source_of
+from ..versions import UNDER_TRY, VERSION, VERSIONS, best_version, grown, reading_evidence
 from .internal_summary import THIS_GO
 from .msg_to_child import request_of
 
 
-def ended_by(goes):
-    """How a run that reported ended: "yield_stop" when its own stop rule ended it, "time_given" otherwise."""
+def ended_by(goes, bound=None):
+    """How a run that reported ended: "yield_stop" when its own stop rule ended it; otherwise the bound its commission
+    gave it did, "goes_given" when it made the goes given and "time_given" else (a run an old record holds, from when a
+    try was given only seconds, kept no bound)."""
 
-    return "yield_stop" if goes and goes[-1].get("stop") is True else "time_given"
+    if goes and goes[-1].get("stop") is True:
+        return "yield_stop"
+    given = (bound or {}).get("goes")
+    return "goes_given" if given is not None and len(goes) >= given else "time_given"
 
 
 def under_try(folder):
@@ -57,39 +70,51 @@ def under_try(folder):
     return store_of(folder) / UNDER_TRY / Path(folder).name
 
 
-def _seconds_place(folder):
-    return store_of(folder) / UNDER_TRY / f"{Path(folder).name}.seconds"
+def _source_place(folder):
+    return store_of(folder) / UNDER_TRY / f"{Path(folder).name}.source"
 
 
-def give_seconds(folder, seconds):
-    """Keep, beside the files a run is put in place with, the seconds its commission gives it, which say who made it
-    (``versions.source_of``). Plain code, the same whenever it is done, so a go made again after a cut does it again."""
+def give_source(folder, source, bound=None):
+    """Keep, beside the files a run is put in place with, which run it is (``versions.REAL_GO`` or ``versions.TRY``)
+    and the bound its commission gives it (a try's ``{"goes"}``, ``{"seconds"}`` or both; None for the real go). Plain
+    code, the same whenever it is done, so a go made again after a cut does it again."""
 
-    place = _seconds_place(folder)
+    place = _source_place(folder)
     place.parent.mkdir(parents=True, exist_ok=True)
-    place.write_text(repr(float(seconds)), encoding="utf-8")
+    place.write_text(json.dumps({"source": source, "bound": bound}), encoding="utf-8")
 
 
-def seconds_given(folder):
-    """The seconds kept by ``give_seconds``; None when none are kept."""
-
-    place = _seconds_place(folder)
+def _kept(folder):
     try:
-        return float(place.read_text(encoding="utf-8"))
+        kept = json.loads(_source_place(folder).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
+        return {}
+    return kept if isinstance(kept, dict) else {}
+
+
+def source_given(folder):
+    """Which run ``give_source`` kept; None when none is kept."""
+
+    return _kept(folder).get("source")
+
+
+def bound_given(folder):
+    """The bound ``give_source`` kept; None when the run was given none."""
+
+    return _kept(folder).get("bound")
 
 
 def read_from_child(child, report, summary, goes):
     given = summary["given"]
-    ended = ended_by(goes)
     folder = (Path(given["directory"]) / given["name"]).resolve()
+    bound = bound_given(folder)
+    ended = ended_by(goes, bound)
     place = under_try(folder)
     ran = place if place.is_dir() else folder
     message = request_of(given)
     reading = tests_of_real_run(str(ran), message, goes, report, ended)
     seconds = sum(go.get("seconds") or 0.0 for go in goes)
-    taken = {**reading, "goes": len(goes), "seconds": seconds, "ended_by": ended, "source": source_of(seconds_given(folder))}
+    taken = {**reading, "goes": len(goes), "seconds": seconds, "ended_by": ended, "source": source_given(folder), "bound": bound}
     nodes = summary.get(VERSIONS) or []
     held = identity(files_of(ran))
     number = next((node["number"] for node in nodes if node["id"] == held), None)

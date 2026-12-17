@@ -105,13 +105,9 @@ _sandbox_dir_name = sanitize_task_id_for_path
 
 
 def _get_active_profile_name() -> str:
-    """Active Hermes profile name, or ``"default"`` on any error. Resolved at container-create
-    time so a container stays tagged with its creator even if the process switches profiles."""
-    try:
-        from openchia_cli.profiles import get_active_profile_name
-        return get_active_profile_name() or "default"
-    except Exception:
-        return "default"
+    """The identity a container is tagged with. OpenChia has no profiles, so it is always
+    ``"default"``; tests replace this to give containers other identities."""
+    return "default"
 
 
 def _container_identity(shared_key: str = "") -> str:

@@ -26,47 +26,6 @@ def _pro_slugs(model_ids):
     return [m for m in model_ids if m.removesuffix("-900k").endswith("-pro")]
 
 
-def test_offline_catalog_is_profile_private_and_read_only(tmp_path, monkeypatch):
-    import os
-    from pathlib import Path
-
-    from agent.secret_scope import set_multiplex_active
-    from hermes_constants import reset_hermes_home_override, set_hermes_home_override
-
-    personal = tmp_path / ".codex"
-    profiles = {name: tmp_path / name for name in ("a", "b")}
-    catalog_homes = {"personal": personal, **{name: home / "codex" for name, home in profiles.items()}}
-    for name, home in catalog_homes.items():
-        home.mkdir(parents=True)
-        (home / "config.toml").write_text(f'model = "{name}-default"\n', encoding="utf-8")
-        (home / "models_cache.json").write_text(
-            json.dumps({"models": [{"slug": f"{name}-cached"}]}), encoding="utf-8",
-        )
-    before = {path.relative_to(tmp_path): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
-    monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "launch-profile"))
-    monkeypatch.setenv("CODEX_HOME", str(personal))
-    catalogs = []
-    set_multiplex_active(True)
-    try:
-        for name in ("a", "b", "a"):
-            token = set_hermes_home_override(profiles[name])
-            try:
-                catalog = get_codex_model_ids()
-                assert {f"{name}-default", f"{name}-cached"} <= set(catalog)
-                for other in catalog_homes.keys() - {name}:
-                    assert {f"{other}-default", f"{other}-cached"}.isdisjoint(catalog)
-                catalogs.append(catalog)
-            finally:
-                reset_hermes_home_override(token)
-    finally:
-        set_multiplex_active(False)
-    assert catalogs[0] == catalogs[2] and catalogs[0] != catalogs[1]
-    assert {path.relative_to(tmp_path): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
-    assert not (tmp_path / "launch-profile").exists()
-    assert os.environ["CODEX_HOME"] == str(personal)
-
-
 def test_codex_catalog_never_offers_chatgpt_rejected_pro_slugs(monkeypatch, tmp_path):
     """The ChatGPT Codex OAuth backend 400s every ``-pro`` slug (#52492), so
     neither the offline fallback nor forward-compat synthesis over a live
@@ -262,61 +221,6 @@ def _make_cli(model="anthropic/claude-opus-4.6", **kwargs):
     return cli
 
 
-class TestNormalizeModelForProvider:
-    """_normalize_model_for_provider() trusts user-selected models.
-
-    Only two things happen:
-    1. Provider prefixes are stripped (API needs bare slugs)
-    2. The *untouched default* model is swapped for a Codex model
-    Everything else passes through — the API is the judge.
-    """
-
-    def test_non_codex_provider_is_noop(self):
-        cli = _make_cli(model="gpt-5.4")
-        changed = cli._normalize_model_for_provider("openrouter")
-        assert changed is False
-        assert cli.model == "gpt-5.4"
-
-
-    def test_opencode_zen_claude_sets_messages_mode(self):
-        cli = _make_cli(model="opencode-zen/claude-sonnet-4-6")
-        cli.api_mode = "chat_completions"
-        changed = cli._normalize_model_for_provider("opencode-zen")
-        assert changed is True
-        assert cli.model == "claude-sonnet-4-6"
-        assert cli.api_mode == "anthropic_messages"
-
-    def test_default_model_replaced(self):
-        """No model configured (empty default) gets swapped for codex."""
-        import cli as _cli_mod
-        _clean_config = {
-            "model": {
-                "default": "",
-                "base_url": "",
-                "provider": "auto",
-            },
-            "display": {"compact": False, "tool_progress": "all", "resume_display": "full"},
-            "agent": {},
-            "terminal": {"env_type": "local"},
-        }
-        # Don't pass model= so _model_is_default is True
-        with (
-            patch("cli.get_tool_definitions", return_value=[]),
-            patch.dict("os.environ", {"LLM_MODEL": "", "HERMES_MAX_ITERATIONS": ""}, clear=False),
-            patch.dict(_cli_mod.__dict__, {"CLI_CONFIG": _clean_config}),
-        ):
-            from cli import OpenChiaCLIBase
-            cli = OpenChiaCLIBase()
-
-        assert cli._model_is_default is True
-        with patch(
-            "openchia_cli.codex_models.get_codex_model_ids",
-            return_value=["gpt-5.5", "gpt-5.4"],
-        ):
-            changed = cli._normalize_model_for_provider("openai-codex")
-        assert changed is True
-        # Uses first from available list
-        assert cli.model == "gpt-5.5"
 
 
 def _gated_codex_catalog(seen_urls):

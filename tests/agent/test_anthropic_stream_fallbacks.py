@@ -5,8 +5,6 @@ from types import SimpleNamespace
 import pytest
 
 from agent.anthropic_adapter import create_anthropic_message
-from agent.chat_completion_helpers import _build_partial_stream_stub
-from agent.transports.anthropic import AnthropicTransport
 
 
 class _BrokenStream:
@@ -41,17 +39,6 @@ def test_unrelated_stream_error_still_raises():
     with pytest.raises(AttributeError):
         create_anthropic_message(client, {"model": "m", "messages": [], "max_tokens": 8})
     assert created == []
-
-
-@pytest.mark.parametrize("content,overflow", [("partial answer", False), (None, True)])
-def test_anthropic_partial_stub_passes_transport_validation(content, overflow):
-    # #45908: the stub must survive AnthropicTransport.validate_response in anthropic_messages mode.
-    stub = _build_partial_stream_stub("assistant", content, None, "m", None,
-                                      overflow_terminal=overflow, api_mode="anthropic_messages")
-    transport = AnthropicTransport()
-    assert transport.validate_response(stub)
-    assert transport.response_finish_reason(stub) == "length"
-    assert stub._overflow_terminal is overflow
 
 
 def _minimax_sdk_stream():
@@ -93,34 +80,3 @@ def test_null_usage_aux_stream_is_normalized_without_create_retry():
                                      {"model": "m", "messages": [], "max_tokens": 8})
     assert final.content[0].text == "hi" and final.stop_reason == "end_turn"
     assert created == []
-
-
-def _anthropic_agent(stream_factory, provider="custom"):
-    from run_agent import AIAgent
-
-    agent = AIAgent(api_key="k", base_url="https://api.minimax.io/anthropic", model="MiniMax-M2",
-                    quiet_mode=True, skip_context_files=True, skip_memory=True)
-    agent.api_mode, agent.provider, agent._interrupt_requested = "anthropic_messages", provider, False
-    client = SimpleNamespace(messages=SimpleNamespace(stream=lambda **kw: stream_factory()))
-    agent._anthropic_client = client
-    agent._create_request_anthropic_client = lambda *a, **k: client
-    return agent
-
-
-def test_null_usage_stream_is_normalized_before_sdk_accumulation():
-    # #60683 main turn: MiniMax sends usage:null on message_start/message_delta; the SDK's
-    # accumulate_event() crashes mid-iteration unless _call_anthropic normalizes the raw events.
-    agent = _anthropic_agent(lambda: _Ctx(_minimax_sdk_stream()))
-    final = agent._interruptible_streaming_api_call({"model": "MiniMax-M2", "messages": [], "max_tokens": 8})
-    assert final.content[0].text == "hi" and final.stop_reason == "end_turn"
-
-
-@pytest.mark.parametrize("provider,disabled", [("custom", True), ("bedrock", False)])
-def test_main_turn_event_order_error_disables_streaming(provider, disabled):
-    # #72833 main turn: a custom anthropic_messages provider's out-of-order SSE must switch the
-    # retry to non-streaming; Bedrock keeps turn_recovery's Converse fallback instead.
-    err = RuntimeError('Unexpected event order, got content_block_delta before "message_start"')
-    agent = _anthropic_agent(lambda: _BrokenStream(err), provider=provider)
-    with pytest.raises(RuntimeError, match="Unexpected event order"):
-        agent._interruptible_streaming_api_call({"model": "MiniMax-M2", "messages": [], "max_tokens": 8})
-    assert bool(getattr(agent, "_disable_streaming", False)) is disabled

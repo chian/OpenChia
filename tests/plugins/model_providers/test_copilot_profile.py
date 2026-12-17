@@ -20,12 +20,11 @@ import pytest
 def copilot_profile():
     """Resolve the registered Copilot profile.
 
-    Importing ``model_tools`` triggers plugin discovery, which registers the
+    ``providers.get_provider_profile`` runs plugin discovery, which registers the
     Copilot profile. Going through ``get_provider_profile`` keeps the test
     honest: if the registered class is ever swapped for a plain
     ``ProviderProfile`` the assertions below collapse.
     """
-    import model_tools  # noqa: F401
     import providers
 
     profile = providers.get_provider_profile("copilot")

@@ -351,11 +351,14 @@ def test_the_root_is_stopped_once_its_measure_stops_moving_with_no_way_of_workin
     assert root_estimator.should_stop(_fit(_until_no_way_is_left(spent)), dict(SETTINGS))
 
 
-def test_a_go_on_which_nothing_could_happen_is_still_no_observation():
+def test_a_go_on_which_nothing_could_happen_is_an_observation_that_added_nothing():
     base = [(_named(submissions=3, seconds=None), 0.0, 0.0), (_enter("calculated"), 0.3, 0.0), (RUN, 0.1, 0.0), (_enter("simulated"), 0.0, 0.0), (LOOK, 0.0, 0.0)]
     looking = [({"nothing_done": True, "rejected": {"gave": "?", "why": "x"}}, 0.0, 0.0), ({"nothing_done": True, "too_long": "x", "view_chars": 10}, 0.0, 0.0)]
+    without = _fit(base)
     for position in range(1, len(base) + 1):
-        assert _fit(base[:position] + looking + base[position:]) == _fit(base)
+        with_them = _fit(base[:position] + looking + base[position:])
+        # Each is counted as a go that added nothing.
+        assert with_them["observed_goes"] == without["observed_goes"] + len(looking)
 
 
 # -- what a way is expected to add: the library's accumulation estimator on its own goes -----------------------------

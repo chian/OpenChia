@@ -50,7 +50,7 @@ replaced by a later go) or the report; and, in a few lines beside it
 (``seen_lines``), what the pair saw: the line planted and the go and tool that
 returned it, the piece it stood under after that go and the same place in the
 last summary, or the piece at which the two summaries or reports compared
-differ, and the report, each value cut short. A pair with nothing to try in the folder
+differ, and the report, each value shown whole. A pair with nothing to try in the folder
 (no go ran a command, read or searched a file or commissioned a child, so
 nothing could come back) is not made and says why. The two pairs that ask for
 the same report are made only once the pair before them is met
@@ -75,7 +75,7 @@ from gpal.episodic_workflow.episode_support.information_flow import _ask_texts, 
 from gpal.episodic_workflow.episode_support.outcome_words import COULD_NOT_LOOK, NOT_LOOKED, NOTHING_THERE, OUTCOME_WORDS
 from gpal.episodic_workflow.episode_support.scripted_goes import FAILURE_LINE, FEWEST_GOES, FILLER_LINES, MOST_GOES, scripted_goes
 from gpal.episodic_workflow.episode_support.seen_lines import difference, named, returned_by, shown, shown_at, stands_at, trail
-from method_loop.episode_folder import EpisodeFolder
+from episode_runtime.episode_folder import EpisodeFolder
 
 __all__ = ["PAIRS", "SECONDS_FOR_THE_REPORTS", "planted_findings", "tells_apart"]
 

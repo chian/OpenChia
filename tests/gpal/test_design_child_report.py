@@ -17,6 +17,7 @@ from gpal.episodic_workflow.episode_support.outcome_words import COULD_NOT_LOOK,
 from gpal.episodic_workflow.root.design_child.messages import final_to_parent as report
 from gpal.episodic_workflow.root.design_child.messages.internal_summary import internal_summary
 from gpal.episodic_workflow.root.messages.msg_to_child import DESIGN_ASKED
+from gpal.episodic_workflow.root.messages.read_from_child import design_held
 
 HEAVY_TEST = next(name for name, test in folder_tests.TESTS.items() if test["worth"] >= report.HEAVY and test["level"] == "scripted")
 LIGHT_TEST = next(name for name, test in folder_tests.TESTS.items() if test["worth"] < report.HEAVY and test["level"] == "scripted")
@@ -72,6 +73,37 @@ def test_a_design_that_wrote_no_file_reports_another_thing_than_a_folder_nobody_
 
     assert _reported(nothing)["not_settled"]["ready"].startswith(NOTHING_THERE)
     assert _reported(written)["not_settled"]["ready"].startswith(NOT_LOOKED)
+
+
+def _checked_write(folder_loads):
+    """A write that saved version 1 of the folder and was checked, cut to what the summary reads of it."""
+
+    saved = {"version": 1, "id": "v1", "new": True, "from": None, "changed": {"said": "write goal.py", "files": {"goal.py": "new"}}, "files": ["goal.py"]}
+    wrote = {"wrote": {"goal.py": "GOAL = 'Which runs time out?'\n"}, "loads": {"goal.py": True}}
+    return {"did": "write", "file": "goal.py", "error": None, **wrote, "checks": {"folder_loads": folder_loads}, "sheets": {}, "saved": saved, "on_version": 1}
+
+
+MISSING = "find_timeouts/task.py is missing; it must define go."
+
+
+def test_a_folder_whose_last_load_check_failed_says_it_does_not_load_in_the_checks_words_where_the_root_keeps_it():
+    """Regression: designs whose folder lacked task.py reported "no real go of it was made", as one that loads."""
+
+    failed = {"passed": False, "seen": {"load_problems": [MISSING]}, "reason": f"The folder does not load: {MISSING}"}
+    made = _reported(internal_summary({"name": "find_timeouts"}, [_checked_write(failed)]))
+
+    assert MISSING in made["not_settled"]["ready"]
+    assert MISSING in design_held(made)["not_ready"]
+
+
+def test_a_folder_that_loads_and_was_never_run_is_told_apart_from_one_that_does_not_load():
+    failed = {"passed": False, "seen": {"load_problems": [MISSING]}, "reason": f"The folder does not load: {MISSING}"}
+    loads = {"passed": True, "seen": {"parts": ["goal"]}, "reason": "The folder loads."}
+    broken, untried = (_reported(internal_summary({"name": "find_timeouts"}, [_checked_write(check)])) for check in (failed, loads))
+
+    assert untried["not_settled"]["ready"].startswith(NOT_LOOKED) and MISSING not in untried["not_settled"]["ready"]
+    assert broken["not_settled"]["ready"] != untried["not_settled"]["ready"]
+    assert not broken["not_settled"]["ready"].startswith(NOT_LOOKED)
 
 
 def test_a_light_test_that_fails_does_not_keep_a_folder_from_being_ready():

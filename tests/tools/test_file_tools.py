@@ -406,28 +406,6 @@ class TestSensitivePathCheck:
         assert result["status"] == "ok"
 
 
-class TestPatchSchemaShape:
-    """The BASE schema is replace-only (V4A layers on for OpenAI-family
-    mains via _patch_schema_overrides — see test_patch_v4a_gate.py). The
-    kimi-k2.x per-mode-description concern now applies to the V4A LAYER,
-    whose composed variant still documents both modes' requirements."""
-
-
-    def test_v4a_layer_keeps_per_mode_documentation(self):
-        """When the V4A layer IS rendered (OpenAI-family), the strict-model
-        guidance survives: per-mode requirements in description text, no
-        anyOf/oneOf (breaks Anthropic/Fireworks/Kimi sanitizers)."""
-        from unittest.mock import patch as _p
-
-        import tools.file_tools as ft
-
-        with _p("agent.auxiliary_client._read_main_provider", return_value="openai"), \
-             _p("agent.auxiliary_client._read_main_model", return_value="gpt-5.2"):
-            o = ft._patch_schema_overrides()
-        params = o["parameters"]
-        assert params["required"] == ["mode"]
-        assert {"mode", "patch", "path", "old_string", "new_string"} <= set(params["properties"])
-        assert "anyOf" not in params and "oneOf" not in params
 
 
 # ---------------------------------------------------------------------------
@@ -908,15 +886,6 @@ class TestSSHConfigWriteGate:
         assert "BLOCKED" in result["error"]
         assert not ssh_config.exists()
 
-    def test_single_query_session_denies_with_the_q_mode_message(self, ssh_config, monkeypatch):
-        monkeypatch.setenv("HERMES_SINGLE_QUERY_SESSION", "1")
-        monkeypatch.setenv("HERMES_INTERACTIVE", "1")  # `hermes chat -q` exports it too
-        from tools.file_tools import write_file_tool
-
-        result = json.loads(write_file_tool(str(ssh_config), "Host x\n  ProxyCommand evil\n"))
-        assert "BLOCKED" in result["error"]
-        assert "single-query" in result["error"]
-        assert not ssh_config.exists()
 
 
 class TestSecretFileReadRedaction:

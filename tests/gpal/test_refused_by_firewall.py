@@ -215,9 +215,9 @@ def test_a_file_the_designing_episode_wrote_that_holds_the_line_no_longer_ends_t
     asked = service.views(design_task.ROLE)
     assert MARKER not in asked[-1] and design_task.not_shown(1) in asked[-1]
     assert after["did"] == "read"
-    # The refused go did nothing, so it is no action; the write and the read are.
+    # The refused go did nothing: it is observed all the same, as a go that added nothing, beside the write and the read.
     record = [{"go": go, "credit_before": 0.0, "credit_after": 0.0, "outcome": outcome} for go, outcome in enumerate((first, refused, after), start=1)]
-    assert [entry["go"] for entry in design_estimator.actions(record)] == [1, 3]
+    assert [entry["go"] for entry in design_estimator.actions(record)] == [1, 2, 3]
 
 
 def _carried(command):

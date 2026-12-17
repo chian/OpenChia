@@ -1,240 +1,137 @@
-"""Real prompt_toolkit input loop and installed command dispatch over recorded data."""
+"""The record of a GPAL run as the interface shows it: the turn that streams it closes only with the stop of the
+Episode it is about, and the panes show the tree of runs a record holds, with each run's own record."""
+
+from __future__ import annotations
 
 import asyncio
 import json
-import queue
-import subprocess
-import sys
 import threading
-from types import SimpleNamespace
+import time
+from pathlib import Path
 
 import pytest
 from prompt_toolkit.input.defaults import create_pipe_input
-from prompt_toolkit.application import Application, create_app_session
-from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.layout import Layout
 from prompt_toolkit.output import DummyOutput
-from prompt_toolkit.widgets import TextArea
 
-from openchia_cli.inspector.refiner import Refiner
-from openchia_cli.inspector.refiner_controller import RefinerController
+from episode_runtime.folder_runner import RECORD
+from openchia_cli.cli_episode_turn_mixin import CLIEpisodeTurnMixin
+from openchia_cli.inspector.gpal_record import GpalRecordProvider, read_events, runs_of, stop_in_words, top_run
 from openchia_cli.inspector.terminal import InspectorTerminal
-from openchia_cli.inspector.model import display_text
-from openchia_cli.openchia_commands import OpenChiaCommandMixin
+
+ROOT, CHILD = "r00t", "ch11d"
+
+BEFORE_THE_STOP = [
+    {"event": "message", "episode": "root", "run": ROOT, "folder": "f0", "settings": {}, "tuned": [],
+     "message": {"settle": "why do the jobs fail"}},
+    {"event": "go", "episode": "root", "run": ROOT, "go": 1, "outcome": {"chose": "look in logs"}, "seconds": 2.5},
+    {"event": "commission", "episode": "root", "run": ROOT, "go": 1, "commission": [{"child": "child", "request": {}}]},
+    {"event": "message", "episode": "root/child", "run": CHILD, "parent_run": ROOT, "parent_go": 1, "folder": "f1",
+     "settings": {}, "tuned": [], "message": {"settle": "search one folder"}},
+    {"event": "go", "episode": "root/child", "run": CHILD, "go": 1, "outcome": {"found": 3}, "seconds": 1.0},
+    {"event": "credit", "episode": "root/child", "run": CHILD, "go": 1, "credit_before": 0.0, "credit_after": 0.4},
+    {"event": "stop", "episode": "root/child", "run": CHILD, "go": 1, "stop": True},
+    {"event": "report", "episode": "root/child", "run": CHILD, "asked": [], "report": {"lines": 3}, "credit": 0.4,
+     "goes": 1, "ended_by": "stop_rule"},
+    {"event": "credit", "episode": "root", "run": ROOT, "go": 1, "credit_before": 0.0, "credit_after": 0.7},
+    {"event": "fit", "episode": "root", "run": ROOT, "go": 1, "fit": {"fitted": True, "remaining": 0.01}},
+    {"event": "stop", "episode": "root", "run": ROOT, "go": 1, "stop": True},
+]
+THE_ROOT_REPORTS = {"event": "report", "episode": "root", "run": ROOT, "asked": [], "report": {}, "credit": 0.7,
+                    "goes": 1, "ended_by": "stop_rule"}
 
 
-async def until(predicate):
-    deadline = asyncio.get_running_loop().time() + 15
+def _write(run_dir: Path, events) -> None:
+    with (run_dir / RECORD).open("a", encoding="utf-8") as record:
+        for event in events:
+            record.write(json.dumps(event) + "\n")
+
+
+def _until(predicate, seconds: float = 15) -> None:
+    deadline = time.monotonic() + seconds
     while not predicate():
-        if asyncio.get_running_loop().time() > deadline:
-            raise AssertionError('Terminal did not reach its requested state')
-        await asyncio.sleep(0.02)
+        if time.monotonic() > deadline:
+            raise AssertionError("the state asked for was not reached")
+        time.sleep(0.02)
 
 
-@pytest.mark.asyncio
-async def test_keyboard_navigation_history_and_reference_context(observer_home, campaign, monkeypatch):
-    campaign.implementer()
-    controller = RefinerController(Refiner(observer_home))
-    with create_pipe_input() as pipe:
-        terminal = InspectorTerminal(controller, input=pipe, output=DummyOutput())
-        task = asyncio.create_task(terminal.application.run_async(
-            pre_run=lambda: terminal.task(terminal.watch())))
-        try:
-            await until(lambda: terminal.detail is not None and not terminal.loading)
-            iid = campaign.current_invocation.value
-            assert terminal.navigation.selected == iid
-            pipe.send_text('a')
-            await until(lambda: not terminal.navigation.active_only)
-            pipe.send_text('a')
-            await until(lambda: terminal.navigation.active_only)
-            pipe.send_text('z')
-            await until(lambda: terminal.navigation.focus == iid)
-            pipe.send_text('u')
-            await until(lambda: terminal.navigation.focus != iid)
-            pipe.send_text('h')
-            await until(lambda: terminal.view.snapshot.position['mode'] == 'history' and not terminal.loading)
-            held_step = terminal.view.snapshot.position['step']
-            pipe.send_text('[')
-            await until(lambda: terminal.view.snapshot.position['step'] == held_step - 1 and not terminal.loading)
-            pipe.send_text(']')
-            await until(lambda: terminal.view.snapshot.position['step'] == held_step and not terminal.loading)
-            pipe.send_text('\t\t\r')
-            await until(lambda: terminal.detail.domain == 'target_workflow')
-            assert terminal.view.snapshot.position['mode'] == 'history'
-            pipe.send_bytes(b'\x7f')
-            await until(lambda: terminal.detail.domain == 'refiner')
-            terminal.page = list(terminal.detail.sections).index('assignment')
-            terminal.draw_detail()
-            terminal.details.buffer.cursor_position = 200
-            terminal.details.window.vertical_scroll = 2
-            await terminal.refresh()
-            assert terminal.details.buffer.cursor_position == 200
-            assert terminal.detail.identity == iid
-            await terminal.execute('campaigns')
-            assert terminal.detail.domain == 'catalog'
-            pipe.send_bytes(b'\x7f')
-            await until(lambda: terminal.detail.domain == 'refiner')
-            captured = terminal.view
-            capture = controller.capture
-            started = asyncio.Event()
-            release = threading.Event()
-            loop = asyncio.get_running_loop()
+class _Shell(CLIEpisodeTurnMixin):
+    def __init__(self):
+        self.said: list[tuple[str, str]] = []
+        self._follower = None
+        self._stop_following = threading.Event()
+        self.run_dir = self.process = self._turn_episode = None
+        self.config = {}
 
-            def delayed_capture():
-                result = capture()
-                loop.call_soon_threadsafe(started.set)
-                if not release.wait(15):
-                    raise AssertionError('Refresh was not released')
-                return result
+    def _say(self, style, text):
+        self.said.append((style, text))
 
-            with monkeypatch.context() as patch:
-                patch.setattr(controller, 'capture', delayed_capture)
-                refresh = asyncio.create_task(terminal.refresh())
-                try:
-                    await asyncio.wait_for(started.wait(), 15)
-                    terminal.link_index = 0
-                    await terminal.open_link()
-                    assert terminal.detail.domain == 'target_workflow'
-                finally:
-                    release.set()
-                    await asyncio.wait_for(refresh, 15)
-                assert terminal.view is captured
-                assert terminal.detail.domain == 'target_workflow'
-            pipe.send_bytes(b'\x7f')
-            await until(lambda: terminal.detail.domain == 'refiner')
-            pipe.send_text('l')
-            await until(lambda: terminal.view.snapshot.position['mode'] == 'live' and not terminal.loading)
-            assert 'LIVE' in terminal.header()
-            await terminal.execute('at 0')
-            assert not terminal.navigation.snapshot.nodes
-            assert terminal.detail is None
-            assert terminal.details.text == ''
-            pipe.send_text('q')
-            await asyncio.wait_for(task, timeout=5)
-        finally:
-            if not task.done():
-                terminal.application.exit()
-                await task
+    def _invalidate(self):
+        pass
 
 
-@pytest.mark.asyncio
-async def test_shell_entry_and_slash_dispatch_share_projection_without_host_creation(observer_home, campaign, monkeypatch):
-    campaign.implementer()
-    expected = Refiner(observer_home).capture().snapshot
-    result = subprocess.run([sys.executable, '-m', 'openchia_cli.openchia_main', 'refiner', 'tree',
-                             '--home', str(observer_home), '--json'], capture_output=True, text=True, timeout=30)
-    assert result.returncode == 0, result.stderr
-    data = json.loads(result.stdout)
-    assert data['nodes'] == expected.as_dict()['nodes']
-    text = subprocess.run([sys.executable, '-m', 'openchia_cli.openchia_main', 'refiner', 'tree',
-                           '--home', str(observer_home), '--at', str(expected.position['step'])],
-                          capture_output=True, text=True, timeout=30)
-    assert text.returncode == 0
-    assert all(node['identity'] in text.stdout for node in data['nodes'])
-    output = []
-    cli = SimpleNamespace(_openchia_host=None, _print_openchia=output.append)
-    monkeypatch.setenv('HERMES_HOME', str(observer_home))
-    handler = OpenChiaCommandMixin._openchia_command_dispatch['/refiner']
-    assert getattr(OpenChiaCommandMixin, handler)(cli, '/refiner tree --json')
-    assert json.loads(output[0])['nodes'] == data['nodes']
-    assert cli._openchia_host is None
-    assert '\x1b' not in display_text('untrusted\x1b[2J\x07')
-    # A dispatch outside the inline handoff cannot claim the terminal input.
-    output.clear()
-    monkeypatch.setattr(sys, 'stdin', SimpleNamespace(isatty=lambda: True))
-    assert getattr(OpenChiaCommandMixin, handler)(cli, '/refiner')
-    assert 'IterativeEpisodeRefiner' in output[0]
+def test_the_turn_stays_open_until_the_top_episode_reports_and_closes_with_its_stop(tmp_path):
+    _write(tmp_path, BEFORE_THE_STOP)
+    shell = _Shell()
+    shell._follow(tmp_path)
+    _until(lambda: sum("stop rule after go 1: stop" in text for _, text in shell.said) == 2)
+    # The child reported and the root's stop rule read stop, but the root has not reported: the turn is open.
+    time.sleep(1)
+    assert shell._turn_open()
+    assert shell._turn_episode == "root"
+
+    _write(tmp_path, [THE_ROOT_REPORTS])
+    shell._follower.join(15)
+    assert not shell._turn_open()
+    top = top_run(runs_of(read_events(tmp_path / RECORD)[0]))
+    assert shell.said[-1] == ("report", stop_in_words(top))
+    assert "ended by stop_rule" in shell.said[-1][1]
 
 
-@pytest.mark.asyncio
-async def test_interactive_slash_hands_terminal_back_to_idle_and_busy_cli(observer_home, campaign, monkeypatch):
-    from openchia_cli.duet_cli import OpenChiaCLI
-    from openchia_cli.inspector import terminal as terminal_module
-
-    viewers, output = [], []
-
-    class ObservedTerminal(InspectorTerminal):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, **kwargs)
-            viewers.append(self)
-
-    monkeypatch.setattr(terminal_module, 'InspectorTerminal', ObservedTerminal)
-    cli = OpenChiaCLI.__new__(OpenChiaCLI)
-    cli._openchia_host = SimpleNamespace(root=observer_home / 'openchia', identity=SimpleNamespace(
-        duet_id=SimpleNamespace(value=campaign.session.duet_id)))
-    cli._print_openchia = output.append
-    cli._tui_enter_overlay = lambda event: False
-    cli._tui_multiline_shortcuts = False
-    cli._attached_images = []
-    cli._pending_input = queue.Queue()
-    keys = KeyBindings()
-    keys.add('enter')(cli._tui_handle_enter)
-
-    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
-        entry = TextArea(multiline=False)
-        outer = Application(layout=Layout(entry), key_bindings=keys, full_screen=True)
-        running = asyncio.create_task(outer.run_async())
-        try:
-            await until(lambda: outer.is_running)
-            for number, busy in enumerate((False, True), 1):
-                cli._agent_running = busy
-                pipe.send_text('/refiner\r' if not busy else '/REFINER\r')
-                await until(lambda: len(viewers) == number and viewers[-1].view is not None)
-                viewer = viewers[-1]
-                assert outer._running_in_terminal
-                assert viewer.application.input is outer.input
-                assert cli._pending_input.empty()
-                pipe.send_text('h')
-                await until(lambda: viewer.view.snapshot.position['mode'] == 'history' and not viewer.loading)
-                pipe.send_text(':quit\r') if busy else pipe.send_bytes(b'\x03')
-                await until(lambda: not outer._running_in_terminal)
-                assert outer.is_running and not viewer.application.is_running
-                pipe.send_text('resumed')
-                await until(lambda: entry.text == 'resumed')
-                entry.buffer.reset()
-            assert output == []
-        finally:
-            if viewers and viewers[-1].application.is_running:
-                pipe.send_bytes(b'\x03')
-                await until(lambda: not outer._running_in_terminal)
-            if outer.is_running:
-                outer.exit()
-            await asyncio.wait_for(running, 15)
+def test_a_line_still_being_written_is_left_for_the_next_read(tmp_path):
+    _write(tmp_path, BEFORE_THE_STOP[:1])
+    with (tmp_path / RECORD).open("a", encoding="utf-8") as record:
+        record.write(json.dumps(BEFORE_THE_STOP[1])[:20])
+    events, offset = read_events(tmp_path / RECORD)
+    assert len(events) == 1
+    assert offset == len((json.dumps(BEFORE_THE_STOP[0]) + "\n").encode())
 
 
-@pytest.mark.asyncio
-async def test_navigation_coalesces_pending_reads_and_installs_only_latest_detail(observer_home, campaign, monkeypatch):
-    campaign.implementer()
-    with create_pipe_input() as pipe:
-        terminal = InspectorTerminal(RefinerController(Refiner(observer_home)), input=pipe, output=DummyOutput())
-        await terminal.refresh()
-        view = terminal.view
-        read = view.detail
-        calls = []
-        started, release = asyncio.Event(), threading.Event()
-        loop = asyncio.get_running_loop()
-        identities = [node.identity for node in view.snapshot.nodes]
+def test_the_panes_hold_the_tree_of_runs_and_each_runs_own_record(tmp_path):
+    _write(tmp_path, [*BEFORE_THE_STOP, THE_ROOT_REPORTS])
+    provider = GpalRecordProvider(tmp_path, tmp_path / "no_root_folder_here")
+    view = provider.capture()
+    nodes = {node.identity: node for node in view.snapshot.nodes}
+    assert nodes[CHILD].parent == ROOT and nodes[ROOT].parent is None
+    assert provider.live is False  # the root reported: the record will not grow
+    root = view.detail(ROOT)
+    child = view.detail(CHILD)
+    assert [link.identity for link in root.links] == [CHILD]
+    assert any("credit 0 → 0.4" in line for line in child.sections["record"])
+    assert not any("credit 0 → 0.4" in line for line in root.sections["record"])
 
-        def blocked_detail(identity):
-            calls.append(identity)
-            if len(calls) == 1:
-                loop.call_soon_threadsafe(started.set)
-                if not release.wait(15):
-                    raise AssertionError('Detail reader was not released')
-            return read(identity)
+    async def browse():
+        with create_pipe_input() as pipe:
+            terminal = InspectorTerminal(provider, input=pipe, output=DummyOutput())
+            running = asyncio.create_task(terminal.application.run_async(pre_run=lambda: terminal.task(terminal.watch())))
+            try:
+                deadline = asyncio.get_running_loop().time() + 15
+                while terminal.detail is None or terminal.loading:
+                    assert asyncio.get_running_loop().time() < deadline
+                    await asyncio.sleep(0.02)
+                await terminal.select(CHILD)
+                while terminal.detail is None or terminal.detail.identity != CHILD:
+                    assert asyncio.get_running_loop().time() < deadline
+                    await asyncio.sleep(0.02)
+                first = terminal.page
+                pipe.send_text("n")
+                while terminal.page == first:
+                    assert asyncio.get_running_loop().time() < deadline
+                    await asyncio.sleep(0.02)
+                pipe.send_text("q")
+                await asyncio.wait_for(running, 15)
+            finally:
+                if not running.done():
+                    terminal.application.exit()
+                    await running
 
-        monkeypatch.setattr(view, 'detail', blocked_detail)
-        terminal.navigation.selected = identities[0]
-        pending = terminal.request_detail()
-        try:
-            await asyncio.wait_for(started.wait(), 15)
-            for identity in identities * 20:
-                terminal.navigation.selected = identity
-                assert terminal.request_detail() is pending
-            terminal.navigation.selected = identities[-1]
-            terminal.request_detail()
-        finally:
-            release.set()
-        await asyncio.wait_for(pending, 15)
-        assert calls == [identities[0], identities[-1]]
-        assert terminal.detail.identity == identities[-1]
+    asyncio.run(browse())

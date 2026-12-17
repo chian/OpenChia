@@ -1,6 +1,5 @@
 """Tests for Arcee AI provider support — standard direct API provider."""
 
-import types
 
 import pytest
 
@@ -20,11 +19,6 @@ _OTHER_PROVIDER_KEYS = (
     "KILOCODE_API_KEY", "HF_TOKEN", "GLM_API_KEY", "ZAI_API_KEY",
     "XIAOMI_API_KEY", "TOKENHUB_API_KEY", "COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN",
 )
-
-
-# =============================================================================
-# Provider Registry
-# =============================================================================
 
 
 # =============================================================================
@@ -74,11 +68,6 @@ class TestArceeCredentials:
 
 
 # =============================================================================
-# Model catalog
-# =============================================================================
-
-
-# =============================================================================
 # Model normalization
 # =============================================================================
 
@@ -89,30 +78,3 @@ class TestArceeNormalization:
     def test_bare_name_unchanged(self):
         from openchia_cli.model_normalize import normalize_model_for_provider
         assert normalize_model_for_provider("trinity-mini", "arcee") == "trinity-mini"
-
-
-# =============================================================================
-# URL mapping
-# =============================================================================
-
-
-class TestArceeURLMapping:
-
-
-    def test_trajectory_compressor_detects_arcee(self):
-        import trajectory_compressor as tc
-        comp = tc.TrajectoryCompressor.__new__(tc.TrajectoryCompressor)
-        comp.config = types.SimpleNamespace(base_url="https://api.arcee.ai/api/v1")
-        assert comp._detect_provider() == "arcee"
-
-
-# =============================================================================
-# providers.py overlay + aliases
-# =============================================================================
-
-
-# =============================================================================
-# Auxiliary client — main-model-first design
-# =============================================================================
-
-

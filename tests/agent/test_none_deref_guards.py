@@ -7,7 +7,6 @@ method call.
 """
 
 from agent.anthropic_message_convert import _convert_user_message
-from agent.moa_loop import _slot_label
 
 
 class TestAnthropicNullTextBlock:
@@ -26,13 +25,3 @@ class TestAnthropicNullTextBlock:
             ]
         )
         assert result["role"] == "user"
-
-
-class TestMoaSlotLabelNullFields:
-    def test_null_provider_and_model(self):
-        """MoA slot with ``provider: null`` in config.yaml must not crash
-        label construction."""
-        assert _slot_label({"provider": None, "model": None}) == ":"  # type: ignore[arg-type]
-
-    def test_normal_slot(self):
-        assert _slot_label({"provider": "openrouter", "model": "m"}) == "openrouter:m"

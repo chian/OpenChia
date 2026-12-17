@@ -309,9 +309,6 @@ def _is_python(word: str) -> bool:
     return re.fullmatch(r"python(3(\.\d+)?)?", word.rsplit("/", 1)[-1]) is not None
 
 
-# How much of a line is shown on each side of the place a reader stopped at.
-_SHOWN = 40
-
 # The statements Python takes only at the start of a line, so that none can follow a semicolon.
 _START_A_LINE = ("async", "class", "def", "for", "if", "try", "while", "with")
 
@@ -338,9 +335,9 @@ def _python_said(program: str) -> str | None:
         before, reached = text[:at], text[at:]
         said += f", at line {error.lineno} of the program"
         if reached:
-            said += f", where it reached {reached[:_SHOWN] + '…' * (len(reached) > _SHOWN)!r}"
+            said += f", where it reached {reached!r}"
         if before.strip():
-            said += f"{' after' if reached else ', at the end of'} {'…' * (len(before) > _SHOWN) + before[-_SHOWN:]!r}"
+            said += f"{' after' if reached else ', at the end of'} {before!r}"
         word = re.match(r"\w+", reached)
         if word is not None and word[0] in _START_A_LINE and before.rstrip().endswith(";"):
             said += f". Python takes {word[0]} only at the start of a line, never after a semicolon"
@@ -368,11 +365,14 @@ def cannot_read(command: Any) -> str | None:
         return f"run_command takes its command as text, one shell line; this call gave {given_as(command)}"
     line = _ShellLine(command)
     if line.unclosed is not None:
-        before = "…" * (line.unclosed > _SHOWN) + command[max(line.unclosed - _SHOWN, 0) : line.unclosed]
+        # The whole line the quote stands in: what stood before it on that line, and what follows it there.
+        start = command.rfind("\n", 0, line.unclosed) + 1
+        end = command.find("\n", line.unclosed)
+        after = command[line.unclosed + 1 : len(command) if end < 0 else end]
+        before = command[start : line.unclosed]
         where = f"after {before!r}" if before else "it begins with"
-        return (
-            f"a shell cannot split it into words: the {command[line.unclosed]} {where} opens a quote that never closes"
-        )
+        said = f"a shell cannot split it into words: the {command[line.unclosed]} {where} opens a quote that never closes"
+        return said + (f", and the rest of that line is {after!r}" if after else "")
     words = _words(line.text)
     programs = [
         (f"the program after {words[index - 1]} -c", words[index + 1])

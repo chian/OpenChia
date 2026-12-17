@@ -28,15 +28,6 @@ class TestIssue5211OpenCodeGoDotPreservation:
         assert result == expected, f"Expected {expected!r}, got {result!r}"
 
 
-# ── Anthropic dot-to-hyphen conversion (regression) ────────────────────
-
-
-# ── OpenCode Zen regression ────────────────────────────────────────────
-
-
-# ── Copilot dot preservation (regression) ──────────────────────────────
-
-
 # ── Copilot model-name normalization (issue #6879 regression) ──────────
 
 class TestCopilotModelNormalization:
@@ -52,12 +43,6 @@ class TestCopilotModelNormalization:
     def test_openai_codex_still_strips_openai_prefix(self):
         """Regression: openai-codex must still strip the openai/ prefix."""
         assert normalize_model_for_provider("openai/gpt-5.4", "openai-codex") == "gpt-5.4"
-
-
-# ── Aggregator providers (regression) ──────────────────────────────────
-
-
-# ── detect_vendor ──────────────────────────────────────────────────────
 
 
 # ── DeepSeek V-series pass-through (bug: V4 models silently folded to V3) ──
@@ -171,21 +156,6 @@ class TestColonProviderPrefixIsStrippedLikeSlash:
     reached the Codex wire with the prefix attached and got HTTP 400. A matching ``provider:`` prefix
     must normalize exactly like ``provider/``; a later colon (Ollama tags) is never a separator."""
 
-    def test_agent_init_strips_colon_prefix_before_the_wire(self, tmp_path, monkeypatch):
-        """Production path: ``AIAgent(model="openai-codex:gpt-5.6-sol", provider="openai-codex")`` —
-        the form that survives ``-m provider:model --provider X``, programmatic construction and
-        gateway config — must leave ``agent.model`` without the prefix (agent/agent_init.py)."""
-        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
-        (tmp_path / ".env").write_text("", encoding="utf-8")
-        (tmp_path / "config.yaml").write_text("{}\n", encoding="utf-8")
-        from run_agent import AIAgent
-
-        agent = AIAgent(
-            model="openai-codex:gpt-5.6-sol", provider="openai-codex", api_key="sk-dummy",
-            base_url="https://chatgpt.com/backend-api/codex", quiet_mode=True,
-            skip_context_files=True, skip_memory=True, platform="cli",
-        )
-        assert agent.model == "gpt-5.6-sol"
 
     @pytest.mark.parametrize("model,provider,expected", [
         ("openai:gpt-5.4", "openai-codex", "gpt-5.4"),

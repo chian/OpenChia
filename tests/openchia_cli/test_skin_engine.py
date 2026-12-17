@@ -14,16 +14,6 @@ def reset_skin_state():
     skin_engine._active_skin_name = "default"
 
 
-
-
-
-
-
-
-
-
-
-
 class TestSkinManagement:
     def test_set_active_skin(self):
         from openchia_cli.skin_engine import set_active_skin, get_active_skin, get_active_skin_name
@@ -31,10 +21,6 @@ class TestSkinManagement:
         assert skin.name == "ares"
         assert get_active_skin_name() == "ares"
         assert get_active_skin().name == "ares"
-
-
-
-
 
 
 class TestUserSkins:
@@ -162,20 +148,7 @@ class TestCustomCSS:
         assert load_skin("mono").custom_css == ""
 
 
-class TestDisplayIntegration:
-
-
-    def test_tool_message_uses_skin_prefix(self):
-        from openchia_cli.skin_engine import set_active_skin
-        from agent.display import get_cute_tool_message
-        set_active_skin("ares")
-        msg = get_cute_tool_message("terminal", {"command": "ls"}, 0.5)
-        assert msg.startswith("╎")
-        assert "┊" not in msg
-
-
 class TestCliBrandingHelpers:
-
 
 
     def test_prompt_toolkit_style_overrides_cover_tui_classes(self):

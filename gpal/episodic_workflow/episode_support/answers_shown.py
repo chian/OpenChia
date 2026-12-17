@@ -34,10 +34,6 @@ from gpal.episodic_workflow.episode_support.scripted_goes import _answer, _choic
 
 __all__ = ["answers_shown_written_out", "written_out"]
 
-# How many answers written out one sentence names before it says how many more there are.
-_NAMED = 3
-# The longest an answer written out is quoted in a sentence.
-_QUOTED = 160
 
 _DECODER = json.JSONDecoder()
 
@@ -64,8 +60,7 @@ def _key(value: Any) -> str:
 
 
 def _quoted(value: Any) -> str:
-    said = json.dumps(value, ensure_ascii=False, default=repr)
-    return said if len(said) <= _QUOTED else said[: _QUOTED - 3] + "..."
+    return json.dumps(value, ensure_ascii=False, default=repr)
 
 
 def _admits(admit: Any, value: Any) -> Optional[str]:
@@ -161,10 +156,15 @@ def answers_shown_written_out(asks: list[Mapping[str, Any]]) -> dict[str, Any]:
             if not each["any_admitted"]:
                 said.append(f"In {role}, the model is shown no answer written out whole, as a JSON object its own check admits.")
         wanted += len(each["refused"])
-        for value, why in each["refused"][:_NAMED]:
-            said.append(f"In {role}, the answer written out {_quoted(value)} is refused by the task's own check: {why}.")
-        if len(each["refused"]) > _NAMED:
-            said.append(f"And {len(each['refused']) - _NAMED} more answers written out there are refused.")
+        by_reason: dict[str, list[Any]] = {}
+        for value, why in each["refused"]:
+            by_reason.setdefault(why, []).append(value)
+        for why, values in by_reason.items():
+            if len(values) == 1:
+                said.append(f"In {role}, the answer written out {_quoted(values[0])} is refused by the task's own check: {why}.")
+            else:
+                names = ", ".join(_quoted(value) for value in values)
+                said.append(f"In {role}, the answers written out {names} are each refused by the task's own check: {why}.")
     if said:
         said.append(
             "The model service does not hold a model to the form, and a model answers as it is shown, so the "

@@ -84,6 +84,25 @@ def _project_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def command_argv(argv: list[str]) -> list[str]:
+    """The subcommand and its arguments (``pm repair ...``), past the leading flags and their values.
+
+    The value flags are read from the ``openchia`` parser, so a flag's value is never taken for a command.
+    """
+    from openchia_cli.openchia_main import _parser
+
+    value_flags = {flag for action in _parser()._actions if action.nargs != 0 for flag in action.option_strings}
+    i = 0
+    while i < len(argv):
+        token = argv[i]
+        if token == "--":
+            return argv[i + 1:]
+        if not token.startswith("-"):
+            return argv[i:]
+        i += 2 if "=" not in token and token in value_flags and i + 1 < len(argv) else 1
+    return []
+
+
 def _read_marker_attempts(marker_path: Path) -> int:
     """Attempt counter from a marker's opportunistic JSON body; corrupt/missing → 0."""
     try:
@@ -572,8 +591,6 @@ def recover_if_needed(project_root: Path | None = None, argv: list[str] | None =
     root = _project_root() if project_root is None else Path(project_root).resolve()
     if not explicit and _pytest_owns_live_checkout(root):
         return False
-    from openchia_cli._parser import command_argv
-
     args = command_argv(sys.argv[1:] if argv is None else argv)
     if not explicit and args[:1] == ["pm"]:
         return False  # PM's command boundary owns the explicit repair.

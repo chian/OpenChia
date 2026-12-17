@@ -64,9 +64,6 @@ def estimate_messages_tokens_rough_OLD(messages):
     return text_tokens + image_tokens
 
 
-from agent.agent_runtime_helpers import sanitize_tool_call_arguments
-
-
 def simulate_compression(msgs):
     """Rewrite the middle of the history with fresh dict copies + a summary."""
     head, mid, tail = msgs[:2], msgs[2:-6], msgs[-6:]
@@ -75,34 +72,6 @@ def simulate_compression(msgs):
     new.append(summary)
     new.extend(dict(m) if isinstance(m, dict) else m for m in tail)
     msgs[:] = new
-
-
-def test_parity_sanitize_cursor():
-    print("=== parity: sanitize_tool_call_arguments cursor ===")
-    for n in (50, 200, 500):
-        base = build_history(n)
-        old_list = copy.deepcopy(base)
-        new_list = copy.deepcopy(base)
-        cursor = {}
-        for iteration in range(3):
-            r_old = sanitize_tool_call_arguments(old_list)
-            r_new = sanitize_tool_call_arguments(new_list, cursor=cursor)
-            assert r_old == r_new, (n, iteration, r_old, r_new)
-            assert old_list == new_list, f"list mismatch n={n} it={iteration}"
-            # append a new exchange (one malformed) between iterations
-            for lst in (old_list, new_list):
-                lst.append({"role": "assistant", "content": "",
-                            "tool_calls": [{"id": f"c{iteration}", "type": "function",
-                                            "function": {"name": "t", "arguments": '{"bad": '}}]})
-                lst.append({"role": "tool", "tool_call_id": f"c{iteration}", "content": "ok"})
-            if iteration == 1:
-                simulate_compression(old_list)
-                simulate_compression(new_list)
-        # after mutations, one more full compare
-        r_old = sanitize_tool_call_arguments(old_list)
-        r_new = sanitize_tool_call_arguments(new_list, cursor=cursor)
-        assert r_old == r_new and old_list == new_list
-        print(f"  n={n}: OK (element-wise equal across 3 iterations + compression)")
 
 
 def test_parity_token_memo():
@@ -129,66 +98,3 @@ def test_parity_token_memo():
                  {"role": "tool", "content": [{"type": "text", "text": UNI}, "raw"], "meta": (1, 2)}]
         assert estimate_messages_tokens_rough_OLD(weird) == estimate_messages_tokens_rough(weird)
         print(f"  n={n}: OK (equal across 3 iterations + compression + in-place edit + odd types)")
-
-
-def test_parity_persist_bounded_scan():
-    print("=== parity: _flush_messages_to_session_db bounded scan ===")
-    import run_agent as ra
-    from agent.context_compressor import _DB_PERSISTED_MARKER
-
-    class FakeDB:
-        def __init__(self):
-            self.rows = []
-        def append_message(self, **kw):
-            self.rows.append({k: copy.deepcopy(v) for k, v in kw.items()})
-        def append_messages_batch(self, session_id, messages, **kw):
-            for m in messages:
-                row = {k: copy.deepcopy(v) for k, v in m.items()}
-                row["session_id"] = session_id
-                self.rows.append(row)
-            return list(range(1, len(messages) + 1))
-
-    def make_agent(bounded):
-        a = ra.AIAgent.__new__(ra.AIAgent)
-        a.session_id = "s1"
-        a._session_db = FakeDB()
-        a._session_db_created = True
-        a._last_flushed_db_idx = 0
-        a._flushed_db_message_ids = set()
-        a._persist_disabled = False
-        a._session_persist_lock = None
-        if not bounded:
-            # neutralize the cursor: force full scan every time
-            a._db_flush_scan_prefix = None
-        return a
-
-    for n in (50, 200, 500):
-        base = build_history(n)
-        la, lb = copy.deepcopy(base), copy.deepcopy(base)
-        A, B = make_agent(False), make_agent(True)
-        for iteration in range(3):
-            A._db_flush_scan_prefix = None  # baseline: always full scan
-            ra_ok = A._flush_messages_to_session_db_unlocked(la, None)
-            rb_ok = B._flush_messages_to_session_db_unlocked(lb, None)
-            assert ra_ok is True and rb_ok is True
-            assert A._session_db.rows == B._session_db.rows, f"rows diverge n={n} it={iteration}"
-            assert la == lb
-            for lst in (la, lb):
-                lst.append({"role": "user", "content": f"turn {iteration} {UNI}"})
-                lst.append({"role": "assistant", "content": f"reply {iteration}",
-                            "_empty_recovery_synthetic": iteration == 0})  # scaffolding once
-            if iteration == 1:
-                # compression-style rewrite: fresh copies without markers
-                for lst in (la, lb):
-                    head = [dict(m) for m in lst[:3]]
-                    for m in head:
-                        m.pop(_DB_PERSISTED_MARKER, None)
-                    tail = [dict(m) for m in lst[-4:]]
-                    for m in tail:
-                        m.pop(_DB_PERSISTED_MARKER, None)
-                    lst[:] = head + [{"role": "user", "content": "SUMMARY"}] + tail
-        A._db_flush_scan_prefix = None
-        A._flush_messages_to_session_db_unlocked(la, None)
-        B._flush_messages_to_session_db_unlocked(lb, None)
-        assert A._session_db.rows == B._session_db.rows and la == lb
-        print(f"  n={n}: OK (identical DB rows + marker stamps across 3 flushes + compression rewrite)")

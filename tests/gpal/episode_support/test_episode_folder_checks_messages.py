@@ -52,7 +52,7 @@ FILES = {
     "    share = counted = printed = None\n"
     "    for go, outcome in enumerate(outcomes, start=1):\n"
     '        if outcome.get("share") is not None:\n'
-    '            share = {"value": outcome["share"], "go": go}\n'
+    '            share = {"value": outcome["share"], "go": go, "shown_by": outcome.get("shown_by")}\n'
     '        counted = outcome.get("counted") or counted\n'
     '        printed = outcome.get("printed") or printed\n'
     '    return {"from_parent": given["from_parent"], "measure": measure, "share": share, "counted": counted, "printed": printed}\n',
@@ -61,7 +61,7 @@ FILES = {
     "    found, not_settled = {}, {}\n"
     "    for piece in asked:\n"
     '        if piece == "share" and summary["share"] is not None and summary["measure"] is not None:\n'
-    '            found["share"] = {"measure": summary["measure"], "value": summary["share"]["value"], "go": summary["share"]["go"]}\n'
+    '            found["share"] = {"measure": summary["measure"], "value": summary["share"]["value"], "go": summary["share"]["go"], "shown_by": summary["share"]["shown_by"]}\n'
     '        elif piece == "counted" and summary["counted"] is not None:\n'
     '            found["counted"] = summary["counted"]\n'
     "        else:\n"
@@ -93,6 +93,7 @@ async def go(summary, tools, children):
     outcome = {{"why": chosen["why"]}}
     if share:
         outcome["share"] = float(share.group(1))
+        outcome["shown_by"] = {{"command": "python3 count.py", "line": share.group(0)}}
     if count:
         outcome["counted"] = count.group(1) + " of the " + count.group(2) + " files hold the word"
     if {keeps_what_was_printed}:

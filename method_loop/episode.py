@@ -10,23 +10,27 @@ Nested communication and tracing are deliberately separate:
 * :class:`EpisodeGoal` is the immutable objective at one Episode boundary.
 * :class:`EpisodeRequest` carries that Goal plus one already-admitted closed record.
 * :class:`ChildEpisodeUnit` owns separate credit and report projections for one child.
-* :class:`EpisodeUpdate` separates credit, contracted findings and method-owned completion.
+* :class:`EpisodeUpdate` separates credit, the parent's report and method-owned completion.
 * :class:`EpisodeRecord` is the complete recursive trace retained for audit.
 
-Sources and parent-unit hooks never receive a child's unprojected result or a
-nested ``EpisodeRecord`` through the method's running view.  The closed child
-result and recursive record are retained only in the completed audit trace.  A
-child-owned ``on_close`` hook may publish that child's complete record for audit.
+The loop is asynchronous only, runs one Episode at a time and has no pending, detached or
+suspended work: a unit is acquired completely (a leaf's value or a child Episode's closed
+return) before the controller observes it.
+
+An Episode ends in one way only: its controller's step for a completed unit says stop
+(``END_YIELD_STOP``). A source always returns a unit; it cannot end its Episode.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import inspect
 import json
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+import math
 from types import MappingProxyType
 from typing import (
     Any,
@@ -36,60 +40,42 @@ from typing import (
     Mapping,
     Optional,
     Protocol,
-    runtime_checkable,
 )
 
 from .identities import EpisodeRef, UnitRef
+from .jsonvalue import closed_copy
 from .runtime import ControllerFactory, ControllerRuntime, Path, Scope
 from .communication import ParentReport, ReportContract
 
 __all__ = [
-    "END_EXHAUSTED",
-    "END_INCOMPLETE",
-    "END_SOURCE_FAILED",
     "END_YIELD_STOP",
-    "SOURCE_END_KINDS",
-    "SOURCE_END_REASONS",
     "Acquirable",
     "ChildEpisodeUnit",
+    "ChildLaunchUnit",
     "ClosedRecord",
     "Context",
     "Contribution",
     "Episode",
     "EpisodeCompletion",
     "EpisodeGoal",
-    "GoalPreview",
-    "GoalProposal",
-    "GoalState",
     "EpisodeRecord",
     "EpisodeRequest",
     "EpisodeTree",
     "EpisodeUpdate",
     "EpisodeView",
-    "EpochMutation",
     "Grain",
+    "JsonRecord",
     "Leaf",
     "ResumeUnit",
-    "SourceEnd",
     "UnitRecord",
     "UnitSource",
     "UnitView",
-    "leaves",
+    "ChildProjection",
 ]
 
-END_EXHAUSTED = "exhausted"
+# The one way an Episode ends: its controller stopped it.
 END_YIELD_STOP = "yield_stop"
-END_INCOMPLETE = "incomplete"
-END_SOURCE_FAILED = "source_failed"
-SOURCE_END_KINDS = (END_SOURCE_FAILED,)
-SOURCE_END_REASONS = (END_SOURCE_FAILED,)
-EPISODE_END_KINDS = (
-    END_EXHAUSTED,
-    END_YIELD_STOP,
-    END_INCOMPLETE,
-    END_SOURCE_FAILED,
-)
-EPISODE_END_REASONS = ("", *SOURCE_END_REASONS)
+EPISODE_END_KINDS = (END_YIELD_STOP,)
 
 
 def _record_value(value: Any) -> Any:
@@ -101,7 +87,7 @@ def _record_value(value: Any) -> Any:
         return {str(name): _record_value(item) for name, item in value.items()}
     if isinstance(value, (tuple, list)):
         return [_record_value(item) for item in value]
-    return repr(value)
+    raise TypeError(f"{type(value).__name__} is not a JSON-compatible record value")
 
 
 def _freeze_json(value: Any) -> Any:
@@ -172,7 +158,29 @@ def _require_closed_record(value: Any, name: str) -> ClosedRecord:
     record = value.as_record()
     if not isinstance(record, Mapping):
         raise TypeError(f"{name}.as_record() must return a mapping")
-    _freeze_json(record)
+    # Validation must not construct and discard several copies of a full
+    # inherited ledger. The surface has already admitted the closed record.
+    active = set()
+    def validate(item):
+        if item is None or isinstance(item, (str, bool, int)):
+            return
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                raise TypeError("Closed record values must be finite JSON values")
+            return
+        if isinstance(item, (Mapping, tuple, list)):
+            identity = id(item)
+            if identity in active:
+                raise TypeError("Closed record values cannot contain circular references")
+            active.add(identity)
+            try:
+                for child in item.values() if isinstance(item, Mapping) else item:
+                    validate(child)
+            finally:
+                active.remove(identity)
+            return
+        raise TypeError(f"{type(item).__name__} is not a JSON-compatible closed record value")
+    validate(record)
     return value
 
 
@@ -329,30 +337,17 @@ class EpisodeGoal:
         return goal
 
 
-@dataclass(frozen=True)
-class SourceEnd:
-    """One source-owned stop selected from the method's closed vocabulary.
 
-    Detailed errors belong in an audit artifact. They do not cross the
-    steering boundary as free text.
-    """
+class JsonRecord(ClosedRecord):
+    """A closed JSON record (an admitted message, controller input or result)."""
 
-    kind: str
+    def __init__(self, value):
+        if not isinstance(value, Mapping):
+            raise TypeError("json_record_requires_a_mapping")
+        self._value = closed_copy(dict(value), "json_record", TypeError)
 
-    def __post_init__(self) -> None:
-        if self.kind not in SOURCE_END_KINDS:
-            raise ValueError(f"unknown source end kind {self.kind!r}")
-
-
-@dataclass(frozen=True)
-class EpochMutation:
-    """A source proposal for a new root-controller epoch."""
-
-    epoch: str
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.epoch, str) or not self.epoch.strip():
-            raise ValueError("EpochMutation.epoch must be a non-empty stable id")
+    def as_record(self):
+        return json.loads(json.dumps(self._value))
 
 
 @dataclass(frozen=True)
@@ -383,23 +378,11 @@ class EpisodeCompletion:
     """Method-owned facts about how one child Episode ended."""
 
     ended_by: str
-    end_reason: str
     units_consumed: int
 
     def __post_init__(self) -> None:
         if self.ended_by not in EPISODE_END_KINDS:
             raise ValueError("EpisodeCompletion.ended_by must be a method end kind")
-        if self.end_reason not in EPISODE_END_REASONS:
-            raise ValueError(
-                "EpisodeCompletion.end_reason must be a closed reason code"
-            )
-        expected_reason = (
-            self.ended_by if self.ended_by in SOURCE_END_REASONS else ""
-        )
-        if self.end_reason != expected_reason:
-            raise ValueError(
-                "EpisodeCompletion.end_reason does not match its end kind"
-            )
         if (
             isinstance(self.units_consumed, bool)
             or not isinstance(self.units_consumed, int)
@@ -415,27 +398,27 @@ class EpisodeCompletion:
             raise TypeError("EpisodeCompletion requires an EpisodeRecord")
         return cls(
             ended_by=record.ended_by,
-            end_reason=record.end_reason,
             units_consumed=record.units_consumed,
         )
 
     def as_record(self) -> dict[str, Any]:
         return {
             "ended_by": self.ended_by,
-            "end_reason": self.end_reason,
             "units_consumed": self.units_consumed,
         }
 
 
+
 @dataclass(frozen=True)
 class EpisodeUpdate:
-    """Method-owned correlation of completion and parent projection."""
+    """Method-owned correlation of completion and the parent's report of one child."""
 
     record_id: str
     goal: EpisodeGoal
     completion: EpisodeCompletion
     controller_input: ClosedRecord
     report: ParentReport
+    _audit_identifiers: tuple[str, ...] = field(default=(), repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.record_id, str) or not self.record_id:
@@ -444,12 +427,12 @@ class EpisodeUpdate:
             raise TypeError("EpisodeUpdate.goal must be an EpisodeGoal")
         if not isinstance(self.completion, EpisodeCompletion):
             raise TypeError("EpisodeUpdate.completion must be an EpisodeCompletion")
-        _require_closed_record(
-            self.controller_input,
-            "EpisodeUpdate.controller_input",
-        )
+        _require_closed_record(self.controller_input, "EpisodeUpdate.controller_input")
         if not isinstance(self.report, ParentReport):
-            raise TypeError("EpisodeUpdate.report must be a synthesized ParentReport")
+            raise TypeError("EpisodeUpdate.report must be an admitted ParentReport")
+        if not isinstance(self._audit_identifiers, tuple) or any(
+                not isinstance(value, str) or not value for value in self._audit_identifiers):
+            raise TypeError("child audit identities must be declared explicitly")
 
     def as_record(self) -> dict[str, Any]:
         return {
@@ -458,64 +441,24 @@ class EpisodeUpdate:
             "completion": self.completion.as_record(),
             "controller_input": _record_value(self.controller_input),
             "report": self.report.as_record(),
+            "report_contract": self.report.contract.as_record(),
+            "audit_identifiers": list(self._audit_identifiers),
         }
 
-
-@dataclass(frozen=True)
-class GoalProposal:
-    """A binding's proposed Goal result, before numerical control.
-
-    The proposal carries no write capability. Only the Goal state installed on
-    :class:`Context` can preview it and, after the controller transition,
-    commit the identities selected by that transition.
-    """
-
-    payload: Any
-
-
-@dataclass(frozen=True)
-class GoalPreview:
-    """A non-mutating Goal projection prepared for one controller step."""
-
-    controller_input: Any
-    candidate_result_ids: tuple[str, ...]
-    state_id: str
-    no_commit_result: Any = None
-    token: Any = None
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.state_id, str) or not self.state_id:
-            raise ValueError("GoalPreview.state_id must be a non-empty string")
-        if not isinstance(self.candidate_result_ids, tuple):
-            raise TypeError("GoalPreview.candidate_result_ids must be a tuple")
-        if any(
-            not isinstance(result_id, str) or not result_id
-            for result_id in self.candidate_result_ids
-        ):
-            raise ValueError("Goal result identities must be non-empty strings")
-        if len(set(self.candidate_result_ids)) != len(self.candidate_result_ids):
-            raise ValueError("Goal result identities must be unique")
-
-
-@runtime_checkable
-class GoalState(Protocol):
-    """The method-owned mutable Goal boundary.
-
-    ``preview`` must not mutate state. ``commit`` is called only after the
-    numerical controller returns a non-empty subset of the previewed result
-    identities.
-    """
-
-    @property
-    def state_id(self) -> str: ...
-
-    def preview(self, proposal: GoalProposal, unit_ref: UnitRef) -> GoalPreview: ...
-
-    def commit(
-        self,
-        preview: GoalPreview,
-        result_ids: tuple[str, ...],
-    ) -> Any: ...
+    @classmethod
+    def from_record(cls, value: Mapping[str, Any]) -> "EpisodeUpdate":
+        """Restore the update ``as_record`` produced (a resumed Episode's view gets its updates back)."""
+        if not isinstance(value, Mapping) or set(value) != {
+                "record_id", "goal", "completion", "controller_input", "report", "report_contract",
+                "audit_identifiers"}:
+            raise ValueError("episode update record fields must be exact")
+        identifiers = tuple(value["audit_identifiers"])
+        report = ParentReport(ReportContract.from_record(value["report_contract"]), value["report"])
+        object.__setattr__(report, "_audit_identifiers", identifiers)
+        return cls(record_id=value["record_id"], goal=EpisodeGoal.from_record(value["goal"]),
+                   completion=EpisodeCompletion(**value["completion"]),
+                   controller_input=JsonRecord(value["controller_input"]), report=report,
+                   _audit_identifiers=identifiers)
 
 
 @dataclass(frozen=True)
@@ -524,7 +467,19 @@ class Contribution:
 
     controller_input: Any
     episode_update: Optional[EpisodeUpdate] = None
-    goal_result: Any = None
+    # What the unit produced (a Leaf's accepted value, a child unit's ``ChildProjection.outcome``), kept in the trace and
+    # shown to the source in its view.
+    outcome: Any = None
+
+
+@dataclass(frozen=True)
+class ChildProjection:
+    """What a parent makes of one completed child: the report it keeps (admitted against the child's reporting
+    contract), the outcome of the unit and the controller input of the unit."""
+
+    report: Mapping[str, Any]
+    outcome: Any
+    controller_input: ClosedRecord
 
 
 @dataclass(frozen=True)
@@ -532,7 +487,6 @@ class _AcquiredUnit:
     contribution: Contribution
     child_record: Optional["EpisodeRecord"] = None
     child_result: Optional[ClosedRecord] = None
-    goal_proposal: Optional[GoalProposal] = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.contribution, Contribution):
@@ -558,7 +512,7 @@ class UnitRecord:
     episode_update: Optional[EpisodeUpdate] = None
     child: Optional["EpisodeRecord"] = None
     child_result: Optional[ClosedRecord] = None
-    goal_result: Any = None
+    outcome: Any = None
 
     @property
     def unit_id(self) -> str:
@@ -577,7 +531,7 @@ class UnitRecord:
                 if self.episode_update is not None
                 else None
             ),
-            "goal_result": _record_value(self.goal_result),
+            "outcome": _record_value(self.outcome),
             "child": self.child.as_record() if self.child is not None else None,
             "child_result": (
                 _record_value(self.child_result)
@@ -597,15 +551,18 @@ class UnitView:
     epoch: str
     unit_ref: UnitRef
     episode_update: Optional[EpisodeUpdate] = None
-    goal_result: Any = None
+    outcome: Any = None
 
 
 @dataclass(frozen=True)
 class ResumeUnit:
-    """One previously completed input restored at a durable boundary."""
+    """One previously completed unit restored at a durable boundary: its controller input, its outcome and,
+    for a child unit, the update the parent received."""
 
     label: str
     controller_input: Any
+    outcome: Any = None
+    episode_update: Optional[EpisodeUpdate] = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.label, str) or not self.label:
@@ -624,7 +581,6 @@ class EpisodeRecord:
     controller_state: Any
     request: EpisodeRequest
     path: Path = ()
-    end_reason: str = ""
     episode_ref: Optional[EpisodeRef] = None
 
     @property
@@ -653,7 +609,6 @@ class EpisodeRecord:
             "request": self.request.as_record(),
             "units_consumed": self.units_consumed,
             "ended_by": self.ended_by,
-            "end_reason": self.end_reason,
             "controller_state": _record_value(self.controller_state),
             "units": [unit.as_record() for unit in self.unit_records],
         }
@@ -937,95 +892,45 @@ class EpisodeView:
     key: str
     path: Path
     units_consumed: int
+    # The update of each completed child unit, in order (restored on resume). A unit's own update joins
+    # ``updates`` after the unit completes, so the view that prices a child unit (``with_unit``) lists only the
+    # updates of the units before it; that unit's own report is in ``outcomes``.
     updates: tuple[EpisodeUpdate, ...]
     controller_state: Any
     episode_ref: EpisodeRef
     request: EpisodeRequest
+    # What the Episode admitted from its commissioner, the outcome of each completed unit in order (restored
+    # on resume) and the read-only reader of the records the Episode holds (``None`` when the builder gives none).
+    parent_input: Any = None
+    outcomes: tuple[Any, ...] = ()
+    records: Any = None
 
     @property
     def goal(self) -> EpisodeGoal:
         return self.request.goal
 
+    def with_unit(self, outcome: Any) -> "EpisodeView":
+        """This view as it stands once the unit being acquired completes with ``outcome``."""
+        return replace(self, units_consumed=self.units_consumed + 1, outcomes=self.outcomes + (outcome,))
+
     @property
     def child_reports(self) -> tuple[ParentReport, ...]:
         return tuple(update.report for update in self.updates)
 
-    def model_inputs(self, declared_inputs: Mapping[str, Any], *, reports: tuple[ParentReport, ...]) -> dict[str, Any]:
-        """Deliver only the parent-selected, admitted direct-child reports."""
-        return _model_inputs(declared_inputs, self.child_reports, reports)
-
-
-def _model_inputs(declared_inputs, available, selected):
-    if not isinstance(declared_inputs, Mapping) or "child_reports" in declared_inputs:
-        raise ValueError("child_reports is owned by the method's reporting boundary")
-    if not isinstance(selected, tuple) or any(
-        not any(report is admitted for admitted in available) for report in selected
-    ):
-        raise ValueError("model inputs require reports admitted for this parent")
-    inputs = _record_value(_freeze_json(declared_inputs))
-    for report in available:
-        report.validate_model_inputs(inputs)
-    return {
-        **inputs,
-        "child_reports": [report.as_record() for report in selected],
-    }
-
 
 class UnitSource(Protocol):
-    """Return the next unit, ``None``, or a typed :class:`SourceEnd`."""
+    """Return the next unit (``next`` may be a coroutine function). A source always returns a unit: only the
+    Episode's controller ends the Episode, so returning ``None`` raises."""
 
     def next(self, view: EpisodeView) -> Any: ...
 
 
-@runtime_checkable
 class Acquirable(Protocol):
-    """Implemented by :class:`Leaf` and parent-owned ChildEpisodeUnit."""
+    """Implemented by :class:`Leaf` and :class:`ChildEpisodeUnit`."""
 
     label: str
 
-    def acquire(self, ctx: "Context") -> _AcquiredUnit: ...
-
     async def acquire_async(self, ctx: "Context") -> _AcquiredUnit: ...
-
-
-def _leaf_acquisition(
-    unit: Any,
-    extract: Callable[[Any], Any],
-    accept: Optional[Callable[[Any, Any], Any]],
-    result: Callable[[Any, Any], Any],
-) -> _AcquiredUnit:
-    extracted = extract(unit)
-    accepted = accept(unit, extracted) if accept is not None else extracted
-    projected = result(unit, accepted)
-    if isinstance(projected, GoalProposal):
-        return _AcquiredUnit(
-            contribution=Contribution(controller_input=None),
-            goal_proposal=projected,
-        )
-    return _AcquiredUnit(Contribution(controller_input=projected))
-
-
-async def _leaf_acquisition_async(
-    unit: Any,
-    extract: Callable[[Any], Any],
-    accept: Optional[Callable[[Any, Any], Any]],
-    result: Callable[[Any, Any], Any],
-) -> _AcquiredUnit:
-    extracted = extract(unit)
-    if inspect.isawaitable(extracted):
-        extracted = await extracted
-    accepted = accept(unit, extracted) if accept is not None else extracted
-    if inspect.isawaitable(accepted):
-        accepted = await accepted
-    projected = result(unit, accepted)
-    if inspect.isawaitable(projected):
-        projected = await projected
-    if isinstance(projected, GoalProposal):
-        return _AcquiredUnit(
-            contribution=Contribution(controller_input=None),
-            goal_proposal=projected,
-        )
-    return _AcquiredUnit(Contribution(controller_input=projected))
 
 
 @dataclass(frozen=True)
@@ -1038,13 +943,17 @@ class Leaf:
     label: str
     accept: Optional[Callable[[Any, Any], Any]] = None
 
-    def acquire(self, ctx: "Context") -> _AcquiredUnit:
-        return _leaf_acquisition(self.unit, self.extract, self.accept, self.result)
-
     async def acquire_async(self, ctx: "Context") -> _AcquiredUnit:
-        return await _leaf_acquisition_async(
-            self.unit, self.extract, self.accept, self.result
-        )
+        extracted = self.extract(self.unit)
+        if inspect.isawaitable(extracted):
+            extracted = await extracted
+        accepted = self.accept(self.unit, extracted) if self.accept is not None else extracted
+        if inspect.isawaitable(accepted):
+            accepted = await accepted
+        projected = self.result(self.unit, accepted)
+        if inspect.isawaitable(projected):
+            projected = await projected
+        return _AcquiredUnit(Contribution(controller_input=projected, outcome=_record_value(accepted)))
 
 
 @dataclass(frozen=True)
@@ -1061,6 +970,10 @@ class Episode:
     on_unit: Optional[Callable[[Any, Contribution, UnitView], Any]] = None
     on_close: Optional[Callable[[EpisodeRecord], Any]] = None
     resume_units: tuple[ResumeUnit, ...] = ()
+    # What the Episode admitted from its commissioner (``EpisodeView.parent_input``) and the reader of the
+    # records it holds (``EpisodeView.records``).
+    parent_input: Any = None
+    records: Any = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.grain, Grain):
@@ -1070,10 +983,7 @@ class Episode:
         if not isinstance(self.key, str) or not self.key:
             raise ValueError("Episode.key must be a non-empty string")
         if not hasattr(self.source, "next"):
-            raise TypeError(
-                "Episode.source must implement UnitSource.next(view); wrap a "
-                "plain iterable with leaves(...)"
-            )
+            raise TypeError("Episode.source must implement UnitSource.next(view)")
         if not callable(self.build_result):
             raise TypeError("Episode.build_result must be callable")
         if self.on_close is not None and not callable(self.on_close):
@@ -1105,24 +1015,6 @@ class Episode:
         path = tuple(parent_path) + ((grain.name, str(key)),)
         return EpisodeRef(run_id=ctx.require_run_id(), path=path)
 
-    def run(self, ctx: "Context") -> EpisodeRecord:
-        self._validate_position(ctx)
-        if not ctx.path and not ctx.has_run_id:
-            ctx.bind_run_id(self.key)
-        scope = ctx.enter(self.grain, self.key)
-        ctx._active_episodes[scope] = self
-        try:
-            record = self._run_loop(ctx, scope)
-            if self.on_close is not None:
-                result = self.on_close(record)
-                if inspect.isawaitable(result):
-                    raise TypeError(
-                        "an async Episode.on_close callback requires run_async()"
-                    )
-            return record
-        finally:
-            ctx.leave(scope)
-
     async def run_async(self, ctx: "Context") -> EpisodeRecord:
         self._validate_position(ctx)
         if not ctx.path and not ctx.has_run_id:
@@ -1139,53 +1031,29 @@ class Episode:
         finally:
             ctx.leave(scope)
 
-    async def run_unit_async(self, ctx: "Context", *, expected_label: str, starting_unit_index: int = 0) -> UnitRecord:
-        """Observe one identified unit, without closing the containing Episode.
-
-        Experimental stepping shares acquisition, goal commitment, controller
-        advancement and hooks with the ordinary loop. It does not invent a
-        stopping decision or call the Episode's result/close callbacks.
-        """
-        if self.resume_units:
-            raise ValueError("unit stepping requires coherent source restoration, not controller-only resume_units")
-        if type(starting_unit_index) is not int or starting_unit_index < 0:
-            raise ValueError("unit stepping requires a nonnegative restored position")
-        self._validate_position(ctx)
-        if not ctx.path and not ctx.has_run_id:
-            ctx.bind_run_id(self.key)
-        scope = ctx.enter(self.grain, self.key)
-        ctx._active_episodes[scope] = self
-        try:
-            item = self.source.next(self._view(ctx, scope, [], unit_offset=starting_unit_index))
-            if inspect.isawaitable(item):
-                item = await item
-            if item is None or isinstance(item, SourceEnd):
-                raise ValueError("the selected unit is unavailable at this source boundary")
-            if item.label != expected_label:
-                raise ValueError("the source selected a different unit; no replacement is acquired")
-            records: list[UnitRecord] = []
-            await self._acquire_unit_async(ctx, scope, records, item, unit_offset=starting_unit_index)
-            return records[0]
-        finally:
-            ctx.leave(scope)
-
-    def _view(
-        self,
-        ctx: "Context",
-        scope: Scope,
-        records: list[UnitRecord],
-        *, unit_offset: int = 0,
-    ) -> EpisodeView:
+    def _view(self, ctx: "Context", scope: Scope, records: list[UnitRecord]) -> EpisodeView:
         return EpisodeView(
             grain=self.grain,
             key=self.key,
             path=scope,
-            units_consumed=unit_offset + len(records),
+            units_consumed=len(records),
             updates=tuple(ctx._child_updates.get(scope, ())),
             controller_state=ctx.runtime.state(scope),
             episode_ref=EpisodeRef(run_id=ctx.require_run_id(), path=scope),
             request=self.request,
+            parent_input=self.parent_input,
+            outcomes=tuple(record.outcome for record in records),
+            records=self.records,
         )
+
+    def view_of(self, record: "EpisodeRecord") -> EpisodeView:
+        """The view of a closed Episode from its record (for its result)."""
+        return EpisodeView(
+            grain=self.grain, key=self.key, path=record.path, units_consumed=record.units_consumed,
+            updates=tuple(unit.episode_update for unit in record.unit_records if unit.episode_update is not None),
+            controller_state=record.controller_state, episode_ref=record.episode_ref, request=self.request,
+            parent_input=self.parent_input, outcomes=tuple(unit.outcome for unit in record.unit_records),
+            records=self.records)
 
     def _validate_position(self, ctx: "Context") -> None:
         if ctx.path and not self.goal.parent_goal_id:
@@ -1193,6 +1061,12 @@ class Episode:
         if not ctx.path and self.goal.parent_goal_id:
             raise ValueError("a root Episode Goal may not name a parent Goal")
         parent = ctx._active_episodes.get(ctx.path)
+        if parent is None and ctx._boundary_commission is not None and ctx.path == ctx._boundary_path:
+            parent_goal, child_goal, grain, key = ctx._boundary_commission
+            if (self.goal.parent_goal_id != parent_goal or self.goal.goal_id != child_goal
+                    or self.grain.name != grain or self.key != key
+                    or not isinstance(self.request.report_contract, ReportContract)):
+                raise ValueError("entry Episode differs from its commission below the scoped boundary")
         if parent is not None:
             if not isinstance(self.request.report_contract, ReportContract):
                 raise ValueError("a child requires its parent's reporting contract before execution")
@@ -1207,7 +1081,7 @@ class Episode:
                 "a nested Episode must be carried by a parent-owned "
                 "ChildEpisodeUnit"
             )
-        if not isinstance(item, ChildEpisodeUnit):
+        if not isinstance(item, (ChildEpisodeUnit, ChildLaunchUnit)):
             return
         if item.child.goal.parent_goal_id != self.goal.goal_id:
             raise ValueError(
@@ -1220,7 +1094,6 @@ class Episode:
         scope: Scope,
         records: list[UnitRecord],
         ended_by: str,
-        end_reason: str,
     ) -> EpisodeRecord:
         path = scope
         return EpisodeRecord(
@@ -1231,7 +1104,6 @@ class Episode:
             unit_records=tuple(records),
             controller_state=ctx.runtime.state(scope),
             path=path,
-            end_reason=end_reason,
             episode_ref=EpisodeRef(run_id=ctx.require_run_id(), path=path),
             request=self.request,
         )
@@ -1243,44 +1115,15 @@ class Episode:
         records: list[UnitRecord],
         label: str,
         acquired: _AcquiredUnit,
-        *, unit_offset: int = 0,
-    ) -> tuple[UnitRecord, UnitView, Contribution]:
+    ) -> tuple[UnitRecord, UnitView]:
+        if scope != ctx.path:
+            raise ValueError("completed unit requires its active Episode scope")
         unit_ref = UnitRef(
             EpisodeRef(run_id=ctx.require_run_id(), path=scope).episode_id,
-            unit_offset + len(records),
+            len(records),
         )
         controller_input = acquired.contribution.controller_input
-        goal_preview: Optional[GoalPreview] = None
-        if acquired.goal_proposal is not None:
-            goal_preview = ctx._preview_goal(acquired.goal_proposal, unit_ref)
-            controller_input = goal_preview.controller_input
         step = ctx.runtime.advance(scope, label, controller_input)
-        goal_result = acquired.contribution.goal_result
-        if goal_preview is not None:
-            result_ids = getattr(step, "goal_commit_ids", None)
-            if result_ids is None:
-                raise TypeError(
-                    "a controller step handling a Goal proposal must expose "
-                    "goal_commit_ids"
-                )
-            result_ids = tuple(str(result_id) for result_id in result_ids)
-            candidates = set(goal_preview.candidate_result_ids)
-            unknown = sorted(set(result_ids) - candidates)
-            if unknown:
-                raise ValueError(
-                    "controller selected Goal identities absent from its "
-                    f"preview: {unknown}"
-                )
-            goal_result = (
-                ctx._commit_goal(goal_preview, result_ids)
-                if result_ids
-                else goal_preview.no_commit_result
-            )
-        contribution = Contribution(
-            controller_input=controller_input,
-            episode_update=acquired.contribution.episode_update,
-            goal_result=goal_result,
-        )
         record = UnitRecord(
             unit_label=label,
             controller_input=controller_input,
@@ -1290,7 +1133,7 @@ class Episode:
             episode_update=acquired.contribution.episode_update,
             child=acquired.child_record,
             child_result=acquired.child_result,
-            goal_result=goal_result,
+            outcome=acquired.contribution.outcome,
         )
         view = UnitView(
             unit_label=label,
@@ -1299,16 +1142,12 @@ class Episode:
             epoch=record.epoch,
             unit_ref=record.unit_ref,
             episode_update=record.episode_update,
-            goal_result=goal_result,
+            outcome=record.outcome,
         )
         records.append(record)
-        return record, view, contribution
+        return record, view
 
-    def _restore_units(
-        self,
-        ctx: "Context",
-        scope: Scope,
-    ) -> list[UnitRecord]:
+    def _restore_units(self, ctx: "Context", scope: Scope) -> list[UnitRecord]:
         records: list[UnitRecord] = []
         for prior in self.resume_units:
             self._append_record(
@@ -1316,8 +1155,11 @@ class Episode:
                 scope,
                 records,
                 prior.label,
-                _AcquiredUnit(Contribution(prior.controller_input)),
+                _AcquiredUnit(Contribution(prior.controller_input, outcome=prior.outcome,
+                                           episode_update=prior.episode_update)),
             )
+            if prior.episode_update is not None:
+                ctx._receive_child_update(prior.episode_update)
         return records
 
     @staticmethod
@@ -1327,109 +1169,26 @@ class Episode:
             raise TypeError("a controller state must expose a boolean stop")
         return stop
 
-    def _stop_end(
-        self,
-        ctx: "Context",
-        scope: Scope,
-        records: list[UnitRecord],
-        step: Any,
-    ) -> tuple[Scope, Optional[str]]:
-        if step.requests_transition and len(scope) == 1:
-            proposal = getattr(self.source, "next_epoch", None)
-            mutation = proposal(self._view(ctx, scope, records)) if proposal else None
-            if isinstance(mutation, EpochMutation):
-                return ctx.transition(scope, mutation), None
-            return scope, END_INCOMPLETE
-        return scope, END_YIELD_STOP
-
-    async def _stop_end_async(
-        self,
-        ctx: "Context",
-        scope: Scope,
-        records: list[UnitRecord],
-        step: Any,
-    ) -> tuple[Scope, Optional[str]]:
-        if step.requests_transition and len(scope) == 1:
-            proposal = getattr(self.source, "next_epoch", None)
-            mutation = proposal(self._view(ctx, scope, records)) if proposal else None
-            if inspect.isawaitable(mutation):
-                mutation = await mutation
-            if isinstance(mutation, EpochMutation):
-                return ctx.transition(scope, mutation), None
-            return scope, END_INCOMPLETE
-        return scope, END_YIELD_STOP
-
-    def _run_loop(self, ctx: "Context", scope: Scope) -> EpisodeRecord:
+    async def _run_loop_async(self, ctx: "Context", scope: Scope) -> EpisodeRecord:
         records = self._restore_units(ctx, scope)
-        ended_by, end_reason = END_EXHAUSTED, ""
-        if records and self._state_stops(ctx.runtime.state(scope)):
-            return self._record(ctx, scope, records, END_YIELD_STOP, "")
-        while True:
-            item = self.source.next(self._view(ctx, scope, records))
-            if item is None:
-                break
-            if isinstance(item, SourceEnd):
-                ended_by, end_reason = item.kind, item.kind
-                break
-            self._validate_child(item)
-            acquired = item.acquire(ctx)
-            if not isinstance(acquired, _AcquiredUnit):
-                raise TypeError("Acquirable.acquire() returned an invalid result")
-            _, unit_view, contribution = self._append_record(
-                ctx, scope, records, item.label, acquired
-            )
-            if self.on_unit is not None:
-                self.on_unit(item, contribution, unit_view)
-            step = unit_view.controller_step
-            if step.stop:
-                scope, end = self._stop_end(ctx, scope, records, step)
-                if end is None:
-                    continue
-                ended_by = end
-                break
-        return self._record(ctx, scope, records, ended_by, end_reason)
-
-    async def _run_loop_async(
-        self,
-        ctx: "Context",
-        scope: Scope,
-    ) -> EpisodeRecord:
-        records = self._restore_units(ctx, scope)
-        ended_by, end_reason = END_EXHAUSTED, ""
-        if records and self._state_stops(ctx.runtime.state(scope)):
-            return self._record(ctx, scope, records, END_YIELD_STOP, "")
-        while True:
+        stopped = bool(records) and self._state_stops(ctx.runtime.state(scope))
+        while not stopped:
             item = self.source.next(self._view(ctx, scope, records))
             if inspect.isawaitable(item):
                 item = await item
             if item is None:
-                break
-            if isinstance(item, SourceEnd):
-                ended_by, end_reason = item.kind, item.kind
-                break
-            step = await self._acquire_unit_async(ctx, scope, records, item)
-            if step.stop:
-                scope, end = await self._stop_end_async(
-                    ctx, scope, records, step
-                )
-                if end is None:
-                    continue
-                ended_by = end
-                break
-        return self._record(ctx, scope, records, ended_by, end_reason)
+                raise TypeError("an Episode source must return a unit: only the controller ends an Episode")
+            stopped = (await self._acquire_unit_async(ctx, scope, records, item)).stop
+        return self._record(ctx, scope, records, END_YIELD_STOP)
 
-    async def _acquire_unit_async(self, ctx, scope, records, item, *, unit_offset=0):
+    async def _acquire_unit_async(self, ctx, scope, records, item):
         self._validate_child(item)
-        acquired = item.acquire_async(ctx)
-        if inspect.isawaitable(acquired):
-            acquired = await acquired
+        acquired = await item.acquire_async(ctx)
         if not isinstance(acquired, _AcquiredUnit):
             raise TypeError("Acquirable.acquire_async() returned an invalid result")
-        _, unit_view, contribution = self._append_record(
-            ctx, scope, records, item.label, acquired, unit_offset=unit_offset
-        )
+        _, unit_view = self._append_record(ctx, scope, records, item.label, acquired)
         if self.on_unit is not None:
-            result = self.on_unit(item, contribution, unit_view)
+            result = self.on_unit(item, acquired.contribution, unit_view)
             if inspect.isawaitable(result):
                 await result
         return unit_view.controller_step
@@ -1439,205 +1198,95 @@ class Episode:
 class ChildEpisodeUnit:
     """A parent-owned invocation edge around one child Episode.
 
-    The child owns ``build_result``. The parent owns separate callbacks for
-    credit projection and report synthesis. The unprojected result is retained
-    in the audit record; model input delivery uses the synthesized report.
+    The child owns ``build_result``. The parent owns one projection of the child's closed result
+    (:class:`ChildProjection`): the report it keeps, the unit's outcome and the unit's controller input.
+    A child that a :class:`ChildLaunchUnit` of the same parent put in flight is not run here: the unit waits for
+    the child's own task and takes its record.
     """
 
     child: Episode
-    receive_result: Callable[
+    project: Callable[
         [ClosedRecord, EpisodeCompletion, EpisodeRequest],
-        ClosedRecord | Awaitable[ClosedRecord],
-    ]
-    synthesize_report: Callable[
-        [ClosedRecord, EpisodeCompletion, EpisodeRequest],
-        Mapping[str, Any] | Awaitable[Mapping[str, Any]],
+        ChildProjection | Awaitable[ChildProjection],
     ]
 
     def __post_init__(self) -> None:
         if not isinstance(self.child, Episode):
             raise TypeError("ChildEpisodeUnit.child must be an Episode")
-        if not callable(self.receive_result):
-            raise TypeError("ChildEpisodeUnit.receive_result must be callable")
-        if not callable(self.synthesize_report):
-            raise TypeError("ChildEpisodeUnit.synthesize_report must be callable")
+        if not callable(self.project):
+            raise TypeError("ChildEpisodeUnit.project must be callable")
         if not isinstance(self.child.request.report_contract, ReportContract):
-            raise TypeError("a child invocation requires a parent-owned reporting contract")
-
-    def _admit_report(self, value, child_result, record):
-        identifiers = tuple(dict.fromkeys((
-            record.episode_id,
-            record.goal.goal_id,
-            *self.child.request.message.audit_identifiers(),
-            *child_result.audit_identifiers(),
-        )))
-        return self.child.request.report_contract.admit(value, audit_identifiers=identifiers)
+            raise TypeError("a child invocation requires a reporting contract")
 
     @property
     def label(self) -> str:
         return self.child.label
 
-    def _finish(self, record: EpisodeRecord) -> _AcquiredUnit:
-        child_result = self.child.build_result(record)
-        if inspect.isawaitable(child_result):
-            raise TypeError(
-                "an async Episode.build_result callback requires acquire_async()"
-            )
-        child_result = _require_closed_record(
-            child_result,
-            "Episode.build_result()",
-        )
-        completion = EpisodeCompletion.from_record(record)
-        controller_input = self.receive_result(
-            child_result,
-            completion,
-            self.child.request,
-        )
-        if inspect.isawaitable(controller_input):
-            raise TypeError(
-                "an async ChildEpisodeUnit.receive_result callback requires "
-                "acquire_async()"
-            )
-        controller_input = _require_closed_record(
-            controller_input,
-            "ChildEpisodeUnit.receive_result()",
-        )
-        report = self.synthesize_report(child_result, completion, self.child.request)
-        if inspect.isawaitable(report):
-            raise TypeError("an async report synthesis requires acquire_async()")
-        update = EpisodeUpdate(
-            record_id=record.episode_id,
-            goal=record.goal,
-            completion=completion,
-            controller_input=controller_input,
-            report=self._admit_report(report, child_result, record),
-        )
-        return _AcquiredUnit(
-            contribution=Contribution(
-                controller_input=controller_input,
-                episode_update=update,
-            ),
-            child_record=record,
-            child_result=child_result,
-        )
+    async def acquire_async(self, ctx: "Context") -> _AcquiredUnit:
+        flight = ctx._landing(self.child)
+        if flight is None:
+            with ctx._child_invocation(self.child):
+                record = await self.child.run_async(ctx)
+                acquired = await self._finish_async(record)
+        else:
+            acquired = await self._finish_async(await flight)
+        ctx._receive_child_update(acquired.contribution.episode_update)
+        return acquired
 
     async def _finish_async(self, record: EpisodeRecord) -> _AcquiredUnit:
         child_result = self.child.build_result(record)
         if inspect.isawaitable(child_result):
             child_result = await child_result
-        child_result = _require_closed_record(
-            child_result,
-            "Episode.build_result()",
-        )
+        child_result = _require_closed_record(child_result, "Episode.build_result()")
+        request = self.child.request
         completion = EpisodeCompletion.from_record(record)
-        controller_input = self.receive_result(
-            child_result,
-            completion,
-            self.child.request,
-        )
-        if inspect.isawaitable(controller_input):
-            controller_input = await controller_input
-        controller_input = _require_closed_record(
-            controller_input,
-            "ChildEpisodeUnit.receive_result()",
-        )
-        report = self.synthesize_report(child_result, completion, self.child.request)
-        if inspect.isawaitable(report):
-            report = await report
-        update = EpisodeUpdate(
-            record_id=record.episode_id,
-            goal=record.goal,
-            completion=completion,
-            controller_input=controller_input,
-            report=self._admit_report(report, child_result, record),
-        )
+        identifiers = tuple(dict.fromkeys((record.episode_id, record.goal.goal_id,
+                                           *request.message.audit_identifiers(), *child_result.audit_identifiers())))
+        projection = self.project(child_result, completion, request)
+        if inspect.isawaitable(projection):
+            projection = await projection
+        if not isinstance(projection, ChildProjection):
+            raise TypeError("ChildEpisodeUnit.project must return a ChildProjection")
+        admitted = request.report_contract.admit(projection.report, audit_identifiers=identifiers)
+        controller_input = _require_closed_record(projection.controller_input, "ChildProjection.controller_input")
+        update = EpisodeUpdate(record_id=record.episode_id, goal=record.goal, completion=completion,
+                               controller_input=controller_input, report=admitted, _audit_identifiers=identifiers)
         return _AcquiredUnit(
-            contribution=Contribution(
-                controller_input=controller_input,
-                episode_update=update,
-            ),
-            child_record=record,
-            child_result=child_result,
-        )
+            contribution=Contribution(controller_input=controller_input, episode_update=update,
+                                      outcome=_record_value(projection.outcome)),
+            child_record=record, child_result=child_result)
 
-    def acquire(self, ctx: "Context") -> _AcquiredUnit:
-        with ctx._child_invocation(self.child):
-            acquired = self._finish(self.child.run(ctx))
-        ctx._receive_child_update(acquired.contribution.episode_update)
-        return acquired
+
+@dataclass(frozen=True)
+class ChildLaunchUnit:
+    """A parent-owned unit that puts one child Episode in flight: the child's loop starts in a task of its own
+    (``Context.launch``) and the unit is complete at once: ``launched()`` gives its outcome and its controller
+    input. The child works while its parent takes other units; a later :class:`ChildEpisodeUnit` of the same child
+    waits for the child's loop and takes its result."""
+
+    child: Episode
+    launched: Callable[[], tuple[Any, ClosedRecord]]
+    label: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.child, Episode):
+            raise TypeError("ChildLaunchUnit.child must be an Episode")
+        if not callable(self.launched):
+            raise TypeError("ChildLaunchUnit.launched must be callable")
+        if not isinstance(self.child.request.report_contract, ReportContract):
+            raise TypeError("a child invocation requires a reporting contract")
 
     async def acquire_async(self, ctx: "Context") -> _AcquiredUnit:
-        with ctx._child_invocation(self.child):
-            acquired = await self._finish_async(await self.child.run_async(ctx))
-        ctx._receive_child_update(acquired.contribution.episode_update)
-        return acquired
+        outcome, controller_input = self.launched()
+        contribution = Contribution(_require_closed_record(controller_input, "ChildLaunchUnit.launched()"),
+                                    outcome=_record_value(outcome))
+        ctx.launch(self.child)
+        return _AcquiredUnit(contribution)
 
-
-class _LeafSource:
-    def __init__(
-        self,
-        inner: Any,
-        extract: Callable[[Any], Any],
-        result: Callable[[Any, Any], Any],
-        label: Optional[Callable[[Any], str]],
-        accept: Optional[Callable[[Any, Any], Any]],
-    ) -> None:
-        if hasattr(inner, "next"):
-            self._pull = inner.next
-        else:
-            iterator = iter(inner)
-            self._pull = lambda _view: next(iterator, None)
-        self._extract = extract
-        self._result = result
-        self._label = label
-        self._accept = accept
-        self._index = 0
-
-    def _wrap(self, unit: Any) -> Any:
-        if unit is None or isinstance(unit, SourceEnd):
-            return unit
-        if isinstance(unit, Acquirable):
-            raise TypeError(
-                "leaves(...) wraps raw units; its source returned an Acquirable"
-            )
-        label = (
-            str(self._label(unit))
-            if self._label is not None
-            else f"unit-{self._index}"
-        )
-        self._index += 1
-        return Leaf(
-            unit=unit,
-            extract=self._extract,
-            accept=self._accept,
-            result=self._result,
-            label=label,
-        )
-
-    def next(self, view: EpisodeView) -> Any:
-        unit = self._pull(view)
-        if inspect.isawaitable(unit):
-            return self._wrap_awaitable(unit)
-        return self._wrap(unit)
-
-    async def _wrap_awaitable(self, awaitable: Any) -> Any:
-        return self._wrap(await awaitable)
-
-
-def leaves(
-    units: Any,
-    extract: Callable[[Any], Any],
-    result: Callable[[Any, Any], Any],
-    label: Optional[Callable[[Any], str]] = None,
-    accept: Optional[Callable[[Any, Any], Any]] = None,
-) -> UnitSource:
-    """Wrap a raw-unit source with the bound leaf operations."""
-
-    return _LeafSource(units, extract, result, label, accept)
 
 
 class Context:
-    """Run identity, nesting, controller routing, and the Goal write boundary."""
+    """Run identity, nesting and controller routing."""
 
     def __init__(
         self,
@@ -1645,7 +1294,6 @@ class Context:
         tree: EpisodeTree,
         run_id: Optional[str] = None,
         runtime: Optional[ControllerRuntime] = None,
-        goal_state: Optional[GoalState] = None,
         boundary_path: Path = (),
     ) -> None:
         if not isinstance(tree, EpisodeTree):
@@ -1659,17 +1307,82 @@ class Context:
                 raise ValueError("frozen context boundary is outside the declared Episode tree")
             parent = (*parent, (grain_name, key))
         self._boundary_path = parent
-        if goal_state is not None and not isinstance(goal_state, GoalState):
-            raise TypeError("Context.goal_state must implement GoalState")
-        self.__goal_state = goal_state
-        self._stack: list[Path] = []
+        self._boundary_commission = None
+        # The nesting (the stack of open scopes, the child edges being run) of the run's own code, and of each task
+        # that runs a child Episode in flight (``launch``): the task's nesting starts as its parent's stood.
+        self._own_nesting: tuple[list[Path], list[Episode]] = ([], [])
+        self._flight_nesting: dict[Any, tuple[list[Path], list[Episode]]] = {}
+        self._in_flight: dict[tuple[Path, str], Any] = {}
         self._active_episodes: dict[Path, Episode] = {}
-        self._child_edges: list[Episode] = []
         self._child_updates: dict[Path, list[EpisodeUpdate]] = {}
         self._grains: dict[str, Grain] = {}
         self._run_id: Optional[str] = None
         if run_id is not None:
             self.bind_run_id(run_id)
+
+    @classmethod
+    def from_commission(cls, *, tree, run_id, parent_path, parent_goal_id,
+                        child_goal_id, grain, key, runtime=None):
+        """An entry Episode below a scoped, unexecuted ancestor boundary (no live parent stack).
+
+        The caller must first validate the commission. The Episode validates its goal, role and key before
+        work. No parent controller, source or history is loaded by this constructor.
+        """
+        if not parent_path or any(not isinstance(value, str) or not value
+                for value in (parent_goal_id, child_goal_id, grain, key)):
+            raise ValueError('complete parent-owned commission identity required')
+        boundary = tuple(tuple(segment) for segment in parent_path)
+        context = cls(tree=tree, run_id=run_id, runtime=runtime, boundary_path=boundary)
+        if grain not in {child.name for child in tree.allowed_children(boundary[-1][0])}:
+            raise ValueError('commissioned child is outside the declared episode tree')
+        context._boundary_commission = (parent_goal_id, child_goal_id, grain, key)
+        return context
+
+    def _nesting(self) -> tuple[list[Path], list[Episode]]:
+        """The nesting of the code that asks: that of the task of a child Episode in flight when it runs in one,
+        else the run's own."""
+        try:
+            task = asyncio.current_task()
+        except RuntimeError:        # no event loop is running: the run's own code
+            task = None
+        return self._flight_nesting.get(task, self._own_nesting)
+
+    @property
+    def _stack(self) -> list[Path]:
+        return self._nesting()[0]
+
+    @property
+    def _child_edges(self) -> list[Episode]:
+        return self._nesting()[1]
+
+    def launch(self, child: Episode) -> None:
+        """Put ``child`` in flight below the active Episode: its loop runs in a task of its own, nested where its
+        parent stands, until its controller stops it. Its parent's ``ChildEpisodeUnit`` of the same child takes
+        the record (``_landing``)."""
+        parent = self.path
+        if parent not in self._active_episodes:
+            raise ValueError("a child in flight requires an active parent Episode")
+        if (parent, child.key) in self._in_flight:
+            raise ValueError(f"child {child.key!r} is already in flight")
+        stack = list(self._stack)
+
+        async def fly() -> EpisodeRecord:
+            task = asyncio.current_task()
+            self._flight_nesting[task] = (stack, [])
+            try:
+                with self._child_invocation(child):
+                    return await child.run_async(self)
+            finally:
+                del self._flight_nesting[task]
+        self._in_flight[(parent, child.key)] = asyncio.create_task(fly())
+
+    def _landing(self, child: Episode):
+        """The task of ``child`` when the active Episode put it in flight (awaiting it gives the child's record),
+        else ``None``. A child in flight lives in the event loop that launched it."""
+        flight = self._in_flight.pop((self.path, child.key), None)
+        if flight is not None and flight.get_loop() is not asyncio.get_running_loop():
+            raise RuntimeError("a child in flight is collected in the event loop that launched it")
+        return flight
 
     def _receive_child_update(self, update: EpisodeUpdate) -> None:
         if not self.path:
@@ -1685,47 +1398,6 @@ class Context:
             yield
         finally:
             self._child_edges.pop()
-
-    @property
-    def child_reports(self) -> tuple[ParentReport, ...]:
-        return tuple(update.report for update in self._child_updates.get(self.path, ()))
-
-    def model_inputs(self, declared_inputs: Mapping[str, Any], *, reports: tuple[ParentReport, ...]) -> dict[str, Any]:
-        """Deliver the reports selected by an active Episode's binding."""
-        if not self.path:
-            raise ValueError("model inputs require an active Episode")
-        return _model_inputs(declared_inputs, self.child_reports, reports)
-
-    def _preview_goal(
-        self,
-        proposal: GoalProposal,
-        unit_ref: UnitRef,
-    ) -> GoalPreview:
-        state = self.__goal_state
-        if state is None:
-            raise RuntimeError("a Goal proposal requires a method-owned GoalState")
-        before = state.state_id
-        preview = state.preview(proposal, unit_ref)
-        if not isinstance(preview, GoalPreview):
-            raise TypeError("GoalState.preview() must return GoalPreview")
-        after = state.state_id
-        if before != after or preview.state_id != before:
-            raise RuntimeError("GoalState.preview() mutated Goal state")
-        return preview
-
-    def _commit_goal(
-        self,
-        preview: GoalPreview,
-        result_ids: tuple[str, ...],
-    ) -> Any:
-        state = self.__goal_state
-        if state is None:
-            raise RuntimeError("Goal commit requires a method-owned GoalState")
-        if not result_ids:
-            raise ValueError("GoalState.commit() requires credited result identities")
-        if state.state_id != preview.state_id:
-            raise RuntimeError("Goal state changed between preview and commit")
-        return state.commit(preview, result_ids)
 
     def bind_run_id(self, run_id: str) -> None:
         if not isinstance(run_id, str) or not run_id:
@@ -1753,12 +1425,6 @@ class Context:
         if not parent:
             return (self.tree.root,)
         return self.tree.allowed_children(parent[-1][0])
-
-    def can_enter(self, grain: Grain) -> bool:
-        """Whether ``grain`` can occupy the next structural position."""
-
-        parent = self.path
-        return any(item == grain for item in self._allowed_next(parent))
 
     def enter(self, grain: Grain, key: str) -> Scope:
         if not isinstance(grain, Grain):
@@ -1793,8 +1459,3 @@ class Context:
             raise RuntimeError("episodes must close in nesting order")
         self._stack.pop()
         self._active_episodes.pop(scope, None)
-
-    def transition(self, scope: Scope, mutation: EpochMutation) -> Scope:
-        if scope != self.path or len(scope) != 1:
-            raise ValueError("only the open root episode may transition epoch")
-        return self.runtime.transition_scope(scope, mutation.epoch)

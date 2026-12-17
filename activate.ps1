@@ -70,9 +70,10 @@ foreach ($key in $global:_hermesKeys) {
 foreach ($property in $composed.PSObject.Properties) {
     Set-Item -Path "env:$($property.Name)" -Value ([string]$property.Value)
 }
-# This checkout, not whichever `hermes` PATH finds. A function beats PATH,
-# an alias, and the MSIX execution alias. It runs only while the shell is
-# inside this worktree.
+# This checkout, not whichever `openchia` or `hermes` PATH finds. `openchia`
+# opens the interface, where everything acts on Episodes; `hermes` runs only
+# PM (`hermes pm lock`). A function beats PATH, an alias, and the MSIX
+# execution alias. Each runs only while the shell is inside this worktree.
 $global:_hermesWorktree = $repo
 # The branch names the worktree. A checkout cannot share a branch with another.
 # git's "not a repository" is not an activation failure: the directory name is

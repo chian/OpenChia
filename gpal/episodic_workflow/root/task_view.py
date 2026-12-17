@@ -6,8 +6,8 @@ limits with what is left, and its truths; each measure's sheet in compact form (
 piece and what one more piece would add; the measure's knowing, moving, counts, moving_counted, gap, and where it
 stands beside its without_work and target, each forecast its trial has answered, and, once a task score the run
 worked out reads them, each requirement named with what shows it met, its word, or why it is not shown, never cut; for a
-measure held by the judge, what the stand-in judge last read of the judge's file (its low and high ends and the first
-few statements neither holds) or why the latest content could not be read (``judged_shown``); how far it is established with
+measure held by the judge, what the stand-in judge last read of the judge's file (its value, the lowest and highest score
+of its versions and every question answered no) or why the latest content could not be read (``judged_shown``); how far it is established with
 the parts it is made of, what the stop reads for it in one line, and whether it is fulfilled, and how, or lacking,
 with what it lacks (and where showing its best score's requirements would bring it), a line when it is near the stop
 and, when the task names a time, the time left and how many more uses of the way that last moved
@@ -29,12 +29,13 @@ parts of a file read stay), only the latest cut when it alone does not fit, wher
 out, which file holds it whole and that a command over it prints any part; they are put back after every text is
 cut so that none is cut twice. Then one line each: a task score (its measure, value, range, test,
 way and go), and a built Episode (what it was built
-around, its needs, how many times it ran, how many of its design's checks passed of how many with why each other
+around, its needs, how many times it ran, the measures it is connected to and, for each other measure it brought
+task scores for, each score it would register with its run, with how each of its runs ended, how many of its design's checks passed of how many with why each other
 did not, for each element how many principles are followed and violations found, each question answered against the
 folder with what is wrong and never a quoted line, the share of each level of its design's tests (static, scripted,
-real) and what the latest short real run its design made of it showed, and its latest run: what it found and what it could not settle,
+real) and what the latest real run its design made of it showed, and its latest run: what it found and what it could not settle,
 whole and as they came, never cut by length, what it says it needs, the task scores it brought and the credit that run
-added to the root's; how that run ended, by its own stop or the time given, with the seconds it took and the share
+added to the root's, and each connected measure it registered nothing for, with why; how that run ended, by its own stop, with the seconds it took and the share
 of them after its credit last rose, the two figures a choice of the root turns on; and what its design is worth to the
 credit). The
 folder of those files stands once, under "saved_in". So a thing tried again costs no line of the view, whatever it
@@ -65,12 +66,15 @@ from typing import Any, Callable
 
 from gpal.episodic_workflow.episode_support import judging, library_entries
 from gpal.episodic_workflow.episode_support.model_asking import RefusedByFirewall, RequestRefused
-from method_loop.episode_folder import EpisodeFolderError, loaded
+from episode_runtime.episode_folder import EpisodeFolderError, loaded
 
 from . import credit as root_credit
 from . import yield_estimator
 from .messages.internal_summary import (
+    CONNECTED,
+    ENDS,
     JUDGING,
+    NOT_CONNECTED,
     LEFT_OUT_GOES,
     OWN_STOP,
     READINGS_MADE,
@@ -120,7 +124,8 @@ NOT_TRIED = "not tried yet: this is the starting value, which its own goes will 
 NO_EPISODE_BUILT = "no Episode is built yet, so there is none to run: having one built comes first"
 # What the root is shown of where a built Episode's last run stopped: what a choice of its own turns on.
 ENDED_SHOWN = ("seconds", "after_last_gain")
-# How a built Episode's last run ended, in the root's words, by the system's.
+# How a built Episode's last run ended, in the root's words, by the system's. The root gives its runs no bound, so each
+# ends by its own stop; a record that holds a run its commission's time ended says it as it ended.
 ENDED_BY = {OWN_STOP: "its own stop", TIME_GIVEN: "the time given"}
 
 
@@ -506,9 +511,8 @@ def _lacks(sheet: dict[str, Any], handed_in: frozenset[str] = frozenset()) -> li
         )
     if best["certainty"] < 1.0 and best.get("test") == judging.TEST:
         lacks.append(
-            f"more certainty: the stand-in judge gives that score certainty {best['certainty']:.3g}, from how far its "
-            "low end lies below its high end; each statement of the file backed by words a command of the run printed "
-            "raises the low end"
+            f"more certainty: the stand-in judge gives that score certainty {best['certainty']:.3g}, from how far the "
+            "scores of its versions differ"
         )
     elif best["certainty"] < 1.0:
         lacks.append(f"more certainty: its test gives that score certainty {best['certainty']:.3g}; repeat it or test it")
@@ -595,11 +599,11 @@ def _sheet_shown(
 
 
 def judged_shown(summary: dict[str, Any]) -> dict[str, Any]:
-    """What the root is shown, on a measure held by the judge, of what the stand-in judge read of the judge's file:
-    the go of the latest reading made, its low end (the share of the file's statements backed by words a command
-    printed) and its high end (the share backed or said by an answer written blind), how many statements, and the
-    first few neither backed nor said blind, where the measure is weakest; what is missing from that reading; and, when the
-    file's latest content could not be judged, why."""
+    """What the root is shown, on a measure held by the judge, of what the stand-in judge read of the judge's file: the
+    go of the latest reading made, its value, the lowest and highest score of its versions, and every question answered
+    no, those most versions ask first, so its next choice can go where the file falls short; and, when the file's latest
+    content could not be judged, why. Nothing
+    else of the versions."""
 
     state, judge = summary.get(JUDGING), summary.get(root_credit.JUDGE) or {}
     if state is None:
@@ -608,16 +612,15 @@ def judged_shown(summary: dict[str, Any]) -> dict[str, Any]:
     made = state["latest_made"]
     if made is not None:
         sheet = made["sheet"]
-        neither = sheet["failed"]["neither"]
-        most = judging.SETTINGS["weakest_shown"]
+        scores, noes = sheet["measured"]["scores"], sheet["answered_no"]
         shown = {
             "read_at_go": made["go"],
-            "low_end": sheet["lower"],
-            "high_end": sheet["upper"],
-            "statements": sheet["measured"]["pieces"],
-            "neither_backed_nor_said_blind": neither[:most],
-            **({"neither_more": f"{len(neither) - most} more statements neither backed nor said blind"} if len(neither) > most else {}),
-            **({"missing": sheet["missing"]} if sheet["missing"] else {}),
+            "value": sheet["value"],
+            "lowest_version": min(scores),
+            "highest_version": max(scores),
+            # Every question the judge answered no, those most versions ask first: each is what the file lacks, and
+            # what the next go can mend.
+            "answered_no": [{"question": no["question"], "asked_by_versions": no["versions"]} for no in noes],
         }
     if state["latest_failed"] is not None:
         failed = state["latest_failed"]
@@ -740,10 +743,10 @@ def _outputs_whole(shown: dict[str, Any], standing: dict[str, Any]) -> dict[str,
 
 
 def _ended_shown(last: dict[str, Any]) -> dict[str, Any] | None:
-    """How a built Episode's last run ended, as two choices of the root turn on it: by its own stop or the time
-    given; the seconds it took, which another run of it is weighed against the time left by; and the share of those
-    seconds after its credit last rose, which a stop rule that ended the run at its last gain would have saved. None
-    for a run that failed."""
+    """How a built Episode's last run ended, as two choices of the root turn on it: by its own stop, since the root
+    gives its runs no bound; the seconds it took, which another run of it is weighed against the time left by; and
+    the share of those seconds after its credit last rose, which a stop rule that ended the run at its last gain
+    would have saved. None for a run that failed."""
 
     stopped = last.get(yield_estimator.STOPPED)
     if stopped is None:
@@ -751,10 +754,130 @@ def _ended_shown(last: dict[str, Any]) -> dict[str, Any] | None:
     return {"by": ENDED_BY.get(last.get("ended_by"), last.get("ended_by")), **{part: stopped[part] for part in ENDED_SHOWN if part in stopped}}
 
 
+# Why a connected Episode's last run registered nothing for a measure it is connected to.
+FAILED_REGISTERS_NOTHING = "the run failed, so it registered nothing for it"
+NO_SCORE_REGISTERS_NOTHING = "its report holds no traced score for it, so it registered nothing for it"
+
+
+def _ended_said(ended: dict[str, Any]) -> str:
+    """How one run of a built Episode ended, in a line: by its own stop, or failed with the words that say why."""
+
+    if "failed" in ended:
+        return f"run {ended['run']} (go {ended['go']}): failed: {ended['failed']}"
+    return f"run {ended['run']} (go {ended['go']}): {ENDED_BY.get(ended.get('ended_by'), ended.get('ended_by'))}"
+
+
+def _trust_shown(name: str, episode: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any]:
+    """What the root judges whether to connect a built Episode by, worked out by code: the measures it is connected to;
+    and, for each measure it brought traced scores for and is not connected to, each score it would register (its
+    value and run), with how each of its runs ended."""
+
+    shown: dict[str, Any] = {}
+    connected = summary[CONNECTED].get(name, [])
+    if connected:
+        shown[CONNECTED] = list(connected)
+    waiting: dict[str, list[str]] = {}
+    for row in summary[NOT_CONNECTED]:
+        if row.get("episode") == name:
+            waiting.setdefault(row["measure"], []).append(f"{row['value']} (run {row['run']})")
+    if waiting:
+        shown[NOT_CONNECTED] = waiting
+        shown["runs_ended"] = [_ended_said(ended) for ended in episode.get(ENDS, ())]
+    return shown
+
+
+def _registered_nothing(name: str, episode: dict[str, Any], summary: dict[str, Any]) -> dict[str, str]:
+    """For each measure a built Episode is connected to that its last run registered nothing for, why: the run failed,
+    or its report held no traced score for it."""
+
+    last = episode["last_run"]
+    traced = {
+        row["measure"] for row in (*summary["rows"], *summary["not_weighed"]) if row.get("episode") == name and row.get("run") == episode["runs"]
+    }
+    why = FAILED_REGISTERS_NOTHING if "failed" in last else NO_SCORE_REGISTERS_NOTHING
+    return {measure: why for measure in summary[CONNECTED].get(name, []) if measure not in traced}
+
+
+# Where a built Episode's entry says what each commission of its folder as it stands added, and holds the design
+# choice that sends it back to be revised with what its reports said when they added nothing.
+AS_IT_STANDS, SEND_BACK = "as_it_stands", "send_back"
+# What is said of a report that added nothing yet left no asked piece unsettled and named no need.
+NOTHING_UNSETTLED = "its report left no asked piece unsettled and named no need"
+
+
+def _said_lines(entry: dict[str, Any]) -> list[str]:
+    """Each line one commission's report said of what it did not bring: every asked piece not settled with why, every
+    need with why, or how it failed."""
+
+    if "failed" in entry:
+        return [f"failed: {entry['failed']}"]
+    taken = entry["taken"]
+    lines = [f"{piece}: {why if isinstance(why, str) else json.dumps(why)}" for piece, why in (taken.get("not_settled") or {}).items()]
+    lines += [f"{need.get('what')}: {need.get('why')}" if isinstance(need, dict) else str(need) for need in taken.get("needs") or ()]
+    return lines or [NOTHING_UNSETTLED]
+
+
+def _as_it_stands(name: str, summary: dict[str, Any], left: set[int]) -> dict[str, Any] | None:
+    """Every commission of a built Episode's folder since the go that designed it (a changed Episode is a new one, so
+    the folder is the same through all of them): the credit each of their goes added, and of those that added nothing
+    how many and at which goes, with every line their reports said, each once with how many of them said it, the most
+    said first; None while it has not been commissioned. Commissions on one go share what that go added."""
+
+    designed = summary["brought_by"]["episodes"].get(name, {}).get("design", 0)
+    added: list[float] = []
+    nothing: list[int] = []
+    said: dict[str, int] = {}
+    for number, outcome in enumerate(summary["outcomes"][designed:], start=designed + 1):
+        for entry in outcome.get("commissioned", ()):
+            if entry["child"] != name:
+                continue
+            gain = credit_added(summary, number)
+            added.append(gain)
+            if gain > 0:
+                continue
+            nothing.append(number)
+            for line in dict.fromkeys([not_shown(number)] if number in left else _said_lines(entry)):
+                said[line] = said.get(line, 0) + 1
+    if not added:
+        return None
+    stands: dict[str, Any] = {"designed_at_go": designed or None, "added_each_time": added}
+    if nothing:
+        lines = sorted(said.items(), key=lambda item: -item[1])
+        stands["added_nothing"] = {"times": len(nothing), "goes": nothing, "said": [{"line": line, "times": times} for line, times in lines]}
+    return stands
+
+
+def _send_back(name: str, stands: dict[str, Any]) -> dict[str, Any]:
+    """The design choice that sends a built Episode back to be revised, holding in "went_wrong" how many times its
+    folder as it stands was commissioned, how many of those added nothing, and every line their reports said with how
+    many said it; the new name, what to settle, the needs and what is known are the root's to add."""
+
+    nothing = stands["added_nothing"]
+    lines = "; ".join(f"({each['times']}) {each['line']}" for each in nothing["said"])
+    went_wrong = (
+        f"{name}, unchanged since it was designed, was commissioned {len(stands['added_each_time'])} times and "
+        f"{nothing['times']} of those added nothing to the credit. What their reports said, each with how many of them "
+        f"said it: {lines}"
+    )
+    return {"choice": "design", "revise": name, "went_wrong": went_wrong}
+
+
+def _tallies_whole(shown: dict[str, Any], standing: dict[str, Any]) -> dict[str, Any]:
+    """``shown``, the standing with its long texts cut, with each built Episode's AS_IT_STANDS and SEND_BACK as they
+    stand in ``standing``: what its reports said is never cut by length."""
+
+    episodes = dict(shown["episodes"])
+    for name, episode in standing["episodes"].items():
+        if isinstance(episode, dict) and isinstance(episodes.get(name), dict):
+            episodes[name] = {**episodes[name], **{part: episode[part] for part in (AS_IT_STANDS, SEND_BACK) if part in episode}}
+    return {**shown, "episodes": episodes}
+
+
 def _episodes_shown(summary: dict[str, Any], left: set[int], saved_in: Path) -> dict[str, Any]:
-    """Each built Episode as one entry: what it was built around, its needs by name, how many times it ran,
-    its design and its latest report as steering needs them, how its last run ended, and what its design is worth to
-    the credit; what a left-out go brought says so in its place."""
+    """Each built Episode as one entry: what it was built around, its needs by name, how many times it ran, the
+    measures it is connected to and what it would register for the others (``_trust_shown``), its design and its
+    latest report as steering needs them, with each connected measure that report registered nothing for and why, how
+    its last run ended, and what its design is worth to the credit; what a left-out go brought says so in its place."""
 
     brought = summary["brought_by"]["episodes"]
     worth = {episode["name"]: episode for episode in summary["built"]}
@@ -762,6 +885,7 @@ def _episodes_shown(summary: dict[str, Any], left: set[int], saved_in: Path) -> 
     for name, episode in summary["episodes"].items():
         by = brought.get(name, {})
         entry: dict[str, Any] = {BUILT_AROUND: episode.get(BUILT_AROUND, []), "runs": episode["runs"], "never_run": episode["runs"] == 0}
+        entry.update(_trust_shown(name, episode, summary))
         if episode.get(NEEDS):
             entry[NEEDS] = [f"{need['name']}{' (for ' + need['measure'] + ')' if need.get('measure') else ''}" for need in episode[NEEDS]]
         design = _design_shown(episode["design"])
@@ -776,9 +900,17 @@ def _episodes_shown(summary: dict[str, Any], left: set[int], saved_in: Path) -> 
             else:
                 rows = [_row_line(row) for row in summary["rows"] if row.get("episode") == name and row.get("run") == episode["runs"]]
                 entry["last_run"] = _report_shown(last, rows, credit_added(summary, by["last_run"]))
+                nothing = _registered_nothing(name, episode, summary)
+                if nothing:
+                    entry["last_run"]["registered_nothing"] = nothing
             ended = _ended_shown(last)
             if ended is not None:
                 entry["last_run_ended"] = ended
+        stands = _as_it_stands(name, summary, left)
+        if stands is not None:
+            entry[AS_IT_STANDS] = stands
+            if "added_nothing" in stands:
+                entry[SEND_BACK] = _send_back(name, stands)
         if name in worth:
             entry["worth"] = {part: worth[name][part] for part in ("designed",)}
         shown[name] = entry
@@ -953,7 +1085,7 @@ class View:
         return "\n\n".join(
             (
                 f"THE TASK STATEMENT\n{self._task}",
-                f"WHERE YOU STAND\n{json.dumps(_outputs_whole(_reasons_whole(_reports_whole(_within_reach(standing, self._longest), standing), standing), standing), indent=1)}",
+                f"WHERE YOU STAND\n{json.dumps(_tallies_whole(_outputs_whole(_reasons_whole(_reports_whole(_within_reach(standing, self._longest), standing), standing), standing), standing), indent=1)}",
                 "THE EPISODES YOU HAVE BUILT, AS THEIR FOLDERS SAY THEY CAN BE COMMISSIONED\n" + self._episodes,
                 *said,
                 *self._last_lines,

@@ -1,4 +1,4 @@
-"""Domain-neutral presentation values shared by terminal and shell clients."""
+"""What the panes show, as plain values: the tree of nodes, and the sections of the one selected."""
 
 from dataclasses import asdict, dataclass, field
 from typing import Any

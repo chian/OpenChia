@@ -16,7 +16,7 @@ Code can pass this reading and still not work, so what it shows is worth
 little as evidence that a folder works; its worth is that it is cheap, gives
 the same answer every time, and says exactly where a folder is broken.
 
-The contract read is the runner's own (``method_loop.episode_folder``): the
+The contract read is the runner's own (``episode_runtime.episode_folder``): the
 part files and the names each must define (``PARTS``), the parts needed only
 by an Episode with children (``PARTS_FOR_CHILDREN``), and the arguments each
 function part is called with (``_CALLS``, private there and held nowhere else).
@@ -47,15 +47,14 @@ from importlib.machinery import PathFinder
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from method_loop.episode_folder import _CALLS, PARTS, PARTS_FOR_CHILDREN, folder_paths_in
+from episode_runtime.episode_folder import _CALLS, PARTS, PARTS_FOR_CHILDREN, folder_paths_in
 
 __all__ = ["folder_reads_clean", "static_reading", "static_reading_of_file"]
 
-# The package of GPAL's support library, the only thing besides the standard library a built folder imports.
+# The package of GPAL's support library, which GPAL's own Episodes import; a built folder imports its own copies.
 _LIBRARY = __name__.rpartition(".")[0]
-
-# How many problems the check's reason names before it says how many more there are.
-_PROBLEMS_NAMED = 5
+# The shared library at the root of the repository, whose example Episodes import its modules.
+_SHARED_LIBRARY = "function_library"
 
 # Names a module has without binding them; ``builtins`` holds most module dunders (__name__, __doc__, __spec__) too.
 _GIVEN_NAMES = frozenset(dir(builtins)) | {"__file__", "__builtins__", "__cached__", "__path__", "__annotations__"}
@@ -409,7 +408,7 @@ def _library_misses(
     of the library or one found in the folders the reading looks in: modules whose source is the one imported."""
     if found.origin is None or not found.origin.endswith(".py"):
         return []
-    in_library = module == _LIBRARY or module.startswith(f"{_LIBRARY}.")
+    in_library = any(module == each or module.startswith(f"{each}.") for each in (_LIBRARY, _SHARED_LIBRARY))
     if not in_library and not found.own:
         return []
     parsed = parse(Path(found.origin))
@@ -715,6 +714,7 @@ class _Reading:
             "cannot_read": dict(sorted(self.cannot.items())),
             "files_read": read,
             "share_clean": len(clean) / counted if counted else None,
+            "loads": bool(self.parsed) and not self.cannot_load(),
         }
 
 
@@ -828,7 +828,8 @@ def static_reading(path: str | Path) -> dict[str, Any]:
     cannot be found, and, for its parts, the runner's contract. An absolute import
     is looked for first in the folder's own repository (see ``_roots``), and a
     name asked of a module found there is checked against that module's file.
-    Returns ``{"problems", "clean", "cannot_read", "files_read", "share_clean"}``:
+    Returns ``{"problems", "clean", "cannot_read", "files_read", "share_clean", "loads"}``
+    ("loads" is whether nothing found keeps the runner from loading the folder):
     the problems by file, each ``{"line", "what", "text"}`` (line and text None
     when the problem is of the whole file, a part missing included); the files
     read with no problem; what could not be read in a file, and why; how many
@@ -895,7 +896,7 @@ def static_reading_of_file(path: str | Path) -> dict[str, Any]:
 def folder_reads_clean(path: str | Path) -> dict[str, Any]:
     """``static_reading`` of the folder in a check's form: passed when no file has a problem.
 
-    The reason names the first problems with their file and line, so that
+    The reason names every problem with its file and line, so that
     whoever reads it knows what to put right.
     """
     tried = {
@@ -914,9 +915,7 @@ def folder_reads_clean(path: str | Path) -> dict[str, Any]:
         reason = f"{read} Every file compiles, every name used is defined, every import is found, and every part is "
         reason += "written as the runner calls it."
     else:
-        reason = f"{read} " + " ".join(found[:_PROBLEMS_NAMED])
-        if len(found) > _PROBLEMS_NAMED:
-            reason += f" And {len(found) - _PROBLEMS_NAMED} more problems."
+        reason = f"{read} " + " ".join(found)
     if seen["cannot_read"]:
         reason += " Not read: " + "; ".join(
             f"{file}: {', and '.join(why)}" for file, why in seen["cannot_read"].items()

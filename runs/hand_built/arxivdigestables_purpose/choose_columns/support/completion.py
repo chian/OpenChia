@@ -43,7 +43,7 @@ from statistics import NormalDist
 from typing import Mapping, Sequence
 
 # The version of the per-unit progress-time receipt every estimator reads (``estimation_context["progress_time"]``).
-# The runner (``method_loop.folder_runner``) records the real seconds of each go, and the stop rules and the
+# The runner (``episode_runtime.folder_runner``) records the real seconds of each go, and the stop rules and the
 # Episodes' own yield estimators build receipts of this version from them; it is defined here, with its reader, so this
 # module imports nothing from the runner or from them.
 PROGRESS_TIME_VERSION = "episode_progress_time"

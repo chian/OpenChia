@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# venv-style activation for the Hermes dev environment (pm-managed tools).
+# venv-style activation for the OpenChia dev environment (pm-managed tools).
 #
 #   source ./activate      (bash / zsh, repo root)
 #   .\activate.ps1         (PowerShell)
@@ -8,14 +8,16 @@
 # Emits the composed pm env (PATH + tool vars) into the CURRENT shell, with
 # save/restore: `deactivate` undoes exactly what activation changed.
 #
-# `hermes` becomes a shell function for this checkout. It runs only while the
-# shell is inside this worktree and refuses outside it, so a sibling worktree
-# keeps its own command. A prompt prefix names the worktree.
+# `openchia` (the interface, where everything acts on Episodes) and `hermes`
+# (PM only: `hermes pm lock`, `hermes pm install`) become shell functions for
+# this checkout. They run only while the shell is inside this worktree and
+# refuse outside it, so a sibling worktree keeps its own commands. A prompt
+# prefix names the worktree.
 #
 # Sync through setup before selecting the environment. PM owns freshness;
 # activation does not maintain a second dependency stamp. It trusts the
 # recorded tool digest instead of re-hashing every entry. `hermes pm
-# install` and `hermes update` keep that check.
+# install` keeps that check.
 # ============================================================================
 # This file is sourced by bash and zsh. zsh differs where it matters here: an
 # unmatched glob aborts the script (nomatch), unquoted expansions do not
@@ -150,8 +152,8 @@ if [ -n "$_hermes_cygpath" ]; then
     done
 fi
 
-# This checkout, not whichever `hermes` PATH finds. A function beats PATH, an
-# alias, and a hashed command, including the MSIX execution alias.
+# This checkout, not whichever `openchia` or `hermes` PATH finds. A function
+# beats PATH, an alias, and a hashed command, including the MSIX execution alias.
 __HERMES_WORKTREE="$_hermes_repo"
 # The branch names the worktree. A checkout cannot share a branch with another.
 __HERMES_WORKTREE_NAME="$(git -C "$_hermes_repo" rev-parse --abbrev-ref HEAD 2>/dev/null || :)"

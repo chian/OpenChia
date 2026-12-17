@@ -22,7 +22,6 @@ def test_named_custom_fallback_does_not_override_registered_routes(monkeypatch):
     get_provider_profile("custom")
     monkeypatch.setattr(providers, "_REGISTRY", dict(providers._REGISTRY))
     monkeypatch.setattr(providers, "_ALIASES", dict(providers._ALIASES))
-    monkeypatch.setattr(providers, "_PROVIDER_LIST_CACHE", None)
     dedicated = ProviderProfile(name="custom:fixture")
     register_provider(dedicated)
     assert get_provider_profile("custom:fixture") is dedicated

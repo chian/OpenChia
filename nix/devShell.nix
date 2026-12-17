@@ -1,23 +1,9 @@
-# nix/devShell.nix — Dev shell that delegates setup to each package
-#
-# Each npm workspace package exposes passthru.packageJsonPath (e.g.
-# "ui-tui/package.json").  This file collects them all and passes the
-# list to mkNpmDevShellHook, which stamps all package.jsons at once,
-# then runs a single `npm i --package-lock-only` if any changed and
-# `npm ci` if the lockfile changed.
+# nix/devShell.nix — Dev shell that delegates setup to the package
 { ... }:
 {
   perSystem =
     { pkgs, self', ... }:
     let
-      packages = builtins.attrValues self'.packages;
-      hermesNpmLib = self'.packages.default.passthru.hermesNpmLib;
-
-      # Collect all packageJsonPath values from npm workspace packages.
-      npmPackageJsonPaths = builtins.filter (p: p != null) (
-        map (p: p.passthru.packageJsonPath or null) packages
-      );
-
       hermesAgentDevShellHook = self'.packages.default.passthru.devShellHook;
     in
     {
@@ -29,13 +15,12 @@
           '')
           self'.packages.sandbox
           uv
-          # Headless Wayland compositor for E2E tests (test:e2e:visual).
-          # cage renders a single client with no window management, so
-          # the Electron window opens at a fixed size without tiling.
+          # Headless Wayland compositor: cage renders a single client with
+          # no window management, at a fixed size without tiling.
           # libglvnd provides libEGL.so.1 that cage needs on NixOS.
           cage
           libglvnd
-          # Graphical terminal + Wayland screenshot client for CLI/TUI UI
+          # Graphical terminal + Wayland screenshot client for interface
           # evidence. `cage -- ghostty ...` keeps captures off the user's
           # live compositor; grim runs inside that isolated client session.
           ghostty
@@ -44,7 +29,6 @@
         ++ self'.packages.default.passthru.devDeps;
         shellHook = ''
           ${hermesAgentDevShellHook}
-          ${hermesNpmLib.mkNpmDevShellHook npmPackageJsonPaths}
 
           # Force Node to use Nix's playwright-test binary instead of node_modules/.bin
           export PATH="${pkgs.playwright-test}/bin:$PATH"

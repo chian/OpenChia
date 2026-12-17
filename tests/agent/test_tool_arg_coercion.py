@@ -8,7 +8,6 @@ against the tool's JSON Schema before dispatch.
 
 from unittest.mock import patch
 
-import model_tools  # noqa: F401 — populates the tool registry the "real schema" tests read
 from tools.arg_coercion import (
     coerce_tool_args,
     _coerce_value,
@@ -33,22 +32,11 @@ class TestCoerceNumber:
         assert _coerce_number("-7") == -7
 
 
-
-
     def test_integer_only_rejects_float(self):
         """When integer_only=True, "3.14" should stay as string."""
         result = _coerce_number("3.14", integer_only=True)
         assert result == "3.14"
         assert isinstance(result, str)
-
-
-
-
-
-
-
-
-
 
 
 class TestCoerceBoolean:
@@ -58,15 +46,10 @@ class TestCoerceBoolean:
         assert _coerce_boolean("true") is True
 
 
-
-
-
-
     def test_one_zero_not_coerced(self):
         """'1' and '0' are not boolean values."""
         assert _coerce_boolean("1") == "1"
         assert _coerce_boolean("0") == "0"
-
 
 
 class TestCoerceValue:
@@ -76,21 +59,10 @@ class TestCoerceValue:
         assert _coerce_value("5", "integer") == 5
 
 
-
-
-
-
-
-
     def test_array_type_parsed_from_json_string(self):
         """Stringified JSON arrays are parsed into native lists."""
         assert _coerce_value('["a", "b"]', "array") == ["a", "b"]
         assert _coerce_value("[1, 2, 3]", "array") == [1, 2, 3]
-
-
-
-
-
 
 
 # ── Full coerce_tool_args with registry ───────────────────────────────────
@@ -119,8 +91,6 @@ class TestCoerceToolArgs:
             assert isinstance(result["limit"], int)
 
 
-
-
     def test_leaves_already_correct_types(self):
         schema = self._mock_schema({"limit": {"type": "integer"}})
         with patch("tools.arg_coercion.registry.get_schema", return_value=schema):
@@ -131,33 +101,6 @@ class TestCoerceToolArgs:
 
     def test_empty_args(self):
         assert coerce_tool_args("test_tool", {}) == {}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    def test_real_read_file_schema(self):
-        """Test against the actual read_file schema from the registry."""
-        # This uses the real registry — read_file should be registered
-        args = {"path": "foo.py", "offset": "10", "limit": "100"}
-        result = coerce_tool_args("read_file", args)
-        assert result["path"] == "foo.py"
-        assert result["offset"] == 10
-        assert isinstance(result["offset"], int)
-        assert result["limit"] == 100
-        assert isinstance(result["limit"], int)
 
 
 # ── Schema-guided nested JSON-string normalization (cline/cline#11803) ─────
@@ -172,7 +115,6 @@ class TestSchemaAcceptsKind:
         assert _schema_accepts_kind({"type": "string"}, "array") is False
 
 
-
     def test_non_dict(self):
         assert _schema_accepts_kind(None, "array") is False
 
@@ -184,8 +126,6 @@ class TestNormalizeJsonStringsForSchema:
         schema = {"type": "array", "items": {"type": "string"}}
         out = _normalize_json_strings_for_schema('["git status", "bun test"]', schema)
         assert out == ["git status", "bun test"]
-
-
 
 
     def test_native_list_preserved_identity(self):
@@ -238,12 +178,3 @@ class TestCoerceToolArgsNested:
             args = {"items": [{"id": "1", "content": '{"not": "parsed"}'}]}
             result = coerce_tool_args("test_tool", args)
             assert result["items"][0]["content"] == '{"not": "parsed"}'
-
-
-
-    def test_real_todo_schema_element_strings(self):
-        """Against the real todo schema from the registry."""
-        import json as _json
-        args = {"todos": [_json.dumps({"id": "1", "content": "x", "status": "pending"})]}
-        result = coerce_tool_args("todo_list", args)
-        assert result["todos"][0] == {"id": "1", "content": "x", "status": "pending"}

@@ -328,7 +328,7 @@ def test_scripted_goes_admit_every_choice_of_a_task_that_uses_the_pair_at_the_fi
     from pathlib import Path
 
     from gpal.episodic_workflow.episode_support.scripted_goes import scripted_goes
-    from method_loop.episode_folder import loaded
+    from episode_runtime.episode_folder import loaded
 
     folder = tmp_path / "steps"
     fixture = Path(__file__).resolve().parent / "episode_folders" / "files_with_word_by_asking"

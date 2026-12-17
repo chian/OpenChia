@@ -10,7 +10,6 @@ import logging
 import http.client
 import os
 import time
-import threading as _threading
 from dataclasses import dataclass, field
 from typing import Any, List, Optional
 from agent.command_token_source import build_command_token_provider, materialize_probe_api_key
@@ -158,11 +157,6 @@ def _fetch_picker_live_models(
     return generic_models if generic_models or use_native else None
 
 
-# Process-level guard: the prewarm thread is spawned at most once per process, otherwise a
-# long-lived process (or repeated triggers) would leak one OS thread per call.
-_picker_prewarm_done = _threading.Event()
-
-
 def _credential_pool_is_usable(provider: str, *, raw_pool_present: bool = False) -> bool:
     """Whether *provider* has a credential that can be selected now.
 
@@ -177,35 +171,6 @@ def _credential_pool_is_usable(provider: str, *, raw_pool_present: bool = False)
     except Exception:
         pass
     return raw_pool_present
-
-
-def prewarm_picker_cache_async() -> Optional["_threading.Thread"]:
-    """Warm ``provider_models_cache.json`` in a daemon thread by running the picker path once.
-
-    The first ``/model`` open (or the first after the 1h TTL) otherwise blocks ~1-2s on serial
-    live ``/v1/models`` fetches. Fire-and-forget, at most once per process, fully
-    exception-isolated. Returns the thread (for tests) or None if already warmed."""
-    from openchia_cli.model_switch import list_authenticated_providers
-    if _picker_prewarm_done.is_set():
-        return None
-    _picker_prewarm_done.set()
-
-    def _warm() -> None:
-        try:
-            from openchia_cli.inventory import load_picker_context
-            ctx = load_picker_context()
-            # The result is discarded; the warm disk cache is the point.
-            list_authenticated_providers(
-                current_provider=ctx.current_provider, current_base_url=ctx.current_base_url,
-                current_model=ctx.current_model, user_providers=ctx.user_providers,
-                custom_providers=ctx.custom_providers,
-                excluded_providers=ctx.excluded_providers or [])
-        except Exception:
-            logger.debug("picker cache prewarm failed", exc_info=True)
-
-    t = _threading.Thread(target=_warm, daemon=True, name="picker-cache-prewarm")
-    t.start()
-    return t
 
 
 def _prefetch_provider_models_parallel(provider_slugs: list[str]) -> None:
@@ -412,7 +377,7 @@ def _live_or_curated_ids(slug: str, curated: dict, *fallback_keys: str, merge_mo
     ``non_blocking`` (GUI read path) reads the disk cache only — a provider that is slow or down
     contributes its curated list instead of stalling the whole picker (#114215)."""
     from openchia_cli.models import _MODELS_DEV_PREFERRED, _merge_with_models_dev, cached_provider_model_ids
-    from openchia_cli.chat_catalog import without_generation_models
+    from openchia_cli.models_chat_catalog import without_generation_models
 
     model_ids = cached_provider_model_ids(slug, non_blocking=non_blocking)
     if not model_ids:
@@ -476,31 +441,6 @@ def _nous_picker_model_ids(curated: dict, force_fresh_nous_tier: bool) -> list:
     except Exception:
         pass
     return model_ids
-
-
-def _free_tier_nous_row(row: dict) -> dict | None:
-    """The one free-tier rule for a Nous picker row, shared by every row builder.
-
-    ``row`` carries at least ``name`` and ``models``. A guest identity carrying inference turns
-    it into "Nous · free tier" with the single model ``nous/welcome`` (the welcome host serves
-    nothing else). A guest that ``nous.guest: false`` has switched off yields ``None``: no Nous
-    row at all, since there is nothing selectable. A real account (or no Nous state) passes the
-    row through untouched. Builders that compute the full catalog lazily should pass
-    ``models=[]`` and only compute when the returned row still has no models."""
-    from openchia_cli import anon_auth
-    if not anon_auth.has_guest():
-        return row
-    if not anon_auth.guest_enabled():
-        return None
-    out = dict(row)
-    out["name"] = anon_auth.FREE_TIER_LABEL
-    out["models"] = [anon_auth.GUEST_MODEL]
-    out["total_models"] = 1
-    # The explicit flag every consumer keys on (pricing, badges): never the display name. It also
-    # tells the picker this is the free tier's identity, distinct from ``free_tier`` (an account on
-    # the free plan) which pricing sets from the Portal's entitlement read.
-    out["free_tier_row"] = True
-    return out
 
 
 def _cap_models(model_ids: list, max_models: int | None, slug: str = "") -> list:
@@ -735,12 +675,7 @@ class _PickerBuild:
             "slug": slug, "name": name, "is_current": is_current, "is_user_defined": False,
             "models": _cap_models(model_ids, self.max_models, slug if uncapped_ok else ""),
             "total_models": len(model_ids), "source": source}
-        if slug == "nous":
-            # Free-tier identity: one row "Nous · free tier" / nous/welcome, or no row when
-            # nous.guest is off. Still marks the slug seen so a later lap cannot re-emit it.
-            row = _free_tier_nous_row(row)
-        if row is not None:
-            self.results.append(row)
+        self.results.append(row)
         self.seen_slugs.add(slug.lower())
         self.record_builtin_endpoint(slug)
 
@@ -911,11 +846,7 @@ def _lap_overlay_rows(b: _PickerBuild, data: dict, user_providers: dict) -> None
             model_ids = _aws_live_or_curated_ids(hermes_slug, b.curated, hermes_slug, pid,
                                                  non_blocking=b.non_blocking_catalogs)
         elif hermes_slug == "nous":
-            # A guest identity never needs the Portal catalog: add_builtin_row pins nous/welcome
-            # (or drops the row when nous.guest is off), so only a real account fetches.
-            tier_row = _free_tier_nous_row({"name": get_label(hermes_slug), "models": []})
-            real_account = tier_row is not None and not tier_row["models"]
-            model_ids = _nous_picker_model_ids(b.curated, b.force_fresh_nous_tier) if real_account else []
+            model_ids = _nous_picker_model_ids(b.curated, b.force_fresh_nous_tier)
         else:
             model_ids = _live_or_curated_ids(hermes_slug, b.curated, hermes_slug, pid,
                                              non_blocking=b.non_blocking_catalogs)
@@ -1280,7 +1211,7 @@ def _finalize_picker_rows(results: list, user_providers, current_model: str) -> 
         pass
 
     # A custom/uncurated model set via `/model <provider>/<name>` would be invisible in every
-    # picker (main and MoA slot pickers read these rows); inject it at the front of the current
+    # picker; inject it at the front of the current
     # provider's row.
     if current_model:
         for row in results:
@@ -1301,26 +1232,10 @@ def _finalize_picker_rows(results: list, user_providers, current_model: str) -> 
     return results
 
 
-def _prepend_moa_picker_provider(providers: List[dict], current_provider: str = "") -> List[dict]:
-    """Add the virtual MoA provider row used by interactive model pickers.
-
-    ``list_authenticated_providers()`` only returns real/auth-backed providers; the CLI inventory
-    adds MoA separately, so gateway pickers need the same virtual row here. Reuses the
-    inventory's single row builder so the row shape stays defined in one place."""
-    try:
-        from openchia_cli.inventory import _moa_provider_row
-        moa_row = _moa_provider_row(current_provider)
-        if moa_row is None:
-            return providers
-        return [moa_row] + [p for p in providers if str(p.get("slug", "")).lower() != "moa"]
-    except Exception:
-        return providers
-
-
 def list_picker_providers(
     current_provider: str = "", current_base_url: str = "", user_providers: dict = None,
     custom_providers: list | None = None, max_models: int | None = None, current_model: str = "",
-    include_moa: bool = False, excluded_providers: list | None = None,
+    excluded_providers: list | None = None,
     non_blocking_catalogs: bool = False, probe_custom_providers: bool = True,
     probe_current_custom_provider: bool = False) -> List[dict]:
     """Interactive-picker variant of :func:`list_authenticated_providers`.
@@ -1338,8 +1253,6 @@ def list_picker_providers(
         current_model=current_model, for_picker=True, excluded_providers=excluded_providers,
         non_blocking_catalogs=non_blocking_catalogs, probe_custom_providers=probe_custom_providers,
         probe_current_custom_provider=probe_current_custom_provider)
-    if include_moa:
-        providers = _prepend_moa_picker_provider(providers, current_provider=current_provider)
 
     filtered: List[dict] = []
     for p in providers:

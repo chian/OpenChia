@@ -120,14 +120,15 @@ def _report_line(last: dict[str, Any]) -> Any:
 
 
 def _episode_line(episode: dict[str, Any]) -> str:
-    """A built Episode as one line: what it was built around, how many times it ran, and whether its design said it
-    is ready to run."""
+    """A built Episode as one line: what it was built around, how many times it ran, whether its design said it
+    is ready to run, and the measures it is connected to."""
 
     design = episode.get("design") if isinstance(episode.get("design"), dict) else {}
     ready = ", ready to run" if "ready" in design or design.get("is_ready") else ", not ready to run" if "not_ready" in design or "is_ready" in design else ""
     failed = ", its design failed" if "failed" in design else ""
     around = f"built around {episode.get('built_around')}, " if episode.get("built_around") else ""
-    return f"{around}ran {episode.get('runs')} times{ready}{failed}; {SEE_EPISODE_AGAIN}"
+    connected = f", connected for {episode['connected']}" if episode.get("connected") else ""
+    return f"{around}ran {episode.get('runs')} times{ready}{failed}{connected}; {SEE_EPISODE_AGAIN}"
 
 
 @dataclass(frozen=True)

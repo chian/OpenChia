@@ -1,62 +1,65 @@
 # OpenChia
 
-OpenChia is a terminal environment for designing, materializing, running, and
-refining persistent nested Episode workflows through a human–LLM Duet.
+OpenChia builds Episodes. An Episode is a bounded attempt to settle one
+question when nobody knows in advance how to settle it: it tries something,
+looks at what came back, and adjusts. Each Episode is a folder of its own
+parts, and its children are folders inside it:
 
-```text
-human <----> conversational LLM
-                  |
-                DUET
-                  |
-        Workflow Architecture
-                  |
-          exact human approval
-                  |
-            EpisodeBuilder
-                  |
-      Materialized Specification
-                  |
-          explicit human Run
-                  |
-          validated Run audit
-                  |
-      IterativeEpisodeRefiner
-                  |
-       proposed successor design
-                  |
-          exact human approval
+| Part | File |
+|---|---|
+| Goal: what is being settled | `goal.py` |
+| Task: one go at it | `task.py` (`go(summary, tools, children)`) |
+| Credit: what counts as closer | `credit.py` |
+| Yield estimator and stop: when another go is not worth it | `yield_estimator.py`, with its tunable `SETTINGS` |
+| Messages: what crosses its edge | `messages/` |
+| The library tools it binds by name | `episode.py` |
+
+An Episode ends only when its own yield estimator and stop rule end it, never
+when a model says it is done and never because a counter ran out. Its behaviour
+is changed through its credit, never by a gate that forces or forbids a choice.
+The folder contract is in
+[`docs/openchia/episode_folder.md`](docs/openchia/episode_folder.md).
+
+## The parts of the repository
+
+- **The folder contract and runner** (`episode_runtime/`, on the loop in `method_loop/`). `episode_folder.py`
+  loads a folder and says in plain words what is wrong with one;
+  `episode_folder_messages.py` checks a message against what its receiver
+  requires and offers, and a report against what was asked;
+  `episode_folder_run.py` runs one folder go by go; `folder_runner.py` runs a
+  whole tree, writes `record.jsonl` as it goes, and continues a run that was
+  cut off.
+- **GPAL** (`gpal/`), the general purpose agentic loop OpenChia is based on.
+  Its root Episode takes a task; its designing Episode writes and revises
+  Episode folders, tests them, keeps every change as a version, and runs them.
+  GPAL's support (`gpal/episodic_workflow/episode_support/`) is private to
+  GPAL.
+- **The library** (`function_library/`), shelves by type that a designer
+  copies from: `episodes/` (example Episode folders with their cards),
+  `yield_estimators/` (the accumulation and completion formulas, the ready
+  stop rules, and the incidence, preferential-discovery and
+  value-of-computation estimators), `credit_assignors/`, `commands/`,
+  `file_tools/`, `model_asking/`, `judging/`, `reports/`,
+  `statistical_tests/`, `printed_numbers/`, `outcome_words/`, `web_reading/`
+  and `clock/`. A library file is a standalone copy: it imports nothing from
+  `gpal/`.
+- **The interface** (`openchia`): a conversation in the terminal, the way a
+  coding assistant is one, in which everything the human and the model do acts
+  on Episodes (below).
+
+## Run GPAL on a task
+
+```bash
+python -m gpal --task-file F --out DIR
 ```
 
-The Duet is the human, a search-capable conversational LLM, and the host
-protocol that joins them. It owns the complete Workflow Architecture. The LLM
-cannot edit OpenChia, approve a design, build it, or run it. EpisodeBuilder and
-IterativeEpisodeRefiner are separate host-controlled subsystems, not Agents or
-Episodes.
+The model and the terminal are read from the environment (`GPAL_MODEL_URL`,
+`GPAL_MODEL_NAME`, `GPAL_WORKING_DIRECTORY`, `GPAL_TERMINAL`, and the others
+listed in `gpal/config.py`). `DIR` stays inside the repository and holds the
+record, the log, the working files and `result.json`. Running the same task on
+a `DIR` that already holds its record continues that run.
 
-Every task Episode has a stable identity, a goal, a repeated unit, a result,
-numeric credit, a registered rarefaction function, a registered numerical
-continuation function, declared capabilities, typed parent/child handoffs, and
-its fixed place in the approved tree. Rarefaction measures the predicted value
-of continuing from observed credit; Episodes continue while projected credit
-supports more work and return when the registered numerical rule resolves.
-
-The numerical function library also contains the
-[accumulation yield estimator and controller](docs/openchia/accumulation_yield.md),
-which fits the curve of an ordered score record from a stated initial
-expectation and stops when the next observation is expected to gain less than
-the score resolution.
-
-The numerical function library also contains nano-graphrag's
-[joint preferential-discovery estimator and controller](docs/openchia/preferential_discovery.md),
-with ordered attempt histories and independent fits for each Episode.
-
-The numerical library also includes a modular
-[value-of-computation yield estimator](docs/openchia/value_of_computation.md)
-for adaptive attempts and diagnostic work, with an explicit predictive-model interface.
-Its registered Episode adapter connects measured action outcomes to forecasts
-and credit history available to the next chooser decision.
-
-## Start
+## The interface
 
 From this checkout:
 
@@ -65,116 +68,48 @@ source ./activate
 openchia
 ```
 
-On first launch, OpenChia asks you to select an inference provider if one is not
-already configured.
+`openchia` opens a conversation in the terminal. The model the human talks
+with is always an Episode at its goes, never a chat assistant:
 
-## Work with the Duet
+- With nothing open, what the human types is the task of a new run, sent to
+  GPAL's root Episode.
+- With a folder open, it is a message to the designing Episode working on that
+  folder, in the form a parent sends.
+- While that Episode is running, it is a further message from its parent,
+  recorded in the run's record at once. (A run taking such words at its next
+  go is still to be built.)
 
-Describe the workflow you want in ordinary conversation. The Duet can search
-for design context, ask questions, and propose complete Architecture revisions.
-The host validates and persists each proposal. `/approve` is the only operation
-that freezes the exact current proposal.
+The Episode's goes stream into the conversation: each choice, tool call, file
+written as a diff and the version it was saved as, test, credit, fit, and each
+child's report. The turn closes with the stop decision in words, as that
+Episode's stop rule gave it. A run is always its own `python -m gpal` process,
+so closing the interface stops nothing.
 
-`/episode` opens one Workspace with two distinct views:
+| Command | What it does |
+|---|---|
+| `/open <folder>`, `/edit <part>` | Open a folder, or one of its parts, in the folder workspace or `$EDITOR`. |
+| `/save "<what changed>"` | Save the human's edit as a version, `by="human"`. |
+| `/versions`, `/diff [a] [b]`, `/use <n>` | List the folder's versions, compare two, check one out. |
+| `/test [level]` | Run the folder checks, tests and graders on the current version and attach the results to it. |
+| `/design [words]` | Start or continue the designing Episode on the open folder. |
+| `/run <task-file> [dir]`, `/continue [dir]`, `/watch <dir>` | Start, continue or follow a run in its own process. |
+| `/record [episode]` | One Episode's goes, credit, fits, stop and report, from the record. |
+| `/library [type]`, `/copy <entry>` | Browse the library's shelves and copy an entry into the open folder, as a new version. |
+| `/resume` | Pick up a run directory or a folder with its versions. |
+| `/model`, `/setup`, `/doctor` | Choose the model transport, set the terminal, and check that both work. |
 
-- **Workflow Architecture** is the Duet-owned, human-approved design input to
-  EpisodeBuilder.
-- **Materialized Specification** is the detailed, source-linked result of one
-  build of that Architecture.
-
-Both views support part-level navigation, change highlighting, and exact human
-notes. Architecture notes can guide the initial design. Materialized notes can
-request implementation changes after inspection. An ordinary prompt after a
-build is preserved as candidate guidance for both the semantic and
-implementation layers so the Duet can resolve which layer it addresses without
-losing the human's exact words.
-
-The core controls are:
-
-```text
-/episode                         browse both Workspace views
-/episode edit                    edit the mutable Workflow Architecture
-/episode diff                    show stable changes in both views
-/duet                            show authority, build, and Run state
-/queue ...                       manage the foreground Duet FIFO
-/bg ...                          work with additional independent Duets
-/approve                         approve the exact current proposal
-/decline                         reject a pending refinement proposal
-/build [status]                  materialize or inspect the approved design
-/run [status|evidence [RUN_ID]]  run or inspect one admitted materialization
-/logs [RUN_ID]                   inspect a validated terminal Run audit
-/stop                            cancel OpenChia-owned active work
-/help                            show all OpenChia and session controls
-```
-
-Browsing and note-taking remain available while a Duet turn is active. Direct
-Architecture replacement waits until that turn finishes. Background Duets have
-the same Architecture, build, Run, evidence, and Workspace operations under
-their own durable identities.
-
-## Authority and execution boundaries
-
-Human approval binds one exact Architecture artifact and content hash. `/build`
-is a separate action: EpisodeBuilder plans leaf-first, emits one task-specific
-module per Episode, statically admits the closed source package without loading
-it, and records an immutable build receipt. `/run` is another separate action.
-
-The Run worker executes a content-addressed staged package rather than the live
-checkout. It verifies its complete local-source and interpreter identity before
-imports, then activates generated modules only inside its filesystem and
-syscall policies. Model calls cross a typed broker boundary. Terminal results
-and chunked audit records are committed durably before they become refinement
-evidence.
-
-Run audit content is untrusted reference data, never an instruction channel.
-The human may also request refinement before running, based on static inspection
-of the Materialized Specification. A refinement produces a successor proposal;
-it cannot alter the approved baseline or authorize another build. The human
-must approve the successor explicitly.
-
-See [OpenChia architecture](OPENCHIA_ARCHITECTURE.md) for ownership and runtime
-boundaries and [Duet-owned Episode design](docs/openchia/duet_owned_episode_design.md)
-for the materialization and refinement flow.
-
-## Run execution backends
-
-An approved, materialized workflow runs its Episodes under a host-inspected,
-network-less, read-only executor. Two backends implement the same protocol and
-evidence chain:
-
-- **systemd** (Linux): a transient user service with cgroup ceilings,
-  `ProtectSystem=strict`, private PID/network namespaces, Landlock ABI 7 and
-  seccomp applied by the worker.
-- **container** (macOS, or Linux without systemd): the same worker inside an
-  OCI container launched through a Docker-compatible CLI (Docker Desktop,
-  Rancher Desktop, Podman) with `--network none --read-only --cap-drop ALL
-  --security-opt no-new-privileges`, the VM's cgroup allocation as the
-  ceiling, and the image's interpreter identity pinned by digest. The
-  container needs a Linux kernel with Landlock ABI 7 (6.15+); Rancher
-  Desktop and Docker Desktop ship one.
-
-The backend is chosen automatically. Override it with
-`OPENCHIA_RUN_EXECUTOR=systemd|container`; pick the image with
-`OPENCHIA_CONTAINER_IMAGE` (default `python:3.14-slim`, which must match the
-host's Python minor version).
-
-### External requests from a Run
-
-A Run has no network. An Episode that calls an external API declares an
-`egress_allowlist` in its contract, and the human approves it with the rest of
-the workflow. Each rule names one host, a path prefix, the methods, request and
-response-size budgets, and optionally a credential by name. The worker sends
-each request to the host over the protocol pipe. The host admits it against the
-approved rules and the operator's `openchia.egress` ceiling in
-`config.yaml`, injects the named credential itself, and returns the response.
-Request and response hashes are recorded in the Run evidence. Only read-only
-use is admitted, and redirects are not followed
-([ADR 0002](docs/adr/0002-run-http-requests-are-host-brokered.md)).
+No command marks an Episode done, stops one, or approves or forbids a choice.
+`hermes` in this checkout runs only PM (`hermes pm lock`, `hermes pm install`);
+it starts no chat. The interface is described in
+[`docs/openchia/openchia_interface.md`](docs/openchia/openchia_interface.md),
+and the whole layout in [OpenChia architecture](OPENCHIA_ARCHITECTURE.md).
 
 ## Lineage and license
 
-OpenChia uses the terminal and provider infrastructure originally developed in
-[NousResearch/hermes-agent](https://github.com/nousresearch/hermes-agent). The
-Episode method loop derives from nano-graphrag. Attribution and license details
-are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [LICENSE](LICENSE), and
+OpenChia uses the terminal, file-tool and provider infrastructure originally
+developed in [NousResearch/hermes-agent](https://github.com/nousresearch/hermes-agent):
+GPAL wraps single Hermes tools as one step of a go, and the interface borrows
+Hermes interface parts with the Hermes agent turn taken out. The Episode method
+loop derives from nano-graphrag. Attribution and license details are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [LICENSE](LICENSE), and
 [method_loop/LICENSE](method_loop/LICENSE).

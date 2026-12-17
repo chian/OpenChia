@@ -13,8 +13,8 @@ run_command, ask_model and file tools are never called: a stand-in that takes
 what the real tool takes answers in its form, a command handed to run_command
 is read, as a shell and Python read it, and never run, and no file is read or
 written. Only the
-pure functions of GPAL's support library, its printed-number functions and
-its statistical tests, are called for real. Any other bound function, the
+library's functions that change nothing, its printed-number functions, its
+statistical tests and its clock, are called for real. Any other bound function, the
 folder's own or another module's, is not called and gives back {}, and the
 check says so.
 
@@ -22,6 +22,12 @@ A file that raises while being tried is something seen, not a crash of the
 check, so a designer learns which file failed and how. Every check loads the
 folder only for as long as it looks and releases it after, so checking a folder
 again and again during a long run leaves no modules behind.
+
+An Episode a designing Episode builds binds its own copies of the library's
+functions, in its own support (``support/`` of its folder); an example Episode
+of the library binds the library's, and GPAL's own Episodes GPAL's support
+(``library_copies``). A tool is known as the library's function it is wherever
+its copy stands, so a stand-in answers for a copy as for the library's own.
 """
 
 from __future__ import annotations
@@ -52,15 +58,27 @@ from gpal.episodic_workflow.episode_support.file_tools import (
     write_file,
 )
 from gpal.episodic_workflow.episode_support.episode_folder_checks_commands import cannot_read, given_as
+from gpal.episodic_workflow.episode_support.library_copies import (
+    GPAL_SUPPORT,
+    LIBRARY_PACKAGE,
+    SUPPORT,
+    key_of,
+    kin_of,
+    library_holds,
+    place_of,
+    shared_modules,
+    support_copy,
+    tool_key,
+)
 from gpal.episodic_workflow.episode_support.model_asking import Rejection, ask_model
 from gpal.episodic_workflow.episode_support.printed_numbers import ROW_KEYS, row_forms
 from gpal.episodic_workflow.episode_support.stop_rules import ROUNDING, declared_most
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
-from method_loop.episode_folder import EpisodeFolder, EpisodeFolderError, folder_paths_in, loaded
+from episode_runtime.episode_folder import EpisodeFolder, EpisodeFolderError, folder_paths_in, loaded
 # The same rules a run applies to a message, a report and a fit result, so a
 # designer is told exactly what a run would refuse.
-from method_loop.episode_folder_messages import message_problems, report_problems
-from method_loop.episode_folder_run import check_fit, library_name
+from episode_runtime.episode_folder_messages import message_problems, report_problems
+from episode_runtime.episode_folder_run import check_fit, library_name
 
 __all__ = [
     "RECORD_KINDS",
@@ -99,12 +117,9 @@ class HowFarACheckLooks:
     calls_of_a_dry_go = 200
 
 
-# The package of GPAL's support library: a bound tool is the library's only when a module of it holds it.
-_SUPPORT_LIBRARY = __name__.rpartition(".")[0]
-
-# The modules of the support library whose functions change nothing (they work numbers out, or read the time), so
-# that a dry go calls them for real.
-_CALLED_FOR_REAL = tuple(f"{module.__name__}." for module in (clock, printed_numbers, statistical_tests))
+# The modules of the library whose functions change nothing (they work numbers out, or read the time), by the key
+# their functions are known by wherever the copy stands, so that a dry go calls them for real.
+_CALLED_FOR_REAL = tuple(f"{module.__name__.rpartition('.')[2]}." for module in (clock, printed_numbers, statistical_tests))
 
 # The piece of a message under "given" that holds what an Episode is built around, as its parent hands it.
 SITUATION = "situation"
@@ -247,114 +262,206 @@ def _named_tools(folder: Path) -> dict[str, list[str]]:
     return named
 
 
-# The library tools through which a go can show a model what came back and let it choose what to do next.
-_MODEL_TOOLS = {_qualified(ask_model)}
+# The library tools through which a go can show a model what came back and let it choose what to do next, by key.
+_MODEL_TOOLS = {key_of(ask_model)}
 
 
-#: Where a bound tool comes from, as ``_origin`` tells it.
-_FOLDER, _LIBRARY, _OUTSIDE = "folder", "library", "outside"
+#: Where a bound tool comes from, as ``_origin`` tells it: a copy in the folder's own support, the library itself,
+#: GPAL's private support, the folder's own code elsewhere, or outside all of them.
+_OWN_SUPPORT, _LIBRARY, _GPAL_SUPPORT, _FOLDER, _OUTSIDE = "own_support", "library", "gpal_support", "folder", "outside"
+#: The places whose functions are the library's functions, wherever the copy stands, and are stood in for by key.
+_KNOWN = (_OWN_SUPPORT, _LIBRARY, _GPAL_SUPPORT)
 
 
 def _origin(tool: Callable[..., Any], folder: Path) -> tuple[str, str]:
-    """Where ``tool`` comes from: ``(_LIBRARY, its name)``, ``(_OUTSIDE, its name)`` or ``(_FOLDER, its file)``.
+    """Where ``tool`` comes from, and its name.
 
-    A tool is the library's only when nothing that calling it passes through
-    (partials, bound methods, wrappers) is written in the folder's own files
-    and it is the very object a module of GPAL's support library holds under
-    its name, as a run tells it (``library_name``). The very object another
-    module holds (os.getpid, subprocess.run) comes from outside the library.
-    Any other is the folder's own, whatever it wraps or is named; its file is
-    the first of those written in the folder, and episode.py, whose TOOLS
-    binds it, when none is seen to be (code made with exec, a module name set
-    by hand).
+    A wrapper written in the folder runs the folder's code first, whatever it
+    wraps, so the first of the layers calling it passes through (partials,
+    bound methods, wrappers) that is written in the folder's own files says
+    where it is from. One written in the folder's own support, ``support/<module>.py``,
+    is ``(_OWN_SUPPORT, "support.<module>.<name>")``; one written anywhere else in
+    the folder is the folder's own, ``(_FOLDER, its file)``, whatever it wraps
+    or is named. A tool none of whose layers is written in the folder is
+    named as a run names it (``library_name``): the very object a module of
+    the library holds is ``_LIBRARY``, one of GPAL's support ``_GPAL_SUPPORT``,
+    one another module holds (os.getpid, subprocess.run) ``_OUTSIDE``. One a
+    run cannot name (code made with exec, a module name set by hand) is the
+    folder's own, from episode.py, whose TOOLS binds it.
     """
-    # A wrapper written in the folder runs the folder's code first, whatever it wraps.
-    files = (_written_in(layer, folder) for layer in _layers(tool))
-    written = next((where for where in files if where is not None), None)
-    named = library_name(tool, folder) if written is None else None
+    for layer in _layers(tool):
+        written = _written_in(layer, folder)
+        if written is None:
+            continue
+        stem = support_copy(written)
+        if stem is not None and isinstance(getattr(layer, "__qualname__", None), str):
+            return _OWN_SUPPORT, f"{SUPPORT}.{stem}.{layer.__qualname__}"
+        return _FOLDER, written
+    named = library_name(tool, folder)
     if named is None:
-        return _FOLDER, written or "episode.py"
-    return (_LIBRARY if named.startswith(f"{_SUPPORT_LIBRARY}.") else _OUTSIDE), named
+        return _FOLDER, "episode.py"
+    if named.startswith(f"{LIBRARY_PACKAGE}."):
+        return _LIBRARY, named
+    if named.startswith(f"{GPAL_SUPPORT}."):
+        return _GPAL_SUPPORT, named
+    return _OUTSIDE, named
+
+
+def _kind(where: str, named: str) -> str | None:
+    """The key a tool is stood in for by: that of the library's function it is, wherever its copy stands; None for
+    the folder's own code and for what comes from outside."""
+    return tool_key(named) if where in _KNOWN else None
 
 
 def _from_where(where: str, named: str) -> str:
-    """Where a tool that is not the library's comes from, in words."""
-    if where == _FOLDER:
-        return f"defined in this folder ({named})"
-    return f"from outside GPAL's support library ({named})"
+    """Where a tool comes from, in words."""
+    return {
+        _OWN_SUPPORT: f"this Episode's own copy in its support ({named})",
+        _LIBRARY: f"the library itself ({named})",
+        _GPAL_SUPPORT: f"GPAL's private support ({named})",
+        _FOLDER: f"defined in this folder ({named})",
+    }.get(where, f"from outside the library ({named})")
+
+
+# Where the tools of an Episode folder are bound from, by where the folder is (``library_copies.place_of``), and how
+# that is said.
+_PLACE_WORDS = {
+    _OWN_SUPPORT: "its own support, a copy of the library's function in support/ of the folder",
+    _LIBRARY: "the library, since it is an example Episode of the library",
+    _GPAL_SUPPORT: "GPAL's private support, since it is one of GPAL's own Episodes",
+}
 
 
 def _where_tools_come_from(folder: EpisodeFolder) -> tuple[dict[str, str], list[str], list[str], list[str]]:
-    """Where each tool in TOOLS comes from; the ones written in the folder; those from outside the library; and the
-    bound names that reach a model.
+    """Where each tool in TOOLS comes from; the ones bound from where they should come from; those bound from
+    anywhere else, each with where; and the bound names that reach a model.
 
-    Where a tool comes from is told as ``_origin`` tells it.
+    Where a tool comes from is told as ``_origin`` tells it. The place it
+    should come from is the folder's (``library_copies.place_of``): an
+    Episode a designing Episode builds binds copies in its own support, each a
+    copy of a function the library holds under that module and name; an
+    example Episode of the library binds the library's; GPAL's own Episodes
+    bind GPAL's support.
     """
+    place = place_of(folder.path)
     tools: dict[str, str] = {}
-    written_here: list[str] = []
-    outside: list[str] = []
+    bound_right: list[str] = []
+    elsewhere: list[tuple[str, str, str]] = []
     reach: list[str] = []
     for name, tool in folder.parts["episode"].TOOLS.items():
         where, named = _origin(tool, folder.path)
-        if where == _LIBRARY:
-            tools[name] = named
-            if named in _MODEL_TOOLS:
-                reach.append(name)
-            continue
-        tools[name] = _from_where(where, named)
-        (written_here if where == _FOLDER else outside).append(f"{name} ({named})")
-    return tools, written_here, outside, reach
+        right = where == place and (where != _OWN_SUPPORT or library_holds(tool_key(named)))
+        tools[name] = named if right else _from_where(where, named)
+        if right:
+            bound_right.append(name)
+        else:
+            elsewhere.append((name, where, named))
+        # Whether a tool reaches a model is the function's, wherever it was bound from; where is binds_library_tools's.
+        if _kind(where, named) in _MODEL_TOOLS:
+            reach.append(name)
+    return tools, bound_right, elsewhere, reach
 
 
-# How the library's tools are bound, said wherever a bound tool is not the library's.
-_BIND_THE_LIBRARYS = (
-    "Bind the library's tools instead, each function imported from the module that defines it, for example: "
-    f"from {ask_model.__module__} import ask_model, from {run_command.__module__} import run_command, "
-    f"from {read_file.__module__} import read_file, write_file, patch_file, search_files, and "
-    'TOOLS = {"ask_model": ask_model, "run_command": run_command, "read_file": read_file, "write_file": write_file, '
-    '"patch_file": patch_file, "search_files": search_files}.'
-)
+def _copy_it(named: str) -> str:
+    """How the library's function a tool names is copied into an Episode's own support and bound, in words."""
+    key = tool_key(named) or named
+    stem, _, function = key.partition(".")
+    source = shared_modules().get(stem)
+    if source is None:
+        return f"{named}: no module of the library holds it; bind a copy of a library function instead"
+    return (
+        f"{named}: copy the library's {LIBRARY_PACKAGE}/{source} into the folder as {SUPPORT}/{stem}.py and bind the "
+        f"copy, from .{SUPPORT}.{stem} import {function}"
+    )
+
+
+def _elsewhere_words(place: str, elsewhere: list[tuple[str, str, str]]) -> list[str]:
+    """Why each tool bound from anywhere but where the folder's tools come from is not, and what to do instead."""
+    words: list[str] = []
+    by_where: dict[str, list[tuple[str, str]]] = {}
+    for name, where, named in elsewhere:
+        by_where.setdefault(where, []).append((name, named))
+    for where, bound in by_where.items():
+        listed = ", ".join(f"{name} ({named})" for name, named in bound)
+        if where == _FOLDER:
+            words.append(
+                f"TOOLS binds functions written in this folder outside its support: {listed}. One made in the folder "
+                "is the folder's own, whatever name, module or wrapper it is given; it is no copy of a library "
+                "function, so the checks and tests cannot stand in for it."
+            )
+        elif where == _OWN_SUPPORT:
+            words.append(
+                f"TOOLS binds functions in this folder's support that no module of the library holds under that "
+                f"module and name: {listed}. A tool in support is a copy of a library function, under the library "
+                "module's name."
+            )
+        elif where == _GPAL_SUPPORT:
+            words.append(
+                f"TOOLS binds GPAL's private support ({GPAL_SUPPORT}): {listed}. That support is GPAL's own and is not "
+                "the library; an Episode does not bind it."
+            )
+        elif where == _LIBRARY:
+            words.append(
+                f"TOOLS binds the library's own functions ({LIBRARY_PACKAGE}): {listed}. The library is what an Episode "
+                "copies from, and an Episode built from it binds its own copy, so that it can be changed there."
+            )
+        else:
+            words.append(
+                f"TOOLS binds functions from outside the library: {listed}. Such a function is not one of the library's "
+                "tools: what it runs does not act through the run's terminal, and nothing it returns is a command of "
+                "the run."
+            )
+    if place == _OWN_SUPPORT:
+        modules = shared_modules()
+        copies = [
+            _copy_it(named)
+            for _, where, named in elsewhere
+            if where != _FOLDER and (tool_key(named) or "").partition(".")[0] in modules
+        ]
+        example = (
+            f"for example the library's {LIBRARY_PACKAGE}/{modules.get('model_asking', 'model_asking/model_asking.py')} "
+            f"copied as {SUPPORT}/model_asking.py, then in episode.py from .{SUPPORT}.model_asking import ask_model and "
+            'TOOLS = {"ask_model": ask_model}'
+        )
+        words.append(
+            "Copy each tool's function from the library into this Episode's own support, with the library modules it "
+            "imports, and bind the copy: " + ("; ".join(copies) if copies else example) + "."
+        )
+    else:
+        words.append(f"Bind each tool from {_PLACE_WORDS[place]}.")
+    return words
 
 
 def binds_library_tools(path: str | Path) -> dict[str, Any]:
-    """Whether the folder's TOOLS are the library's and bind every tool its task names.
+    """Whether the folder's TOOLS are bound from where its tools come from and bind every tool its task names.
 
-    A tool counts as the library's only when it is the very object a module
-    of GPAL's support library (``gpal.episodic_workflow.episode_support``)
-    holds under its name and is not written in the folder (``_origin``). Every
+    An Episode a designing Episode builds binds its own copies of the
+    library's functions: each tool is written in the folder's own support
+    (``support/<module>.py``) and is a copy of a function the library holds
+    under that module and name. Binding the library itself, GPAL's private
+    support, a function written elsewhere in the folder or one from outside is
+    refused, in words that say which library file to copy into support. An
+    example Episode inside the library binds the library's functions, and
+    GPAL's own Episodes bind GPAL's support (``_where_tools_come_from``). Every
     ``tools["name"]`` with a literal name in the folder's own files must be
     bound in TOOLS. Seen: where each bound tool comes from, the names used but
     not bound, and which bound names are the library's ask_model
     (whether a go calls it is a_go_can_adjust's to say).
     """
     tried = {
-        "how": "whether each function in TOOLS of episode.py is the very object a module of GPAL's support library "
-        f"({_SUPPORT_LIBRARY}) holds under its name, and every tools[\"name\"] with a literal name in the folder's "
-        "own files, read with ast"
+        "how": "where each function in TOOLS of episode.py is written: in the folder's own support as a copy of a "
+        "function the library holds under that module and name (in an example Episode of the library, the library's "
+        "own function), and every tools[\"name\"] with a literal name in the folder's own files, read with ast"
     }
 
     def look(folder: EpisodeFolder) -> dict[str, Any]:
-        tools, written_here, outside, reach = _where_tools_come_from(folder)
+        place = place_of(folder.path)
+        tools, _, elsewhere, reach = _where_tools_come_from(folder)
         named = _named_tools(folder.path)
         unbound = sorted(name for name in named if name not in tools)
         seen = {"tools": tools, "named_but_not_bound": unbound, "reach_a_model": reach}
 
-        words: list[str] = []
-        if written_here:
-            words.append(
-                f"TOOLS binds functions written in this folder: {', '.join(written_here)}. A tool is the library's "
-                "only when it is the very function the library holds; one made in the folder is the folder's own, "
-                "whatever name, module or wrapper it is given. It does not act through the run's terminal, and "
-                "nothing it returns is a command of the run, so no number from it can become a row."
-            )
-        if outside:
-            words.append(
-                f"TOOLS binds functions from outside GPAL's support library ({_SUPPORT_LIBRARY}): "
-                f"{', '.join(outside)}. Such a function is not one of the library's tools: what it runs does not act "
-                "through the run's terminal, and nothing it returns is a command of the run."
-            )
-        if written_here or outside:
-            words.append(_BIND_THE_LIBRARYS)
+        words = _elsewhere_words(place, elsewhere) if elsewhere else []
         if unbound:
             words.append(
                 "The task names tools TOOLS does not bind, so a go that calls one fails: "
@@ -362,8 +469,8 @@ def binds_library_tools(path: str | Path) -> dict[str, Any]:
                 + "."
             )
         if not words:
-            words.append("Every tool in TOOLS is the library's, and every tool the task names is bound.")
-        return _result(not written_here and not outside and not unbound, tried, seen, " ".join(words))
+            words.append(f"Every tool in TOOLS is bound from {_PLACE_WORDS[place]}, and every tool the task names is bound.")
+        return _result(not elsewhere and not unbound, tried, seen, " ".join(words))
 
     return _on_folder(path, tried, look)
 
@@ -408,7 +515,8 @@ async def a_go_can_adjust(path: str | Path, message: Any = None, outcomes: list[
 
 
 async def _a_go_can_adjust(folder: EpisodeFolder, message: Any, outcomes: list[Any], tried: Any) -> dict[str, Any]:
-    tools, written_here, _, reach = _where_tools_come_from(folder)
+    tools, _, elsewhere, reach = _where_tools_come_from(folder)
+    written_here = [f"{name} ({named})" for name, where, named in elsewhere if where == _FOLDER]
     seen: dict[str, Any] = {"reach_a_model": reach, "tools": list(tools), "dry_goes": None, "called_a_model": None}
     not_made = "no made-up message and outcomes were given"
     if message is not None:
@@ -1142,14 +1250,6 @@ def report_is_a_report(path: str | Path, summaries: list[Any], asked: list[str])
 
 _ROW_FORM = "{" + ", ".join(f'"{key}"' for key in ROW_KEYS) + "}"
 
-# Which command of a go counts as having printed a row's value, as printed_numbers.printed_by finds it.
-_PRINTED = (
-    "the one that printed the value worked out, the last such when none is named: not on a line that stands whole "
-    'in its own text (echo "count: 2" had it written there), and not as a number of three or more digits its own '
-    "text holds written the same way (a script that holds 0.142 and prints 0.142 had it written there); a script "
-    'that counts and prints "count above 2.0: 2" worked that 2 out, wherever else a 2 stands in it'
-)
-
 
 def _whole_from_1(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
@@ -1211,20 +1311,22 @@ def reports_rows(path: str | Path, summaries: list[Any], asked: list[str], measu
     A parent that counts rows counts a number only where the report writes it
     as ``{"measure", "value", "go"}``, the measure one it named, the value a
     number and the go a whole number from 1; a plain number such as
-    ``{"error_on_heldout": 0.142}`` is only written. A row form need not name a
-    command: code finds the command of that go that printed the value
-    (``_PRINTED``). When it does give ``"command"``, that is a whole number
-    from 1 too. On each
+    ``{"error_on_heldout": 0.142}`` is only written. A row counts only standing
+    shown by the command that printed it, as the parent's ``read_report`` takes
+    one: "shown_by" {"command", "line"}, its line holding the number worked out
+    by that command, not written in the command's own text
+    (``report_reading.shown_problem``, the same reading). When it does give
+    ``"command"``, that is a whole number from 1 too. On each
     made-up summary ``final_to_parent(summary, asked)`` is called, as
     report_is_a_report calls it, and every row form in what comes back is
     found with ``printed_numbers.row_forms``. A row may instead give the sheet
     a grader returned for measurements a command printed, ``{"measure",
     "sheet", "go"}`` (``SHEET_ROW_KEYS``), so that the parent takes it with
-    the certainty the grader stated. ``measures`` are the names of the parent's
+    the certainty the grader stated, its "shown_by" lines holding the
+    measurements it was filled from. ``measures`` are the names of the parent's
     measures. Passed when at least one report holds such a row form or sheet row
-    for one of them. Seen, for each summary: the row forms found, or what
-    final_to_parent raised. Whether a command printed the value is the
-    parent's to judge from the run's record; nothing here can see that.
+    for one of them, standing shown. Seen, for each summary: the row forms found,
+    each with why it is not shown when it is not, or what final_to_parent raised.
     """
     summaries = list(summaries)
     measures = list(measures)
@@ -1236,6 +1338,10 @@ def reports_rows(path: str | Path, summaries: list[Any], asked: list[str], measu
         "in what it returned",
     }
 
+    # The parent's own reading of whether a row stands shown; imported here, since report_reading imports from
+    # episode_folder_checks_work, which imports from this module.
+    from gpal.episodic_workflow.episode_support.report_reading import sheet_numbers, shown_problem, value_at
+
     def look(folder: EpisodeFolder) -> dict[str, Any]:
         seen: list[dict[str, Any]] = []
         for index, summary in enumerate(summaries, start=1):
@@ -1244,7 +1350,11 @@ def reports_rows(path: str | Path, summaries: list[Any], asked: list[str], measu
             except Exception as exc:  # the Episode's own code: report it to the designer
                 seen.append({"summary": index, "raised": _raised(exc)})
                 continue
-            seen.append({"summary": index, "row_forms": row_forms(report), "sheet_rows": sheet_rows(report)})
+            seen.append({
+                "summary": index,
+                "row_forms": [{**form, "not_shown": shown_problem(value_at(report, form["at"]), [form["value"]])} for form in row_forms(report)],
+                "sheet_rows": [{**form, "not_shown": shown_problem(value_at(report, form["at"]), sheet_numbers(value_at(report, form["at"]) or {}))} for form in sheet_rows(report)],
+            })
         seen = _plain(seen)
         if not summaries:
             return _result(False, tried, seen, "No summaries were given, so no report was seen.")
@@ -1254,13 +1364,13 @@ def reports_rows(path: str | Path, summaries: list[Any], asked: list[str], measu
             (each["summary"], form)
             for each in seen
             for form in each.get("row_forms", [])
-            if _not_a_row(form, measures) is None
+            if _not_a_row(form, measures) is None and form.get("not_shown") is None
         ]
         counted += [
             (each["summary"], {**form, "command": None})
             for each in seen
             for form in each.get("sheet_rows", [])
-            if _not_a_sheet_row(form, measures) is None
+            if _not_a_sheet_row(form, measures) is None and form.get("not_shown") is None
         ]
         if counted:
             index, form = counted[0]
@@ -1272,25 +1382,27 @@ def reports_rows(path: str | Path, summaries: list[Any], asked: list[str], measu
                 + (", with the sheet its grader returned" if "sheet" in form else "")
                 + f", with go {form['go']}"
                 + ("" if form["command"] is None else f" and command {form['command']}")
-                + f": a parent that counts rows looks in the commands of that go for {_PRINTED}.",
+                + ', standing shown by the command that printed it under "shown_by".',
             )
         named = ", ".join(repr(measure) for measure in measures)
         measure = json.dumps(measures[0], default=str)
         words = [
             f"A parent that counts rows counts none of the numbers in these reports, because none is written as "
             f"{_ROW_FORM} for one of its measures ({named}) with a number for its value and go a whole number from 1, "
-            f'for example {{"measure": {measure}, "value": 0.142, "go": 1}}; code finds in the commands of that go '
-            f"{_PRINTED}. A plain number such as {{{measure}: 0.142}} is only written."
+            f'standing shown by the command that printed it, for example {{"measure": {measure}, "value": 0.142, "go": 1, '
+            f'"shown_by": {{"command": "python3 score.py", "line": "error: 0.142"}}}}: the line the command printed '
+            f"that holds the number. A plain number such as {{{measure}: 0.142}} is only written, and so is a row form "
+            f"without what shows it."
         ]
         words.extend(
             f"On summary {each['summary']} the row form at {'/'.join(map(str, form['at'])) or 'the top'} does not "
-            f"count: {_not_a_row(form, measures)}."
+            f"count: {_not_a_row(form, measures) or form.get('not_shown')}."
             for each in seen
             for form in each.get("row_forms", [])
         )
         words.extend(
             f"On summary {each['summary']} the sheet row at {'/'.join(map(str, form['at'])) or 'the top'} does not "
-            f"count: {_not_a_sheet_row(form, measures)}."
+            f"count: {_not_a_sheet_row(form, measures) or form.get('not_shown')}."
             for each in seen
             for form in each.get("sheet_rows", [])
         )
@@ -1443,6 +1555,8 @@ def _runs_its_own_chain(
 
 # The record of the call a stand-in is answering, on which it writes what it saw in the arguments.
 _THIS_CALL: contextvars.ContextVar[dict[str, Any]] = contextvars.ContextVar("_THIS_CALL")
+# The Rejection the bound ask_model raises: that of the module its copy stands in, so the task catches it as its own.
+_REJECTION: contextvars.ContextVar[type] = contextvars.ContextVar("_REJECTION", default=Rejection)
 def _command_read(command: Any) -> dict[str, Any]:
     """run_command's stand-in: the command is read and not run, and is answered as one that printed nothing."""
     cannot = cannot_read(command)
@@ -1476,7 +1590,7 @@ def _asked(role: Any, instructions: Any, text: Any, admit: Any, form: Any) -> An
     if wrong is not None:
         call.update(fits=False, why=wrong)
         raise TypeError(wrong)
-    raise Rejection(
+    raise _REJECTION.get()(
         "unusable_answer",
         "answer",
         "this go was made by a check, which asks no model, so the answer is refused as an answer that cannot be used is",
@@ -1512,12 +1626,12 @@ def _files_searched(pattern: Any, path: Any = ".", name: Any = None, most: Any =
 # what it makes of the arguments the call bound, writing on the call's record what it saw in them; and that form
 # in words.
 _STOOD_IN: dict[str, tuple[Callable[..., Any], str]] = {
-    _qualified(run_command): (_command_read, "run_command gives command, exit_code and output"),
-    _qualified(ask_model): (_asked, "ask_model raises Rejection when the answer is refused"),
-    _qualified(read_file): (_file_read, "read_file gives path, found, text, first_line, lines_in_file, cut and error"),
-    _qualified(write_file): (_file_written, "write_file gives path, written, error and tested"),
-    _qualified(patch_file): (_file_patched, "patch_file gives path, changed, diff, error and tested"),
-    _qualified(search_files): (_files_searched, "search_files gives pattern, matches, count and error"),
+    key_of(run_command): (_command_read, "run_command gives command, exit_code and output"),
+    key_of(ask_model): (_asked, "ask_model raises Rejection when the answer is refused"),
+    key_of(read_file): (_file_read, "read_file gives path, found, text, first_line, lines_in_file, cut and error"),
+    key_of(write_file): (_file_written, "write_file gives path, written, error and tested"),
+    key_of(patch_file): (_file_patched, "patch_file gives path, changed, diff, error and tested"),
+    key_of(search_files): (_files_searched, "search_files gives pattern, matches, count and error"),
 }
 
 
@@ -1616,20 +1730,24 @@ def _stand_in(name: str, tool: Callable[..., Any], folder: Path, dry: _DryGo) ->
     called: its stand-in, which takes the same parameters, answers as
     ``_STOOD_IN`` says, and writes on the call's record what it saw in the
     arguments (whether a command reads; a form that is no form, which does
-    not fit either). A pure function of the support library
-    (``_CALLED_FOR_REAL``) is called. Any other function is not called and
-    gives back {}: one written in the folder, one from outside the support
-    library (``_origin``), and any other of the library's; its call's record
-    says so under ``"not_called"``, and under ``"written_in"`` the file of the
-    folder that makes it. Once the go has made as many calls as
-    ``HowFarACheckLooks`` answers, its next call ends it.
+    not fit either). A pure function of the library (``_CALLED_FOR_REAL``) is
+    called. A tool is known as the library's function it is wherever its copy
+    stands (``_kind``): the folder's own support, the library, GPAL's support.
+    Any other function is not called and gives back {}: one written elsewhere
+    in the folder, one from outside the library (``_origin``), and any other
+    of the library's; its call's record says so under ``"not_called"``, and
+    under ``"written_in"`` the file of the folder that makes it. Once the go
+    has made as many calls as ``HowFarACheckLooks`` answers, its next call
+    ends it.
     """
     signature = _signature(tool)
     where, named = _origin(tool, folder)
-    stood_in = _STOOD_IN.get(named) if where == _LIBRARY else None
-    called = where == _LIBRARY and named.startswith(_CALLED_FOR_REAL)
-    if where == _LIBRARY:
-        not_called = f"the library's {named}, which a dry go does not call"
+    kind = _kind(where, named)
+    stood_in = _STOOD_IN.get(kind) if kind else None
+    called = bool(kind) and kind.startswith(_CALLED_FOR_REAL)
+    rejection = kin_of(tool, "Rejection", Rejection)
+    if kind:
+        not_called = f"{_from_where(where, named)}, which a dry go does not call"
     else:
         not_called = _from_where(where, named)
 
@@ -1652,11 +1770,12 @@ def _stand_in(name: str, tool: Callable[..., Any], folder: Path, dry: _DryGo) ->
         if stood_in is not None:
             # A library function carries its signature, so the call was bound to it.
             bound.apply_defaults()
-            token = _THIS_CALL.set(call)
+            token, refused = _THIS_CALL.set(call), _REJECTION.set(rejection)
             try:
                 return stood_in[0](*bound.args, **bound.kwargs)
             finally:
                 _THIS_CALL.reset(token)
+                _REJECTION.reset(refused)
         if called:
             returned = tool(*args, **kwargs)
             return await returned if inspect.isawaitable(returned) else returned
@@ -1821,11 +1940,13 @@ async def a_go_can_be_made(path: str | Path, message: Any, outcomes: list[Any]) 
     the summary after the made-up ``outcomes`` (``internal_summary(given,
     outcomes)``). On each, one go of the task is made with stand-ins for the
     bound tools (``_stand_in``): every call is bound to the tool's own
-    signature; a library run_command, ask_model or file tool is not called but
-    answers in the real one's form (ask_model as a refused answer); the
-    support library's printed-number functions and statistical tests, which
-    are pure, are called; and any other function, the folder's own, another
-    module's or another of the library's, is not called and gives back {}.
+    signature; a library run_command, ask_model or file tool, wherever its
+    copy stands, is not called but answers in the real one's form (ask_model
+    as a refused answer, raising the Rejection beside the bound ask_model);
+    the library's printed-number functions, statistical tests and clock, which
+    change nothing, are called; and any other function, the folder's own,
+    another module's or another of the library's, is not called and gives
+    back {}.
     ``children`` has no child, and its ``goes`` raises LookupError. No model,
     terminal or child is reached. A go is answered as many calls as
     ``HowFarACheckLooks`` says, and its next call ends it: a stand-in answers
@@ -1865,8 +1986,8 @@ async def a_go_can_be_made(path: str | Path, message: Any, outcomes: list[Any]) 
         "outcomes": len(outcomes),
         "how": "read_from_parent(message), then internal_summary(given, []) and internal_summary(given, outcomes); "
         "one go of task.py on each summary, with stand-ins for the bound tools that take their arguments as the "
-        "real tools take them, calling for real only the support library's printed-number functions and "
-        f"statistical tests, answering {HowFarACheckLooks.calls_of_a_dry_go} calls of a go and ending it at the "
+        "real tools take them, calling for real only the library's printed-number functions, statistical tests "
+        f"and clock, answering {HowFarACheckLooks.calls_of_a_dry_go} calls of a go and ending it at the "
         "next; each command handed to run_command read as a shell line, and every Python program its own "
         "text hands to Python compiled by this machine's Python, never run",
     }
@@ -1888,16 +2009,16 @@ async def _a_go_can_be_made(folder: EpisodeFolder, message: Any, outcomes: list[
     stood_in: dict[str, str] = {}
     asks: list[str] = []
     for name, tool in folder.parts["episode"].TOOLS.items():
-        where, named = _origin(tool, folder.path)
-        if where == _LIBRARY and named in _STOOD_IN:
-            stood_in[name] = _STOOD_IN[named][1]
-            if named == _qualified(ask_model):
+        kind = _kind(*_origin(tool, folder.path))
+        if kind in _STOOD_IN:
+            stood_in[name] = _STOOD_IN[kind][1]
+            if kind == key_of(ask_model):
                 asks.append(name)
     words = _go_words(seen, labels, stood_in, asks)
     not_called = {call["tool"]: call["not_called"] for each in seen.values() for call in each["calls"] if "not_called" in call}
     if not_called:
         words.append(
-            "A dry go calls for real only the support library's printed-number functions and statistical tests; "
+            "A dry go calls for real only the library's printed-number functions, statistical tests and clock; "
             "these were not called and gave back {}: "
             + "; ".join(f"{name}, {where}" for name, where in not_called.items())
             + "."

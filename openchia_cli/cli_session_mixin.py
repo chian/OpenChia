@@ -1,1213 +1,527 @@
-"""Session lifecycle for the interactive CLI: new/resume/save, undo/retry rewinds, yolo
-persistence, manual compression, and exit summary.
+"""Sessions of the OpenChia interface: what the conversation is about, found on disk and picked up again.
 
-Mixin bound onto ``OpenChiaCLIBase`` via the MRO. cli.py-internal symbols are imported LAZILY
-inside each method (``from cli import ...``) — never at module load time (import cycle).
+A session is one of two things, both of which already live on disk:
+
+- **A run directory**: a directory holding a ``record.jsonl`` written by the
+  runner (``episode_runtime/folder_runner.py``), as ``python -m gpal`` writes one.
+  The conversation's history is that record, event by event: the human's
+  words are its ``message`` events (the root's task, and every further
+  message the human sent), and everything else is what the Episodes did
+  (goes, tool calls, commissions, credit, fits, stop decisions, reports).
+- **A folder with its version tree**: an Episode folder ``<dir>/<name>`` whose
+  versions are kept in ``<dir>/.versions/<name>/``
+  (``episode_runtime/version_tree.py``). Its history is that tree.
+
+So there is nothing to save, rewind or compress: the record and the tree are
+only ever added to, by the runner and by ``version_tree.save``. Going back is
+``/use <n>`` on a version; a run is never rewound. ``/resume`` lists sessions
+from disk, and closing the interface leaves a run going in its own process.
+
+Mixin bound onto ``OpenChiaCLIBase`` via the MRO. The shell's helpers are
+imported lazily inside methods, never at module load (import cycle).
 """
 
 from __future__ import annotations
 
-import contextlib
+import json
 import os
-import shutil
 import sys
-
-from hermes_constants import get_hermes_home
-from hermes_state_ids import new_session_id
+import time
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
-from rich.console import Console
-from rich.markup import escape as _escape
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Mapping, Optional
+
+from episode_runtime.episode_folder import problems
+from episode_runtime.folder_runner import RECORD, WORK
+from episode_runtime.version_tree import STORE, VERSIONS, read_tree
+
+# The repository: GPAL keeps every run record inside it (``python -m gpal`` refuses an --out outside it),
+# so it is where sessions are looked for.
+REPOSITORY = Path(__file__).resolve().parents[1]
+# Directories that never hold a session: Python's caches and installed packages. A directory whose name
+# begins with a dot is never walked either (a version store is read where it sits, never walked into).
+_NEVER_SESSIONS = frozenset({"__pycache__", "node_modules", "venv"})
+# How deep under the repository a run directory or a folder with a tree is looked for.
+_DEPTH = 8
+# Where ``python -m gpal`` keeps the wrapped tools' own files inside a run directory: never a session.
+_RUN_STATE = "state"
+_RUN_RESULT = "result.json"
+_LISTED = 10
+# The ``from`` a ``message`` event carries when the human typed it (see the module docstring of
+# ``episode_runtime/folder_runner.py`` once the runner takes a message to a live run).
+HUMAN = "human"
+_ESTIMATOR = "yield_estimator"
 
 
-def _user_turn_indices(history: list) -> list[int]:
-    """Indices of *real* user turns: excludes ephemeral scaffolding, display_kind timeline
-    rows and compaction handoffs — the same predicate as resume turn counting."""
-    from agent.context_compressor import user_originated_turn_view
-    from agent.session_persistence import _is_ephemeral_scaffolding
+def _say(text: str = "") -> None:
+    from openchia_cli.cli_render import _cprint
 
-    return [
-        i for i, m in enumerate(history)
-        if not _is_ephemeral_scaffolding(m) and user_originated_turn_view(m) is not None]
-
-
-def _timestamp_or(value, default):
-    """``datetime.fromtimestamp(value)`` or *default* when the value is missing/unparseable."""
-    from cli import datetime
-
-    if not value:
-        return default
-    try:
-        return datetime.fromtimestamp(float(value))
-    except Exception:
-        return default
+    _cprint(text)
 
 
 def _squash(text: str, limit: int = 120) -> str:
     """Collapse whitespace and cap to *limit* cells with an ellipsis."""
-    text = " ".join(text.split())
+    text = " ".join(str(text).split())
     return text[: limit - 1] + "…" if len(text) > limit else text
 
 
-def _dim_notice(cli, msg: str, quiet: bool) -> None:
-    """Print a dim notice — raw to stderr on quiet (pre-TUI) paths. Module-level so tests can
-    call the resume helpers unbound against a minimal stand-in."""
-    if quiet:
-        print(msg, file=sys.stderr)
-    else:
-        cli._console_print(f"[dim]{_escape(msg)}[/dim]")
+def _ago(seconds_since_epoch: float) -> str:
+    """How long ago, in the largest whole unit."""
+    gone = max(0, int(time.time() - seconds_since_epoch))
+    for size, unit in ((86_400, "d"), (3_600, "h"), (60, "m")):
+        if gone >= size:
+            return f"{gone // size}{unit} ago"
+    return f"{gone}s ago"
 
 
-def _reset_model_to_config_default(cli, silent: bool) -> None:
-    """/new is a full boundary: re-derive model/provider from config.yaml so a
-    session-only ``/model --session`` switch never leaks into the next session.
-    Best-effort — an unreachable default must never block /new. Module-level helper (like
-    ``_apply_new_session_title``): tests drive ``new_session`` unbound on a SimpleNamespace."""
-    from cli import CLI_CONFIG, _cprint, _split_model_config_default, logger
-    _model_config = CLI_CONFIG.get("model", {})
-    if isinstance(_model_config, dict):
-        _raw_default = _model_config.get("default") or _model_config.get("model") or ""
-        _config_provider = _model_config.get("provider", "")
-    else:
-        _raw_default, _config_provider = (_model_config or ""), ""
-    _config_model, _ = _split_model_config_default(_raw_default)
-    if not _config_model or _config_model == getattr(cli, "model", None):
-        return
+# --- sessions on disk -------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Session:
+    """One session found on disk. ``kind`` is ``"run"`` (``path`` is the run directory) or ``"folder"``
+    (``path`` is the Episode folder, its tree beside it). ``title`` is the run's task or the folder's name;
+    ``detail`` says how it stands; ``changed`` is when it was last added to."""
+
+    kind: str
+    path: Path
+    title: str
+    detail: str
+    changed: float
+
+
+def _record_events(record: Path, start: int = 0) -> tuple[list[dict[str, Any]], int]:
+    """The events of ``record`` from byte ``start`` on, and the byte after the last whole one.
+
+    A last line without its line end is being written, or was cut short when a
+    process ended; it is left for the next read. A line that holds no event
+    is passed over: the history shows what the record holds and refuses nothing.
+    """
+    if not record.is_file():
+        return [], start
+    with record.open("rb") as held:
+        held.seek(start)
+        data = held.read()
+    end = data.rfind(b"\n") + 1
+    events = []
+    for line in data[:end].split(b"\n"):
+        try:
+            event = json.loads(line.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return events, start + end
+
+
+def _first_event(record: Path) -> dict[str, Any]:
+    """The record's first event (the root's message), read without reading the rest."""
+    with record.open("rb") as held:
+        line = held.readline()
     try:
-        from openchia_cli.model_switch import switch_model as _switch_model
-
-        r = _switch_model(
-            raw_input=_config_model,
-            current_provider=cli.provider or "",
-            current_model=cli.model or "",
-            current_base_url=cli.base_url or "",
-            current_api_key=cli.api_key or "",
-            is_global=False,
-            explicit_provider=_config_provider or "")
-        if not r.success:
-            return
-        if cli.agent:
-            cli.agent.switch_model(
-                new_model=r.new_model, new_provider=r.target_provider, api_key=r.api_key,
-                base_url=r.base_url, api_mode=r.api_mode,
-                capabilities=getattr(r, "runtime_capabilities", None))
-        cli.model = r.new_model
-        cli.provider = r.target_provider
-        cli.requested_provider = r.target_provider
-        cli._explicit_api_key = r.api_key
-        cli._explicit_base_url = r.base_url
-        if r.api_key:
-            cli.api_key = r.api_key
-        if r.base_url:
-            cli.base_url = r.base_url
-        if r.api_mode:
-            cli.api_mode = r.api_mode
-        if not silent:
-            _cprint(f"  (model reset to config default: {r.new_model})")
-    except Exception:
-        logger.debug("/new model reset to config default failed", exc_info=True)
+        event = json.loads(line.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    return event if isinstance(event, dict) else {}
 
 
-def _apply_new_session_title(cli, title: str) -> Optional[str]:
-    """Sanitize + persist a /new title; returns the stored title or None (untitled)."""
-    from cli import _cprint
-    from hermes_state import SessionDB
-    try:
-        sanitized = SessionDB.sanitize_title(title)
-    except ValueError as e:
-        _cprint(f"  Title rejected: {e}")
-        return None
-    if not sanitized:
-        _cprint("  Title is empty after cleanup — session started untitled.")
-        return None
-    try:
-        cli._session_db.set_session_title(cli.session_id, sanitized)
-    except ValueError as e:
-        _cprint(f"  {e} — session started untitled.")
-        return None
-    except Exception:
-        return None
-    cli._pending_title = None
-    cli._status_bar_title_checked_at = 0.0
-    return sanitized
+def _task_of(message: Any) -> str:
+    """The task a root's message carries, as ``gpal.run.root_message`` puts it."""
+    if isinstance(message, Mapping):
+        given = message.get("given")
+        if isinstance(given, Mapping) and isinstance(given.get("task"), str):
+            return given["task"]
+    return ""
+
+
+def run_session(run_dir: Path) -> Session:
+    record = run_dir / RECORD
+    first = _first_event(record)
+    task = _task_of(first.get("message")) or "(no task in the record's first line)"
+    ended = (run_dir / _RUN_RESULT).is_file()
+    episode = Path(str(first.get("episode") or "?")).name
+    detail = f"root {episode}, " + ("ended" if ended else "not ended")
+    return Session("run", run_dir, task.strip().splitlines()[0] if task.strip() else task, detail, record.stat().st_mtime)
+
+
+def folder_session(folder: Path) -> Session:
+    store = folder.parent / STORE / folder.name
+    numbers = [int(entry.stem) for entry in (store / VERSIONS).glob("*.json") if entry.stem.isdigit()]
+    changed = max((entry.stat().st_mtime for entry in store.iterdir()), default=store.stat().st_mtime)
+    detail = f"{len(numbers)} version{'s' if len(numbers) != 1 else ''}"
+    return Session("folder", folder, folder.name, detail, changed)
+
+
+def find_sessions(root: Path = REPOSITORY, depth: int = _DEPTH) -> list[Session]:
+    """Every run directory and every folder with a version tree under ``root``, last changed first."""
+    found: list[Session] = []
+    base = len(root.parts)
+    for here, dirs, files in os.walk(root):
+        place = Path(here)
+        if RECORD in files and (place / RECORD).stat().st_size:
+            found.append(run_session(place))
+            dirs[:] = [name for name in dirs if name != _RUN_STATE]
+        store = place / STORE
+        if STORE in dirs:
+            for name in sorted(os.listdir(store)):
+                if (store / name / VERSIONS).is_dir() and (place / name).is_dir():
+                    found.append(folder_session(place / name))
+        if len(place.parts) - base >= depth:
+            dirs[:] = []
+        dirs[:] = [name for name in dirs if not name.startswith(".") and name not in _NEVER_SESSIONS]
+    return sorted(found, key=lambda session: session.changed, reverse=True)
+
+
+def session_at(path: Path) -> Optional[Session]:
+    """The session a path names: a run directory, or an Episode folder with a tree; None when it is neither."""
+    path = path.expanduser().resolve()
+    if (path / RECORD).is_file() and (path / RECORD).stat().st_size:
+        return run_session(path)
+    if (path.parent / STORE / path.name / VERSIONS).is_dir():
+        return folder_session(path)
+    return None
+
+
+# --- whether an old session can still be loaded -----------------------------------------------------------------------
+
+
+def _estimator_words(folder: Path) -> list[str]:
+    """Plain sentences for each reason the folder's yield_estimator.py cannot load; empty when it loads."""
+    if not folder.is_dir():
+        return [f"{folder} is gone, so its yield_estimator.py cannot be loaded."]
+    return [sentence for sentence in problems(folder) if _ESTIMATOR in sentence]
+
+
+def recorded_folders(run_dir: Path, events: list[dict[str, Any]], root_folder: Path) -> dict[str, Optional[Path]]:
+    """Each Episode the record began a run of, by its path in the tree, with the folder it ran from on disk
+    (None when that folder is gone).
+
+    The root ran from ``root_folder``. A child ran from a folder inside its
+    parent's folder, or from one its parent's run wrote under the run
+    directory's ``work/<parent's path>/<parent's run>/``, as the runner lays
+    them out.
+    """
+    by_run: dict[Any, Optional[Path]] = {}
+    found: dict[str, Optional[Path]] = {}
+    for event in events:
+        if event.get("event") != "message" or event.get("from") == HUMAN or not event.get("episode"):
+            continue
+        path, parent_run = str(event["episode"]), event.get("parent_run")
+        if parent_run is None:
+            folder: Optional[Path] = root_folder
+        else:
+            parent_path, _, name = path.rpartition("/")
+            places = [run_dir / WORK / Path(*parent_path.split("/")) / str(parent_run) / name]
+            if by_run.get(parent_run) is not None:
+                places.insert(0, by_run[parent_run] / name)
+            folder = next((place for place in places if place.is_dir()), None)
+        by_run[event.get("run")] = folder
+        found.setdefault(path, folder)
+    return found
+
+
+def run_problems(run_dir: Path, events: list[dict[str, Any]]) -> list[str]:
+    """What stands in the way of the recorded run going on, in plain words; empty when nothing does.
+
+    Each Episode folder the record ran has its yield_estimator.py loaded now:
+    an old run's estimator may import what the repository no longer holds,
+    and then that Episode can no longer be stopped by its own rule. The root
+    is then asked through GPAL's own check, exactly as continuing would ask it.
+    """
+    from gpal.config import ConfigError
+    from gpal.run import ROOT_FOLDER, run_to_continue
+    from episode_runtime.episode_folder import EpisodeFolderError
+
+    said = []
+    for path, folder in recorded_folders(run_dir, events, ROOT_FOLDER).items():
+        if folder is None:
+            said.append(f"The folder {path} ran from is gone, so it cannot be loaded again; a continue starts it anew.")
+            continue
+        for sentence in _estimator_words(folder):
+            said.append(
+                f"The yield estimator of {path} ({folder / 'yield_estimator.py'}) cannot load, so that Episode cannot "
+                f"go on by its own stop rule: {sentence}"
+            )
+    first = events[0] if events else {}
+    if not said and first.get("parent_run") is None:
+        try:
+            run_to_continue(_task_of(first.get("message")), run_dir)
+        except (ConfigError, EpisodeFolderError) as refused:
+            said.append(f"This run cannot be continued: {refused}")
+    return said
+
+
+# --- the history as the record and the tree hold it -------------------------------------------------------------------
+
+
+def is_human_message(event: Mapping[str, Any]) -> bool:
+    """Whether the event is words the human sent: the root's task, or a message marked as the human's."""
+    if event.get("event") != "message":
+        return False
+    return event.get("from") == HUMAN or event.get("parent_run") is None
+
+
+def _human_words(event: Mapping[str, Any]) -> str:
+    words = event.get("words")
+    if isinstance(words, str):
+        return words
+    return _task_of(event.get("message")) or json.dumps(event.get("message"), ensure_ascii=False)
+
+
+def _shown(value: Any, limit: int = 160) -> str:
+    return _squash(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=repr), limit)
+
+
+_EVENT_LINES: dict[str, Callable[[Mapping[str, Any]], str]] = {
+    "message": lambda e: f"commissioned in go {e.get('parent_go')}: {_shown(e.get('message'))}",
+    "continued": lambda e: "continued in a later process",
+    "go": lambda e: f"go {e.get('go')}: {_shown(e.get('outcome'))}",
+    "tool_call": lambda e: f"go {e.get('go')} call {e.get('call')}: {e.get('tool')} {_shown(e.get('arguments'), 100)}",
+    "tool_return": lambda e: (
+        f"go {e.get('go')} call {e.get('call')}: {e.get('tool')} "
+        + (f"raised {_shown(e['raised'], 100)}" if "raised" in e else f"returned {_shown(e.get('returned'), 100)}")
+    ),
+    "commission": lambda e: f"go {e.get('go')} commissions {_shown(e.get('commission'))}",
+    "credit": lambda e: f"go {e.get('go')}: credit {e.get('credit_before')} -> {e.get('credit_after')}",
+    "fit": lambda e: f"go {e.get('go')} fit: {_shown(e.get('fit'))}",
+    "stop": lambda e: f"go {e.get('go')} stop: {_shown(e.get('stop'))}",
+    "report": lambda e: f"reported, ended by {e.get('ended_by')}: {_shown(e.get('report'))}",
+    "failed": lambda e: f"failed: {_shown(e.get('failed'))}",
+}
+
+
+def event_line(event: Mapping[str, Any]) -> str:
+    """One line for a record event: the human's words as theirs, anything else under the Episode that did it."""
+    if is_human_message(event):
+        return f"[You] {_squash(_human_words(event), 400)}"
+    episode = Path(str(event.get("episode") or "?")).name
+    kind = str(event.get("event"))
+    line = _EVENT_LINES.get(kind, lambda e: f"{kind}: {_shown(e)}")(event)
+    return f"  {episode} {line}"
+
+
+def version_line(node: Mapping[str, Any]) -> str:
+    """One line for a version of a folder's tree: number, who made it, what it was made from, what changed."""
+    said = (node.get("changed") or {}).get("said", "")
+    made_from = node.get("from")
+    source = f"from {made_from}" if made_from is not None else "first"
+    evidence = len(node.get("evidence") or ())
+    return f"  v{node['number']} by {node.get('by')} ({source}), {evidence} evidence: {_squash(said, 100)}"
+
+
+# --- the mixin --------------------------------------------------------------------------------------------------------
 
 
 class CLISessionMixin:
-    """Session lifecycle for the interactive CLI: new/resume/save, undo/retry rewinds, yolo
-    persistence, manual compression, and exit summary."""
+    """The session the conversation is about: none (plain words start a new run of GPAL's root), a run
+    directory followed through its record, or a folder with its version tree."""
 
-    def _restore_session_cwd(self, session_meta: dict, *, quiet: bool = False) -> None:
-        """Relaunch a resumed session in the directory it was started from.
+    session: Optional[Session] = None
+    conversation_history: list
+    _record_read_to: int = 0
 
-        Idempotent; called from every resume path. Both ``os.chdir()`` and ``TERMINAL_CWD``
-        are retargeted so the process and the terminal/code-exec tools agree (the local
-        terminal backend snapshots cwd on first use, after this). No-op when no cwd was
-        recorded, the directory is gone (dim warning, never a crash), or we're already there.
-        """
-        recorded = (session_meta or {}).get("cwd")
-        if not recorded:
-            return
-        recorded = os.path.expanduser(str(recorded))
-        try:
-            current = os.getcwd()
-        except OSError:
-            current = None
-        if current and os.path.realpath(recorded) == os.path.realpath(current):
-            return
-        if not os.path.isdir(recorded):
-            msg = f"⚠ Session's working directory is gone: {recorded} — staying in {current or '.'}"
+    # -- opening and closing -----------------------------------------------------------------------------------------
+
+    def _open_session(self, session: Session) -> None:
+        """Make ``session`` the conversation's, its history read from disk."""
+        self.session = session
+        self.session_start = datetime.now()
+        self._record_read_to = 0
+        self.conversation_history = []
+        if session.kind == "run":
+            self._follow_record()
         else:
-            try:
-                os.chdir(recorded)
-                os.environ["TERMINAL_CWD"] = recorded
-                msg = f"↻ Working directory: {recorded}"
-            except OSError as e:
-                msg = f"⚠ Could not enter session's working directory {recorded}: {e}"
-        _dim_notice(self, msg, quiet)
+            self.conversation_history = read_tree(session.path)
 
-    def _restore_session_yolo(self, session_meta: dict, *, quiet: bool = False) -> None:
-        """Re-enable YOLO bypass on resume when the session row's ``model_config.yolo_mode``
-        says so — the in-memory ``tools.approval._session_yolo`` set starts empty in a fresh
-        process. No-op when already active or when the process was launched with ``--yolo``."""
-        try:
-            from hermes_state import SessionDB
-            from tools.approval import (
-                _YOLO_MODE_FROZEN, enable_session_yolo, is_session_yolo_enabled)
-        except Exception:
-            return
-        if _YOLO_MODE_FROZEN or not SessionDB.session_yolo_enabled(session_meta):
-            return
-        session_key = self.session_id or "default"
-        if is_session_yolo_enabled(session_key):
-            return
-        enable_session_yolo(session_key)
-        _dim_notice(self,
-            "⚡ YOLO mode restored from session — all commands auto-approved. /yolo to turn off.",
-            quiet)
-
-    def _render_resume_history_panel_lines(self, panel) -> list[str]:
-        """Render the resume panel at the current terminal width for resize replay."""
-        from cli import _suspend_output_history
-        from io import StringIO
-
-        buf = StringIO()
-        console = Console(
-            file=buf, force_terminal=True, color_system="truecolor", highlight=False,
-            width=shutil.get_terminal_size((80, 24)).columns)
-        with _suspend_output_history():
-            console.print(panel)
-        return buf.getvalue().rstrip("\n").splitlines()
-
-    def _resolve_checkpoint_ref(self, ref: str, checkpoints: list) -> str | None:
-        """Resolve a 1-indexed checkpoint number (or pass through a git hash)."""
-        try:
-            idx = int(ref) - 1
-        except ValueError:
-            return ref
-        if 0 <= idx < len(checkpoints):
-            return checkpoints[idx]["hash"]
-        print(f"  Invalid checkpoint number. Use 1-{len(checkpoints)}.")
-        return None
-
-    def _show_status(self):
-        """Show compact startup status line."""
-        from cli import get_tool_definitions
-        # Avoid pulling the full tool registry into the bare Termux prompt path.
-        if os.environ.get("HERMES_DEFER_AGENT_STARTUP") == "1":
-            tool_status = "tools deferred"
-        else:
-            tools = get_tool_definitions(enabled_toolsets=self.enabled_toolsets,
-                                         disabled_toolsets=self.disabled_toolsets, quiet_mode=True)
-            tool_status = f"{len(tools) if tools else 0} tools"
-
-        model_short = self.model.split("/")[-1] if "/" in self.model else self.model
-        if len(model_short) > 30:
-            model_short = model_short[:27] + "..."
-        api_indicator = "[green bold]●[/]" if self.api_key else "[red bold]●[/]"
-        try:
-            from openchia_cli.skin_engine import get_active_skin
-            skin = get_active_skin()
-            separator_color = skin.get_color("banner_dim", "#B8860B")
-            accent_color = skin.get_color("ui_accent", "#FFBF00")
-            label_color = skin.get_color("ui_label", "#DAA520")
-        except Exception:
-            separator_color, accent_color, label_color = "#B8860B", "#FFBF00", "cyan"
-        sep = f" [dim {separator_color}]·[/] "
-        toolsets_info = ""
-        if self.enabled_toolsets and "all" not in self.enabled_toolsets:
-            toolsets_info = f"{sep}[{label_color}]toolsets: {', '.join(self.enabled_toolsets)}[/]"
-        provider_info = f"{sep}[dim]provider: {self.provider}[/]"
-        if self._provider_source:
-            provider_info += f"{sep}[dim]auth: {self._provider_source}[/]"
-        self._console_print(
-            f"  {api_indicator} [{accent_color}]{model_short}[/]{sep}"
-            f"[bold {label_color}]{tool_status}[/]{toolsets_info}{provider_info}")
-
-    def _show_session_status(self):
-        """Show gateway-style status for the current CLI session."""
-        from openchia_cli.status_report import build_status_fields, status_lines
-        session_meta = {}
-        if self._session_db:
-            with contextlib.suppress(Exception):
-                session_meta = self._session_db.get_session(self.session_id) or {}
-
-        agent = getattr(self, "agent", None)
-        fields = build_status_fields(
-            self.session_id, agent, session_meta,
-            model=getattr(self, "model", None), provider=getattr(self, "provider", None),
-            created_fallback=self.session_start, agent_running=bool(getattr(self, "_agent_running", False)),
-        )
-
-        reasoning_label = None
-        rc = getattr(agent, "reasoning_config", None) or getattr(self, "reasoning_config", None)
-        if isinstance(rc, dict):
-            if rc.get("enabled") is False:
-                reasoning_label = "off"
-            elif rc.get("effort"):
-                reasoning_label = str(rc.get("effort"))
-        show_r = getattr(self, "show_reasoning", None)
-        if reasoning_label and show_r is not None:
-            reasoning_label += f" (display: {'on' if show_r else 'off'})"
-
-        approval_label = None
-        try:
-            from tools.approval import is_approval_bypass_active_for_session
-            from tools.approval_context import _get_approval_mode
-            approval_label = _get_approval_mode()
-            if is_approval_bypass_active_for_session(getattr(self, "session_key", "") or ""):
-                approval_label += " (YOLO bypass active)"
-        except Exception:
-            pass
-
-        # Context window usage: reuse the status-bar snapshot (tokens / max / percent).
-        ctx_label = None
-        try:
-            snap = self._get_status_bar_snapshot()
-            ctx_max = snap.get("context_length")
-            ctx_pct = snap.get("context_percent")
-            if ctx_max:
-                left = ""
-                if isinstance(ctx_pct, (int, float)):
-                    left = f"{max(0, 100 - int(ctx_pct))}% left · "
-                ctx_label = f"{left}{snap.get('context_tokens') or 0:,} / {ctx_max:,} tokens used"
-        except Exception:
-            ctx_label = None
-
-        from openchia_cli.skin_engine import get_surface_branding
-        surface_name = get_surface_branding(self, "agent_name", "Hermes")
-        lines = [
-            f"{surface_name} CLI Status",
-            "",
-            *status_lines(fields, "session_id", "path", "title", "model"),
-        ]
-        try:
-            from agent.i18n import t
-            from openchia_cli.auth import resolve_provider
-            from openchia_cli.anon_auth import guest_carries_inference
-
-            if resolve_provider("auto") == "nous" and guest_carries_inference():
-                lines.append(t("gateway.status.free_tier"))
-        except Exception:
-            pass
-        optional = (("Reasoning", reasoning_label), ("Approvals", approval_label), ("Context", ctx_label))
-        for label, value in optional:
-            if value:
-                lines.append(f"{label}: {value}")
-        lines.extend(status_lines(fields, "created", "last_activity", "tokens", "agent_running"))
-        self._console_print("\n".join(lines), highlight=False, markup=False)
-
-    def _list_recent_sessions(self, limit: int = 10) -> list[dict[str, Any]]:
-        """Return recent CLI sessions for in-chat browsing/resume affordances."""
-        if not self._session_db:
+    def _follow_record(self) -> list[dict[str, Any]]:
+        """The events added to the open run's record since the last read, appended to the history."""
+        session = self.session
+        if session is None or session.kind != "run":
             return []
-        try:
-            from openchia_cli.session_listing import query_session_listing
-            from hermes_state_sessions import INTERNAL_LISTING_SOURCES
+        events, self._record_read_to = _record_events(session.path / RECORD, self._record_read_to)
+        self.conversation_history.extend(events)
+        return events
 
-            return query_session_listing(
-                self._session_db, source="cli", current_session_id=self.session_id,
-                include_all_sources=False, include_unnamed=True, limit=limit,
-                exclude_sources=list(INTERNAL_LISTING_SOURCES))
-        except Exception:
-            return []
+    def new_session(self, silent: bool = False) -> None:
+        """Leave the open session. Nothing is written or stopped: a run goes on in its own process."""
+        left = self.session
+        self.session = None
+        self.session_start = datetime.now()
+        self._record_read_to = 0
+        self.conversation_history = []
+        if silent:
+            return
+        if left is not None and left.kind == "run":
+            _say(f"  Left the run in {left.path}; if it is running it goes on in its own process.")
+        _say("  New session: plain words now start a new run of GPAL's root; /open <folder> works on a folder.")
 
-    def _show_recent_sessions(self, *, reason: str = "history", limit: int = 10) -> bool:
-        """Render recent sessions inline from the active chat TUI.
+    # -- /resume -----------------------------------------------------------------------------------------------------
 
-        Returns True when something was shown, False if no session list was available.
-        """
-        from cli import _cli_visible_print
+    def _list_recent_sessions(self, limit: int = _LISTED) -> list[Session]:
+        return find_sessions()[:limit]
+
+    def _show_recent_sessions(self, *, limit: int = _LISTED) -> bool:
+        """List sessions found on disk; False when there are none."""
         sessions = self._list_recent_sessions(limit=limit)
         if not sessions:
             return False
-
-        from openchia_cli.timefmt import relative_time as _relative_time
-
-        _cli_visible_print()
-        if reason == "history":
-            _cli_visible_print("(._.) No messages in the current chat yet — here are recent sessions you can resume:")
-        else:
-            _cli_visible_print("  Recent sessions:")
-        _cli_visible_print()
-        _cli_visible_print(f"  {'#':<3} {'Title':<32} {'Preview':<40} {'Last Active':<13} {'ID'}")
-        _cli_visible_print(f"  {'─' * 3} {'─' * 32} {'─' * 40} {'─' * 13} {'─' * 24}")
-        for idx, session in enumerate(sessions, start=1):
-            title = session.get("title") or "—"
-            preview = (session.get("preview") or "")[:38]
-            last_active = _relative_time(session.get("last_active"), session_id=session.get("id"))
-            _cli_visible_print(f"  {idx:<3} {title:<32} {preview:<40} {last_active:<13} {session['id']}")
-        _cli_visible_print()
-        _cli_visible_print("  Use /resume <number>, /resume <session id>, or /resume <session title> to continue.")
-        _cli_visible_print("  Example: /resume 2")
-        _cli_visible_print()
+        _say()
+        _say("  Sessions on disk (run directories, and folders with their version trees):")
+        _say()
+        for index, session in enumerate(sessions, start=1):
+            where = os.path.relpath(session.path, REPOSITORY)
+            _say(f"  {index:<3} {session.kind:<6} {_squash(session.title, 48):<48} {session.detail:<22} "
+                 f"{_ago(session.changed):<9} {where}")
+        _say()
+        _say("  /resume <number> or /resume <path> picks one up.")
         return True
 
-    def show_history(self):
-        """Display conversation history."""
-        from cli import _cli_visible_print
-        from openchia_cli.skin_engine import get_surface_branding
-        assistant_label = get_surface_branding(
-            self,
-            "assistant_label",
-            "Hermes",
-        )
-        if not self.conversation_history:
-            if not self._show_recent_sessions(reason="history"):
-                _cli_visible_print("(._.) No conversation history yet.")
+    def _handle_resume_command(self, cmd_original: str) -> None:
+        """``/resume`` lists sessions and arms a bare-number reply; ``/resume <number|path>`` opens one."""
+        parts = (cmd_original or "").strip().split(None, 1)
+        target = parts[1].strip().strip("<>[]\"'") if len(parts) > 1 else ""
+        self._pending_resume_sessions = None
+        if not target:
+            if self._show_recent_sessions():
+                self._pending_resume_sessions = self._list_recent_sessions()
+            else:
+                _say(f"  No run directory or folder with a version tree under {REPOSITORY}.")
             return
-
-        preview_limit = 400
-        visible_index = 0
-        hidden_tool_messages = 0
-        show_ts = bool(getattr(self, "show_timestamps", False))
-
-        def _ts_suffix(message: dict) -> str:
-            # Only annotate when the toggle is on AND the turn has a stored unix
-            # `timestamp` (SessionDB-restored rows do; live turns may not) — never fabricate.
-            ts = message.get("timestamp") if show_ts else None
-            if not ts:
-                return ""
-            try:
-                stamp = _timestamp_or(ts, None)
-                return f"  [{stamp.strftime(getattr(self, 'timestamp_format', '%H:%M'))}]" if stamp else ""
-            except (ValueError, OSError, TypeError):
-                return ""
-
-        def flush_tool_summary():
-            nonlocal hidden_tool_messages
-            if not hidden_tool_messages:
+        if target.isdigit():
+            listed = self._list_recent_sessions()
+            index = int(target)
+            if not 1 <= index <= len(listed):
+                _say(f"  There is no session {index}; /resume lists them.")
                 return
-            noun = "message" if hidden_tool_messages == 1 else "messages"
-            _cli_visible_print("\n  [Tools]")
-            _cli_visible_print(f"    ({hidden_tool_messages} tool {noun} hidden)")
-            hidden_tool_messages = 0
+            session: Optional[Session] = listed[index - 1]
+        else:
+            path = Path(target).expanduser()
+            session = session_at(path if path.is_absolute() else Path.cwd() / path)
+            if session is None:
+                _say(f"  {target} is neither a run directory (it holds no {RECORD}) nor a folder with a version tree.")
+                return
+        self._resume(session)
 
-        rule = "+" + "-" * 50 + "+"
-        for line in ("", rule, "|" + " " * 12 + "(^_^) Conversation History" + " " * 11 + "|", rule):
-            _cli_visible_print(line)
-
-        for msg in self.conversation_history:
-            role = msg.get("role", "unknown")
-            if role == "tool":
-                hidden_tool_messages += 1
-                continue
-            if role not in {"user", "assistant"}:
-                continue
-            flush_tool_summary()
-            visible_index += 1
-
-            content = msg.get("content")
-            content_text = "" if content is None else str(content)
-            preview = content_text[:preview_limit]
-            suffix = "..." if len(content_text) > preview_limit else ""
-            if role == "user":
-                _cli_visible_print(f"\n  [You #{visible_index}]{_ts_suffix(msg)}")
-                _cli_visible_print(f"    {preview}{suffix}")
-                continue
-
-            _cli_visible_print(
-                f"\n  [{assistant_label} #{visible_index}]{_ts_suffix(msg)}"
-            )
-            n_calls = len(msg.get("tool_calls") or [])
-            if not content_text:
-                suffix = ""
-                preview = "(no text response)"
-                if n_calls:
-                    preview = f"(requested {n_calls} tool {'call' if n_calls == 1 else 'calls'})"
-            _cli_visible_print(f"    {preview}{suffix}")
-
-        flush_tool_summary()
-        _cli_visible_print()
-
-    def _notify_session_boundary(self, event_type: str) -> None:
-        """Fire a session-boundary plugin hook (on_session_finalize / on_session_reset).
-        Non-blocking; errors swallowed. Safe from shutdown, /new, /reset."""
-        with contextlib.suppress(Exception):
-            from openchia_cli.lifecycle import finalize_session, invoke_hook
-
-            context = {
-                "session_id": self.agent.session_id if self.agent else None,
-                "platform": getattr(self, "platform", None) or "cli",
-                "reason": "new_session" if event_type == "on_session_reset" else "session_boundary"}
-            if event_type == "on_session_finalize":
-                finalize_session(**context)
-            else:
-                invoke_hook(event_type, **context)
-
-    def _discard_session_if_empty(self, session_id: Optional[str]) -> bool:
-        """Drop a just-ended session row that never gained content (quit-immediately, /new,
-        /clear) so it doesn't clutter ``/resume``. ``SessionDB.delete_session_if_empty`` only
-        removes rows with no messages, no title and no children (gemini-cli#27770 port)."""
-        from cli import logger
-        if not self._session_db or not session_id:
-            return False
-        # In-memory transcript is authoritative: a real conversation whose DB flush failed
-        # or hasn't happened yet must never be pruned.
-        if getattr(self, "conversation_history", None):
-            return False
-        try:
-            from hermes_constants import get_hermes_home as _ghh
-            return self._session_db.delete_session_if_empty(
-                session_id, sessions_dir=_ghh() / "sessions")
-        except Exception:
-            logger.debug("Could not prune empty session %s", session_id, exc_info=True)
-            return False
-
-    def _launch_session_boundary_memory_flush(
-        self, history_snapshot: list, *, session_id: Optional[str] = None) -> Optional[list]:
-        """Stage old-session memory extraction so /new stays responsive.
-
-        The context-engine ``on_session_end`` is delivered synchronously here: cheap (no LLM)
-        and ordering-sensitive — it must land before ``reset_session_state()`` rebinds the
-        engine. The memory-provider half (LLM-bound, seconds) is NOT run here: the returned
-        snapshot goes to ``MemoryManager.commit_session_boundary_async`` as one end→switch
-        task on the serialized worker, so a late ``on_session_end`` can never run after
-        ``on_session_switch`` and misattribute the old transcript to the new session.
-
-        Returns the snapshot to queue, or ``None`` when there is nothing to extract.
-        """
-        from cli import logger
-        agent = getattr(self, "agent", None)
-        if not agent or not history_snapshot:
-            return None
-        engine = getattr(agent, "context_compressor", None)
-        if engine is not None and hasattr(engine, "on_session_end"):
-            try:
-                engine.on_session_end(session_id or "", history_snapshot)
-            except Exception:
-                logger.debug("Context engine on_session_end failed at /new boundary", exc_info=True)
-        # No memory manager → new_session() falls back to the inline switch path.
-        if getattr(agent, "_memory_manager", None) is None:
-            return None
-        return history_snapshot
-
-    def new_session(self, silent=False, title=None):
-        """Start a fresh session with a new session ID and cleared agent state."""
-        from cli import (
-            CLI_CONFIG, _parse_service_tier_config,
-            _sync_process_session_id, datetime)
-        from openchia_cli.cli_model_switch_mixin import _resolve_cli_reasoning
-        old_session_id = self.session_id
-        _boundary_snapshot = None
-        if self.agent:
-            if self.conversation_history:
-                # Context-engine boundary now; provider extraction is queued below (after
-                # rotation) so /new never blocks on the LLM-bound call.
-                _boundary_snapshot = self._launch_session_boundary_memory_flush(
-                    list(self.conversation_history), session_id=old_session_id)
-            self._notify_session_boundary("on_session_finalize")
-
-        if self._session_db and old_session_id:
-            # /new can arrive mid-turn before _flush_messages_to_session_db() ran — flush
-            # the current turn to the OLD session before rotating or it is silently lost.
-            if self.agent:
-                with contextlib.suppress(Exception):
-                    # Flush any un-persisted messages from the current turn to the old session *before*
-                    # rotating.  /new can be called mid-turn when _flush_messages_to_session_db() has not
-                    # yet run — without this, messages generated during the current turn are silently lost
-                    # on session rotation (#47202).
-                    # See #47202.
-                    # See #47202.
-                    self.agent._flush_messages_to_session_db(
-                        self.conversation_history, conversation_history=self.conversation_history)
-            with contextlib.suppress(Exception):
-                self._session_db.end_session(old_session_id, "new_session")
-            self._discard_session_if_empty(old_session_id)
-
-        self.session_start = datetime.now()
-        self.session_id = new_session_id(self.session_start)
-        # getattr: tests drive new_session unbound against a SimpleNamespace stand-in.
-        getattr(self, "_write_terminal_breadcrumb", lambda: None)()
-        self.conversation_history = []
-        self._pending_title = None
-        self._resumed = False
-        # An explicit -m/--model was for the previous session only.
-        self._explicit_model_override = False
-        # Session-scoped overrides (/model --session, /fast, one-turn restores) don't carry over.
-        # Re-derive model/provider and service tier from config.yaml so a session-only switch never leaks
-        # into the next session (#48055, #23131).
-        self._pending_one_turn_model_restore = None
-        self.service_tier = _parse_service_tier_config(CLI_CONFIG["agent"].get("service_tier", ""))
-        _reset_model_to_config_default(self, silent)
-        # After the model reset: the effort belongs to the model the fresh session lands on (a /reasoning
-        # session override is dropped, the default model's per-model override is kept).
-        _resolve_cli_reasoning(self)
-        _sync_process_session_id(self.session_id)
-
-        if self.agent:
-            self.agent.session_id = self.session_id
-            self.agent.session_start = self.session_start
-            self.agent.reasoning_config = self.reasoning_config
-            self.agent.reset_session_state()
-            if hasattr(self.agent, "_last_flushed_db_idx"):
-                self.agent._last_flushed_db_idx = 0
-            if hasattr(self.agent, "_todo_store"):
-                with contextlib.suppress(Exception):
-                    from tools.todo_tool import TodoStore
-                    self.agent._todo_store = TodoStore()
-            if hasattr(self.agent, "_invalidate_system_prompt"):
-                self.agent._invalidate_system_prompt()
-
-            if self._session_db:
-                with contextlib.suppress(Exception):
-                    self.agent._session_db_created = False
-                    self._session_db.create_session(
-                        session_id=self.session_id,
-                        source=os.environ.get("HERMES_SESSION_SOURCE", "cli"),
-                        model=self.model,
-                        model_config={
-                            "max_iterations": self.max_turns, "reasoning_config": self.reasoning_config,
-                        })
-                    self.agent._session_db_created = True
-                if title:
-                    title = _apply_new_session_title(self, title)
-            # Tell memory providers the session_id rotated (reset=True flushes per-session
-            # state) BEFORE the plugin on_session_reset hook. With old history, end-of-session
-            # extraction and this switch are queued as ONE task on the serialized worker —
-            # end strictly before switch, without blocking /new. No history → switch inline.
-            _mm = getattr(self.agent, "_memory_manager", None)
-            with contextlib.suppress(Exception):
-                if _mm is not None and _boundary_snapshot:
-                    _mm.commit_session_boundary_async(
-                        _boundary_snapshot, new_session_id=self.session_id,
-                        parent_session_id=old_session_id or "", reason="new_session")
-                elif _mm is not None:
-                    _mm.on_session_switch(
-                        self.session_id, parent_session_id=old_session_id or "",
-                        reset=True, reason="new_session")
-            self._notify_session_boundary("on_session_reset")
-
-        if not silent:
-            if title:
-                print(f"(^_^)v New session started: {title}")
-            else:
-                print("(^_^)v New session started!")
+    def _resume(self, session: Session) -> None:
+        if self.session is not None and self.session.path == session.path:
+            _say("  That session is already open.")
+            return
+        if self.session is not None:
+            self.new_session(silent=True)
+        self._open_session(session)
+        if session.kind == "run":
+            human = sum(1 for event in self.conversation_history if is_human_message(event))
+            _say(f"  Resumed the run in {session.path}: {len(self.conversation_history)} events, {human} from you; "
+                 f"{session.detail}.")
+            said = run_problems(session.path, self.conversation_history)
+        else:
+            _say(f"  Opened {session.path} with its version tree: {session.detail}.")
+            said = [
+                f"The yield estimator of {session.path.name} cannot load, so a run of it cannot be stopped by its own "
+                f"rule until it is changed: {sentence}"
+                for sentence in _estimator_words(session.path)
+            ]
+        for sentence in said:
+            _say(f"  ⚠ {sentence}")
+        _say("  /history shows it.")
 
     def _consume_pending_resume_selection(self, text: str) -> bool:
-        """Resolve a bare numeric reply following a bare ``/resume`` prompt.
-
-        ``/resume`` (no args) arms ``self._pending_resume_sessions``; the next input gets one
-        chance to be a bare session number. The pending state is one-shot — cleared on the
-        first input regardless of outcome, so a stray later number is never hijacked.
-        Returns True if the input was consumed (caller must not treat it as chat).
-
-        See #34584.
-        """
-        from cli import _cprint
-        pending = self._pending_resume_sessions
-        if not pending:
-            return False
+        """Take a bare number typed right after a bare ``/resume`` as the pick; one chance only."""
+        pending = getattr(self, "_pending_resume_sessions", None)
         self._pending_resume_sessions = None
-        if not isinstance(text, str):
-            return False
-        # Only a pure number selects; "/resume 3", titles etc. fall through.
-        if not text.strip().isdigit():
+        if not pending or not isinstance(text, str) or not text.strip().isdigit():
             return False
         index = int(text.strip())
         if not 1 <= index <= len(pending):
-            _cprint(f"  Resume index {index} is out of range.")
-            _cprint("  Use /resume with no arguments to see available sessions.")
+            _say(f"  There is no session {index}; /resume lists them.")
             return True
-        self._handle_resume_command(f"/resume {index}")
+        self._resume(pending[index - 1])
         return True
 
-    def save_conversation(self, cmd: str = "/save"):
-        """Handle ``/save [json|md|html] [filename] [redact]``.
+    # -- what the session holds --------------------------------------------------------------------------------------
 
-        A convenience export only — every message is already persisted to the session DB, so
-        the live session stays resumable regardless. ``redact`` runs the force-mode secret
-        redaction pass before writing.
-        """
-        from cli import datetime
-        from openchia_cli.session_export import (
-            SAVE_TRANSCRIPT_FORMATS, SAVE_USAGE, normalize_save_format, render_session_for_save)
-
-        parts = cmd.split()[1:]
-        redact = bool(parts) and parts[-1].lower() in ("redact", "--redact")
-        if redact:
-            parts = parts[:-1]
-        if not parts:
-            print(SAVE_USAGE)
+    def show_history(self) -> None:
+        """The open session's history: a run's record event by event, or a folder's version tree."""
+        session = self.session
+        if session is None:
+            if not self._show_recent_sessions():
+                _say("  Nothing is open, and there is no session on disk yet.")
             return
-        try:
-            fmt = normalize_save_format(parts[0])
-        except ValueError as e:
-            print(f"(._.) {e}")
-            print(SAVE_USAGE)
+        if session.kind == "run":
+            self._follow_record()
+            _say(f"  The record of {session.path}:")
+            for event in self.conversation_history:
+                _say(event_line(event))
             return
-        filename = parts[1] if len(parts) > 1 else None
+        _say(f"  The version tree of {session.path}:")
+        for node in read_tree(session.path):
+            _say(version_line(node))
 
-        # Prefer the durable DB row (metadata + tool calls); fall back to in-memory history.
-        # getattr: test doubles may not carry _session_db / session_id.
-        session_data = None
-        _db = getattr(self, "_session_db", None)
-        _sid = getattr(self, "session_id", None)
-        if _db and _sid:
-            try:
-                session_data = _db.export_session(_sid, include_compacted=fmt in SAVE_TRANSCRIPT_FORMATS)
-            except Exception:
-                session_data = None
-        if not session_data:
-            if not self.conversation_history:
-                print("(;_;) No conversation to save.")
-                return
-            session_data = {
-                "id": self.session_id, "model": self.model,
-                "started_at": self.session_start.timestamp(), "messages": self.conversation_history}
-        if redact:
-            from openchia_cli.session_export_md import redact_session_data
-
-            session_data = redact_session_data(session_data)
-
-        saved_dir = get_hermes_home() / "sessions" / "saved"
-        try:
-            saved_dir.mkdir(parents=True, exist_ok=True)
-        except Exception as e:
-            print(f"(x_x) Failed to create save directory {saved_dir}: {e}")
-            return
-        if filename:
-            path = Path(filename).expanduser()
-            if not path.is_absolute():
-                path = Path.cwd() / path
+    def _show_session_status(self) -> None:
+        session = self.session
+        lines = ["OpenChia session", ""]
+        if session is None:
+            lines.append("Open:      nothing (plain words start a new run of GPAL's root)")
         else:
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            from openchia_cli.skin_engine import get_surface_branding
-            command_name = get_surface_branding(self, "command_name", "hermes")
-            path = saved_dir / f"{command_name}_conversation_{timestamp}.{fmt}"
+            lines += [f"Open:      {session.kind} {session.path}", f"Title:     {session.title}",
+                      f"Standing:  {session.detail}", f"Changed:   {_ago(session.changed)}"]
+            if session.kind == "run":
+                self._follow_record()
+                human = sum(1 for event in self.conversation_history if is_human_message(event))
+                lines.append(f"Record:    {len(self.conversation_history)} events, {human} from you")
+        for label, value in (("Model", getattr(self, "model", None)), ("Provider", getattr(self, "provider", None))):
+            if value:
+                lines.append(f"{label + ':':<10} {value}")
+        _say("\n".join(lines))
 
-        try:
-            content = render_session_for_save(session_data, fmt)
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(content)
-            label = {"json": "JSON", "md": "Markdown", "html": "HTML"}[fmt]
-            print(f"(^_^)v Conversation saved to: {path} ({label})")
-            # #76354 review F5: the worker thread also rebound the session ContextVar inside its own
-            # (copied) context, which the caller never sees — and get_session_env() prefers an already-bound
-            # ContextVar over os.environ. Rebind in the CALLER's context so post-compression
-            # tools/subprocesses on this thread resolve HERMES_SESSION_ID to the child id after an
-            # out-of-place rotation (idempotent when no rotation happened).
-            if self.session_id:
-                from openchia_cli.skin_engine import get_surface_branding
-                command_name = get_surface_branding(self, "command_name", "hermes")
-                print(
-                    "       Resume the live session with: "
-                    f"{command_name} --resume {self.session_id}"
-                )
-        except Exception as e:
-            print(f"(x_x) Failed to save: {e}")
+    def _show_status(self) -> None:
+        """One startup line: the model and what is open."""
+        session = self.session
+        model = getattr(self, "model", None) or "no model set (/model)"
+        opened = f"{session.kind} {session.title}" if session is not None else "nothing open"
+        _say(f"  {model} · {_squash(opened, 60)}")
 
-    def _publish_truncated_history(self, truncated: list, *, invalidate_prompt: bool) -> None:
-        """Install a rewound history and mirror it onto the agent (flush index reset so the
-        next turn re-flushes from the truncated head)."""
-        self.conversation_history = truncated
-        agent = self.agent
-        if agent is None:
-            return
-        if invalidate_prompt and hasattr(agent, "_invalidate_system_prompt"):
-            with contextlib.suppress(Exception):
-                agent._invalidate_system_prompt()
-        if hasattr(agent, "_last_flushed_db_idx"):
-            with contextlib.suppress(Exception):
-                agent._last_flushed_db_idx = len(self.conversation_history)
-        if hasattr(agent, "_session_messages"):
-            agent._session_messages = self.conversation_history
-        if hasattr(agent, "_db_flush_scan_prefix"):
-            agent._db_flush_scan_prefix = self.conversation_history[:]
-
-    def retry_last(self):
-        """Retry the last user message: drop the last exchange and return the text to re-send
-        (None when there is nothing to retry)."""
-        if not self.conversation_history:
-            print("(._.) No messages to retry.")
-            return None
-
-        from agent.context_compressor import (
-            history_before_user_originated_turn, retryable_user_text)
-        from agent.memory_manager import sanitize_context
-
-        warm_history = list(self.conversation_history)
-        user_indices = _user_turn_indices(warm_history)
-        if not user_indices:
-            print("(._.) No user message found to retry.")
-            return None
-
-        # Resolve a lossless live payload before touching persistence or memory. A
-        # force-user-leading compaction row is one physical carrier: its handoff stays in
-        # the prefix while only the embedded human ask is retried. Media cannot be replayed
-        # by /retry, so fail closed before archiving anything.
-        try:
-            truncated, live_view = history_before_user_originated_turn(
-                warm_history, user_indices[-1])
-            live_content = live_view.get("content")
-            if isinstance(live_content, str):
-                live_content = sanitize_context(live_content).strip()
-            last_message = retryable_user_text(live_content)
-        except ValueError as exc:
-            print(f"(._.) Cannot retry that message safely: {exc}")
-            return None
-
-        # Persist the rewind before publishing the shorter in-memory view: the DB owns the
-        # physical carrier split so archived original + retained scaffold commit atomically.
-        if self._session_db is not None and self.session_id:
-            try:
-                truncated = self._session_db.rewind_user_turn(
-                    self.session_id, -1, warm_history=warm_history, require_retryable=True).prefix
-            except Exception as exc:
-                print(f"(x_x) Retry rewind failed; history was not changed: {exc}")
-                return None
-
-        self._publish_truncated_history(truncated, invalidate_prompt=False)
-        print(f"(^_^)b Retrying: \"{last_message[:60]}{'...' if len(last_message) > 60 else ''}\"")
-        return last_message
-
-    def undo_last(self, n: int = 1, prefill: bool = True):
-        """Back up N user turns: truncate history, soft-delete on disk, prefill the composer.
-
-        Discards everything from the Nth-from-last user message onward (clamped to the oldest
-        turn). Rows are soft-deleted in SessionDB (``active=0``, kept for audit), memory
-        providers get ``on_session_switch(rewound=True)``, and the agent is patched like
-        /branch does. ``prefill=False`` is for programmatic callers (checkpoint rollback)
-        that must not touch the input buffer.
-        """
-        from cli import logger
-        if not self.conversation_history:
-            print("(._.) No messages to undo.")
-            return
-        n = max(n, 1)
-
-        from agent.context_compressor import history_before_user_originated_turn
-
-        warm_history = list(self.conversation_history)
-        user_indices = _user_turn_indices(warm_history)
-        if not user_indices:
-            print("(._.) No user message found to undo.")
-            return
-
-        turns_undone = min(n, len(user_indices))
-        target_ordinal = len(user_indices) - turns_undone
-        cut_idx = user_indices[target_ordinal]
-        removed_count = len(warm_history) - cut_idx
-        truncated, live_view = history_before_user_originated_turn(warm_history, cut_idx)
-        removed_text = self._undo_content_to_text(live_view.get("content"))
-
-        rewound_rows = 0
-        if self._session_db is not None and self.session_id:
-            try:
-                outcome = self._session_db.rewind_user_turn(
-                    self.session_id, target_ordinal, warm_history=warm_history)
-                truncated = outcome.prefix
-                # Canonical editable prefill: the raw carrier holds the reference-summary wrapper.
-                removed_text = outcome.live_text or removed_text
-                rewound_rows = outcome.rewound_count
-            except Exception as e:
-                logger.debug("undo: durable rewind failed: %s", e)
-                print(f"(x_x) Undo failed; history was not changed: {e}")
-                return
-
-        # Publish only after the durable rewind succeeds (or no store exists).
-        self._publish_truncated_history(truncated, invalidate_prompt=True)
-        # Same hook /branch fires; rewound=True invalidates per-turn document caches.
-        _mm = getattr(self.agent, "_memory_manager", None)
-        # See #21910, #6672.
-        if _mm is not None and self.session_id:
-            with contextlib.suppress(Exception):
-                _mm.on_session_switch(self.session_id, parent_session_id="", reset=False, rewound=True)
-
-        turn_word = "turn" if turns_undone == 1 else "turns"
-        print(
-            f"(^_^)b Undid {turns_undone} {turn_word} ({rewound_rows or removed_count} message(s)). "
-            f"Backed up to: \"{removed_text[:60]}{'...' if len(removed_text) > 60 else ''}\"")
-        print(f"  {len(self.conversation_history)} message(s) remaining in history.")
-        # Editable, not auto-sent (Claude-Code-style).
-        if prefill and removed_text:
-            self._prefill_input_buffer(removed_text)
-
-    @staticmethod
-    def _undo_content_to_text(content) -> str:
-        """Flatten message content (str or content-part list) to plain text."""
-        if isinstance(content, str):
-            return content
-        if isinstance(content, list):
-            parts = [
-                p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text"
-            ]
-            return "\n".join(t for t in parts if t)
-        return ""
-
-    def _write_terminal_breadcrumb(self) -> None:
-        """Record this terminal's live session for bare ``hermes -c``. Called whenever
-        ``self.session_id`` is (re)assigned so a later bare ``-c`` in THIS terminal resumes
-        this conversation's live tip. Best-effort; no-op without a terminal identity."""
-        with contextlib.suppress(Exception):
-            from openchia_cli.terminal_breadcrumbs import write_breadcrumb
-
-            write_breadcrumb(self.session_id)
-
-    def _transfer_session_yolo(self, old_session_id: str, new_session_id: str) -> None:
-        """Move YOLO bypass state to a new session key when ``self.session_id`` is reassigned
-        mid-run (/branch, auto-compression rotation) — ``_session_yolo`` is keyed by id, so
-        without this the toggle silently reverts. Mirrors tui_gateway's rename path."""
-        if not old_session_id or not new_session_id or old_session_id == new_session_id:
-            return
-        try:
-            from tools.approval import (
-                disable_session_yolo, enable_session_yolo, is_session_yolo_enabled)
-        except Exception:
-            return
-        if is_session_yolo_enabled(old_session_id):
-            enable_session_yolo(new_session_id)
-            disable_session_yolo(old_session_id)
-            # Carry the persisted flag onto the continuation row so a later --resume restores
-            # it too. getattr: tests call this unbound against a minimal stand-in.
-            _persist = getattr(self, "_persist_session_yolo", None)
-            if _persist:
-                _persist(new_session_id, True)
-
-    def _is_session_yolo_active(self) -> bool:
-        """Whether YOLO bypass is on for this session: reads ``tools.approval._session_yolo``
-        (not a stale env var) and honors the frozen process-start ``--yolo`` flag."""
-        try:
-            from tools.approval import _YOLO_MODE_FROZEN, is_session_yolo_enabled
-        except Exception:
-            return False
-        if _YOLO_MODE_FROZEN:
-            return True
-        # getattr: __new__-built test fixtures skip __init__; the status-bar builders
-        # swallow exceptions but would lose every field after the failure.
-        return is_session_yolo_enabled(getattr(self, "session_id", None) or "default")
-
-    def _toggle_yolo(self):
-        """Toggle per-session YOLO mode (skip dangerous-command approvals).
-
-        Mirrors the gateway/TUI ``/yolo`` handlers. Deliberately does NOT touch
-        ``HERMES_YOLO_MODE``: that env var is frozen into ``tools.approval._YOLO_MODE_FROZEN``
-        at import (so prompt-injected skills can't flip the bypass), making a later set a
-        silent no-op. ``run_conversation`` binds ``self.session_id`` as the active approval
-        key, so the bypass applies to the very next dangerous command.
-        """
-        from cli import _cprint
-        from openchia_cli.colors import Colors as _Colors
-        from tools.approval import (
-            _YOLO_MODE_FROZEN, disable_session_yolo, enable_session_yolo, is_session_yolo_enabled)
-
-        # A frozen process-level bypass short-circuits the approval gate ahead of the session
-        # check — toggling "OFF" would be a false safety claim. Say so instead.
-        if _YOLO_MODE_FROZEN:
-            _cprint(
-                f"  ⚡ YOLO is {_Colors.BOLD}{_Colors.RED}locked ON{_Colors.RESET}"
-                " for this process (started with --yolo / HERMES_YOLO_MODE)."
-                " /yolo cannot disable it — restart without the flag to"
-                " re-enable approvals.")
-            return
-
-        session_key = self.session_id or "default"
-        # getattr: tests call this unbound against a minimal stand-in; persistence is best-effort.
-        _persist = getattr(self, "_persist_session_yolo", None)
-        if is_session_yolo_enabled(session_key):
-            disable_session_yolo(session_key)
-            if _persist:
-                _persist(session_key, False)
-            _cprint(
-                f"  ⚠ YOLO mode {_Colors.BOLD}{_Colors.RED}OFF{_Colors.RESET}"
-                " — dangerous commands will require approval.")
-        else:
-            enable_session_yolo(session_key)
-            if _persist:
-                _persist(session_key, True)
-            _cprint(
-                f"  ⚡ YOLO mode {_Colors.BOLD}{_Colors.GREEN}ON{_Colors.RESET}"
-                " — all commands auto-approved. Use with caution.")
-
-    def _persist_session_yolo(self, session_key: str, enabled: bool) -> None:
-        """Persist the YOLO flag to the session row so --resume restores it. Best-effort; the
-        in-memory toggle is authoritative. Skipped without a store or before the row exists
-        (rows are created lazily on the first turn)."""
-        db = getattr(self, "_session_db", None)
-        if db is None or not session_key or session_key == "default":
-            return
-        with contextlib.suppress(Exception):
-            db.set_session_yolo(session_key, enabled)
-
-    def _manual_compress(self, cmd_original: str = ""):
-        """Manually trigger context compression.
-
-        * ``/compress [<focus>]`` — compress the whole history; an optional focus topic tells
-          the summariser what to preserve while discarding the rest more aggressively.
-        * ``/compress here [N]`` — boundary-aware: summarize everything except the most recent
-          ``N`` exchanges (default 2), kept verbatim.
-        * ``--preview`` reports what would happen and changes nothing.
-        No ``compression_enabled`` gate: that flag disables *automatic* compaction only, and
-        the context-overflow error path directs users here when it is off.
-        """
-        from agent.conversation_compression import finalize_context_engine_compression_notification
-        from agent.conversation_compression_manual import (
-            AGGRESSIVE_UNSUPPORTED, MIN_MESSAGES, compress_now, parse_compress_args, render_compress_result)
-
-        if len(self.conversation_history or ()) < MIN_MESSAGES:
-            print(f"(._.) Not enough conversation to compress (need at least {MIN_MESSAGES} messages).")
-            return
-        if not self.agent:
-            print("(._.) No active agent -- send a message first.")
-            return
-        _parts = (cmd_original or "").strip().split(None, 1)
-        request = parse_compress_args(_parts[1] if len(_parts) > 1 else "")
-        if request.aggressive:
-            print(f"(._.) {AGGRESSIVE_UNSUPPORTED}")
-            if not request.preview:
-                return
-        if request.preview:
-            for line in render_compress_result(compress_now(self.agent, self.conversation_history, request)):
-                print(f"🗜️  {line}")
-            return
-
-        original_count = len(self.conversation_history)
-        with self._busy_command("Compressing context...", blocks_input=False):
-            try:
-                if request.partial:
-                    print(f"🗜️  Summarizing up to here: {original_count} messages, "
-                          f"keeping last {request.keep_last} exchange(s) verbatim...")
-                elif request.focus_topic:
-                    print(f"🗜️  Compressing {original_count} messages, focus: \"{request.focus_topic}\"...")
-                else:
-                    print(f"🗜️  Compressing {original_count} messages...")
-                result = compress_now(self.agent, self.conversation_history, request,
-                                      task_id=self.session_id or "default")
-                if result.status != "compressed":
-                    for line in render_compress_result(result):
-                        print(f"  {line}")
-                    return
-                self.conversation_history = result.after_messages
-                # _compress_context ends the old session and creates a child session on the
-                # agent. Sync the CLI's session_id so /status, /resume, exit summary and title
-                # generation point at the live continuation, not the ended parent.
-                agent_sid = getattr(self.agent, "session_id", None)
-                if agent_sid and agent_sid != self.session_id:
-                    self.session_id = self.agent.session_id
-                    self._write_terminal_breadcrumb()
-                    self._pending_title = None
-                    # Persist the new handoff from offset 0 so resume can recover it after exit.
-                    self.agent._flush_messages_to_session_db(self.conversation_history, None)
-                finalize_context_engine_compression_notification(self.agent, committed=True)
-                summary = result.summary
-                if summary.get("aborted") or summary.get("fallback_used") or summary.get("refused_would_grow"):
-                    icon = "⚠️"
-                else:
-                    icon = "🗜️" if summary["noop"] else "✅"
-                print(f"  {icon} {summary['headline']}")
-                print(f"     {summary['token_line']}")
-                if summary["note"]:
-                    print(f"     {summary['note']}")
-            except Exception as e:
-                finalize_context_engine_compression_notification(self.agent, committed=False)
-                print(f"  ❌ Compression failed: {e}")
+    # -- prompts and exit --------------------------------------------------------------------------------------------
 
     def _persist_prompt_summary(self, icon: str, label: str, detail: str, outcome: str) -> None:
         """Print a one-line scrollback summary of a resolved modal prompt (approval/clarify
         panels vanish on repaint); gated by ``display.persist_prompts``."""
-        from cli import CLI_CONFIG, _DIM, _RST, _cprint
-        if not CLI_CONFIG.get("display", {}).get("persist_prompts", True):
+        from openchia_cli.banner import _DIM, _RST
+        from openchia_cli.cli_config_load import load_cli_config
+
+        if not load_cli_config().get("display", {}).get("persist_prompts", True):
             return
         detail, outcome = (_squash(s) for s in (detail, outcome))
-        _cprint(f"\n{_DIM}{icon} {label}: {detail} → {outcome}{_RST}")
+        _say(f"\n{_DIM}{icon} {label}: {detail} → {outcome}{_RST}")
 
-    def _clear_terminal_on_exit(self):
-        """Clear screen + scrollback (``ESC[3J ESC[2J ESC[H``) so nothing is stranded above
-        the exit summary. Only safe after ``app.run()`` returned and prompt_toolkit restored
-        terminal modes. Skips when stdout isn't a console; falls back to ``clear``/``cls``."""
-        try:
-            stream = sys.stdout
-            if stream is None or not stream.isatty():
-                return
-        except Exception:
+    def _clear_terminal_on_exit(self) -> None:
+        """Clear screen and scrollback so nothing is stranded above the exit summary; only after
+        prompt_toolkit has restored the terminal, and only on a console."""
+        stream = sys.stdout
+        if stream is None or not stream.isatty():
             return
-        try:
-            stream.write("\033[3J\033[2J\033[H")
-            stream.flush()
-        except Exception:
-            # Fallback for terminals that reject the escape sequence. Never os.system():
-            # it spawns a cmd.exe/shell window that flashes on Windows (#116904) and a
-            # minimal container without `clear` on PATH just no-ops through the shell.
-            try:
-                import subprocess
+        stream.write("\033[3J\033[2J\033[H")
+        stream.flush()
 
-                from openchia_cli._subprocess_compat import windows_hide_flags
-
-                if os.name == "nt":
-                    argv = ["cmd", "/c", "cls"]  # `cls` is a cmd builtin, not an exe
-                else:
-                    clear_bin = shutil.which("clear")
-                    argv = [clear_bin] if clear_bin else []
-                if argv:
-                    subprocess.run(
-                        argv,
-                        stdin=subprocess.DEVNULL,
-                        creationflags=windows_hide_flags(),
-                        check=False,
-                    )
-            except Exception:
-                pass
-
-    def _persist_active_session_before_close(self):
-        """Best-effort flush of the agent's live ``_session_messages`` before ``end_session()``
-        — a terminal close/SIGHUP can unwind the app while the agent thread still holds the
-        current turn only in memory."""
-        from cli import logger
-        agent = getattr(self, "agent", None)
-        if not agent or not hasattr(agent, "_persist_session"):
-            return
-
-        persist_lock = getattr(agent, "_session_persist_lock", None)
-
-        def _snapshot_and_persist() -> None:
-            # Must share the staging lock with ``chat()``: otherwise close can retain a
-            # history baseline just before chat appends its pending dict, and the later flush
-            # stamps that dict durable without writing a row.
-            messages = getattr(agent, "_session_messages", None)
-            pending_cli_message = getattr(agent, "_pending_cli_user_message", None)
-            if not isinstance(messages, list):
-                messages = getattr(self, "conversation_history", None)
-            if not isinstance(messages, list):
-                return
-            if isinstance(pending_cli_message, dict) and not any(
-                m is pending_cli_message for m in messages):
-                # The UI accepted a new input but the worker still exposes its prior snapshot.
-                messages = [*messages, pending_cli_message]
-            if not messages:
-                return
-
-            # Baseline: the CLI history a normal turn built its new list from, so a signal
-            # between assigning ``_session_messages`` and the DB flush cannot append the
-            # durable prefix twice. When both names alias the same live list, marker-only
-            # persistence would mark an unflushed tail durable — pass None instead.
-            conversation_history = getattr(self, "conversation_history", None)
-            if (
-                isinstance(conversation_history, list)
-                and conversation_history
-                and conversation_history[-1] is pending_cli_message):
-                # Accepted but not yet durable: exclude it from the resumed-history baseline.
-                conversation_history = conversation_history[:-1]
-            elif not isinstance(conversation_history, list) or conversation_history is messages:
-                conversation_history = None
-
-            # A first-turn close can precede the cached prompt; build it so the durable
-            # transcript never gets a NULL system_prompt cache entry.
-            if getattr(agent, "_cached_system_prompt", None) is None:
-                try:
-                    from agent.conversation_loop import _restore_or_build_system_prompt
-
-                    _restore_or_build_system_prompt(agent, None, conversation_history)
-                except Exception:
-                    logger.debug("Could not build system prompt during CLI close", exc_info=True)
-                    return
-            if getattr(agent, "_cached_system_prompt", None) is None:
-                return
-
-            agent._ensure_db_session()
-            agent._persist_session(messages, conversation_history)
-            if getattr(agent, "session_id", None):
-                self.session_id = agent.session_id
-                self._write_terminal_breadcrumb()
-
-        try:
-            # Create the DB session row now that _cached_system_prompt is populated, so the persisted
-            # snapshot is written non-NULL on the first turn (Issue #45499). Idempotent:
-            # _ensure_db_session() no-ops once the row exists. Must run BEFORE preflight compression:
-            # in-place compaction inserts message rows referencing this session (archive_and_compact), and
-            # rotation creates a child with parent_session_id pointing at it — with PRAGMA foreign_keys=ON,
-            # a missing parent row fails both INSERTs on a fresh oversized first turn. The user-turn crash
-            # persist itself runs LATER (after memory prefetch / pre_llm_call), so the row is written once
-            # with its final api_content — both steps take the same per-agent persist lock as CLI close
-            # persistence.
-            if persist_lock is None:
-                _snapshot_and_persist()
-            else:
-                with persist_lock:
-                    _snapshot_and_persist()
-        except (Exception, KeyboardInterrupt) as e:
-            logger.debug("Could not persist active CLI session before close: %s", e)
-
-    def _print_exit_summary(self, clear_screen: bool = True):
-        """Print session resume info on exit. ``clear_screen`` (interactive TUI teardown)
-        wipes screen + scrollback first; single-query mode passes False to keep the answer.
-
-        Args: clear_screen: When True (default), clear the terminal screen and scrollback before printing
-        the summary. See #38252, #53009.
-        """
-        from cli import datetime
+    def _print_exit_summary(self, clear_screen: bool = True) -> None:
+        """How to pick the session up again. Nothing is saved here: the record and the tree are already on disk."""
         if clear_screen:
-            # Clear the screen + scrollback before printing the summary so the live bottom chrome (status
-            # bar, input box, separator rules) and the rest of the session transcript don't get stranded
-            # above the exit summary (#38252). By this point app.run() has returned and prompt_toolkit has
-            # restored terminal modes, so writing raw escapes to stdout is safe. ESC[3J clears scrollback,
-            # ESC[2J clears the visible screen, ESC[H homes the cursor — so the summary prints at a clean
-            # top-left. Falls back to the platform clear command if stdout isn't a TTY-capable stream.
-            # Honors NO_COLOR/dumb terminals by skipping silently when there's no real console.
             self._clear_terminal_on_exit()
         print()
-        msg_count = len(self.conversation_history)
-        if not msg_count:
-            try:
-                from openchia_cli.skin_engine import get_surface_branding
-                goodbye = get_surface_branding(self, "goodbye", "Goodbye! ☤")
-            except Exception:
-                goodbye = "Goodbye! ☤"
-            print(goodbye)
+        session = self.session
+        if session is None:
+            print("Goodbye.")
             return
-
-        user_msgs = len([m for m in self.conversation_history if m.get("role") == "user"])
-        tool_calls = len([
-            m for m in self.conversation_history if m.get("role") == "tool" or m.get("tool_calls")])
-        elapsed = datetime.now() - self.session_start
-        hours, remainder = divmod(int(elapsed.total_seconds()), 3600)
-        minutes, seconds = divmod(remainder, 60)
-        duration_str = f"{seconds}s"
-        if hours > 0:
-            duration_str = f"{hours}h {minutes}m {duration_str}"
-        elif minutes > 0:
-            duration_str = f"{minutes}m {duration_str}"
-
-        session_title = None
-        if self._session_db:
-            with contextlib.suppress(Exception):
-                session_title = self._session_db.get_session_title(self.session_id)
-
-        print("Resume this session with:")
-        # Session IDs are profile-constrained: non-default profiles need `-p <profile>` in
-        # the hint ("default"/"custom" use the standard HERMES_HOME).
-        try:
-            from openchia_cli.profiles import get_active_profile_name
-            _active_profile = get_active_profile_name()
-        except Exception:
-            _active_profile = "default"
-        profile_flag = "" if _active_profile in ("default", "custom") else f" -p {_active_profile}"
-        from openchia_cli.skin_engine import get_surface_branding
-        command_name = get_surface_branding(self, "command_name", "hermes")
-        print(f"  {command_name} --resume {self.session_id}{profile_flag}")
-        if session_title:
-            print(f"  {command_name} -c \"{session_title}\"{profile_flag}")
+        print("Pick this session up again in openchia with:")
+        print(f"  /resume {session.path}")
         print()
-        print(f"Session:        {self.session_id}")
-        if session_title:
-            print(f"Title:          {session_title}")
-        print(f"Duration:       {duration_str}")
-        print(f"Messages:       {msg_count} ({user_msgs} user, {tool_calls} tool calls)")
+        print(f"Session:   {session.kind} {session.path}")
+        print(f"Title:     {session.title}")
+        if session.kind == "run":
+            self._follow_record()
+            human = sum(1 for event in self.conversation_history if is_human_message(event))
+            print(f"Record:    {len(self.conversation_history)} events, {human} from you")
+            print("A run that is still going goes on in its own process; closing the interface does not stop it.")
+        else:
+            print(f"Versions:  {session.detail}")

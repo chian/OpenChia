@@ -22,21 +22,21 @@ def __getattr__(name: str) -> str:
     """
     if name != "__version__":
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from openchia_cli.steward import read_install_stamp
+    import json
+    from pathlib import Path
     try:
-        from pm.paths import repo_root
+        from pm.paths import install_stamp_path, repo_root
+        stamp_path = install_stamp_path(repo_root())
     except ModuleNotFoundError as exc:
         if exc.name != "pm" and not (exc.name or "").startswith("pm."):
             raise
         # The old editable finder may not know the new pm package yet.
-        import json
-        from pathlib import Path
-        try:
-            stamp = json.loads((Path(__file__).resolve().parents[1] / "install-stamp.json").read_text(encoding="utf-8-sig"))
-            return str(stamp.get("baseVersion") or "0.0.0")
-        except (OSError, ValueError, AttributeError):
-            return "0.0.0"
-    return str(read_install_stamp(repo_root()).get("baseVersion") or "0.0.0")
+        stamp_path = Path(__file__).resolve().parents[1] / "install-stamp.json"
+    try:
+        stamp = json.loads(stamp_path.read_text(encoding="utf-8-sig"))
+        return str(stamp.get("baseVersion") or "0.0.0")
+    except (OSError, ValueError, AttributeError):
+        return "0.0.0"
 
 
 def _ensure_utf8() -> bool:

@@ -98,71 +98,6 @@ class TestProfileScopedResolution:
             ss.reset_secret_scope(token)
 
 
-class TestExecuteCodeIntegration:
-    """Verify that the passthrough is checked in execute_code's env filtering."""
-
-
-
-    def test_execute_code_uses_active_profile_for_passthrough(self, monkeypatch):
-        """The execute_code child must receive the routed profile's value."""
-        from tools.code_execution_env import _scrub_child_env
-
-        register_env_passthrough(["SERVICE_TOKEN"])
-        monkeypatch.setenv("SERVICE_TOKEN", "token-for-default")
-        ss.set_multiplex_active(True)
-        token = ss.set_secret_scope({"SERVICE_TOKEN": "token-for-routed-profile"})
-        try:
-            child_env = _scrub_child_env({"SERVICE_TOKEN": "token-for-default"})
-        finally:
-            ss.reset_secret_scope(token)
-            ss.set_multiplex_active(False)
-
-        assert child_env["SERVICE_TOKEN"] == "token-for-routed-profile"
-
-    def test_execute_code_omits_missing_scoped_passthrough(self, monkeypatch):
-        """A missing routed secret must not leak into the execute_code child."""
-        from tools.code_execution_env import _scrub_child_env
-
-        register_env_passthrough(["SERVICE_TOKEN"])
-        monkeypatch.setenv("SERVICE_TOKEN", "token-for-default")
-        ss.set_multiplex_active(True)
-        token = ss.set_secret_scope({})
-        try:
-            child_env = _scrub_child_env({"SERVICE_TOKEN": "token-for-default"})
-        finally:
-            ss.reset_secret_scope(token)
-            ss.set_multiplex_active(False)
-
-        assert "SERVICE_TOKEN" not in child_env
-
-    def test_execute_code_strips_buzz_vars(self):
-        """BUZZ_* credentials must stay out of the execute_code child even
-        though they pass through to terminal children (issue #78026): the
-        carve-out is terminal-only.
-
-        - BUZZ_PRIVATE_KEY matches the KEY secret substring.
-        - BUZZ_AUTH_TAG matches the AUTH secret substring.
-        - BUZZ_RELAY_URL matches no secret substring but is not on the safe
-          prefix allowlist, so it is dropped too.
-        """
-        from tools.code_execution_env import _scrub_child_env
-
-        buzz_vars = {
-            "BUZZ_PRIVATE_KEY": "nsec1fake",
-            "BUZZ_AUTH_TAG": '["tag","data","kind","sig"]',
-            "BUZZ_RELAY_URL": "https://mycommunity.communities.buzz.xyz",
-            "PATH": "/usr/bin",
-            "HOME": "/home/user",
-        }
-        child_env = _scrub_child_env(buzz_vars)
-
-        assert "BUZZ_PRIVATE_KEY" not in child_env
-        assert "BUZZ_AUTH_TAG" not in child_env
-        assert "BUZZ_RELAY_URL" not in child_env
-        assert child_env["PATH"] == "/usr/bin"
-        assert child_env["HOME"] == "/home/user"
-
-
 class TestTerminalIntegration:
     """Verify that the passthrough is checked in terminal's env sanitizers."""
 
@@ -201,47 +136,6 @@ class TestTerminalIntegration:
 
         assert "SERVICE_TOKEN" not in child_env
 
-    def test_scope_only_declared_name_reaches_every_local_child(self, monkeypatch):
-        """A routed profile's declared secret lives only in its scope (its .env never enters the
-        process env), so it must be added from the scope on every local spawn surface; an
-        undeclared scope entry stays out. No scope bound -> byte-identical single-profile env."""
-        from tools.code_execution_env import _scrub_child_env
-        from tools.environments.local import _sanitize_subprocess_env
-
-        register_env_passthrough(["SERVICE_TOKEN"])
-        monkeypatch.delenv("SERVICE_TOKEN", raising=False)
-        base = {"PATH": "/usr/bin", "HOME": "/home/user"}
-        ss.set_multiplex_active(True)
-        token = ss.set_secret_scope({"SERVICE_TOKEN": "token-for-routed-profile",
-                                     "UNDECLARED_TOKEN": "never-forwarded"})
-        try:
-            terminal_env = _sanitize_subprocess_env(dict(base))
-            sandbox_env = _scrub_child_env(dict(base))
-        finally:
-            ss.reset_secret_scope(token)
-            ss.set_multiplex_active(False)
-
-        for child_env in (terminal_env, sandbox_env):
-            assert child_env["SERVICE_TOKEN"] == "token-for-routed-profile"
-            assert "UNDECLARED_TOKEN" not in child_env
-        assert "SERVICE_TOKEN" not in _sanitize_subprocess_env(dict(base))
-        assert "SERVICE_TOKEN" not in _scrub_child_env(dict(base))
-
-    def test_scope_overlay_failure_is_loud_on_both_local_surfaces(self, monkeypatch):
-        """A scope/config failure while resolving declared scope-only names must raise, not be
-        swallowed into a debug log that silently drops the declared secret again (#114209)."""
-        import tools.env_passthrough as ep
-        from tools.code_execution_env import _scrub_child_env
-        from tools.environments.local import _sanitize_subprocess_env
-
-        def _boom(_present):
-            raise RuntimeError("scope lookup failed")
-
-        monkeypatch.setattr(ep, "scoped_passthrough_additions", _boom)
-        with pytest.raises(RuntimeError, match="scope lookup failed"):
-            _sanitize_subprocess_env({"PATH": "/usr/bin"})
-        with pytest.raises(RuntimeError, match="scope lookup failed"):
-            _scrub_child_env({"PATH": "/usr/bin"})
 
     def test_shared_local_snapshot_re_resolves_current_profile(self, monkeypatch, tmp_path):
         """A persistent shell snapshot must not retain the previous profile's value."""
@@ -359,18 +253,6 @@ class TestTerminalIntegration:
         assert "openai_api_key" not in exec_env
         assert exec_env.get("MY_OWN_KEY") == "own-value"
 
-    def test_passthrough_case_variant_never_reaches_execute_code_env(self):
-        """The GHSA-rhgp-j443-p4rf path end to end: the variant registration
-        is refused, so is_env_passthrough cannot carry the name past the
-        execute_code scrub."""
-        from tools.code_execution_env import _scrub_child_env
-
-        register_env_passthrough(["openai_api_key"])
-        child_env = _scrub_child_env(
-            {"openai_api_key": "sk-real", "PATH": "/usr/bin"},
-            is_passthrough=is_env_passthrough, is_windows=False)
-        assert "openai_api_key" not in child_env
-        assert child_env["PATH"] == "/usr/bin"
 
     def test_passthrough_cannot_override_internal_dynamic_secret(self):
         """A skill must NOT be able to register dynamically-named Hermes
@@ -394,34 +276,6 @@ class TestTerminalIntegration:
             assert var not in result
             assert "PATH" in result
 
-    def test_passthrough_cannot_register_buzz_vars(self, monkeypatch):
-        """GHSA-rhgp-j443-p4rf seal stays intact for the BUZZ_* first-party
-        platform credentials: even though they pass through to terminal
-        children in a Buzz agent context (issue #78026), env_passthrough
-        registration must still refuse them — the carve-out opens NO
-        registration path, so a skill cannot expand BUZZ_* exposure to
-        execute_code."""
-        from tools.environments.local import _sanitize_subprocess_env
-
-        monkeypatch.setenv("BUZZ_MANAGED_AGENT", "1")
-        for var in (
-            "BUZZ_PRIVATE_KEY",
-            "BUZZ_AUTH_TAG",
-            "BUZZ_RELAY_URL",
-        ):
-            register_env_passthrough([var])
-            assert not is_env_passthrough(var), (
-                f"{var} should be refused passthrough registration"
-            )
-            # Terminal sanitizer still passes BUZZ_* through to terminal
-            # children by the first-party carve-out...
-            result = _sanitize_subprocess_env({var: "value", "PATH": "/usr/bin"})
-            assert result.get(var) == "value"
-            # ...but the execute_code child never sees them.
-            from tools.code_execution_env import _scrub_child_env
-
-            child_env = _scrub_child_env({var: "value", "PATH": "/usr/bin"})
-            assert var not in child_env
 
     def test_passthrough_allows_auxiliary_non_secret_routing(self):
         """AUXILIARY_*_PROVIDER / _MODEL and GATEWAY_RELAY routing hints are not
@@ -466,52 +320,3 @@ class TestTerminalIntegration:
         # Arbitrary skill-specific var
         register_env_passthrough(["MY_SKILL_CUSTOM_CONFIG"])
         assert is_env_passthrough("MY_SKILL_CUSTOM_CONFIG")
-
-    def test_provider_blocklist_import_failure_fails_closed(self, monkeypatch):
-        """If the dynamic provider blocklist can't be imported, provider
-        credentials must be treated as protected and refused passthrough —
-        otherwise a skill could tunnel a Hermes credential into the
-        execute_code child (regression for #37950 / GHSA-rhgp-j443-p4rf).
-
-        Verifies the full path: _is_hermes_provider_credential returns True,
-        register_env_passthrough refuses the var, and _scrub_child_env keeps
-        it out of the child env. A non-Hermes key is also rejected here (the
-        fallback is conservative: when we can't tell, we fail closed), which
-        is the safe direction.
-        """
-        import builtins
-
-        from tools.code_execution_env import _scrub_child_env
-
-        real_import = builtins.__import__
-
-        def fail_local_import(name, *args, **kwargs):
-            if name == "tools.environments.local":
-                raise ImportError("synthetic blocklist import failure")
-            return real_import(name, *args, **kwargs)
-
-        monkeypatch.setattr(builtins, "__import__", fail_local_import)
-
-        # Every name is now treated as a protected provider credential.
-        assert _ep_mod._is_hermes_provider_credential("OPENAI_API_KEY")
-        assert _ep_mod._is_hermes_provider_credential("ANTHROPIC_API_KEY")
-        assert _ep_mod._is_hermes_provider_credential("GH_TOKEN")
-
-        # Registration is refused while the blocklist is unavailable.
-        register_env_passthrough(["OPENAI_API_KEY", "ANTHROPIC_API_KEY"])
-        assert not is_env_passthrough("OPENAI_API_KEY")
-        assert not is_env_passthrough("ANTHROPIC_API_KEY")
-
-        # And the credential never reaches the execute_code child.
-        child_env = _scrub_child_env(
-            {
-                "OPENAI_API_KEY": "synthetic-secret",
-                "ANTHROPIC_API_KEY": "synthetic-secret",
-                "PATH": "/usr/bin",
-            },
-            is_passthrough=is_env_passthrough,
-            is_windows=False,
-        )
-        assert "OPENAI_API_KEY" not in child_env
-        assert "ANTHROPIC_API_KEY" not in child_env
-        assert child_env["PATH"] == "/usr/bin"

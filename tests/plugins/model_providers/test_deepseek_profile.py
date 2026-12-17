@@ -23,9 +23,6 @@ def deepseek_profile():
     if someone later replaces the registered class with a plain
     ``ProviderProfile``, every assertion below collapses.
     """
-    # ``model_tools`` triggers plugin discovery on import, which is what
-    # registers the DeepSeek profile in the global provider registry.
-    import model_tools  # noqa: F401
     import providers
 
     profile = providers.get_provider_profile("deepseek")
@@ -195,9 +192,3 @@ class TestDeepSeekAuxModel:
         from openchia_cli.model_normalize import _normalize_for_deepseek
         # Every advertised id must survive normalization unchanged (no retired alias in the picker).
         assert all(_normalize_for_deepseek(m) == m for m in deepseek_profile.fallback_models)
-
-    def test_consumer_api_matches_profile_aux_model(self, deepseek_profile):
-        from agent.auxiliary_client import _get_aux_model_for_provider
-        assert deepseek_profile.default_aux_model
-        assert _get_aux_model_for_provider("deepseek") == deepseek_profile.default_aux_model
-

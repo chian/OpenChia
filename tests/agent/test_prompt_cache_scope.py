@@ -15,27 +15,11 @@ from types import SimpleNamespace
 import pytest
 
 from agent.prompt_cache_scope import resolve_prompt_cache_scope
-from agent.transports.codex import _cache_scope_from_session_id, _content_cache_key
-from hermes_state import SessionDB
-
-
-@pytest.fixture()
-def db(tmp_path):
-    session_db = SessionDB(db_path=tmp_path / "state.db")
-    try:
-        yield session_db
-    finally:
-        session_db.close()
+from agent.transports.codex import _cache_scope_from_session_id
 
 
 def _agent(session_id, session_db=None):
     return SimpleNamespace(session_id=session_id, _session_db=session_db)
-
-
-def _rotate(db, parent_id: str, child_id: str) -> None:
-    """Simulate a legacy-mode compression rotation parent -> child."""
-    db.end_session(parent_id, "compression")
-    db.create_session(child_id, source="webui", parent_session_id=parent_id)
 
 
 class TestResolvePromptCacheScope:
@@ -47,90 +31,6 @@ class TestResolvePromptCacheScope:
         assert resolve_prompt_cache_scope(_agent("root-sess")) == "root-sess"
 
 
-    def test_rotation_child_inherits_root_scope(self, db):
-        """THE fix: scope survives a compression rotation boundary."""
-        db.create_session("root-sess", source="webui")
-        _rotate(db, "root-sess", "rotated-1")
-
-        assert resolve_prompt_cache_scope(_agent("rotated-1", db)) == "root-sess"
-
-    def test_chained_rotations_share_one_scope(self, db):
-        db.create_session("root-sess", source="webui")
-        _rotate(db, "root-sess", "rotated-1")
-        _rotate(db, "rotated-1", "rotated-2")
-
-        assert resolve_prompt_cache_scope(_agent("rotated-2", db)) == "root-sess"
-
-    def test_new_session_gets_fresh_scope(self, db):
-        """/new starts a lineage-less session — never inherits an old scope."""
-        db.create_session("old-conv", source="webui")
-        _rotate(db, "old-conv", "old-rotated")
-        db.create_session("new-conv", source="webui")  # /new: no parent link
-
-        assert resolve_prompt_cache_scope(_agent("new-conv", db)) == "new-conv"
-
-    def test_branch_child_stays_isolated(self, db):
-        """/branch children are explicit forks — own scope, not the root's."""
-        db.create_session("root-sess", source="webui")
-        db.end_session("root-sess", "compression")
-        db.create_session(
-            "branch-child",
-            source="webui",
-            parent_session_id="root-sess",
-            model_config={"_branched_from": "root-sess"},
-        )
-
-        assert (
-            resolve_prompt_cache_scope(_agent("branch-child", db)) == "branch-child"
-        )
-
-    def test_delegate_child_stays_isolated(self, db):
-        """Delegate subagents keep per-child scopes (matches #79161 semantics)."""
-        db.create_session("parent-sess", source="webui")
-        db.end_session("parent-sess", "compression")
-        db.create_session(
-            "delegate-child",
-            source="webui",
-            parent_session_id="parent-sess",
-            model_config={"_delegate_from": "parent-sess"},
-        )
-
-        assert (
-            resolve_prompt_cache_scope(_agent("delegate-child", db))
-            == "delegate-child"
-        )
-
-    def test_tool_child_stays_isolated(self, db):
-        db.create_session("parent-sess", source="webui")
-        db.end_session("parent-sess", "compression")
-        db.create_session(
-            "tool-child", source="tool", parent_session_id="parent-sess"
-        )
-
-        assert resolve_prompt_cache_scope(_agent("tool-child", db)) == "tool-child"
-
-    def test_memoized_per_segment(self, db):
-        """The lineage walk runs once per (agent, session_id) — hot-path rule."""
-        db.create_session("root-sess", source="webui")
-        _rotate(db, "root-sess", "rotated-1")
-        agent = _agent("rotated-1", db)
-
-        assert resolve_prompt_cache_scope(agent) == "root-sess"
-
-        calls = []
-        original = db.get_compression_lineage
-        db.get_compression_lineage = lambda sid: calls.append(sid) or original(sid)
-        try:
-            assert resolve_prompt_cache_scope(agent) == "root-sess"
-            assert calls == []  # memo hit — no second walk
-            # Rotation changes the physical id -> memo invalidates, one re-walk.
-            _rotate(db, "rotated-1", "rotated-2")
-            agent.session_id = "rotated-2"
-            assert resolve_prompt_cache_scope(agent) == "root-sess"
-            assert calls == ["rotated-2"]
-        finally:
-            db.get_compression_lineage = original
-
     def test_db_failure_falls_back_to_physical_id(self):
         class BoomDB:
             def get_compression_lineage(self, sid):
@@ -138,48 +38,6 @@ class TestResolvePromptCacheScope:
 
         assert resolve_prompt_cache_scope(_agent("sess-x", BoomDB())) == "sess-x"
 
-    def test_failed_walk_is_not_pinned(self, db):
-        """A pre-persist miss must not memoize the physical id for the segment.
-
-        turn_context resolves the scope before _ensure_db_session persists the
-        row on a brand-new agent; once the row (and any rotation ancestry)
-        lands, the next resolution must see it.
-        """
-        agent = _agent("late-row", db)
-        # Row doesn't exist yet -> degraded fallback, unmemoized.
-        assert resolve_prompt_cache_scope(agent) == "late-row"
-        # Row lands with rotation ancestry.
-        db.create_session("late-root", source="webui")
-        db.end_session("late-root", "compression")
-        db.create_session("late-row", source="webui", parent_session_id="late-root")
-        assert resolve_prompt_cache_scope(agent) == "late-root"
-
-    def test_persist_disabled_agent_is_memoized_despite_missing_row(self, db):
-        """Background-review forks (_persist_disabled) never get a DB row —
-        they must memoize the fallback instead of re-querying per API call."""
-        agent = _agent("review-fork", db)
-        agent._persist_disabled = True
-        assert resolve_prompt_cache_scope(agent) == "review-fork"
-
-        calls = []
-        original = db.get_compression_lineage
-        db.get_compression_lineage = lambda sid: calls.append(sid) or original(sid)
-        try:
-            assert resolve_prompt_cache_scope(agent) == "review-fork"
-            assert calls == []  # memoized — no per-call re-query
-        finally:
-            db.get_compression_lineage = original
-
-    def test_db_attached_later_re_resolves(self, db):
-        """A DB-less memo must not survive a lazy _session_db attach."""
-        db.create_session("root-sess", source="webui")
-        _rotate(db, "root-sess", "rotated-1")
-        agent = _agent("rotated-1", None)
-        # No DB -> physical id, memoized for the DB-less state.
-        assert resolve_prompt_cache_scope(agent) == "rotated-1"
-        # Lazy attach (run_agent._get_session_db_for_recall pattern).
-        agent._session_db = db
-        assert resolve_prompt_cache_scope(agent) == "root-sess"
 
     def test_bogus_lineage_shape_falls_back(self):
         class WeirdDB:
@@ -200,42 +58,6 @@ class TestResolvePromptCacheScope:
         # Normal path still resolves through to the plain variant.
         assert resolve_prompt_cache_scope_safe(_agent("sess-ok")) == "sess-ok"
         assert resolve_prompt_cache_scope_safe(_agent("")) is None
-
-
-class TestRotationContinuityEndToEnd:
-    """The acceptance shape from #79017: same conversation, same key."""
-
-    INSTRUCTIONS = "You are a helpful assistant."
-    TOOLS = [{"type": "function", "name": "terminal"}]
-
-    def _key_for(self, agent):
-        scope = _cache_scope_from_session_id(resolve_prompt_cache_scope(agent))
-        return _content_cache_key(self.INSTRUCTIONS, self.TOOLS, scope)
-
-    def test_rotation_keeps_prompt_cache_key_stable(self, db):
-        db.create_session("root-sess", source="webui")
-        key_before = self._key_for(_agent("root-sess", db))
-
-        _rotate(db, "root-sess", "rotated-1")
-        key_after = self._key_for(_agent("rotated-1", db))
-
-        assert key_before == key_after
-
-
-    def test_sibling_forks_keep_distinct_keys(self, db):
-        db.create_session("parent-sess", source="webui")
-        db.end_session("parent-sess", "compression")
-        for child in ("delegate-a", "delegate-b"):
-            db.create_session(
-                child,
-                source="webui",
-                parent_session_id="parent-sess",
-                model_config={"_delegate_from": "parent-sess"},
-            )
-
-        key_a = self._key_for(_agent("delegate-a", db))
-        key_b = self._key_for(_agent("delegate-b", db))
-        assert key_a != key_b
 
 
 class TestTransportWiring:
@@ -440,22 +262,6 @@ class TestPerResponseRunNonceIsolation:
             _cache_scope_from_session_id(self.RESPONSE_1) == self.RESPONSE_1
         )
 
-    def test_parentless_rows_resolve_to_their_own_scope(self, db):
-        """A row with no lineage is its own scope — permanently.
-
-        The Studio bridge creates the row with ``create_session(id, source,
-        model)`` — no ``parent_session_id`` — so ``resolve_prompt_cache_scope``
-        returns the physical id. This is the invariant, not a defect record:
-        an owner Hermes was never told about must never be guessed. #96811
-        closes the gap by having the host declare the logical conversation (a
-        stable session id, or an explicit key); rows that still declare
-        nothing keep resolving exactly like this.
-        """
-        db.create_session(self.RESPONSE_1, source="studio")
-        db.create_session(self.RESPONSE_2, source="studio")
-
-        assert resolve_prompt_cache_scope(_agent(self.RESPONSE_1, db)) == self.RESPONSE_1
-        assert resolve_prompt_cache_scope(_agent(self.RESPONSE_2, db)) == self.RESPONSE_2
 
     def test_distinct_ids_keep_distinct_affinity_keys(self):
         """Every affinity surface isolates two distinct physical ids.

@@ -6,7 +6,7 @@ A folder whose file does not parse cannot run at all, so this is checked by load
 from pathlib import Path
 
 import gpal.episodic_workflow.root as root_package
-from method_loop.episode_folder import load
+from episode_runtime.episode_folder import load
 
 ROOT = Path(root_package.__file__).parent
 

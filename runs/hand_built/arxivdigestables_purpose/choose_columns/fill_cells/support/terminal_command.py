@@ -28,7 +28,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Iterator
 
-from method_loop.episode_folder_run import supplied
+from episode_runtime.episode_folder_run import supplied
 
 # The terminal tool's own home for one command. Approvals are off: no person can
 # answer one. Language servers are off: they would be fetched and installed

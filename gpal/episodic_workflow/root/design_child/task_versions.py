@@ -35,7 +35,7 @@ from typing import Any
 from gpal.episodic_workflow.episode_support.version_tree import check_out, files_of
 
 from .messages.internal_summary import THIS_GO, contents, part_loads
-from .messages.read_from_child import give_seconds, under_try
+from .messages.read_from_child import give_source, under_try
 from .versions import (
     BASE,
     BEGAN,
@@ -116,15 +116,15 @@ async def on_version(choice: dict[str, Any], summary: dict[str, Any], tools: dic
     return {"summary": step, "base": base, "parts": parts}
 
 
-def put_under_try(folder: Path, seconds: float) -> None:
+def put_under_try(folder: Path, source: str, bound: dict[str, Any]) -> None:
     """The files of the folder as it stands (the version a try runs) put where the reading of the run is made, with
-    the ``seconds`` the try is given."""
+    ``source``, which run it is (``versions.TRY``), and the ``bound`` the try set."""
 
     place = under_try(folder)
     if place.exists():
         shutil.rmtree(place)
     shutil.copytree(folder, place, ignore=shutil.ignore_patterns("__pycache__"))
-    give_seconds(folder, seconds)
+    give_source(folder, source, bound)
 
 
 async def versioned(done: dict[str, Any], prepared: dict[str, Any], summary: dict[str, Any], tools: dict[str, Any], folder: Path) -> dict[str, Any]:

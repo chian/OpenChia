@@ -1,12 +1,31 @@
-"""Secret-capture prompt for the interactive CLI (``_secret_capture_callback`` backend)."""
+"""The interface's prompts that answer for a run or store what the human types: approvals and secrets.
+
+``answer_run_approvals`` is what the interface calls, off the screen's own
+thread, while it follows a run: each request the run waits on is shown in the
+shell's approval modal (``cli._approval_callback``) and settled with the human's
+answer, which goes back to the command as its result.
+
+``prompt_for_secret`` is the shell's ``_secret_capture_callback`` backend: a key
+the human enters (a provider's API key while choosing a model with ``/model`` or
+``/setup``) is stored in the ``.env`` file and never shown to a model.
+"""
 
 import queue
 import time as _time
+from pathlib import Path
+from typing import Callable
 
 from openchia_cli.banner import cprint, _DIM, _RST
 from openchia_cli.config import save_env_value_secure
 from openchia_cli.secret_prompt import masked_secret_prompt
 from hermes_constants import display_hermes_home
+
+
+def answer_run_approvals(cli, folder: Path, *, smart: Callable[[str, str], str] | None = None) -> int:
+    """Settle the approval requests of the run whose approval folder is ``folder`` through the shell's modal;
+    returns how many were settled. ``smart`` is the smart-mode reader, None in manual mode."""
+    from tools.approval_prompt import answer_pending
+    return answer_pending(folder, getattr(cli, "_approval_callback", None), smart=smart)
 
 
 def _invalidate(cli) -> None:
@@ -18,13 +37,10 @@ def _invalidate(cli) -> None:
 
 def _clear_secret_input(cli) -> None:
     """Drop stale draft input so Enter never stores it as the secret."""
-    try:
-        if hasattr(cli, "_clear_secret_input_buffer"):
-            cli._clear_secret_input_buffer()
-        elif getattr(cli, "_app", None):
-            cli._app.current_buffer.reset()
-    except Exception:
-        pass
+    if hasattr(cli, "_clear_secret_input_buffer"):
+        cli._clear_secret_input_buffer()
+    elif getattr(cli, "_app", None):
+        cli._app.current_buffer.reset()
 
 
 def _skipped(var_name: str, reason: str, message: str) -> dict:
@@ -40,7 +56,7 @@ def _secret_result(var_name: str, value: str) -> dict:
         return _skipped(var_name, "cancelled", "Secret setup was skipped.")
     try:
         stored = save_env_value_secure(var_name, value)
-    except ValueError as exc:  # a locked or denylisted key: the skill setup only logs it, so say why here
+    except ValueError as exc:  # a locked or denylisted key: say why here
         cprint(f"\n  ✗ {exc}")
         raise
     cprint(f"\n{_DIM}  ✓ Stored secret in {display_hermes_home()}/.env as {var_name}{_RST}")
@@ -51,16 +67,11 @@ def _secret_result(var_name: str, value: str) -> dict:
 
 
 def prompt_for_secret(cli, var_name: str, prompt: str, metadata=None) -> dict:
-    """Prompt for a secret value through the TUI (e.g. API keys for skills).
+    """Ask the human for a secret in the shell's secret modal, or on the terminal without one.
 
-    Returns a dict with keys: success, stored_as, validated, skipped, message. The secret is stored
-    in ~/.hermes/.env and never exposed to the model.
+    Returns a dict with keys: success, stored_as, validated, skipped, message.
     """
     if not getattr(cli, "_app", None):
-        if not hasattr(cli, "_secret_state"):
-            cli._secret_state = None
-        if not hasattr(cli, "_secret_deadline"):
-            cli._secret_deadline = 0
         try:
             value = masked_secret_prompt(f"{prompt} (hidden, ESC or empty Enter to skip): ")
         except (EOFError, KeyboardInterrupt):

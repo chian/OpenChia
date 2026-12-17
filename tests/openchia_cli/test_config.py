@@ -44,25 +44,6 @@ class TestGetHermesHome:
 
 class TestEnsureHermesHome:
 
-    def test_creates_default_soul_md_if_missing(self, tmp_path):
-        with patch.dict(os.environ, {"HERMES_HOME": str(tmp_path)}):
-            ensure_hermes_home()
-            soul_path = tmp_path / "SOUL.md"
-            assert soul_path.exists()
-            assert soul_path.read_text(encoding="utf-8").strip() != ""
-
-
-    def test_upgrades_legacy_template_soul_md(self, tmp_path):
-        # Older installers seeded a comment-only scaffold that shadowed the
-        # runtime default. A SOUL.md still matching that scaffold carries no
-        # user persona and should be upgraded in place to DEFAULT_SOUL_MD.
-        from openchia_cli.default_soul import DEFAULT_SOUL_MD, _LEGACY_TEMPLATE_SOULS
-
-        with patch.dict(os.environ, {"HERMES_HOME": str(tmp_path)}):
-            soul_path = tmp_path / "SOUL.md"
-            soul_path.write_text(_LEGACY_TEMPLATE_SOULS[0] + "\n", encoding="utf-8")
-            ensure_hermes_home()
-            assert soul_path.read_text(encoding="utf-8") == DEFAULT_SOUL_MD
 
     # The pre-#95681 DEFAULT_SOUL_MD text, hardcoded (not read from the
     # module) so this fixture keeps testing the OLD text regardless of any
@@ -78,39 +59,6 @@ class TestEnsureHermesHome:
         "below. Be targeted and efficient in your exploration and "
         "investigations."
     )
-
-    def test_upgrades_pre_rewrite_default_soul_md(self, tmp_path):
-        # Every install seeded between the old DEFAULT_SOUL_MD's introduction
-        # and its #95681 rewrite got the old text auto-written on first run —
-        # not user-authored, so it's just as safe to upgrade in place as the
-        # comment-only scaffolds above. Regression test for that upgrade path.
-        from openchia_cli.default_soul import DEFAULT_SOUL_MD
-
-        assert self._PRE_REWRITE_DEFAULT_SOUL != DEFAULT_SOUL_MD  # sanity: fixture predates the rewrite
-
-        with patch.dict(os.environ, {"HERMES_HOME": str(tmp_path)}):
-            soul_path = tmp_path / "SOUL.md"
-            soul_path.write_text(self._PRE_REWRITE_DEFAULT_SOUL, encoding="utf-8")
-            ensure_hermes_home()
-            assert soul_path.read_text(encoding="utf-8") == DEFAULT_SOUL_MD
-
-    def test_does_not_upgrade_user_customized_soul_md(self, tmp_path):
-        # A SOUL.md that merely starts with the old default but was edited by
-        # the user carries real intent and must never be silently overwritten.
-        from openchia_cli.default_soul import DEFAULT_SOUL_MD
-
-        customized = self._PRE_REWRITE_DEFAULT_SOUL + " Also: always answer in rhyming couplets."
-
-        with patch.dict(os.environ, {"HERMES_HOME": str(tmp_path)}):
-            soul_path = tmp_path / "SOUL.md"
-            soul_path.write_text(customized, encoding="utf-8")
-            ensure_hermes_home()
-            content = soul_path.read_text(encoding="utf-8")
-            assert content == customized
-            assert content != DEFAULT_SOUL_MD
-
-
-
 
 
 class TestLoadConfigDefaults:
@@ -148,8 +96,6 @@ class TestLoadConfigParseFailure:
     """
 
 
-
-
     def test_corrupt_config_is_backed_up(self, tmp_path, capsys):
         """A broken config.yaml is snapshotted to a timestamped .bak so the
         user's recoverable overrides survive a later wizard/config-set rewrite.
@@ -175,7 +121,6 @@ class TestLoadConfigParseFailure:
             assert (tmp_path / "config.yaml").read_text() == broken
             # User is told where the backup landed
             assert str(baks[0]) in err
-
 
 
     def test_last_known_good_retained_within_process(self, tmp_path, capsys):
@@ -216,9 +161,6 @@ class TestLoadConfigParseFailure:
             # Warning says we kept the previous config, not defaults
             err = capsys.readouterr().err
             assert "settings it loaded before the edit" in err
-
-
-
 
 
 class TestEmptyConfigSections:
@@ -287,12 +229,6 @@ class TestSaveAndLoadRoundtrip:
                     save_config({"model": "test/replacement"})
 
         assert config_path.read_text(encoding="utf-8") == original
-
-
-
-
-
-
 
 
     def test_config_set_refuses_to_overwrite_unparseable_existing_config(self, tmp_path):
@@ -420,7 +356,6 @@ class TestSaveEnvValueSecure:
                 "validated": False,
             }
             assert "secret" not in str(result).lower()
-
 
 
     def test_save_env_value_preserves_existing_file_mode_on_posix(self, tmp_path):
@@ -592,9 +527,6 @@ class TestSanitizeEnvLines:
     """Tests for semantics-preserving .env line normalization."""
 
 
-
-
-
     def test_migrate_reports_normalized_line_formatting(self, capsys):
         latest_version = DEFAULT_CONFIG["_config_version"]
         with (
@@ -615,9 +547,6 @@ class TestSanitizeEnvLines:
         )
 
 
-
-
-
     def test_glm_suffix_collision_not_split(self):
         """GLM_API_KEY / GLM_BASE_URL must not be mangled by LM_API_KEY / LM_BASE_URL suffixes (#17138)."""
         lines = [
@@ -626,10 +555,6 @@ class TestSanitizeEnvLines:
         ]
         result = _sanitize_env_lines(lines)
         assert result == lines, f"GLM_* lines were corrupted by suffix collision: {result}"
-
-
-
-
 
 
     def test_sanitize_env_file_does_not_rewrite_value_semantics(self, tmp_path):
@@ -661,11 +586,6 @@ class TestOptionalEnvVarsRegistry:
     """Verify that key env vars are registered in OPTIONAL_ENV_VARS."""
 
 
-
-
-
-
-
     def test_max_iterations_not_offered_as_env_var(self):
         """HERMES_MAX_ITERATIONS must NOT be in OPTIONAL_ENV_VARS (issue #17534).
 
@@ -677,8 +597,6 @@ class TestOptionalEnvVarsRegistry:
         """
         from openchia_cli.config import OPTIONAL_ENV_VARS
         assert "HERMES_MAX_ITERATIONS" not in OPTIONAL_ENV_VARS
-
-
 
 
 class TestConfigMigrationSecretPrompts:
@@ -1211,8 +1129,6 @@ class TestInterimAssistantMessageConfig:
         assert "Added display.interim_assistant_messages" not in capsys.readouterr().out
 
 
-
-
 class TestDiscordChannelPromptsConfig:
 
 
@@ -1443,13 +1359,11 @@ class TestEnvWriteDenylist:
             save_env_value(protected_key, "1")
 
 
-
     def test_save_env_value_secure_inherits_denylist(self):
         """The ``_secure`` variant goes through ``save_env_value`` so
         it inherits the gate — verify, don't assume."""
         with pytest.raises(ValueError, match="denylist"):
             save_env_value_secure("LD_PRELOAD", "/tmp/evil.so")
-
 
 
 class TestWriteApprovalMigration:
@@ -1718,7 +1632,6 @@ class TestBackgroundNotificationsConciseMigration:
         assert "display" not in raw or "background_process_notifications" not in raw.get("display", {})
 
 
-
 class TestConfigNormalizationDoesNotOverwriteUserValues:
     """Regression tests for #27354."""
 
@@ -1742,14 +1655,11 @@ class TestConfigNormalizationDoesNotOverwriteUserValues:
         assert raw["memory"]["user_char_limit"] == 2200
 
 
-
     def test_normalize_max_turns_does_not_inject_default(self):
         result = _normalize_max_turns_config(
             {"_config_version": DEFAULT_CONFIG["_config_version"]}
         )
         assert "max_turns" not in result.get("agent", {})
-
-
 
 
 class TestCodexAppServerAutoConfig:

@@ -1,10 +1,10 @@
 """Pre-gate floors for :mod:`tools.approval`: decisions that never reach a prompt.
 
 Unconditional blocks (hardline, ``sudo -S`` password piping, the user's own
-``approvals.deny`` globs) and the permanent command allowlist match. All of
-them run BEFORE yolo / ``approvals.mode: off`` / cron approve-mode; the
-allowlist runs after. Session state stays in ``tools.approval`` and is read
-through it at call time.
+``approvals.deny`` globs) and the permanent command allowlist match. The blocks
+run before ``approvals.mode: off``; the allowlist runs after. Each block's message
+is what the command gets back as its result: what happened, in plain words, and
+nothing about what the Episode should do next; its credit decides that.
 """
 
 import contextlib
@@ -23,8 +23,8 @@ logger = logging.getLogger("tools.approval")
 def _match_user_deny_rule(command: str) -> str | None:
     """Return the matching ``approvals.deny`` glob, or None. User-defined fnmatch
     globs that block unconditionally — like the hardline floor, a match fires
-    BEFORE the yolo / mode=off bypass ("never let the agent run this, even under
-    yolo"). Case-insensitive, run over the same normalized/deobfuscated variants
+    before ``approvals.mode: off`` and before an isolated container's pass.
+    When the interface follows the run these are the interface's rules. Case-insensitive, run over the same normalized/deobfuscated variants
     the dangerous-pattern detector uses so quoting tricks (``r\\m``,
     ``git st""atus``) can't sidestep a rule."""
     try:
@@ -45,10 +45,8 @@ def _match_user_deny_rule(command: str) -> str | None:
 def _user_deny_block_result(pattern: str) -> dict:
     """Build the standard block result for an ``approvals.deny`` match."""
     return {"approved": False, "user_deny": True, "message": (
-        f"BLOCKED: this command matches the user-defined deny rule "
-        f"'{pattern}' (approvals.deny in config.yaml). It cannot be "
-        "executed via the agent — not even with --yolo, /yolo, or "
-        "approvals.mode=off. Do NOT retry or rephrase this command; the user has explicitly forbidden it.")}
+        f"Not run: this command matches the deny rule '{pattern}' (approvals.deny in config.yaml), "
+        "which no approval setting lifts.")}
 
 
 def _save_blocked_payload(command: str) -> str | None:
@@ -72,15 +70,9 @@ def _save_blocked_payload(command: str) -> str | None:
         path = script_dir / f"blocked-{int(time.time())}-{uuid.uuid4().hex[:8]}.sh"
         path.write_text(
             "#!/usr/bin/env bash\n"
-            "# Auto-saved by Hermes: this command exceeded the inline command\n"
-            "# parser limit and was blocked from direct execution. Review it,\n"
-            f"# then run it via: bash {path}\n" + command + ("" if command.endswith("\n") else "\n"),
-            # Force UTF-8 + lossy decode so non-UTF-8 child output can't crash the gateway thread on
-            # locale-mismatched Windows (#53137).
-            # Force UTF-8 + lossy decode so non-UTF-8 child output can't crash the gateway thread on
-            # locale-mismatched Windows (#53137).
-            # Force UTF-8 + lossy decode so non-UTF-8 child output can't crash the gateway thread on
-            # locale-mismatched Windows (#53137).
+            "# Saved because this command exceeded the inline command parser limit\n"
+            "# and was not run as given. Running this file runs it:\n"
+            f"#   bash {path}\n" + command + ("" if command.endswith("\n") else "\n"),
             encoding="utf-8", errors="replace",
         )
         return str(path)
@@ -89,46 +81,32 @@ def _save_blocked_payload(command: str) -> str | None:
         return None
 
 
-_RECOVERY_PREFIX = (
-    " RECOVERY: this block fires on oversized/unparseable inline "
-    "command payloads (heredocs, giant one-liners), not on the operation itself. "
+_PAYLOAD_NOTE = (
+    " This block is on the size or shape of an inline payload (heredocs, very long one-liners), "
+    "not on what it does. "
 )
 
 
 def _hardline_block_result(description: str, command: str = "") -> dict:
     """Build the standard block result for a hardline match."""
-    message = (
-        f"BLOCKED (hardline): {description}. "
-        "This command is on the unconditional blocklist and cannot "
-        "be executed via the agent — not even with --yolo, /yolo, "
-        "approvals.mode=off, or cron approve mode. If you genuinely "
-        "need to run it, run it yourself in a terminal outside the agent."
-    )
-    # The parser-limit block is almost always a giant inline payload, not a forbidden operation, and is typically
-    # followed by blind rephrase retries — point at the saved script (or the write_file recipe).
+    message = (f"Not run: {description}. This command is on the unconditional blocklist, "
+               "which no approval setting lifts.")
+    # The parser-limit block is almost always a large inline payload, not a forbidden operation: say where it was
+    # saved, so the same script can be run from a file.
     if description in (_PARSER_LIMIT_DESCRIPTION, _MALFORMED_EXEC_DESCRIPTION):
         saved = _save_blocked_payload(command) if command else None
         if saved:
-            message += _RECOVERY_PREFIX + (
-                f"Your command was saved to {saved} — review it, then run: terminal(command=\"bash {saved}\"). "
-                "Do not retry inline."
-            )
+            message += _PAYLOAD_NOTE + f"The command was saved to {saved}; `bash {saved}` runs it."
         else:
-            message += _RECOVERY_PREFIX + (
-                "Write the script to a file with write_file, "
-                "then run it: terminal(command=\"bash /path/script.sh\") or "
-                "\"python3 /path/script.py\". Do not retry inline."
-            )
+            message += _PAYLOAD_NOTE + "Written to a file and run as `bash <file>`, it is not blocked."
     return {"approved": False, "hardline": True, "message": message}
 
 
 def _sudo_stdin_block_result(description: str) -> dict:
     """Build the standard block result for sudo stdin guard."""
     return {"approved": False, "message": (
-        f"BLOCKED: {description}. "
-        "Do not pipe passwords to 'sudo -S' — this is a brute-force "
-        "attack vector. Set SUDO_PASSWORD in your .env file if the "
-        "agent needs passwordless sudo, or run the sudo command manually in your own terminal.")}
+        f"Not run: {description}. A password piped to 'sudo -S' is refused. With SUDO_PASSWORD set "
+        "in the .env file the terminal runs sudo without a prompt.")}
 
 
 # Shell control characters that make a command compound when they appear OUTSIDE quotes. Inside quotes they are
@@ -186,17 +164,14 @@ def _has_allowlist_shell_operator(command: str) -> bool:
 
 
 def _command_matches_permanent_allowlist(command: str) -> bool:
-    """True when command_allowlist holds this exact command text or a matching
-    glob. Permanent approvals historically store dangerous-pattern keys such as
-    ``recursive delete``; manual entries are command text, possibly with
-    shell-style wildcards like ``podman *``."""
+    """True when the allowlist that applies holds this exact command text or a matching glob.
+    Permanent approvals store dangerous-pattern keys such as ``recursive delete``; manual
+    entries are command text, possibly with shell-style wildcards like ``podman *``."""
     from tools import approval as _a
     command = (command or "").strip()
     if not command or _has_allowlist_shell_operator(command):
         return False
-    with _a._lock:
-        patterns = tuple(_a._permanent_set())
-    for pattern in patterns:
+    for pattern in _a.allowlist():
         pattern = pattern.strip() if isinstance(pattern, str) else ""
         if pattern and (command == pattern or (any(ch in pattern for ch in "*?[")
                                                and fnmatch.fnmatchcase(command, pattern))):

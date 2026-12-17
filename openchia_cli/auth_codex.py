@@ -39,9 +39,10 @@ _NO_CREDENTIALS_MSG = "No Codex credentials stored. Run `{relogin}` to authentic
 
 
 def _codex_relogin_command() -> str:
-    from agent.turn_failure_copy import oauth_relogin_command
+    """The re-login command, carrying the active profile's selector (a profile's credentials are its own)."""
+    from hermes_constants import profile_cli_selector
 
-    return oauth_relogin_command("openai-codex")
+    return f"hermes {profile_cli_selector()}auth add openai-codex --type oauth"
 
 
 def _parse_retry_after_seconds(headers: Any) -> Optional[int]:

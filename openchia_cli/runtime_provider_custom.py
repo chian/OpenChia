@@ -216,22 +216,6 @@ def has_named_custom_provider(requested_provider: str) -> bool:
         return False
 
 
-def codex_model_provider_id(requested_provider: str) -> Optional[str]:
-    """Codex ``[model_providers.<id>]`` key for a configured named custom provider — its ``custom:``
-    identity without the prefix (the ``providers:`` config key; legacy ``custom_providers:`` entries
-    use their normalized display name). None for bare ``custom``, aliases that resolve to custom
-    (ollama, vllm, …) and unknown names: codex has no stable id to look up for those (#75186)."""
-    if _normalize_custom_provider_name(requested_provider or "") in {"", "custom"}:
-        return None
-    try:
-        entry = _rp()._get_named_custom_provider(requested_provider)
-    except Exception:
-        return None
-    if not entry:
-        return None
-    return custom_provider_slug(str(entry.get("name") or ""), str(entry.get("provider_key") or "")).split(":", 1)[1] or None
-
-
 # ── identity recovery (bare "custom" -> durable ``custom:<name>``) ─────────────────────────
 
 
@@ -298,19 +282,12 @@ def find_custom_provider_identity_by_model(model: str) -> Optional[str]:
 def canonical_custom_identity(*, base_url: Optional[str] = None, config_provider: Optional[str] = None,
                               model: Optional[str] = None) -> Optional[str]:
     """Recover the durable menu identity for a bare custom provider. Match a configured
-    endpoint first, then the ownership-checked managed server, then a configured model or
-    provider. Every session persistence/restore path shares this lookup."""
+    endpoint first, then a configured model or provider. Every session persistence/restore path shares this lookup."""
     rp = _rp()
     if base_url:
         identity = find_custom_provider_identity(base_url)
         if identity:
             return identity
-        # The managed server has no custom-provider config entry. Recover its menu key
-        # from the ownership-checked endpoint, never from a model name or a fixed port.
-        from openchia_cli.local_runtime.endpoint import _state_endpoint
-        endpoint = _state_endpoint()
-        if endpoint and _normalize_base_url_for_match(base_url) == _normalize_base_url_for_match(endpoint["base_url"]):
-            return "llamacpp"
     identity = find_custom_provider_identity_by_model(model) if model else None
     if identity:
         return identity
@@ -424,34 +401,6 @@ def _apply_custom_provider_extras(custom_provider: Dict[str, Any], target_model:
         result["request_overrides"] = {**(result.get("request_overrides") or {}), **request_overrides}
 
 
-def _resolve_llamacpp_runtime(requested_provider: str, explicit_api_key: Optional[str]) -> Dict[str, Any]:
-    """Managed llama.cpp runtime: the supervised (or detected external) server, or a typed error.
-    No server => say so and stop; falling through to the generic custom path would surface "local
-    server is off" as OpenRouter's baffling "401 Invalid API key". The switch's state picks the
-    message (server off → point at the switch; else the setup pane)."""
-    rp = _rp()
-    try:
-        from openchia_cli.local_runtime.endpoint import resolve_llamacpp_endpoint
-        endpoint = resolve_llamacpp_endpoint(config=rp.load_config())
-    except Exception:  # noqa: BLE001 — resolution is best-effort
-        endpoint = None
-    if endpoint:
-        return rp._runtime("custom", "chat_completions", endpoint["base_url"],
-                           (explicit_api_key or "").strip() or endpoint["api_key"] or "no-key-required", source="local-runtime",
-                           requested_provider=requested_provider)
-    try:
-        enabled = bool((rp.load_config().get("local_runtime") or {}).get("enabled"))
-    except Exception:  # noqa: BLE001
-        enabled = False
-    if enabled:
-        raise ValueError("The local model server isn't running. It may still be "
-                         "starting — try again in a moment, or check Settings → "
-                         "Providers → Local models.")
-    raise ValueError("The local model server is turned off. Turn it back on in "
-                     "Settings → Providers → Local models, or switch to another "
-                     "model.")
-
-
 def _custom_runtime(rp, base_url: str, api_key: Any, api_mode: Optional[str], **extra: Any) -> Dict[str, Any]:
     """``custom`` runtime dict with URL-detected api_mode fallback and the no-auth placeholder."""
     return rp._runtime("custom", api_mode or rp._detect_api_mode_for_url(base_url) or "chat_completions", base_url,
@@ -524,7 +473,7 @@ def _resolve_named_custom_runtime(*, requested_provider: str, explicit_api_key: 
                                   target_model: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Runtime for a llamacpp alias, a bare-custom direct alias, or a configured custom entry.
     Aliases resolving to "custom" (ollama, vllm, llamacpp, …) are treated like bare ``custom``. A
-    llamacpp alias with no explicit base_url resolves to the managed server first; an explicit
+    llamacpp alias with no explicit base_url needs a named custom provider; an explicit
     base_url always wins."""
     rp = _rp()
     # Bare `provider="custom"` with an explicit base_url (e.g. propagated from a `model_aliases:`
@@ -537,7 +486,10 @@ def _resolve_named_custom_runtime(*, requested_provider: str, explicit_api_key: 
     if requested_norm in _LLAMACPP_ALIASES and not explicit_base_url:
         custom_provider = rp._get_named_custom_provider(requested_provider)
         if not custom_provider:
-            return _resolve_llamacpp_runtime(requested_provider, explicit_api_key)
+            # Falling through to the generic custom path would surface a missing server as
+            # OpenRouter's baffling "401 Invalid API key".
+            raise ValueError("No llama.cpp server is configured. Add it as a custom provider with "
+                             "its base_url, or switch to another model.")
     if requested_norm and requested_norm != "custom" and rp._resolves_to_custom(requested_norm):
         requested_norm = "custom"
     if requested_norm == "custom" and explicit_base_url:

@@ -6,17 +6,11 @@ that loop may pull child Episodes as units in the declared tree.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from enum import Enum
 import math
 from types import MappingProxyType
 from typing import Any, Mapping
-
-
-_IDENTIFIER = re.compile(r"^[a-z][a-z0-9_-]*$")
-_INTERFACE = re.compile(r"^[a-z][a-z0-9_.-]*$")
-_DEFINITION_ID = re.compile(r"^function_[0-9a-f]{64}$")
 
 
 def _text(value: object, name: str) -> str:
@@ -83,19 +77,14 @@ class EpisodeFunctionBinding:
     arguments: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if not _IDENTIFIER.fullmatch(_text(self.name, "function binding name")):
-            raise ValueError("function binding name must be a lowercase identifier")
         for value, label in (
+            (self.name, "function binding name"),
             (self.library, "function library"),
             (self.function_id, "function ID"),
             (self.interface, "function interface"),
         ):
-            if not _INTERFACE.fullmatch(_text(value, label)):
-                raise ValueError(f"{label} must be a lowercase dotted name")
-        if not isinstance(self.definition_id, str) or not _DEFINITION_ID.fullmatch(
-            self.definition_id
-        ):
-            raise ValueError("function definition ID must identify exact semantics")
+            _text(value, label)
+        _text(self.definition_id, "function definition ID")
         if not isinstance(self.arguments, Mapping):
             raise ValueError("function arguments must be an object")
         object.__setattr__(
@@ -180,15 +169,14 @@ class EpisodeChildSlot:
     receive_result: EpisodeFunctionBinding
 
     def __post_init__(self) -> None:
-        if not _IDENTIFIER.fullmatch(_text(self.name, "child slot name")):
-            raise ValueError("child slot name must be a lowercase identifier")
+        _text(self.name, "child slot name")
         if not isinstance(self.accepted_interfaces, tuple) or not self.accepted_interfaces:
             raise ValueError("a child slot must accept at least one interface")
         if any(
-            not isinstance(value, str) or not _INTERFACE.fullmatch(value)
+            not isinstance(value, str) or not value.strip()
             for value in self.accepted_interfaces
         ):
-            raise ValueError("accepted interfaces must be lowercase dotted names")
+            raise ValueError("accepted interfaces must be non-empty strings")
         if len(set(self.accepted_interfaces)) != len(self.accepted_interfaces):
             raise ValueError("accepted interfaces must be unique")
         if not isinstance(self.build_child, EpisodeFunctionBinding):
@@ -233,12 +221,13 @@ class EpisodeBindingDeclaration:
     build_result: EpisodeFunctionBinding
     components: tuple[EpisodeFunctionBinding, ...]
     child_slots: tuple[EpisodeChildSlot, ...] = ()
+    # Local patch: the Episode's own running summary, folded over its recorded
+    # unit outcomes (``episode_runtime.EpisodeBinding.internal_summary``).
+    internal_summary: EpisodeFunctionBinding | None = None
 
     def __post_init__(self) -> None:
-        if not _IDENTIFIER.fullmatch(_text(self.grain_name, "grain name")):
-            raise ValueError("grain name must be a lowercase identifier")
-        if not _INTERFACE.fullmatch(_text(self.interface, "Episode interface")):
-            raise ValueError("Episode interface must be a lowercase dotted name")
+        _text(self.grain_name, "grain name")
+        _text(self.interface, "Episode interface")
         if not isinstance(self.topology_role, EpisodeTopologyRole):
             raise ValueError("topology_role must be an EpisodeTopologyRole")
         for name in ("goal", "unit", "result", "progress", "stopping"):
@@ -260,6 +249,8 @@ class EpisodeBindingDeclaration:
             raise ValueError(
                 "components must contain EpisodeFunctionBinding values"
             )
+        if self.internal_summary is not None and not isinstance(self.internal_summary, EpisodeFunctionBinding):
+            raise TypeError("internal_summary must be an EpisodeFunctionBinding")
         if not isinstance(self.child_slots, tuple) or any(
             not isinstance(slot, EpisodeChildSlot) for slot in self.child_slots
         ):
@@ -270,6 +261,7 @@ class EpisodeBindingDeclaration:
             self.build_result.name,
             *(selection.name for selection in self.controller.selections()),
             *(component.name for component in self.components),
+            *(() if self.internal_summary is None else (self.internal_summary.name,)),
             *(
                 boundary.name
                 for slot in self.child_slots
@@ -314,6 +306,7 @@ class EpisodeBindingDeclaration:
             *self.controller.selections(),
             self.build_result,
             *self.components,
+            *(() if self.internal_summary is None else (self.internal_summary,)),
             *(
                 boundary
                 for slot in self.child_slots
@@ -343,6 +336,7 @@ class EpisodeBindingDeclaration:
                 component.as_record() for component in self.components
             ],
             "child_slots": [slot.as_record() for slot in self.child_slots],
+            "internal_summary": None if self.internal_summary is None else self.internal_summary.as_record(),
         }
 
 

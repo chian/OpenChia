@@ -27,8 +27,8 @@ from pathlib import Path
 import pytest
 
 from episode_runtime.folder_runner import continue_tree, recorded_runs, run_tree
-from method_loop.episode_folder import EpisodeFolderError, load
-from method_loop.episode_folder_run import run_episode
+from episode_runtime.episode_folder import EpisodeFolderError, load
+from episode_runtime.episode_folder_run import run_episode
 
 _LAST_GAIN = """
     FORMULA = "The next gain in credit is expected to equal the last one; the most it can reach is the credit now plus that gain."
@@ -46,7 +46,7 @@ _MARK = """
     import asyncio
     from pathlib import Path
 
-    from method_loop.episode_folder_run import supplied
+    from episode_runtime.episode_folder_run import supplied
 
     async def mark(entry):
         await asyncio.sleep(0)
@@ -93,7 +93,7 @@ _STEPPING = {
     "messages/final_to_parent.py": """
         from pathlib import Path
 
-        from method_loop.episode_folder_run import supplied
+        from episode_runtime.episode_folder_run import supplied
 
         OFFERS = {"done": "how many steps were taken"}
 
@@ -143,7 +143,7 @@ _PARENT = {
     "messages/final_to_parent.py": """
         from pathlib import Path
 
-        from method_loop.episode_folder_run import supplied
+        from episode_runtime.episode_folder_run import supplied
 
         OFFERS = {
             "commissioned": "what came of each child it commissioned",
@@ -513,7 +513,7 @@ _MARKING = {
     "messages/final_to_parent.py": """
         from pathlib import Path
 
-        from method_loop.episode_folder_run import supplied
+        from episode_runtime.episode_folder_run import supplied
 
         OFFERS = {"saw": "what the go that marked the ledger was shown of an earlier attempt"}
 
@@ -590,7 +590,7 @@ _LOOK = "a look before the step"
 _LOOKING = {
     **_STEPPING,
     "task.py": f"""
-        from method_loop.episode_folder_run import supplied
+        from episode_runtime.episode_folder_run import supplied
 
         async def go(summary, tools, children):
             if summary["done"] >= summary["steps"]:

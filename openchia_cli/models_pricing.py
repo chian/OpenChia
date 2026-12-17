@@ -340,27 +340,9 @@ def _fetch_nous_pricing(api_key: str, base_url: str, *, force_refresh: bool) -> 
 
 
 def nous_policy_allowed_ids(*, force_refresh: bool = False) -> Optional[set[str]]:
-    """The Nous model ids the caller's org may reach (keys of an authenticated ``GET /v1/models``,
-    which omits policy-blocked rows), or ``None`` to not filter: no policy (or a token too old to
-    say), an anonymous read (unfiltered catalog), or an empty read (a fetch failure, not an org
-    that may reach nothing)."""
-    try:
-        from openchia_cli.nous_account import nous_policy_present
-
-        if nous_policy_present() is not True:
-            return None
-    except Exception:
-        return None
-
-    api_key, base_url = _resolve_nous_pricing_credentials()
-    if not api_key or not base_url:
-        return None
-    return set(_fetch_nous_pricing(api_key, base_url, force_refresh=force_refresh)) or None
-
-
-# Past this size an allowed set reads as a whole catalog rather than an allowlist, and is not
-# worth showing in place of an empty picker.
-_NOUS_POLICY_APPEND_MAX = 64
+    """The Nous model ids the caller's org may reach, or ``None`` to not filter. Whether an org
+    policy applies is a Portal account fact OpenChia does not read, so no filter applies."""
+    return None
 
 
 def restrict_to_nous_policy(

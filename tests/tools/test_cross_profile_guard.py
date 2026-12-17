@@ -13,7 +13,6 @@ This file tests that the tool surfaces:
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -107,50 +106,3 @@ class TestPatchCrossProfileGuard:
         result = json.loads(result_json)
         assert not result.get("error"), f"guard retired; V4A must succeed: {result}"
         assert "v4a cross-profile write, allowed." in target.read_text()
-
-# ---------------------------------------------------------------------------
-# skill_manage — error message naming other profile (item D)
-# ---------------------------------------------------------------------------
-
-class TestSkillManageCrossProfileErrorUX:
-    def _make_skill_in_profile(self, profile_dir: Path, name: str):
-        d = profile_dir / "skills" / name
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "SKILL.md").write_text(
-            f"---\nname: {name}\ndescription: a skill.\n---\n"
-        )
-
-    def test_error_names_other_profile_when_skill_lives_there(
-        self, fake_hermes, monkeypatch
-    ):
-        """The original incident shape — model expects 'foo' in active
-        profile, but 'foo' lives in default. Error must point at default."""
-        self._make_skill_in_profile(fake_hermes["root"], "default-only-skill")
-
-        # Re-import the module so SKILLS_DIR picks up HERMES_HOME (set in
-        # the fixture). Skill_manager_tool computes SKILLS_DIR at import.
-        import importlib
-        import tools.skill_manager_tool
-        importlib.reload(tools.skill_manager_tool)
-        from tools.skill_manager_tool import _skill_not_found_error
-
-        err = _skill_not_found_error("default-only-skill")
-        assert "not found in active profile 'hermes-security'" in err
-        assert "default" in err
-
-    def test_genuinely_missing_skill_keeps_helpful_hint(
-        self, fake_hermes, monkeypatch
-    ):
-        """When no profile has the skill, error falls back to skills_list hint."""
-        import importlib
-        import tools.skill_manager_tool
-        importlib.reload(tools.skill_manager_tool)
-        from tools.skill_manager_tool import _skill_not_found_error
-
-        err = _skill_not_found_error("totally-imaginary-skill")
-        assert "not found in active profile 'hermes-security'" in err
-        assert "skills_list" in err
-
-# ---------------------------------------------------------------------------
-# System prompt active-profile line (item B)
-# ---------------------------------------------------------------------------

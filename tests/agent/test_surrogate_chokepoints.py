@@ -20,113 +20,14 @@ The fix is owned at chokepoints, not leaf sites:
 
 import json
 
-import pytest
 
 from agent.message_sanitization import (
     _sanitize_structure_surrogates,
     _sanitize_surrogates,
 )
-from agent.turn_finalizer import finalize_turn
-from tests.agent.test_turn_finalizer_final_response_persistence import FakeAgent
 
 LONE_HIGH = "\ud83d"  # unpaired high surrogate (half of an emoji pair)
 LONE_LOW = "\udce7"  # the exact code point reported in #19819
-
-
-# ---------------------------------------------------------------------------
-# Chokepoint 1: model text leaving the conversation loop (finalize_turn)
-# ---------------------------------------------------------------------------
-
-
-def test_finalize_turn_scrubs_lone_surrogate_from_final_response(monkeypatch):
-    """#80366 / #19819: the returned final_response must be valid Unicode.
-
-    ``final_response`` is often raw SDK content (``assistant_message.content``)
-    — not the sanitized history copy — so without the chokepoint a lone
-    surrogate reaches oneshot stdout / gateway delivery and crashes there.
-    """
-    monkeypatch.setattr("openchia_cli.plugins.invoke_hook", lambda *_a, **_kw: [])
-    agent = FakeAgent()
-    dirty = f"answer {LONE_HIGH} and {LONE_LOW} here"
-    messages = [
-        {"role": "user", "content": "q"},
-        {"role": "assistant", "content": dirty},
-    ]
-
-    result = finalize_turn(
-        agent,
-        final_response=dirty,
-        api_call_count=1,
-        interrupted=False,
-        failed=False,
-        messages=messages,
-        conversation_history=[],
-        effective_task_id="t",
-        turn_id="tid",
-        user_message="q",
-        original_user_message="q",
-        _should_review_memory=False,
-        _turn_exit_reason="text_response(final)",
-    )
-
-    final = result["final_response"]
-    # Encodable everywhere a delivery surface needs it to be.
-    final.encode("utf-8")
-    final.encode("utf-16-le")
-    assert "\ufffd" in final
-    assert "answer " in final and " here" in final
-
-
-def test_finalize_turn_leaves_non_string_final_response_alone(monkeypatch):
-    monkeypatch.setattr("openchia_cli.plugins.invoke_hook", lambda *_a, **_kw: [])
-    agent = FakeAgent()
-    result = finalize_turn(
-        agent,
-        final_response=None,
-        api_call_count=1,
-        interrupted=True,
-        failed=False,
-        messages=[{"role": "user", "content": "q"}],
-        conversation_history=[],
-        effective_task_id="t",
-        turn_id="tid",
-        user_message="q",
-        original_user_message="q",
-        _should_review_memory=False,
-        _turn_exit_reason="interrupted",
-    )
-    assert result["final_response"] is None
-
-
-# ---------------------------------------------------------------------------
-# Chokepoint 2: gateway delivery boundary (mock platform send)
-# ---------------------------------------------------------------------------
-
-
-def test_gateway_final_response_sanitized_for_chat_surfaces():
-    """#55309 / #55143: chat-surface replies must survive utf16_len/encode."""
-    from gateway.platforms.base import utf16_len
-    from gateway.run import _sanitize_gateway_final_response
-
-    dirty = f"Here is your answer {LONE_HIGH} done"
-    cleaned = _sanitize_gateway_final_response("telegram", dirty)
-
-    # The raw text raises; the sanitized boundary output must not.
-    with pytest.raises(UnicodeEncodeError):
-        utf16_len(dirty)
-    assert utf16_len(cleaned) > 0
-    cleaned.encode("utf-8")
-    assert "\ufffd" in cleaned
-    assert "Here is your answer" in cleaned
-
-
-def test_gateway_raw_text_surfaces_keep_passthrough():
-    """Programmatic surfaces keep raw text — their JSON consumers escape
-    surrogates safely, and byte fidelity matters there."""
-    from gateway.run import _sanitize_gateway_final_response
-
-    dirty = f"raw {LONE_HIGH} text"
-    assert _sanitize_gateway_final_response("local", dirty) == dirty
 
 
 # ---------------------------------------------------------------------------
@@ -166,8 +67,6 @@ def test_api_kwargs_walk_makes_tool_descriptions_json_safe():
     assert "\ufffd" in desc
     # Second walk is a no-op on the now-clean payload.
     assert _sanitize_structure_surrogates(api_kwargs) is False
-
-
 
 
 # ---------------------------------------------------------------------------

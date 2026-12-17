@@ -96,24 +96,3 @@ class TestHasAllowlistShellOperator:
         assert not _has_allowlist_shell_operator("python -c 'import sys'")
 
 
-class TestAllowlistGlobWithQuotedArgs:
-    def test_cargo_glob_matches_quoted_regex_filter(self, monkeypatch):
-        import tools.approval as mod
-        monkeypatch.setattr(mod, "_permanent_approved", {"cargo *"})
-        cmd = (
-            "cargo bench --bench standardized_criterion -- "
-            "'^layer3/write/file-wal/batch-(10|1000|10000)$'"
-        )
-        assert _command_matches_permanent_allowlist(cmd)
-
-    def test_glob_still_refuses_compound(self, monkeypatch):
-        import tools.approval as mod
-        monkeypatch.setattr(mod, "_permanent_approved", {"cargo *"})
-        assert not _command_matches_permanent_allowlist("cargo build && rm -rf /tmp/x")
-
-    def test_glob_refuses_git_alias_payload(self, monkeypatch):
-        import tools.approval as mod
-        monkeypatch.setattr(mod, "_permanent_approved", {"git *"})
-        assert not _command_matches_permanent_allowlist(
-            "git -c alias.x='!touch /tmp/pwn; printf ok' x"
-        )

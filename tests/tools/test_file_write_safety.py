@@ -66,7 +66,6 @@ class TestSshConfigApprovalGate:
         assert is_write_approval_required(str(tmp_path / "notes.txt")) is False
 
 
-
 class TestSafeWriteRoot:
     """HERMES_WRITE_SAFE_ROOT should sandbox writes to a specific subtree."""
 
@@ -673,16 +672,6 @@ class TestProtectedInstructionFiles:
         assert target.read_text(encoding="utf-8") == "approved content"
         assert len(approvals["calls"]) == 1
 
-    def test_prompts_even_under_yolo(self, tmp_path, approvals, monkeypatch):
-        """The whole point: auto-approve/yolo must NOT bypass this gate."""
-        import tools.approval as A
-        monkeypatch.setattr(A, "_YOLO_MODE_FROZEN", True)
-        target = tmp_path / "AGENTS.md"
-        approvals["answer"] = "deny"
-        res = self._write(target)
-        assert res.get("error") and "BLOCKED" in res["error"]
-        assert not target.exists()
-        assert len(approvals["calls"]) == 1, "yolo bypassed the protected gate"
 
     def test_second_write_prompts_again(self, tmp_path, approvals):
         """One-operation approval: no session stickiness."""
@@ -865,58 +854,6 @@ class TestProtectedInstructionFiles:
         assert agents.read_text(encoding="utf-8") == "updated rules\n"
 
     # ---- gateway round-trip ----------------------------------------------
-
-    def test_gateway_notify_resolve_once_allows(self, tmp_path):
-        import tools.approval as A
-        from tools import approval_context
-        session_key = "protected-files-test-session"
-        token = approval_context.set_current_session_key(session_key)
-        try:
-            def notify(approval_data):
-                # Buttons must not offer persistent scopes for this gate.
-                assert approval_data.get("allow_permanent") is False
-                assert approval_data.get("allow_session") is False
-                A.resolve_gateway_approval(session_key, "once")
-
-            A.register_gateway_notify(session_key, notify)
-            try:
-                res = self._write(tmp_path / "AGENTS.md", "gateway approved")
-                assert not res.get("error"), res
-                assert (tmp_path / "AGENTS.md").read_text(encoding="utf-8") == "gateway approved"
-            finally:
-                A.unregister_gateway_notify(session_key)
-        finally:
-            approval_context.reset_current_session_key(token)
-
-    def test_gateway_payload_renders_only_once_and_deny(self, tmp_path):
-        """End-to-end: what this gate emits, a TUI/desktop client can render.
-
-        The transport used to derive its button set from ``allow_permanent``
-        alone, so it re-added a "session" scope the gate refuses to persist —
-        users tapped it and got re-prompted on every write (#81887). Asserting
-        the two layers together is what catches that drift.
-        """
-        import tools.approval as A
-        from tools import approval_context
-        from tui_gateway.server import _approval_request_payload
-
-        session_key = "protected-files-payload-session"
-        token = approval_context.set_current_session_key(session_key)
-        rendered = {}
-        try:
-            def notify(approval_data):
-                rendered.update(_approval_request_payload(approval_data))
-                A.resolve_gateway_approval(session_key, "once")
-
-            A.register_gateway_notify(session_key, notify)
-            try:
-                self._write(tmp_path / "SOUL.md", "gateway approved")
-            finally:
-                A.unregister_gateway_notify(session_key)
-        finally:
-            approval_context.reset_current_session_key(token)
-
-        assert rendered["choices"] == ["once", "deny"]
 
 
 class TestProfileHomeExemptsHermesRoot:

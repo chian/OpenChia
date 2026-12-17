@@ -45,12 +45,6 @@ def _make_session(
 
 
 # =========================================================================
-# ProcessSession field defaults
-# =========================================================================
-
-
-
-# =========================================================================
 # Pattern matching + queue population
 # =========================================================================
 
@@ -280,16 +274,6 @@ class TestTerminalToolSchema:
         )
         assert "error" in result
         assert "background=true" in result["error"]
-
-
-# =========================================================================
-# Code execution tool blocked params
-# =========================================================================
-
-class TestCodeExecutionBlocked:
-    def test_watch_patterns_blocked(self):
-        from tools.code_execution_rpc import _TERMINAL_BLOCKED_PARAMS
-        assert "watch_patterns" in _TERMINAL_BLOCKED_PARAMS
 
 
 # =========================================================================

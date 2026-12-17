@@ -86,7 +86,6 @@ class TestReadLoopDetection(unittest.TestCase):
         self.assertNotIn("content", result)
 
 
-
     @patch("tools.file_tools._get_file_ops", return_value=_make_fake_file_ops())
     def test_warning_still_returns_content(self, _mock_ops):
         """Even with a warning (3rd read), the file content is still returned."""
@@ -130,7 +129,6 @@ class TestNotifyOtherToolCall(unittest.TestCase):
         self.assertNotIn("_warning", result)
         self.assertNotIn("error", result)
         self.assertIn("content", result)
-
 
 
 class TestSearchLoopDetection(unittest.TestCase):
@@ -181,27 +179,6 @@ class TestSearchLoopDetection(unittest.TestCase):
         result = json.loads(search_tool("def main", task_id="t1"))
         self.assertNotIn("_warning", result)
         self.assertNotIn("error", result)
-
-
-class TestTodoInjectionFiltering(unittest.TestCase):
-    """Verify that format_for_injection filters completed/cancelled todos."""
-
-    def test_filters_completed_and_cancelled(self):
-        from tools.todo_tool import TodoStore
-        store = TodoStore()
-        store.write([
-            {"id": "1", "content": "Read codebase", "status": "completed"},
-            {"id": "2", "content": "Write fix", "status": "in_progress"},
-            {"id": "3", "content": "Run tests", "status": "pending"},
-            {"id": "4", "content": "Abandoned", "status": "cancelled"},
-        ])
-        injection = store.format_for_injection()
-        self.assertNotIn("Read codebase", injection)
-        self.assertNotIn("Abandoned", injection)
-        self.assertIn("Write fix", injection)
-        self.assertIn("Run tests", injection)
-
-
 
 
 if __name__ == "__main__":

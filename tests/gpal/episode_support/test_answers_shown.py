@@ -6,6 +6,7 @@ Regression for a real run in which the model of an Episode whose instructions na
 """
 
 import asyncio
+import json
 import textwrap
 
 import pytest
@@ -214,3 +215,20 @@ def test_every_json_object_written_out_is_found_nested_ones_too_and_nothing_else
 
     assert written_out(text) == [{"a": {"b": 1}}, {"b": 1}, {"c": '{"d": 2}'}, {"e": [1, 2]}]
     assert written_out(None) == [] and written_out("{ unbalanced") == []
+
+
+def test_every_refused_answer_is_named_and_those_refused_for_one_reason_are_said_together(tmp_path):
+    refused = [{"choice": "run", "why": f"reason {n}"} for n in range(6)]
+    written = " ".join(json.dumps(answer) for answer in refused)
+    _, entry = _made(_folder(tmp_path, f"Answer with one JSON object, such as {READ} or {written}."))
+
+    said = entry["by_file"][TASK]
+    assert entry["numbers"]["answers_refused"] == len(refused)
+    for answer in refused:
+        assert json.dumps(answer) in said
+    assert "more answers" not in said
+    _, admit = form_and_check(STEPS)
+    with pytest.raises(Rejection) as refusal:
+        admit(dict(refused[0]))
+    assert said.count(refusal.value.detail) == 1
+

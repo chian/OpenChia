@@ -1,12 +1,18 @@
 """Ready stop rules: a built Episode binds one in its ``yield_estimator.py`` instead of writing its own.
 
+A built Episode holds its own copy of this module, copied from the library
+(``function_library/yield_estimators/stop_rules.py``) into its support with the
+modules it imports, and binds the rule from there
+(``from .support.stop_rules import finite_target``); GPAL's own Episodes bind
+it from GPAL's support, and the library's examples from the library.
+
 Each ready rule is a function that takes the rule's numbers and gives back the
 four things the runner needs of ``yield_estimator.py``: ``FORMULA``, ``SETTINGS``
 (every number of the rule, so ``yield_estimator_settings.json`` can replace any
 of them and the designing Episode's replay step can try others), ``fit(record, settings)`` and
 ``should_stop(fit_result, settings)``. A built Episode's whole file is::
 
-    from gpal.episodic_workflow.episode_support.stop_rules import finite_target
+    from .support.stop_rules import finite_target
 
     RULE = finite_target(target=1.0)
     FORMULA, SETTINGS, fit, should_stop = RULE.FORMULA, RULE.SETTINGS, RULE.fit, RULE.should_stop
@@ -22,10 +28,10 @@ There are three, one for each kind of job:
   of how many there are).
 
 The first two are the library's completion estimator
-(``numeric_control_library.completion.estimate_bounded_credit_yield``) on the
+(``gpal.episodic_workflow.episode_support.completion.estimate_bounded_credit_yield``) on the
 share of the declared most held: what the next go is expected to add is
 limited by what is left, exactly zero at the most. The third is the library's
-accumulation formula (``numeric_control_library.accumulation``): the credit
+accumulation formula (``gpal.episodic_workflow.episode_support.accumulation``): the credit
 gained over the time spent, with what was hoped of a go before any was seen
 standing for one go.
 
@@ -39,10 +45,10 @@ One reading of the record serves all three:
   the mean of the observed goes whose seconds are; when none is known, every go is
   taken to last the same, as ``settings_replay.measure`` counts a record
   without times.
-- A go on which nothing could happen is no observation. The convention is the
+- Every go is an observation. A go that did nothing (the convention is the
   one ``docs/openchia/episode_folder.md`` states: its outcome holds
-  ``"nothing_done"`` with a true value. Such a go is left out of everything,
-  its seconds too, so the fit is exactly what it would be without it.
+  ``"nothing_done"`` with a true value) is a go that added nothing: it counts
+  as a zero, its seconds too, however it came to nothing.
 - Time is the same in every rule: a go counts for the real time it took, in
   typical goes, the median seconds of the observed goes, as the root weighs its
   ways of working. A long go that adds nothing weighs as the typical goes its
@@ -78,8 +84,8 @@ import statistics
 from fractions import Fraction
 from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
-from numeric_control_library.accumulation import accumulation_curve
-from numeric_control_library.completion import (
+from gpal.episodic_workflow.episode_support.accumulation import accumulation_curve
+from gpal.episodic_workflow.episode_support.completion import (
     MEAN_SPAN,
     PROGRESS_TIME_VERSION,
     STATUS_NORMAL,
@@ -106,6 +112,13 @@ __all__ = [
 
 # Where a built Episode imports the ready rules from.
 MODULE = "gpal.episodic_workflow.episode_support.stop_rules"
+# The same module as the library holds it, and as a copy in an Episode's own support is imported relatively.
+LIBRARY_MODULE, SUPPORT_MODULE = "function_library.yield_estimators.stop_rules", "support.stop_rules"
+
+
+def _imports_the_rules(node: ast.ImportFrom) -> bool:
+    """Whether an import is of this module: GPAL's, the library's, or a copy in the Episode's own support."""
+    return (node.level == 0 and node.module in (MODULE, LIBRARY_MODULE)) or (node.level >= 1 and node.module == SUPPORT_MODULE)
 # The key of an outcome that says nothing could happen on the go.
 NOTHING_DONE = "nothing_done"
 # How far, as a share of the most, a credit may lie outside 0 to the most and still be read as the edge: twenty
@@ -150,13 +163,33 @@ def _required(rule: str, name: str, value: Any, *, above: float | None = None, b
 
 
 def observations(record: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    """The goes of the record on which something could happen, in order: every go whose outcome does not hold
-    ``"nothing_done"`` with a true value."""
+    """The goes of the record, in order: every go is an observation. A go that did nothing (its outcome holds
+    ``"nothing_done"``: an answer that could not be used, a request refused, a step that could not be made) is a go
+    that added nothing, and its time counts like any other's. However a go comes to nothing, it is a zero."""
 
-    return [
-        entry for entry in record
-        if not (isinstance(entry.get("outcome"), Mapping) and entry["outcome"].get(NOTHING_DONE))
-    ]
+    return list(record)
+
+
+# Added to every ready rule's FORMULA: when real time is read at all.
+_TIME_ONLY_WITH_A_LIMIT = (
+    " Real time is read only when time_limit_seconds is set, which is when the task names a time limit: a run with "
+    "time to spend weighs what a go cost of it. With time_limit_seconds None, the task has no time limit, the seconds "
+    "of a go are not read, and every observation counts as one go: a go that took long is then no sign that nothing "
+    "more will come."
+)
+
+
+def _as_timed(observed: Sequence[Mapping[str, Any]], settings: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """``observed`` as the rule reads it: with each go's seconds when the rule was given a time limit, and with the
+    seconds left out when it was not, so that every go counts as one go."""
+
+    if settings.get("time_limit_seconds") is not None:
+        return list(observed)
+    return [{key: value for key, value in entry.items() if key != "seconds"} for entry in observed]
+
+
+def _limit(rule: str, value: Any) -> float | None:
+    return None if value is None else _required(rule, "time_limit_seconds", value, above=0.0)
 
 
 def _credits(observed: Sequence[Mapping[str, Any]]) -> list[float]:
@@ -296,7 +329,7 @@ def _completion_fit(rule: str, name: str) -> Callable[[list[dict[str, Any]], dic
 
     def fit(record: list[dict[str, Any]], settings: dict[str, Any]) -> dict[str, Any]:
         top = float(settings[name])
-        observed = observations(record)
+        observed = _as_timed(observations(record), settings)
         if not observed:
             return {"fitted": False, "expected_next_gain": None, "upper": None, "observations": 0, "stop": False}
         shares = _shares(_credits(observed), top, rule, name)
@@ -331,8 +364,8 @@ def _stop_as_fitted(fit_result: dict[str, Any], settings: dict[str, Any]) -> boo
 
 
 _COMPLETION_READING = (
-    "The observations are the goes whose outcome does not say nothing_done; a go that does is left out of "
-    "everything, its seconds too. s is the credit as a share of {name}: s0 = credit_before of the first "
+    "Every go is an observation: a go whose outcome says nothing_done is a go that added nothing, and its "
+    "seconds count. s is the credit as a share of {name}: s0 = credit_before of the first "
     "observation / {name}, then credit_after / {name} after each. A credit below 0 or above {name} (by more than a "
     "billionth, which is rounding) is refused: the rule raises, saying the credit and {name}, one of which is wrong. "
     "Time: each observation's seconds (a go whose seconds are not known takes the mean of those that are, every go "
@@ -340,7 +373,7 @@ _COMPLETION_READING = (
     "go's, rounded, at least 1, and is handed to the estimator as k marks spread evenly over its real time, its "
     "signed change of s at its end and 0 on the k - 1 before, so a long go that adds nothing weighs as the typical "
     "goes its time would have held. The library's completion estimator "
-    "(numeric_control_library.completion.estimate_bounded_credit_yield, initial credit s0, most 1, time read in the "
+    "(gpal.episodic_workflow.episode_support.completion.estimate_bounded_credit_yield, initial credit s0, most 1, time read in the "
     "mean span of one mark) fits a declining rate of gain against that time to the whole history and forecasts the "
     "next go's change of s as a band at the certainty uncertainty_alpha sets (its 1 - uncertainty_alpha band), "
     "limited by what is left, 1 - s, and exactly 0 at s = 1. expected_next_gain and upper are that band's value and "
@@ -358,36 +391,41 @@ BOUNDED_QUALITY_FORMULA = (
 )
 
 
-def finite_target(target: float = 1.0, continuation_cost: float = 0.01, uncertainty_alpha: float = 0.05) -> StopRule:
+def finite_target(target: float = 1.0, continuation_cost: float = 0.01, uncertainty_alpha: float = 0.05, time_limit_seconds: float | None = None) -> StopRule:
     """The ready stop rule for a job with a finite target: ``target`` is the most the credit can be.
 
     ``continuation_cost`` is the smallest share of the target worth one more go: the run ends when even the upper
     bound of what the next go is expected to add, as a share of the target, is at or below it. ``uncertainty_alpha``
-    sets the certainty of that band (its 1 - uncertainty_alpha band). Raises ValueError, in words, for a number out
-    of its range.
+    sets the certainty of that band (its 1 - uncertainty_alpha band). ``time_limit_seconds`` is the task's time
+    limit when it names one: only then is a go weighed by the real time it took; with None every go counts as one
+    go. Raises ValueError, in words, for a number out of its range.
     """
 
     settings = {
         "target": _required("finite_target", "target", target, above=0.0),
         "continuation_cost": _required("finite_target", "continuation_cost", continuation_cost, at_least=0.0),
         "uncertainty_alpha": _required("finite_target", "uncertainty_alpha", uncertainty_alpha, above=0.0, below=1.0),
+        "time_limit_seconds": _limit("finite_target", time_limit_seconds),
     }
-    return StopRule(FINITE_TARGET_FORMULA, settings, _completion_fit("finite_target", "target"), _stop_as_fitted)
+    return StopRule(FINITE_TARGET_FORMULA + _TIME_ONLY_WITH_A_LIMIT, settings, _completion_fit("finite_target", "target"), _stop_as_fitted)
 
 
-def bounded_quality(most: float, continuation_cost: float = 0.005, uncertainty_alpha: float = 0.05) -> StopRule:
+def bounded_quality(most: float, continuation_cost: float = 0.005, uncertainty_alpha: float = 0.05, time_limit_seconds: float | None = None) -> StopRule:
     """The ready stop rule for a quality credit that runs from 0 to ``most``, a most a run may never reach.
 
     ``continuation_cost`` is the smallest share of the most worth one more go; ``uncertainty_alpha`` sets the
-    certainty of the band. Raises ValueError, in words, for a number out of its range.
+    certainty of the band. ``time_limit_seconds`` is the task's time limit when it names one: only then is a go
+    weighed by the real time it took; with None every go counts as one go. Raises ValueError, in words, for a number
+    out of its range.
     """
 
     settings = {
         "most": _required("bounded_quality", "most", most, above=0.0),
         "continuation_cost": _required("bounded_quality", "continuation_cost", continuation_cost, at_least=0.0),
         "uncertainty_alpha": _required("bounded_quality", "uncertainty_alpha", uncertainty_alpha, above=0.0, below=1.0),
+        "time_limit_seconds": _limit("bounded_quality", time_limit_seconds),
     }
-    return StopRule(BOUNDED_QUALITY_FORMULA, settings, _completion_fit("bounded_quality", "most"), _stop_as_fitted)
+    return StopRule(BOUNDED_QUALITY_FORMULA + _TIME_ONLY_WITH_A_LIMIT, settings, _completion_fit("bounded_quality", "most"), _stop_as_fitted)
 
 
 # -- open_search -------------------------------------------------------------------------------------------------
@@ -395,8 +433,8 @@ def bounded_quality(most: float, continuation_cost: float = 0.005, uncertainty_a
 
 OPEN_SEARCH_FORMULA = (
     "An open search, credit without a declared limit: the library's accumulation formula "
-    "(numeric_control_library.accumulation), each go counted for the real time it took. The observations are the "
-    "goes whose outcome does not say nothing_done; a go that does is left out of everything, its seconds too. The "
+    "(gpal.episodic_workflow.episode_support.accumulation), each go counted for the real time it took. Every go is an "
+    "observation: a go whose outcome says nothing_done is a go that added nothing, and its seconds count. The "
     "credit runs from credit_before of the first observation through credit_after of each; gained is the most it has "
     "held, less where it started (the library's accumulation_curve: a fall is held at its best, credit earned back "
     "is no new gain, and its goes still count as time spent). Each observation counts as w_i = its seconds / the "
@@ -410,22 +448,25 @@ OPEN_SEARCH_FORMULA = (
 )
 
 
-def open_search(initial_expectation: float = 1.0, score_resolution: float = 0.035) -> StopRule:
+def open_search(initial_expectation: float = 1.0, score_resolution: float = 0.035, time_limit_seconds: float | None = None) -> StopRule:
     """The ready stop rule for an open search, credit without a declared limit.
 
     ``initial_expectation`` is what one go is hoped to add before any go is seen, in the credit's own units;
     ``score_resolution`` is the smallest gain worth one more go, in the same units. With nothing gained the run ends
-    once the time spent passes about ``initial_expectation / score_resolution - 1`` typical goes. Raises ValueError,
-    in words, for a number out of its range.
+    once the goes made pass about ``initial_expectation / score_resolution - 1``. ``time_limit_seconds`` is the
+    task's time limit when it names one: only then is a go weighed by the real time it took (the count above is then
+    in typical goes of time spent); with None every go counts as one go. Raises ValueError, in words, for a number
+    out of its range.
     """
 
     settings = {
         "initial_expectation": _required("open_search", "initial_expectation", initial_expectation, above=0.0),
         "score_resolution": _required("open_search", "score_resolution", score_resolution, above=0.0),
+        "time_limit_seconds": _limit("open_search", time_limit_seconds),
     }
 
     def fit(record: list[dict[str, Any]], settings: dict[str, Any]) -> dict[str, Any]:
-        observed = observations(record)
+        observed = _as_timed(observations(record), settings)
         if not observed:
             return {"fitted": False, "expected_next_gain": None, "upper": None, "observations": 0}
         held = accumulation_curve(_credits(observed))
@@ -446,7 +487,7 @@ def open_search(initial_expectation: float = 1.0, score_resolution: float = 0.03
     def should_stop(fit_result: dict[str, Any], settings: dict[str, Any]) -> bool:
         return bool(fit_result["expected_next_gain"] < settings["score_resolution"])
 
-    return StopRule(OPEN_SEARCH_FORMULA, settings, fit, should_stop)
+    return StopRule(OPEN_SEARCH_FORMULA + _TIME_ONLY_WITH_A_LIMIT, settings, fit, should_stop)
 
 
 RULES: dict[str, Callable[..., StopRule]] = {
@@ -483,7 +524,7 @@ def _value(node: ast.AST, constants: Mapping[str, Any]) -> Any:
 
 def bound_rule(text: Any) -> tuple[str, StopRule, str] | None:
     """The ready rule a ``yield_estimator.py`` binds, read from its text: ``(its name, the rule, the line that imports
-    it)``, or None when the text imports no rule from this module. The rule is built with the numbers the file gives
+    it)``, or None when the text imports no rule from this module (GPAL's, the library's or the Episode's own copy). The rule is built with the numbers the file gives
     it where they are constants; where they are not, with the rule's own (its FORMULA and the names of its SETTINGS
     are the same whatever the numbers)."""
 
@@ -495,7 +536,7 @@ def bound_rule(text: Any) -> tuple[str, StopRule, str] | None:
         return None
     imported: dict[str, tuple[str, int]] = {}
     for node in tree.body:
-        if isinstance(node, ast.ImportFrom) and node.module == MODULE:
+        if isinstance(node, ast.ImportFrom) and _imports_the_rules(node):
             for alias in node.names:
                 if alias.name in RULES:
                     imported[alias.asname or alias.name] = (alias.name, node.lineno)

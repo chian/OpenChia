@@ -38,7 +38,7 @@ from typing import Any
 
 from .terminal_command import acting_in
 from .episode_folder_static import static_reading_of_file
-from method_loop.episode_folder_run import supplied
+from episode_runtime.episode_folder_run import supplied
 
 # The most lines one read answers with when the call names no number; a longer file is read in parts.
 LINES_AT_ONCE = 400

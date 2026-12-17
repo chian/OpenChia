@@ -14,7 +14,7 @@ from gpal.episodic_workflow.episode_support.information_flow import HOPS, STOPS,
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
 from gpal.episodic_workflow.episode_support.scripted_goes import scripted_goes
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
-from method_loop.episode_folder import loaded
+from episode_runtime.episode_folder import loaded
 
 SUMMARY_FILE, REPORT_FILE, TASK_FILE = "messages/internal_summary.py", "messages/final_to_parent.py", "task.py"
 

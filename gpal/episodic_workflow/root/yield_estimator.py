@@ -11,7 +11,7 @@ the record the stop rule reads holds whole outcomes, and it is worked out of
 them through ``internal_summary.established_by_go``.
 
 Each measure has its own estimator: the library's completion estimator
-(``numeric_control_library.completion``), bound as the designing Episode binds
+(``gpal.episodic_workflow.episode_support.completion``), bound as the designing Episode binds
 it, on the measure's established, from 0, with target 1. Every registered go
 is an observation of the signed change in established it made, a zero
 included, at the real time it ended. That time is read from the seconds the
@@ -21,8 +21,8 @@ through it. So a pause of a run that was cut off and continued never counts, a
 child's run counts as the time it took, and the latest go's end is known. A go
 on which nothing could happen (its request refused before it reached the
 model, a choice that could not be used, a view too long to send) names no
-choice: it is no observation and is left out of everything, its seconds too,
-so the fit is exactly what it would be without it. The estimator reads time in
+choice: it is a go that added nothing, counted as a zero with its seconds,
+like every other go that added nothing. The estimator reads time in
 the mean real time of one observation over the history, never in the length of
 the first go. A forecast that is not known (a record whose goes hold no
 seconds, a fit that cannot be made) is never a stop.
@@ -51,7 +51,7 @@ entering of their task scores) has its own record, for steering only: its
 goes, how many added credit, what they added to the credit (credit after less
 before, a zero included), what they added to each measure's established, and
 what one more is expected to add, by the accumulation formula of the library
-(``numeric_control_library.accumulation``) on that record with what was left
+(``gpal.episodic_workflow.episode_support.accumulation``) on that record with what was left
 to earn before each of its goes. A way that keeps earning nothing loses what it
 is expected to add. Every way starts from the same starting value, ``first_share``
 of what is left to earn, which its own goes then move: a way never tried is
@@ -121,8 +121,8 @@ import math
 from fractions import Fraction
 from typing import Any, Collection, Mapping, Sequence
 
-from numeric_control_library.accumulation import accumulation_curve
-from numeric_control_library.completion import (
+from gpal.episodic_workflow.episode_support.accumulation import accumulation_curve
+from gpal.episodic_workflow.episode_support.completion import (
     MEAN_SPAN,
     PROGRESS_TIME_VERSION,
     STATUS_NORMAL,
@@ -138,9 +138,9 @@ FORMULA = (
     "that move the measure (observed ones for a measure a truth names, otherwise calculated ones), of progress * "
     "weight, where progress = (value - without_work) / (target - without_work), held between 0 and 1, and weight is "
     "the row's certainty as its test stated it times the share of the requirements named its entry shows met. Every "
-    "go whose outcome names a choice is registered; one that names none (its request refused, its choice unusable, "
-    "its view too long) is left out of everything, its seconds too. For each measure the fit is the library's "
-    "completion estimate (numeric_control_library.completion.estimate_bounded_credit_yield) with initial credit 0, "
+    "go is registered; one whose outcome names no choice (its request refused, its choice unusable, "
+    "its view too long) is a go that added nothing, counted as a zero with its seconds. For each measure the fit is the library's "
+    "completion estimate (gpal.episodic_workflow.episode_support.completion.estimate_bounded_credit_yield) with initial credit 0, "
     "target 1 and time_unit mean_receipt_span; each registered go is observed with its signed change in e, and with a "
     "receipt at the sum of the seconds the record's entries hold for the registered goes through it, the run starting "
     "at 0 (receipts not known when any registered go holds no seconds). The estimator forecasts the next go's change "
@@ -158,7 +158,7 @@ FORMULA = (
     "every carry_out and enter go) is read from its own registered goes: gains g_i = credit_after - credit_before, "
     "L_i what was left to earn before each (credit.most of the measures, 1 while none is named, less credit_before, "
     "never below 0) and L_now what is left now; expected_gain is the accumulation formula of the library "
-    "(numeric_control_library.accumulation, whose starting value stands for one go) over the curve of the most the "
+    "(gpal.episodic_workflow.episode_support.accumulation, whose starting value stands for one go) over the curve of the most the "
     "running sum of the g_i has held, from 0, with the starting value first_share * L_1 standing for first_share_goes goes "
     "and each go counting as w_i goes by the real time it took (its seconds over the mean seconds of the registered "
     "by_hand goes that hold seconds; 1 where either is not known): "
@@ -190,14 +190,17 @@ SETTINGS: dict[str, Any] = {
     # from the literature were each told after 20 goes by hand that hand work had stopped paying, and each left it
     # for a design within 9 goes, three of them with an answer found; of the 19 recorded stretches of goes by hand
     # that ended in a first gain, 6 were of 20 goes or more, 2 of more than 30 and the longest of 46. With 2.6 a way
-    # that never gained is read as stopped paying after 50 goes. To be tuned.
-    "first_share_goes": 2.6,
+    # that never gained was read as stopped paying after 50 goes, and roots writing a report from the literature made
+    # 44 to 55 goes by hand that added nothing and then wrote it, so none ever had an Episode built. With 2.0 it is read
+    # as stopped paying after 38 goes: 18 over the 20 that was too early, and under where those roots wrote. To be
+    # tuned.
+    "first_share_goes": 2.0,
     # Steering only, never the stop: a way that is open, has had a go and whose last go added nothing is read as having
     # stopped paying once what one more go of it is expected to add is under this share of what one more go of the
     # best other open way is expected to add. A root went on by hand for 41 goes that added nothing, shown all the
     # while that hand work was expected to add 0.02 and a design 0.73. With a twentieth, hand work that never gained
-    # is read as stopped paying after more than 19 goes for each go ``first_share_goes`` stands for (20 with 1, 50
-    # with 2.6) while a way never tried still stands at its starting value. To be tuned.
+    # is read as stopped paying after more than 19 goes for each go ``first_share_goes`` stands for (20 with 1, 38
+    # with 2.0) while a way never tried still stands at its starting value. To be tuned.
     "stopped_paying_share": 0.05,
 }
 
@@ -278,11 +281,19 @@ def way_of(outcome: Mapping[str, Any]) -> str | None:
 
 
 def registered(outcome: Mapping[str, Any]) -> bool:
-    """Whether the go is registered, an observation: every go on which something could happen. A go on which nothing
-    could (its request refused before it reached the model, a choice that could not be used, a view too long to
-    send) names no choice, and is left out of everything, never a zero."""
+    """Whether the go named a choice. A go that names none (its request refused before it reached the model, a choice
+    that could not be used, a view too long to send) is still a go: it added nothing, and it is counted as a zero
+    like every other go that added nothing, its time too. However a go comes to nothing, it is a zero."""
 
     return outcome.get("choice") is not None
+
+
+def only_begun(outcome: Mapping[str, Any]) -> bool:
+    """Whether the entry is the go now begun, which the root's view adds to the record so that the time is read as of
+    now (``task_view.as_of_now``): its outcome holds nothing but when it began. It has not been made, so it is not
+    yet a go that added nothing; every go that was made is an observation."""
+
+    return set(outcome) <= {"at"}
 
 
 def by_hand(outcome: Mapping[str, Any]) -> bool:
@@ -498,7 +509,7 @@ def since_credit_rose(record: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     now = record[-1]["outcome"].get("at") if record else None
     since = 0.0 if rose is None else record[rose + 1]["outcome"].get("at") if rose + 1 < len(record) else None
     seconds = None if now is None or since is None else max(float(now) - float(since), 0.0)
-    return {"goes": sum(1 for entry in after if registered(entry["outcome"])), "seconds": seconds}
+    return {"goes": sum(1 for entry in after if not only_begun(entry["outcome"])), "seconds": seconds}
 
 
 def _uses_left(record: Sequence[Mapping[str, Any]], limits: list[dict[str, Any]], truths: list[dict[str, Any]]) -> dict[str, float | None]:
@@ -799,7 +810,8 @@ def fit(record: list[dict[str, Any]], settings: dict[str, Any], *, cannot_yet: C
     keyword, so the contract's call, with the record and the settings alone, stays as it is: there they are read from
     the record. The stop rule never reads whether a way has stopped paying."""
 
-    observed = [index for index, entry in enumerate(record) if registered(entry["outcome"])]
+    # Every go that was made is an observation: one that came to nothing is a zero.
+    observed = [index for index, entry in enumerate(record) if not only_begun(entry["outcome"])]
     lines, by_go = _measures(record, observed, settings)
     changes = dict(zip(observed, by_go))
     if cannot_yet is None:

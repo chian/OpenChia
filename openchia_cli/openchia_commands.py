@@ -1,471 +1,406 @@
-"""Table-driven OpenChia slash commands and compact status rendering."""
+"""What each slash command of the ``openchia`` interface does: one handler per row of ``commands.COMMAND_REGISTRY``.
+
+A handler is called as ``handler(cli, args)``, with ``cli`` the running shell and
+``args`` the words after the command. Every handler acts on an Episode: the open
+folder and its versions (through ``episode_runtime.version_tree``),
+a run and its record (through GPAL and ``episode_runtime.folder_runner``), or the
+library. None ends, stops or approves anything an Episode does.
+"""
 
 from __future__ import annotations
 
-import json
-from typing import Any
+import shlex
+from pathlib import Path
+from typing import Any, Callable
 
+from gpal import config as gpal_config
+from gpal.run import ROOT_FOLDER, recorded_run
+from episode_runtime.episode_folder import EpisodeFolderError
+from episode_runtime.folder_runner import RECORD
 
-ACTIVE_BUILD_STATES = frozenset({"starting", "continuing", "building", "refining", "validating", "cancel_requested"})
-ACTIVE_RUN_STATES = frozenset({"starting", "continuing", "running", "cancel_requested"})
-RESUMABLE_RUN_STATES = frozenset({"interrupted", "resource_limited", "cancelled", "cancelled_before_claim"})
-
-
-_HELP_TEXT = (
-    "OpenChia controls:\n"
-    "  /code [resume]    pause Target Workflow for a saved coding conversation\n"
-    "  /refiner          inspect live Refiner work or history; /refiner --help\n"
-    "  /episode          browse Architecture and Materialized Specification\n"
-    "  /episode edit     edit the mutable Workflow Architecture\n"
-    "  /episode diff     show stable changes in both Workspace views\n"
-    "  /duet             show the current design and approval state\n"
-    "  /queue [PROMPT|add PROMPT|list|edit N PROMPT|rm N|move A B|clear]\n"
-    "                    manage the foreground Duet's FIFO prompt queue\n"
-    "  /bg new PROMPT     start a separate background Duet\n"
-    "  /bg list           list background Duets open in this process\n"
-    "  /bg DUET_ID send TEXT   FIFO-queue a turn for that background Duet\n"
-    "  /bg DUET_ID episode [edit|diff] browse or edit its Workspace\n"
-    "  /bg DUET_ID status|approve|decline inspect or decide authority\n"
-    "  /bg DUET_ID build [status|continue] start, inspect or continue its build job\n"
-    "  /bg DUET_ID run [status|continue] run, inspect or continue its materialization\n"
-    "  /bg DUET_ID evidence [RUN_ID] inspect terminal evidence\n"
-    "  /bg DUET_ID logs [RUN_ID] inspect the terminal audit log\n"
-    "  /bg DUET_ID cancel|close cancel owned work or close its context\n"
-    "  /approve          approve the current Architecture or refinement\n"
-    "  /decline          reject the pending refinement and keep the baseline\n"
-    "  /build            start a fresh build → refine → validate job\n"
-    "  /build status     inspect the current build job\n"
-    "  /build continue [BUILD_REQUEST_ID] resume saved work; future refiner calls use current Duet settings\n"
-    "  /launch load FILE select project/model configuration for future launches\n"
-    "  /launch [status|calls] inspect selected settings and actual routing receipts\n"
-    "  /launch preview   resolve and display settings before launching (no model call)\n"
-    "  /launch approve HASH approve the exact reviewed launch configuration\n"
-    "  /launch apply PROPOSAL_ID FILE save Duet's proposal to your chosen launch file\n"
-    "                    add --replace to overwrite an invalid/old file without archiving it\n"
-    "  /launch show ID   inspect a recorded launch's full settings and provenance\n"
-    "  /launch reload    reread the selected file for future launches\n"
-    "  /launch reuse ID  reuse a recorded launch's resolved model settings\n"
-    "  /bg DUET_ID launch ... configure that background Duet independently\n"
-    "  /run              explicitly run the admitted materialization\n"
-    "  /run status       inspect the current Run state\n"
-    "  /run continue     continue the saved Target Workflow Run\n"
-    "  /run evidence [ID] inspect validated terminal Run evidence\n"
-    "  /logs [RUN_ID]    inspect a validated terminal Run audit log\n"
-    "  /stop             cancel every OpenChia-owned turn, build, and Run\n"
-    "  /help             show this complete command list\n"
-    "Canonical session controls:\n"
-    "  /model /reasoning /fast /status /context /history /save /title\n"
-    "  /compress /config /profile /statusbar /timestamps /focus /skin\n"
-    "  /indicator /verbose /usage /copy /paste /image /redraw /quit"
+from openchia_cli.cli_chat_error_copy import turn_failure_text
+from openchia_cli.cli_episode_turn_mixin import REPOSITORY, gpal_entry, run_environment
+from openchia_cli.commands import help_lines
+from openchia_cli.inspector.gpal_record import read_events, runs_of, top_run, version_lines
+from openchia_cli.openchia_episode_editor import (
+    copy_from_library,
+    diff_versions,
+    held_version,
+    latest_version,
+    library_entries,
+    library_shelves,
+    load_problems,
+    open_in_editor,
+    part_file,
+    parts_present,
+    save_human_version,
+    use_version,
 )
+from openchia_cli.tips import TIPS
+
+# What /setup names, and the GPAL setting each one is.
+SETTING_NAMES = {
+    "model_url": "GPAL_MODEL_URL",
+    "model_name": "GPAL_MODEL_NAME",
+    "effort": "GPAL_MODEL_EFFORT",
+    "token_command": "GPAL_MODEL_TOKEN_COMMAND",
+    "working_directory": "GPAL_WORKING_DIRECTORY",
+    "terminal": "GPAL_TERMINAL",
+}
 
 
-def _elapsed_text(seconds: object) -> str:
+class CommandError(ValueError):
+    """A command that cannot be carried out as typed; its words are shown to the human."""
+
+
+def _words(args: str) -> list[str]:
     try:
-        total = max(0, int(seconds))
-    except (TypeError, ValueError):
-        total = 0
-    minutes, remainder = divmod(total, 60)
-    hours, minutes = divmod(minutes, 60)
-    if hours:
-        return f"{hours}h {minutes}m"
-    if minutes:
-        return f"{minutes}m {remainder}s"
-    return f"{remainder}s"
+        return shlex.split(args)
+    except ValueError as exc:
+        raise CommandError(f"cannot read the arguments: {exc}") from exc
 
 
-def render_openchia_status(status: dict[str, Any] | None) -> str:
-    """Render the current authority and materialization heads in two lines."""
-
-    if not status:
-        return "Duet · describe the outcome you want\n/episode · /help"
-    architecture = status.get("episode_architecture") or {}
-    duet_state = str(status.get("state") or "designing")
-    if not architecture:
-        return f"Duet · {duet_state}\n/episode · /help"
-    revision = int(architecture.get("revision") or 0)
-    pending = architecture.get("pending_refinement")
-    if pending:
-        kind = str(pending.get("change_kind") or "refinement")
-        first = f"Architecture r{revision} · {kind} awaits human decision"
-        return first + "\n/episode · /approve · /decline"
-    build = status.get("build") or {}
-    build_state = str(build.get("state") or "not_started")
-    progress = build.get("progress") or {}
-    counts = progress.get("counts") or {}
-    run = status.get("run") or {}
-    run_state = str(run.get("state") or "not_started")
-    if build_state in ACTIVE_BUILD_STATES:
-        emitted = int(counts.get("episodes_emitted") or 0)
-        total = int(counts.get("episodes_total") or 0)
-        stage = str(progress.get("stage") or build_state)
-        model_wait = build.get("model_wait") or {}
-        wait_text = ""
-        if model_wait.get("active"):
-            elapsed = _elapsed_text(model_wait.get("elapsed_seconds"))
-            if model_wait.get("response_seen"):
-                wait_text = f"reply {elapsed} ago"
-            else:
-                wait_text = f"wait {elapsed}"
-        return (
-            f"Architecture r{revision} · approved\n"
-            f"Build job · /stop"
-            f"{' · ' + wait_text if wait_text else ''}"
-            f" · {emitted}/{total} · {stage}"
-        )
-    if build_state == "verified":
-        if run_state in ACTIVE_RUN_STATES:
-            return (
-                f"Architecture r{revision} · approved\n"
-                f"Run · {run_state} · /run status · /stop"
-            )
-        if run_state in RESUMABLE_RUN_STATES:
-            return (
-                f"Architecture r{revision} · approved\n"
-                f"Run · {run_state} · /run status · /run continue"
-            )
-        if run_state in {"succeeded", "failed", "invalid", "blocked"}:
-            return (
-                f"Architecture r{revision} · approved\n"
-                f"Run · {run_state} · /run evidence · /logs"
-            )
-        if run_state in {"ownership_unknown", "host_error"}:
-            return (
-                f"Architecture r{revision} · approved\n"
-                f"Run · {run_state} · /run status"
-            )
-        return (
-            f"Architecture r{revision} · approved\n"
-            "Target Workflow verified · /episode · /run"
-        )
-    if build_state == "blocked":
-        deficits = int(counts.get("blocking_deficits") or 0)
-        return (
-            f"Architecture r{revision} · approved\n"
-            f"Build {build_state} · {deficits} deficits · /episode · /build"
-        )
-    if build_state in {"host_error", "cancelled", "unresolved", "yield_exhausted_unresolved", "unverified", "interrupted", "resource_limited", "invalid"}:
-        return (
-            f"Architecture r{revision} · approved\n"
-            f"Build {build_state} · /build status"
-        )
-    if duet_state == "awaiting_workflow_approval":
-        return f"Architecture r{revision} · ready\n/episode · /approve"
-    if duet_state == "sealed":
-        return f"Architecture r{revision} · approved\n/build · /episode"
-    deficit_count = len(architecture.get("validation_deficits") or ())
-    suffix = f" · {deficit_count} deficits" if deficit_count else ""
-    return f"Architecture r{revision} · {duet_state}{suffix}\n/episode"
+def _open_folder(cli) -> Path:
+    if cli.folder is None:
+        raise CommandError("no folder is open: /open <folder>")
+    return cli.folder
 
 
-class OpenChiaCommandMixin:
-    """Dispatch the OpenChia command vocabulary through one handler table."""
+def _number(word: str) -> int:
+    try:
+        return int(word.lstrip("v"))
+    except ValueError as exc:
+        raise CommandError(f"{word} is not a version number") from exc
 
-    _openchia_command_dispatch = {
-        "/help": "_handle_openchia_help",
-        "/refiner": "_handle_openchia_refiner",
-        "/code": "_handle_openchia_code",
-        "/bg": "_handle_openchia_background",
-        "/episode": "_handle_openchia_episode",
-        "/duet": "_handle_openchia_duet",
-        "/build": "_handle_openchia_build",
-        "/launch": "_handle_openchia_launch",
-        "/run": "_handle_openchia_run",
-        "/logs": "_handle_openchia_logs",
-        "/approve": "_handle_openchia_approve",
-        "/decline": "_handle_openchia_decline",
-        "/stop": "_handle_openchia_stop",
-    }
-    _run_command_dispatch = {
-        "": "_run_start",
-        "continue": "_run_continue",
-        "status": "_run_show_status",
-        "evidence": "_run_show_evidence",
-    }
 
-    @staticmethod
-    def _command_arguments(stripped: str) -> str:
-        _command, _separator, arguments = stripped.partition(" ")
-        return arguments.strip()
+def _path(word: str) -> Path:
+    return Path(word).expanduser().resolve()
 
-    def _handle_openchia_help(self, stripped: str) -> bool:
-        self._print_openchia(_HELP_TEXT)
-        return True
 
-    def _handle_openchia_refiner(self, stripped: str) -> bool:
-        from openchia_cli.refiner_command import open_from_cli
+# --- the folder ------------------------------------------------------------------------------------------------------
 
-        return open_from_cli(self, stripped)
 
-    def _handle_openchia_code(self, stripped: str) -> bool:
-        from openchia_cli.workflow_coding_command import open_from_cli
+def open_cmd(cli, args: str) -> None:
+    words = _words(args)
+    if len(words) != 1:
+        raise CommandError("/open <folder>")
+    folder = _path(words[0])
+    if not folder.is_dir():
+        raise CommandError(f"{folder} is not a folder")
+    cli.folder = folder
+    cli.viewing = held_version(folder) or latest_version(folder)
+    cli._say("episode", f"opened {folder}")
+    for part, files in parts_present(folder).items():
+        cli._say("dim", f"  {part}: {', '.join(files) or '(missing)'}")
+    for line in version_lines(folder):
+        cli._say("version", f"  {line}")
+    for problem in load_problems(folder):
+        cli._say("error", f"  does not load: {problem}")
+    cli._say("dim", "plain words now go to the designing Episode working on this folder")
 
-        return open_from_cli(self, stripped)
 
-    def _handle_openchia_background(self, stripped: str) -> bool:
-        return self._process_background_duet_command(stripped)
+def edit_cmd(cli, args: str) -> None:
+    folder = _open_folder(cli)
+    words = _words(args)
+    if len(words) != 1:
+        raise CommandError("/edit <part>: goal, task, credit, yield_estimator, settings, messages/<file>, episode")
+    try:
+        path = part_file(folder, words[0])
+    except ValueError as exc:
+        raise CommandError(str(exc)) from exc
+    cli._run_outside(lambda: open_in_editor(path))
+    held = held_version(folder)
+    if held is None:
+        cli._say("dim", f'{path.name} changed; /save "what changed" keeps it as a version')
 
-    def _handle_openchia_episode(self, stripped: str) -> bool:
+
+def save_cmd(cli, args: str) -> None:
+    folder = _open_folder(cli)
+    said = " ".join(_words(args))
+    if folder == ROOT_FOLDER.resolve() and cli.run_dir is not None:
+        held = recorded_run(cli.run_dir)
+        if held is not None and not held["ended"]:
+            question = turn_failure_text("root_changed") + " Save the root as a new version?"
+            if cli._ask_choice(question, {"s": "save", "c": "cancel"}) == "c":
+                cli._say("dim", "not saved; the folder keeps your edit")
+                return
+    try:
+        saved = save_human_version(folder, cli.viewing, said)
+    except ValueError as exc:
+        raise CommandError(str(exc)) from exc
+    cli.viewing = saved["version"]
+    kind = "new version" if saved["new"] else "the same files as version"
+    cli._say("version", f"{kind} {saved['version']} (from {saved['from']}): {saved['changed']}")
+
+
+def versions_cmd(cli, args: str) -> None:
+    folder = _open_folder(cli)
+    for line in version_lines(folder):
+        mark = "▸ " if cli.viewing is not None and line.startswith(f"v{cli.viewing} ") else "  "
+        cli._say("version", mark + line)
+    if held_version(folder) is None and cli.viewing is not None:
+        cli._say("dim", f"the folder holds changes not saved since version {cli.viewing}")
+
+
+def diff_cmd(cli, args: str) -> None:
+    folder = _open_folder(cli)
+    numbers = [_number(word) for word in _words(args)]
+    if len(numbers) > 2:
+        raise CommandError("/diff [a] [b]")
+    a = numbers[0] if numbers else cli.viewing
+    b = numbers[1] if len(numbers) == 2 else None
+    try:
+        lines = diff_versions(folder, a, b)
+    except LookupError as exc:
+        raise CommandError(str(exc)) from exc
+    for line in lines:
+        style = "added" if line.startswith("+") else "removed" if line.startswith("-") else "dim"
+        cli._say(style, line)
+
+
+def use_cmd(cli, args: str) -> None:
+    folder = _open_folder(cli)
+    words = _words(args)
+    if len(words) != 1:
+        raise CommandError("/use <n>")
+    try:
+        used = use_version(folder, _number(words[0]), cli.viewing)
+    except LookupError as exc:
+        raise CommandError(str(exc)) from exc
+    if used["kept"] is not None:
+        cli._say("version", f"unsaved changes kept first as version {used['kept']['version']}")
+    cli.viewing = used["version"]
+    cli._say("version", f"the folder now holds version {used['version']} ({len(used['written'])} files written, "
+                        f"{len(used['removed'])} taken away)")
+
+
+def test_cmd(cli, args: str) -> None:
+    folder = _open_folder(cli)
+    level = args.strip() or None
+    test = gpal_entry("gpal.run", "test_version")
+    if test is None:
+        cli._say("error", turn_failure_text("no_test_entry"))
+        found = load_problems(folder)
+        cli._say("dim" if not found else "error", "the folder loads" if not found else "\n".join(found))
+        return
+    if held_version(folder) is None:
+        raise CommandError('the folder holds changes not saved; /save "what changed" first, so the results attach to a version')
+    for line in test(folder, held_version(folder), level):
+        cli._say("dim", str(line))
+
+
+# --- the Episodes at work --------------------------------------------------------------------------------------------
+
+
+def design_cmd(cli, args: str) -> None:
+    _open_folder(cli)
+    if not args.strip():
+        raise CommandError("/design <words>: the words are the designing Episode's message")
+    cli._start_design(args.strip())
+
+
+def run_cmd(cli, args: str) -> None:
+    words = _words(args)
+    if len(words) not in (1, 2):
+        raise CommandError("/run <task-file> [dir]")
+    task = _path(words[0])
+    if not task.is_file():
+        raise CommandError(f"{task} is not a file")
+    out = _path(words[1]) if len(words) == 2 else None
+    if out is not None and not out.is_relative_to(REPOSITORY):
+        raise CommandError(f"a run directory must be inside the repository ({REPOSITORY}): run records are kept there")
+    cli._start_task_run(task.read_text(encoding="utf-8"), out)
+
+
+def continue_cmd(cli, args: str) -> None:
+    words = _words(args)
+    run_dir = _path(words[0]) if words else cli.run_dir
+    if run_dir is None:
+        raise CommandError("/continue <dir>")
+    cli._continue_run(run_dir)
+
+
+def watch_cmd(cli, args: str) -> None:
+    words = _words(args)
+    if len(words) != 1:
+        raise CommandError("/watch <dir>")
+    run_dir = _path(words[0])
+    if not (run_dir / RECORD).is_file():
+        raise CommandError(f"{run_dir} holds no {RECORD}")
+    cli._follow(run_dir)
+
+
+def record_cmd(cli, args: str) -> None:
+    if cli.run_dir is None:
+        raise CommandError("no run is followed: /watch <dir> or /resume")
+    events, _ = read_events(cli.run_dir / RECORD)
+    runs = runs_of(events)
+    wanted = args.strip()
+    chosen = [run for run in runs.values() if wanted in (run.path, run.name)] if wanted else [top_run(runs)]
+    chosen = [run for run in chosen if run is not None]
+    if not chosen:
+        names = sorted({run.path for run in runs.values()})
+        raise CommandError(f"the record holds no run of {wanted or 'a root'}; it holds {', '.join(names) or 'none'}")
+    for run in chosen:
+        for style, text in run.lines:
+            cli._say(style, text)
+
+
+# --- the library -----------------------------------------------------------------------------------------------------
+
+
+def library_cmd(cli, args: str) -> None:
+    shelf = args.strip()
+    try:
+        lines = library_entries(shelf) if shelf else [f"{name}/" for name in library_shelves()]
+    except ValueError as exc:
+        raise CommandError(str(exc)) from exc
+    for line in lines:
+        cli._say("dim", line)
+
+
+def copy_cmd(cli, args: str) -> None:
+    folder = _open_folder(cli)
+    words = _words(args)
+    if len(words) not in (1, 3) or (len(words) == 3 and words[1] != "as"):
+        raise CommandError("/copy <shelf/entry> [as <path>]")
+    try:
+        written = copy_from_library(words[0], folder, words[2] if len(words) == 3 else None)
+    except ValueError as exc:
+        raise CommandError(str(exc)) from exc
+    saved = save_human_version(folder, cli.viewing, f"copied {words[0]} from the library to {written.relative_to(folder)}")
+    cli.viewing = saved["version"]
+    cli._say("version", f"copied to {written}; saved as version {saved['version']}")
+
+
+# --- sessions and set-up ---------------------------------------------------------------------------------------------
+
+
+def _sessions(runs_dir: Path) -> list[tuple[Path, dict[str, Any] | None, str | None]]:
+    """Each run directory under ``runs_dir``, newest first, with what its record holds or why it cannot be read."""
+
+    if not runs_dir.is_dir():
+        return []
+    found = []
+    for place in sorted((p for p in runs_dir.iterdir() if (p / RECORD).is_file()), reverse=True):
         try:
-            return self._process_episode_command(stripped)
-        except Exception as exc:
-            self._print_openchia(f"Episode Workspace unavailable: {exc}")
-            return True
+            found.append((place, recorded_run(place), None))
+        except (gpal_config.ConfigError, EpisodeFolderError) as refused:
+            found.append((place, None, str(refused)))
+    return found
 
-    def _process_episode_command(self, stripped: str) -> bool:
-        remainder = stripped[len("/episode") :].strip()
-        if not remainder:
-            self._open_episode_workspace()
-            return True
-        action, _, arguments = remainder.partition(" ")
-        action = action.lower()
-        if arguments:
-            raise ValueError("Usage: /episode [edit|diff]")
-        if action == "diff":
-            self._show_episode_changes()
-            return True
-        if action == "edit":
-            self._open_episode_workspace(edit_architecture=True)
-            return True
-        raise ValueError("Usage: /episode [edit|diff]")
 
-    def _handle_openchia_duet(self, stripped: str) -> bool:
-        if self._command_arguments(stripped):
-            self._print_openchia("Usage: /duet")
-            return True
-        self._ensure_openchia_host()
-        self._print_openchia(
-            render_openchia_status(self._status(refresh=True))
-        )
-        return True
+def resume_cmd(cli, args: str) -> None:
+    sessions = _sessions(cli._runs_dir())
+    word = args.strip()
+    if not word:
+        if not sessions:
+            cli._say("dim", f"no runs under {cli._runs_dir()}; /open <folder> picks up a folder and its versions")
+        for number, (place, held, refused) in enumerate(sessions, 1):
+            if refused:
+                cli._say("error", f"{number}. {place.name}: cannot be read: {refused}")
+                continue
+            state = "ended" if held and held["ended"] else "not ended"
+            task = (held or {}).get("task") or ""
+            cli._say("dim", f"{number}. {place.name} ({state}): {task.strip().splitlines()[0][:100] if task.strip() else ''}")
+        return
+    if word.isdigit() and 1 <= int(word) <= len(sessions):
+        place = sessions[int(word) - 1][0]
+    else:
+        place = _path(word)
+    if (place / RECORD).is_file():
+        cli._follow(place)
+        return
+    if place.is_dir():
+        open_cmd(cli, shlex.quote(str(place)))
+        return
+    raise CommandError(f"{word} is neither a listed session, a run directory nor a folder")
 
-    def _handle_openchia_build(self, stripped: str) -> bool:
-        parts = self._command_arguments(stripped).split()
-        action = parts[0].lower() if parts else ""
-        if len(parts) > (2 if action == "continue" else 1):
-            self._print_openchia("Usage: /build [status|continue [BUILD_REQUEST_ID]]")
-            return True
-        if action == "status":
-            try:
-                self._print_openchia(
-                    json.dumps(
-                        self._episode_host().build_status(),
-                        indent=2,
-                        ensure_ascii=False,
-                    )
-                )
-            except Exception as exc:
-                self._print_openchia(
-                    f"EpisodeBuilder status unavailable: {exc}"
-                )
-            return True
-        if action not in {"", "continue"}:
-            self._print_openchia("Usage: /build [status|continue [BUILD_REQUEST_ID]]")
-            return True
+
+def _saved_settings(cli) -> dict[str, Any]:
+    return dict(((cli.config.get("openchia") or {}).get("gpal") or {}))
+
+
+def _set_setting(cli, name: str, value: str) -> None:
+    cli.save_config_value(f"openchia.gpal.{name}", value)
+    cli._say("dim", f"{name} = {value}")
+
+
+def model_cmd(cli, args: str) -> None:
+    words = _words(args)
+    if not words:
+        env = run_environment(cli.config)
+        for name in ("GPAL_MODEL_URL", "GPAL_MODEL_NAME", "GPAL_MODEL_EFFORT"):
+            cli._say("dim", f"{name} = {env.get(name, '(not set)')}")
+        return
+    if len(words) not in (2, 3):
+        raise CommandError("/model <url> <name> [effort]")
+    for name, value in zip(("GPAL_MODEL_URL", "GPAL_MODEL_NAME", "GPAL_MODEL_EFFORT"), words):
+        _set_setting(cli, name, value)
+
+
+def setup_cmd(cli, args: str) -> None:
+    words = _words(args)
+    if not words:
+        saved, env = _saved_settings(cli), run_environment(cli.config)
+        for word, name in SETTING_NAMES.items():
+            where = "saved" if name in saved else "environment" if name in env else "not set"
+            cli._say("dim", f"{word} ({name}) = {env.get(name, '')} [{where}]")
+        cli._say("dim", "set one with /setup <name> <value>; /doctor checks them")
+        return
+    if len(words) != 2 or words[0] not in SETTING_NAMES:
+        raise CommandError(f"/setup <name> <value>; the names are {', '.join(SETTING_NAMES)}")
+    _set_setting(cli, SETTING_NAMES[words[0]], words[1])
+
+
+def doctor_cmd(cli, args: str) -> None:
+    env = run_environment(cli.config)
+    checks: list[tuple[str, Callable[[dict], Any]]] = [
+        ("model", gpal_config.transport_from),
+        ("terminal and working folder", gpal_config.terminal_from),
+        ("run settings", gpal_config.settings_from),
+    ]
+    for name, check in checks:
         try:
-            # A resumed Duet can start/continue a build before its next chat turn.
-            # The refiner still needs that Duet's own bound model configuration.
-            if not self._init_agent():
-                return True
-            build = (self._episode_host().continue_build(*parts[1:]) if action == "continue"
-                     else self._episode_host().start_build())
-            attempt = build.get("build_attempt_id") or "pending"
-            operation = "Build job continued" if action == "continue" else "EpisodeBuilder started fresh request"
-            self._print_openchia(
-                f"{operation} {build['build_request_id']} (attempt {attempt}). "
-                "Use /build status to inspect progress."
-            )
-        except Exception as exc:
-            self._print_openchia(f"EpisodeBuilder did not start: {exc}")
-        self._refresh_openchia()
-        return True
-
-    def _handle_openchia_launch(self, stripped: str) -> bool:
-        from openchia_cli.episode_launch_command import launch_command
-        try:
-            result = launch_command(self._episode_host(), self._command_arguments(stripped))
-            self._print_openchia(json.dumps(result, indent=2, ensure_ascii=False))
-        except Exception as exc:
-            self._print_openchia(f"Launch configuration: {exc}")
-        return True
-
-    def _run_start(self, parts: tuple[str, ...]) -> None:
-        if parts:
-            self._print_openchia("Usage: /run [status|continue|evidence [RUN_ID]]")
-            return
-        try:
-            run = self._episode_host().start_run()
-            self._print_openchia(
-                f"Run {run['run_id']} started from admitted build "
-                f"{run['build_receipt_id']}. Use /run status to inspect it."
-            )
-        except Exception as exc:
-            self._print_openchia(f"Run did not start: {exc}")
-        self._refresh_openchia()
-
-    def _run_continue(self, parts: tuple[str, ...]) -> None:
-        if len(parts) != 1:
-            self._print_openchia("Usage: /run continue")
-            return
-        try:
-            run = self._episode_host().continue_run()
-            self._print_openchia(
-                f"Continuation requested for saved Run {run['run_id']}. "
-                "Use /run status to inspect recovery and execution."
-            )
-        except Exception as exc:
-            self._print_openchia(f"Run continuation did not start: {exc}")
-        self._refresh_openchia()
-
-    def _run_show_status(self, parts: tuple[str, ...]) -> None:
-        if len(parts) != 1:
-            self._print_openchia("Usage: /run [status|continue|evidence [RUN_ID]]")
-            return
-        try:
-            status = self._episode_host().run_status()
-            self._print_openchia(
-                json.dumps(status, indent=2, ensure_ascii=False)
-            )
-        except Exception as exc:
-            self._print_openchia(f"Run status unavailable: {exc}")
-
-    def _run_show_evidence(self, parts: tuple[str, ...]) -> None:
-        if len(parts) > 2:
-            self._print_openchia("Usage: /run [status|continue|evidence [RUN_ID]]")
-            return
-        run_id = parts[1] if len(parts) == 2 else None
-        try:
-            evidence = self._episode_host().run_evidence(run_id)
-            if evidence is None:
-                self._print_openchia(
-                    "No validated terminal Run evidence is available."
-                )
-            else:
-                self._print_openchia(
-                    json.dumps(evidence, indent=2, ensure_ascii=False)
-                )
-        except Exception as exc:
-            self._print_openchia(f"Run evidence unavailable: {exc}")
-
-    def _handle_openchia_run(self, stripped: str) -> bool:
-        parts = tuple(self._command_arguments(stripped).split())
-        action = parts[0].lower() if parts else ""
-        handler_name = self._run_command_dispatch.get(action)
-        if handler_name is None:
-            self._print_openchia("Usage: /run [status|continue|evidence [RUN_ID]]")
-            return True
-        getattr(self, handler_name)(parts)
-        return True
-
-    def _handle_openchia_logs(self, stripped: str) -> bool:
-        run_id = self._command_arguments(stripped) or None
-        if run_id is not None and len(run_id.split()) != 1:
-            self._print_openchia("Usage: /logs [RUN_ID]")
-            return True
-        try:
-            audit_log = self._episode_host().run_audit_log(run_id)
-            if audit_log is None:
-                self._print_openchia(
-                    "No validated terminal Run audit log is available."
-                )
-            else:
-                self._print_openchia(
-                    json.dumps(audit_log, indent=2, ensure_ascii=False)
-                )
-        except Exception as exc:
-            self._print_openchia(f"Run audit log unavailable: {exc}")
-        return True
-
-    def _handle_openchia_approve(self, stripped: str) -> bool:
-        if self._command_arguments(stripped):
-            self._print_openchia("Usage: /approve")
-            return True
-        try:
-            receipt = self._episode_host().approve_current()
-            self._print_openchia(
-                f"Approved {receipt.kind} artifact "
-                f"{receipt.artifact_id.value} under approval "
-                f"{receipt.approval_id.value}."
-            )
-        except Exception as exc:
-            self._print_openchia(f"Approval not recorded: {exc}")
-        self._refresh_openchia()
-        return True
-
-    def _handle_openchia_decline(self, stripped: str) -> bool:
-        if self._command_arguments(stripped):
-            self._print_openchia("Usage: /decline")
-            return True
-        try:
-            self._episode_host().decline_current_refinement()
-            self._print_openchia(
-                "Declined the pending refinement; the approved baseline remains current."
-            )
-        except Exception as exc:
-            self._print_openchia(f"Refinement was not declined: {exc}")
-        self._refresh_openchia()
-        return True
-
-    def _handle_openchia_stop(self, stripped: str) -> bool:
-        if self._command_arguments(stripped):
-            self._print_openchia("Usage: /stop")
-            return True
-        from agent.interrupt_compat import request_hard_interrupt
-
-        cancellations = 0
-        if self._agent_running and self.agent is not None:
-            try:
-                request_hard_interrupt(self.agent)
-                cancellations += 1
-                self._print_openchia(
-                    "Foreground Duet turn cancellation requested."
-                )
-            except Exception as exc:
-                self._print_openchia(
-                    f"Foreground Duet turn cancellation failed: {exc}"
-                )
-        if self._openchia_host is not None:
-            try:
-                run_cancelled = self._openchia_host.cancel_run()
-            except Exception as exc:
-                run_cancelled = False
-                self._print_openchia(
-                    f"Run cancellation was not requested: {exc}"
-                )
-            try:
-                build_cancelled = self._openchia_host.cancel_build()
-            except Exception as exc:
-                build_cancelled = False
-                self._print_openchia(
-                    f"EpisodeBuilder cancellation was not requested: {exc}"
-                )
-            if run_cancelled:
-                cancellations += 1
-                self._print_openchia("Run cancellation requested.")
-            if build_cancelled:
-                cancellations += 1
-                self._print_openchia(
-                    "EpisodeBuilder cancellation requested."
-                )
-        cancellations += self._request_background_cancellation()
-        if not cancellations:
-            self._print_openchia("No OpenChia-owned work is active.")
-        self._refresh_openchia()
-        return True
-
-    def process_command(self, cmd: str) -> bool:
-        stripped = cmd.strip()
-        command = stripped.split(maxsplit=1)[0].lower() if stripped else ""
-        handler_name = self._openchia_command_dispatch.get(command)
-        if handler_name is not None:
-            return getattr(self, handler_name)(stripped)
-        if stripped.startswith("/") and not self._command_available(stripped):
-            self._print_openchia(
-                "That command is outside the OpenChia Duet/Episode surface. "
-                "Use /help for available controls."
-            )
-            return True
-        return super().process_command(cmd)
+            check(env)
+        except gpal_config.ConfigError as problem:
+            cli._say("error", f"✗ {name}: {problem}")
+        else:
+            cli._say("dim", f"✓ {name}")
+    cli._say("dim", f"runs are kept under {cli._runs_dir()}")
 
 
-__all__ = ["OpenChiaCommandMixin", "render_openchia_status"]
+def help_cmd(cli, args: str) -> None:
+    for line in help_lines():
+        cli._say("dim", line)
+    cli._say("dim", "")
+    for tip in TIPS:
+        cli._say("dim", f"· {tip}")
+
+
+def quit_cmd(cli, args: str) -> None:
+    cli.request_exit()
+
+
+HANDLERS: dict[str, Callable[[Any, str], None]] = {
+    "open": open_cmd,
+    "edit": edit_cmd,
+    "save": save_cmd,
+    "versions": versions_cmd,
+    "diff": diff_cmd,
+    "use": use_cmd,
+    "test": test_cmd,
+    "design": design_cmd,
+    "run": run_cmd,
+    "continue": continue_cmd,
+    "watch": watch_cmd,
+    "record": record_cmd,
+    "library": library_cmd,
+    "copy": copy_cmd,
+    "resume": resume_cmd,
+    "model": model_cmd,
+    "setup": setup_cmd,
+    "doctor": doctor_cmd,
+    "help": help_cmd,
+    "quit": quit_cmd,
+}

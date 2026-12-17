@@ -1,16 +1,18 @@
-"""Scoped transport boundary for reusable Episode model calls.
+"""The one boundary every model call crosses: a request goes in, text and a route receipt come out.
 
-The default transport is the existing host auxiliary client.  An isolated Run
-worker installs a process-local broker transport instead, so generated Episode
-code can request a model call without receiving provider credentials, network
-access, or a host runtime object.
+What stands behind the boundary is a ``ModelTransport``: a Responses endpoint
+(``responses_transport``), a provider's own wire format reached through its
+adapter (``adapter_transport``), or whatever a run or a test installs. The
+model is a swappable transport, never a design decision, so nothing here names
+a provider, and there is no default: a call made with no transport installed is
+a caller's mistake and says so.
 """
 
 from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Iterator, Mapping, Protocol, Sequence, runtime_checkable
 
@@ -21,16 +23,20 @@ REFUSED_REQUEST = "refused_request"
 
 
 class ModelCallFailed(RuntimeError):
-    """An API failure stops execution; it is not a rejected reasoning result.
+    """The model could not be reached or refused the request; not a rejected answer.
 
-    Only sanitized host diagnostics belong in the message and route. A nested
-    Run keeps its originating Run ID while the exception stops its parents.
+    Only sanitized diagnostics belong in the message and route: never a
+    credential, never the request's text.
     """
 
     def __init__(self, message: str, route: Mapping, *, run_id: str | None = None):
         super().__init__(message)
         self.route = dict(route)
         self.run_id = run_id
+
+
+class NoModelTransport(RuntimeError):
+    """A model call was made with no transport installed for it."""
 
 
 def _messages(value: object) -> tuple[Mapping[str, str], ...]:
@@ -56,53 +62,26 @@ def _messages(value: object) -> tuple[Mapping[str, str], ...]:
 class ModelTransportRequest:
     """Provider-neutral request crossing the one model transport boundary."""
 
-    task: str
     model_type: str
     messages: tuple[Mapping[str, str], ...]
-    temperature: float | None
-    max_tokens: int | None
-    timeout: float | None
-    reasoning_config: Mapping[str, object] | None
-    main_runtime: Mapping[str, Any] | None
+    temperature: float | None = None
+    max_tokens: int | None = None
+    timeout: float | None = None
+    # Who asks: set by ``model_call_scope`` around an Episode's ask, never by the asker's own payload.
     episode_local_id: str | None = None
     call_role: str | None = None
-    # Host-stamped invocation identity; never accepted from the worker payload.
     episode_path: tuple[tuple[str, str], ...] = ()
-    # What one answer looks like, as a JSON schema. It reaches a service only
-    # through a transport that reads it here: ResponsesTransport does, the host
-    # transport below and the scoped broker do not.
+    # What one answer looks like, as a JSON schema; a transport sends it to a service that takes one.
     answer_schema: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.task, str) or not self.task.strip():
-            raise ValueError("model transport task must be non-empty text")
         if not isinstance(self.model_type, str) or not self.model_type.strip() or "\x00" in self.model_type:
-            raise ValueError("model_type must name a launch slot")
+            raise ValueError("model_type must name a model slot")
         object.__setattr__(self, "messages", _messages(self.messages))
-        if self.reasoning_config is not None:
-            if not isinstance(self.reasoning_config, Mapping):
-                raise TypeError("reasoning_config must be a mapping or None")
-            object.__setattr__(
-                self,
-                "reasoning_config",
-                MappingProxyType(dict(self.reasoning_config)),
-            )
-        if self.main_runtime is not None:
-            if not isinstance(self.main_runtime, Mapping):
-                raise TypeError("main_runtime must be a mapping or None")
-            object.__setattr__(
-                self,
-                "main_runtime",
-                MappingProxyType(dict(self.main_runtime)),
-            )
         if self.answer_schema is not None:
             if not isinstance(self.answer_schema, Mapping):
                 raise TypeError("answer_schema must be a mapping or None")
-            object.__setattr__(
-                self,
-                "answer_schema",
-                MappingProxyType(dict(self.answer_schema)),
-            )
+            object.__setattr__(self, "answer_schema", MappingProxyType(dict(self.answer_schema)))
 
 
 @dataclass(frozen=True)
@@ -120,35 +99,23 @@ class ModelTransportResponse:
         object.__setattr__(
             self,
             "route",
-            MappingProxyType(
-                {
-                    str(name): str(value)
-                    for name, value in self.route.items()
-                    if value is not None
-                }
-            ),
+            MappingProxyType({str(name): str(value) for name, value in self.route.items() if value is not None}),
         )
 
 
 @runtime_checkable
 class ModelTransport(Protocol):
-    async def __call__(
-        self,
-        request: ModelTransportRequest,
-    ) -> ModelTransportResponse: ...
+    async def __call__(self, request: ModelTransportRequest) -> ModelTransportResponse: ...
 
 
-_SCOPED_TRANSPORT: ContextVar[ModelTransport | None] = ContextVar(
-    "openchia_model_transport",
-    default=None,
-)
+_SCOPED_TRANSPORT: ContextVar[ModelTransport | None] = ContextVar("openchia_model_transport", default=None)
 
 _CALL_IDENTITY: ContextVar[tuple[str, str] | None] = ContextVar("episode_model_call_identity", default=None)
 
 
 @contextmanager
 def model_call_scope(episode_local_id: str, role: str) -> Iterator[None]:
-    """Host-authored Builder call identity, independent of provider selection."""
+    """Stamp who asks on every request made inside, whatever transport carries it."""
     token = _CALL_IDENTITY.set((episode_local_id, role))
     try:
         yield
@@ -169,58 +136,27 @@ def model_transport_scope(transport: ModelTransport) -> Iterator[None]:
         _SCOPED_TRANSPORT.reset(token)
 
 
-async def _host_transport(
-    request: ModelTransportRequest,
-) -> ModelTransportResponse:
-    from agent.auxiliary_client import (
-        async_call_llm,
-        extract_content_or_reasoning,
-    )
-
-    route: dict[str, str] = {}
-    response = await async_call_llm(
-        task=request.task,
-        messages=[dict(item) for item in request.messages],
-        temperature=request.temperature,
-        max_tokens=request.max_tokens,
-        timeout=request.timeout,
-        main_runtime=(
-            None
-            if request.main_runtime is None
-            else dict(request.main_runtime)
-        ),
-        reasoning_config=(
-            None
-            if request.reasoning_config is None
-            else dict(request.reasoning_config)
-        ),
-        route_info=route,
-    )
-    return ModelTransportResponse(
-        text=extract_content_or_reasoning(response) or "",
-        route=route,
-    )
-
-
-async def call_model_transport(
-    request: ModelTransportRequest,
-) -> ModelTransportResponse:
-    """Route a request through the scoped broker or the normal host client."""
+async def call_model_transport(request: ModelTransportRequest) -> ModelTransportResponse:
+    """Send ``request`` through the transport installed by ``model_transport_scope``."""
 
     if not isinstance(request, ModelTransportRequest):
         raise TypeError("request must be a ModelTransportRequest")
+    transport = _SCOPED_TRANSPORT.get()
+    if transport is None:
+        raise NoModelTransport("no model transport is installed; wrap the call in model_transport_scope(<transport>)")
     identity = _CALL_IDENTITY.get()
     if identity is not None:
-        from dataclasses import replace
         request = replace(request, episode_local_id=identity[0], call_role=identity[1])
-    transport = _SCOPED_TRANSPORT.get()
-    return await (transport or _host_transport)(request)
+    return await transport(request)
 
 
 __all__ = [
+    "REFUSED_REQUEST",
+    "ModelCallFailed",
     "ModelTransport",
     "ModelTransportRequest",
     "ModelTransportResponse",
+    "NoModelTransport",
     "call_model_transport",
     "model_call_scope",
     "model_transport_scope",

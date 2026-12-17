@@ -33,7 +33,6 @@ class TestWebProviderABCs:
     """
 
 
-
     def test_search_only_provider_skips_extract(self):
         """Search-only providers don't have to implement extract()."""
         from agent.web_search_provider import WebSearchProvider
@@ -93,13 +92,6 @@ class TestPerCapabilityBackendSelection:
         # No search_backend or extract_backend set — both fall through
         assert web_tools._get_search_backend() == "keenable"
         assert web_tools._get_extract_backend() == "keenable"
-
-
-# ---------------------------------------------------------------------------
-# Config key presence in DEFAULT_CONFIG
-# ---------------------------------------------------------------------------
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -194,57 +186,6 @@ class TestUnconfiguredErrorEnvelopeParity:
         assert "Error searching web:" in result["error"]
         assert "FIRECRAWL_API_KEY" in result["error"]
         assert "results" not in result
-
-
-    def test_explicit_firecrawl_unconfigured_uses_firecrawl_keyless(self, monkeypatch):
-        """``web.backend: firecrawl`` with no creds routes through Firecrawl's
-        keyless cloud client (PR #50659 salvage) — a keyless ring peer must not
-        silently take over, and the request must hit api.firecrawl.dev.
-        """
-        from tools import web_tools
-        from plugins.web.firecrawl import provider as fc
-
-        self._clear_web_creds(monkeypatch)
-        monkeypatch.setattr(web_tools, "_firecrawl_client", None, raising=False)
-        monkeypatch.setattr(web_tools, "_firecrawl_client_config", None, raising=False)
-        monkeypatch.setattr(web_tools, "_ddgs_package_importable", lambda: False)
-        monkeypatch.setattr(web_tools, "_load_web_config", lambda: {"backend": "firecrawl"})
-        monkeypatch.setattr(fc, "_load_web_config", lambda: {"backend": "firecrawl"}, raising=False)
-        monkeypatch.setattr(web_tools, "_is_tool_gateway_ready", lambda: False)
-        monkeypatch.setattr(web_tools, "check_firecrawl_api_key", lambda: False)
-        # Developer machines may carry FIRECRAWL_* in ~/.hermes/.env — the
-        # config-aware lookup must see a truly keyless environment here.
-        monkeypatch.setattr(
-            "openchia_cli.config.get_env_value", lambda name: None, raising=True
-        )
-
-        calls = {}
-
-        class _FakeResponse:
-            status_code = 200
-
-            def raise_for_status(self):
-                return None
-
-            def json(self):
-                return {
-                    "success": True,
-                    "data": [
-                        {"url": "https://example.com", "title": "Example",
-                         "description": "desc"},
-                    ],
-                }
-
-        def _fake_post(url, **kwargs):
-            calls["url"] = url
-            return _FakeResponse()
-
-        monkeypatch.setattr(fc.httpx, "post", _fake_post)
-
-        result = json.loads(web_tools.web_search_tool("hello world", limit=3))
-        assert result.get("success") is True, result
-        assert calls["url"].startswith("https://api.firecrawl.dev"), calls
-        assert result["data"]["web"], result
 
 
 class TestDispatchersTriggerPluginDiscovery:
@@ -429,83 +370,3 @@ class TestDispatchersTriggerPluginDiscovery:
             assert web_search_registry.get_provider("brave-free") is not None
         finally:
             restore()
-
-
-class TestDisabledPluginDiagnostic:
-    """#40190 follow-up: when the configured web backend names a bundled
-    web plugin the user put in ``plugins.disabled``, the dispatcher must
-    tell the user to re-enable the plugin instead of the misleading
-    "No web extract provider configured. Set web.extract_backend to ..."
-    (they already set it correctly — the provider just isn't loaded).
-    """
-
-    def _clear_registry(self):
-        from agent import web_search_registry
-
-        with web_search_registry._lock:
-            original = dict(web_search_registry._providers)
-            web_search_registry._providers.clear()
-
-        def _restore():
-            with web_search_registry._lock:
-                web_search_registry._providers.clear()
-                web_search_registry._providers.update(original)
-
-        return _restore
-
-    class _FakeLoaded:
-        def __init__(self, enabled, error):
-            self.enabled = enabled
-            self.error = error
-
-    def _patch_manager(self, monkeypatch, plugins_map):
-        """Point ``get_plugin_manager()`` at a stub whose ``_plugins``
-        dict is ``plugins_map`` so ``_disabled_web_plugin_for`` sees the
-        simulated disabled/enabled state without touching real config."""
-        import openchia_cli.plugins as plugins_mod
-
-        class _StubMgr:
-            _plugins = plugins_map
-
-        monkeypatch.setattr(plugins_mod, "get_plugin_manager", lambda: _StubMgr())
-
-    def test_disabled_web_plugin_for_matches_by_key(self, monkeypatch):
-        from agent.web_search_registry import _disabled_web_plugin_for
-
-        self._patch_manager(monkeypatch, {
-            "web/firecrawl": self._FakeLoaded(False, "disabled via config"),
-            "web/ddgs": self._FakeLoaded(True, None),
-        })
-        assert _disabled_web_plugin_for("firecrawl") == "web/firecrawl"
-        # Enabled plugin is not a match
-        assert _disabled_web_plugin_for("ddgs") is None
-        # Unknown name is not a match
-        assert _disabled_web_plugin_for("nope") is None
-
-
-    def test_search_tool_reports_disabled_plugin(self, monkeypatch):
-        from tools import web_tools
-
-        restore = self._clear_registry()
-        try:
-            monkeypatch.setattr(web_tools, "_ensure_web_plugins_loaded", lambda: None)
-            monkeypatch.setattr(
-                web_tools, "_load_web_config",
-                lambda: {"search_backend": "firecrawl"},
-            )
-            import agent.web_search_registry as wsr
-            monkeypatch.setattr(
-                wsr, "_read_config_key",
-                lambda *path: "firecrawl" if path == ("web", "search_backend") else None,
-            )
-            self._patch_manager(monkeypatch, {
-                "web/firecrawl": self._FakeLoaded(False, "disabled via config"),
-            })
-            result = json.loads(web_tools.web_search_tool("hello", limit=1))
-            err = result["error"]
-            assert "disabled" in err
-            assert "web/firecrawl" in err
-            assert "No web search provider configured" not in err
-        finally:
-            restore()
-

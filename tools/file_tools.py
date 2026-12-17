@@ -21,7 +21,6 @@ from pathlib import Path
 from agent.file_safety import get_nt_namespace_error, get_read_block_error
 from agent.tool_result_classification import GUARDRAIL_REFUSAL_KEY
 from tools.binary_extensions import has_binary_extension
-from tools.skill_provenance import is_background_review
 from tools.file_operations import (
     ShellFileOperations, normalize_read_pagination, normalize_search_pagination)
 from tools.file_operations_common import DEFAULT_READ_LIMIT, count_conflict_blocks
@@ -37,7 +36,7 @@ from tools.file_tools_write_guards import (
 from tools.file_tools_read_tracking import (
     _bump_consecutive, _cap_read_tracker_data, _check_file_staleness, _check_not_found_cache,
     _file_metadata, _file_version,
-    _mark_full_write_baseline, _mark_verification_stale, _note_read_coverage, _patch_failure_lock,
+    _mark_full_write_baseline, _note_read_coverage, _patch_failure_lock,
     _patch_failure_tracker, _read_tracker, _read_tracker_lock, _record_not_found,
     _record_patch_failure, _reset_patch_failures, _task_data, _update_read_timestamp)
 
@@ -544,9 +543,7 @@ def _record_successful_read(task_data: dict, task_id: str, path: str, resolved_s
     contiguously through a file too big for one; a redacted page returned a
     non-round-trippable ``«redacted:…»`` sentinel, so it must not bless an
     overwrite that would persist the sentinel into a credential file). Then
-    OUTSIDE our lock (no nested locking): the cross-agent registry, and the
-    background-review read-mark (a FULL read of a skill file counts like
-    skill_view so a follow-up skill_manage(patch) is accepted).
+    OUTSIDE our lock (no nested locking): the cross-agent registry.
     """
     version = (snapshot or _file_version(resolved_str)) if version_before is not None else None
     stable = version is not None and version[:-1] == version_before == _file_metadata(resolved_str)
@@ -586,19 +583,6 @@ def _record_successful_read(task_data: dict, task_id: str, path: str, resolved_s
         file_state.record_read(task_id, resolved_str, partial=not complete)
     except Exception:
         logger.debug("file_state.record_read failed", exc_info=True)
-
-    if complete:
-        try:
-            # Background-review read-before-write guard integration (#61521): when the self-improvement
-            # review fork reads a skill file with read_file (now whitelisted dispatch-side), register the
-            # read the same way skill_view does, so a follow-up skill_manage(action='patch') on the loaded
-            # file is accepted. A partial read doesn't count — the guard requires the CURRENT full content
-            # to have been seen. No-op outside review forks (mark_background_review_skill_read gates on
-            # is_background_review).
-            from tools.skill_manager_guards import mark_background_review_skill_read
-            mark_background_review_skill_read(Path(resolved_str))
-        except Exception:
-            logger.debug("background-review read-mark failed", exc_info=True)
     return count
 
 
@@ -674,11 +658,9 @@ def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT, 
             # First unchanged read after a compaction boundary serves full content
             # (the summary may have dropped exact bytes); later ones get the stub.
             content_served_in_generation = dedup_key in task_data["dedup_generation_reads"]
-        # Same rule as skill_view: the review fork shares the parent's task_id and its
-        # read-before-write guard needs a real read, which the stub path never records (#95976).
         file_ops = _get_file_ops(task_id)
         version_before = _file_metadata(resolved_str) if _file_ops_uses_host_paths(file_ops) else None
-        if (cached_version is not None and not is_background_review()
+        if (cached_version is not None
                 and version_before == cached_version and content_served_in_generation):
             return _dedup_stub_or_block(task_data, dedup_key, path)
 
@@ -803,9 +785,8 @@ def _edit_warnings(paths: list[str], path_to_resolved: dict, task_id: str) -> li
 
 
 def _note_edited(task_id: str, paths: list[str], path_to_resolved: dict, session_id: str | None) -> None:
-    """Post-success bookkeeping: verification-stale marker, then per path refresh
-    the read stamp (no false staleness on the next edit) and record the write."""
-    _mark_verification_stale(task_id, [path_to_resolved.get(p) or p for p in paths], session_id=session_id)
+    """Post-success bookkeeping: per path refresh the read stamp (no false
+    staleness on the next edit) and record the write."""
     for p in paths:
         _update_read_timestamp(p, task_id)
         if path_to_resolved.get(p):
@@ -1185,14 +1166,9 @@ WRITE_FILE_SCHEMA = {
 
 PATCH_SCHEMA = {
     "name": "patch",
-    # BASE = replace-only (what nearly every model family was trained on).
-    # The V4A patch mode (mode + patch params, dual-mode description) is
-    # LAYERED ON dynamically for OpenAI-family mains only — V4A is the
-    # OpenAI apply_patch dialect their models emit natively; advertising
-    # it to everyone cost every other session ~148 tok/call
-    # (_patch_schema_overrides below). The handler accepts BOTH shapes
-    # from any model regardless (replay compat + strong models that know
-    # V4A anyway): mode defaults to 'replace' when omitted.
+    # Replace-only (what nearly every model family was trained on). The
+    # handler also accepts the V4A shape (mode + patch) from any model:
+    # mode defaults to 'replace' when omitted.
     "description": (
         "Targeted find-and-replace edits in files. Use this instead of sed/awk in terminal. "
         "Uses fuzzy matching (9 strategies) so minor whitespace/indentation differences won't break it. "
@@ -1222,62 +1198,11 @@ PATCH_SCHEMA = {
             # NOTE: handler still accepts `cross_profile` — see write_file's
             # NOTE (mirror-guard bypass only; unadvertised by design).
             # NOTE: handler still accepts `mode` + `patch` (V4A) from ANY
-            # model — the schema just doesn't advertise them off-family.
+            # model — the schema just doesn't advertise them.
         },
         "required": ["path", "old_string", "new_string"],
     },
 }
-
-
-# V4A layer, rendered only for OpenAI-family main models (see PATCH_SCHEMA
-# comment). Kept as data so the override composes it deterministically.
-_PATCH_V4A_DESCRIPTION = (
-    "Targeted find-and-replace edits in files. Use this instead of sed/awk in terminal. "
-    "Uses fuzzy matching (9 strategies) so minor whitespace/indentation differences won't break it. "
-    "Returns a unified diff. Auto-runs syntax checks after editing.\n\n"
-    "REPLACE MODE (mode='replace', default): find a unique string and replace it. "
-    "REQUIRED PARAMETERS: mode, path, old_string, new_string.\n"
-    "PATCH MODE (mode='patch'): apply V4A multi-file patches for bulk changes. "
-    "REQUIRED PARAMETERS: mode, patch."
-)
-
-_PATCH_V4A_PARAMS = {
-    "mode": {
-        "type": "string",
-        "enum": ["replace", "patch"],
-        "description": "Edit mode. 'replace' (default): requires path + old_string + new_string. 'patch': requires patch content only.",
-        "default": "replace",
-    },
-    "patch": {
-        "type": "string",
-        "description": "REQUIRED when mode='patch'. V4A format patch content. Format:\n*** Begin Patch\n*** Update File: path/to/file\n@@ context hint @@\n context line\n-removed line\n+added line\n*** End Patch",
-    },
-}
-
-
-def _is_openai_family_main() -> bool:
-    """Whether the active main provider/model is the OpenAI/codex family —
-    the population trained on the V4A apply_patch dialect.
-
-    Provider-family-coarse on purpose (no per-model training-diet table to
-    go stale): direct OpenAI providers always qualify; on aggregators
-    (openrouter/nous/azure...) the MODEL slug decides (gpt-*/o-series/
-    codex). Fail-closed to the universal replace-only schema.
-    """
-    try:
-        from agent.auxiliary_client import _read_main_model, _read_main_provider
-
-        provider = (_read_main_provider() or "").strip().lower()
-        model = (_read_main_model() or "").strip().lower()
-    except Exception:  # noqa: BLE001
-        return False
-    if provider in {"openai", "openai-chat", "openai-codex", "azure-openai", "codex"}:
-        return True
-    # Aggregators: the model slug carries the family.
-    slug = model.split("/", 1)[-1]
-    if slug.startswith(("gpt-", "gpt.", "chatgpt", "codex", "o1", "o3", "o4", "o5")):
-        return True
-    return "openai/" in model
 
 
 SEARCH_FILES_SCHEMA = {
@@ -1384,27 +1309,5 @@ def _read_file_schema_overrides():
 
 registry.register(name="read_file", toolset="file", schema=READ_FILE_SCHEMA, handler=_handle_read_file, check_fn=_check_file_reqs, emoji="📖", max_result_size_chars=100_000, dynamic_schema_overrides=_read_file_schema_overrides)
 registry.register(name="write_file", toolset="file", schema=WRITE_FILE_SCHEMA, handler=_handle_write_file, check_fn=_check_file_reqs, emoji="✍️", max_result_size_chars=100_000)
-def _patch_schema_overrides():
-    """Layer the V4A patch mode onto the base replace-only schema for
-    OpenAI-family mains (see PATCH_SCHEMA comment). Config/context probe
-    only — no I/O at schema-build time; compaction's tool refresh
-    (#97073) re-evaluates on model switches."""
-    try:
-        if not _is_openai_family_main():
-            return {}
-        params = {
-            "type": "object",
-            "properties": {
-                "mode": _PATCH_V4A_PARAMS["mode"],
-                **PATCH_SCHEMA["parameters"]["properties"],
-                "patch": _PATCH_V4A_PARAMS["patch"],
-            },
-            "required": ["mode"],
-        }
-        return {"description": _PATCH_V4A_DESCRIPTION, "parameters": params}
-    except Exception:  # noqa: BLE001
-        return {}
-
-
-registry.register(name="patch", toolset="file", schema=PATCH_SCHEMA, handler=_handle_patch, check_fn=_check_file_reqs, emoji="🔧", max_result_size_chars=100_000, dynamic_schema_overrides=_patch_schema_overrides)
+registry.register(name="patch", toolset="file", schema=PATCH_SCHEMA, handler=_handle_patch, check_fn=_check_file_reqs, emoji="🔧", max_result_size_chars=100_000)
 registry.register(name="search_files", toolset="file", schema=SEARCH_FILES_SCHEMA, handler=_handle_search_files, check_fn=_check_file_reqs, emoji="🔎", max_result_size_chars=100_000)

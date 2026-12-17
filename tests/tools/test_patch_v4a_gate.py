@@ -18,41 +18,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 import tools.file_tools as ft
 
 
-def _family(prov, model):
-    with patch("agent.auxiliary_client._read_main_provider", return_value=prov), \
-         patch("agent.auxiliary_client._read_main_model", return_value=model):
-        return ft._is_openai_family_main()
-
-
-def _override(prov, model):
-    with patch("agent.auxiliary_client._read_main_provider", return_value=prov), \
-         patch("agent.auxiliary_client._read_main_model", return_value=model):
-        return ft._patch_schema_overrides()
-
-
 class TestPatchV4AGate(unittest.TestCase):
-    def test_family_detector(self):
-        for prov, model, want in [
-            ("openai", "gpt-5.2", True),
-            ("openai-codex", "codex-large", True),
-            ("azure-openai", "deploy-x", True),
-            ("openrouter", "openai/gpt-5.2", True),
-            ("nous", "openai/o5-mini", True),
-            ("openrouter", "anthropic/claude-sonnet-4", False),
-            ("anthropic", "claude-fable-5", False),
-            ("nous", "hermes-4-405b", False),
-            ("", "", False),
-        ]:
-            self.assertEqual(_family(prov, model), want, (prov, model))
 
-
-    def test_openai_family_gets_v4a_layer(self):
-        o = _override("openai", "gpt-5.2")
-        self.assertIn("mode", o["parameters"]["properties"])
-        self.assertIn("patch", o["parameters"]["properties"])
-
-    def test_non_openai_gets_no_override(self):
-        self.assertEqual(_override("anthropic", "claude-fable-5"), {})
 
     def test_handler_accepts_both_shapes_regardless(self):
         """Wire compat: replace works without mode; V4A applies even from

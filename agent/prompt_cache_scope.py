@@ -43,9 +43,7 @@ def _agent_source(
     """The ``sessions.source`` this agent's conversation is recorded under.
 
     ``row_source``: the row's value if already read (``""`` = read, none; ``None`` = look it
-    up). Before the row lands, use the SAME resolver persistence uses, not ``agent.platform``:
-    they diverge under ``HERMES_SESSION_SOURCE`` and the declared scope is memoized at once,
-    so both sides of a ``/new`` would otherwise hash the same scope.
+    up). Before the row lands, the agent's ``platform``.
     """
     if row_source is None and session_id and session_db is not None:
         try:
@@ -56,17 +54,7 @@ def _agent_source(
         row_source = str(row.get("source") or "").strip() if row else ""
     if row_source:
         return row_source
-    platform = getattr(agent, "platform", None)
-    try:
-        # Lazy: run_agent imports this module.
-        from run_agent import _session_source_for_agent
-
-        source = str(_session_source_for_agent(platform) or "").strip()
-        if source:
-            return source
-    except Exception:
-        logger.debug("declared-scope source authority unavailable", exc_info=True)
-    return str(platform or "").strip()
+    return str(getattr(agent, "platform", None) or "").strip()
 
 
 def _conversation_generation(session_key: str, source: str, session_db: Any) -> str:

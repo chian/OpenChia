@@ -14,11 +14,10 @@ import pytest
 def upstage_profile():
     """Resolve the registered Upstage profile via the provider registry.
 
-    Importing ``model_tools`` triggers plugin discovery, which registers the
+    ``providers.get_provider_profile`` runs plugin discovery, which registers the
     Upstage profile. Going through ``get_provider_profile`` keeps the test
     honest about the actual registration path (name + alias resolution).
     """
-    import model_tools  # noqa: F401
     import providers
 
     profile = providers.get_provider_profile("upstage")

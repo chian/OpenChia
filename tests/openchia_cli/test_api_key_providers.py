@@ -4,22 +4,8 @@ import json
 
 import pytest
 
-from openchia_cli.auth import (
-    PROVIDER_REGISTRY,
-    resolve_provider,
-    get_api_key_provider_status,
-    resolve_api_key_provider_credentials,
-    AuthError,
-    KIMI_CODE_BASE_URL,
-    STEPFUN_STEP_PLAN_INTL_BASE_URL,
-    _resolve_kimi_base_url,
-)
+from openchia_cli.auth import resolve_provider, get_api_key_provider_status, resolve_api_key_provider_credentials, AuthError, KIMI_CODE_BASE_URL, STEPFUN_STEP_PLAN_INTL_BASE_URL, _resolve_kimi_base_url
 from openchia_cli.copilot_auth import _try_gh_cli_token
-
-
-# =============================================================================
-# Provider Registry tests
-# =============================================================================
 
 
 # =============================================================================
@@ -110,11 +96,6 @@ class TestResolveProvider:
 
     def test_alias_github_copilot(self):
         assert resolve_provider("github-copilot") == "copilot"
-
-
-    def test_alias_github_copilot_acp(self):
-        assert resolve_provider("github-copilot-acp") == "copilot-acp"
-        assert resolve_provider("copilot-acp-agent") == "copilot-acp"
 
 
     def test_alias_hf(self):
@@ -289,176 +270,6 @@ class TestRuntimeProviderResolution:
 
         assert result["provider"] == "copilot"
         assert result["api_mode"] == "codex_responses"
-
-    def test_runtime_copilot_acp_uses_process_runtime(self, monkeypatch):
-        monkeypatch.setattr("openchia_cli.auth.shutil.which", lambda command: f"/usr/local/bin/{command}")
-        monkeypatch.setenv("HERMES_COPILOT_ACP_ARGS", "--acp --stdio --debug")
-
-        from openchia_cli.runtime_provider import resolve_runtime_provider
-
-        result = resolve_runtime_provider(requested="copilot-acp")
-
-        assert result["provider"] == "copilot-acp"
-        assert result["api_mode"] == "chat_completions"
-        assert result["api_key"] == "copilot-acp"
-        assert result["base_url"] == "acp://copilot"
-        assert result["command"] == "/usr/local/bin/copilot"
-        assert result["args"] == ["--acp", "--stdio", "--debug"]
-
-
-# =============================================================================
-# _has_any_provider_configured tests
-# =============================================================================
-
-class TestHasAnyProviderConfigured:
-
-
-    def test_claude_code_creds_ignored_on_fresh_install(self, monkeypatch, tmp_path):
-        """Claude Code credentials should NOT skip the wizard when Hermes is unconfigured."""
-        from openchia_cli import config as config_module
-        hermes_home = tmp_path / ".hermes"
-        hermes_home.mkdir()
-        monkeypatch.setattr(config_module, "get_env_path", lambda: hermes_home / ".env")
-        monkeypatch.setattr(config_module, "get_hermes_home", lambda: hermes_home)
-        monkeypatch.setattr("openchia_cli.copilot_auth.resolve_copilot_token", lambda: ("", ""))
-        # Clear all provider env vars so earlier checks don't short-circuit
-        _all_vars = {"OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
-                      "ANTHROPIC_TOKEN", "OPENAI_BASE_URL"}
-        for pconfig in PROVIDER_REGISTRY.values():
-            if pconfig.auth_type == "api_key":
-                _all_vars.update(pconfig.api_key_env_vars)
-        for var in _all_vars:
-            monkeypatch.delenv(var, raising=False)
-        # Prevent gh-cli / copilot auth fallback from leaking in
-        monkeypatch.setattr("openchia_cli.auth.get_auth_status", lambda _pid: {})
-        # Simulate valid Claude Code credentials
-        monkeypatch.setattr(
-            "agent.anthropic_credentials.read_claude_code_credentials",
-            lambda: {"accessToken": "sk-ant-test", "refreshToken": "ref-tok"},
-        )
-        monkeypatch.setattr(
-            "agent.anthropic_credentials.is_claude_code_token_valid",
-            lambda creds: True,
-        )
-        from openchia_cli.main import _has_any_provider_configured
-        assert _has_any_provider_configured() is False
-
-    def test_config_provider_counts(self, monkeypatch, tmp_path):
-        """config.yaml with model.provider set should count as configured."""
-        import hermes_yaml as yaml
-        from openchia_cli import config as config_module
-        hermes_home = tmp_path / ".hermes"
-        hermes_home.mkdir()
-        config_file = hermes_home / "config.yaml"
-        config_file.write_text(yaml.safe_dump({
-            "model": {"default": "anthropic/claude-opus-4.6", "provider": "openrouter"},
-        }))
-        monkeypatch.setattr(config_module, "get_env_path", lambda: hermes_home / ".env")
-        monkeypatch.setattr(config_module, "get_hermes_home", lambda: hermes_home)
-        monkeypatch.setenv("HERMES_HOME", str(hermes_home))
-        # Clear all provider env vars
-        for var in ("OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
-                     "ANTHROPIC_TOKEN", "OPENAI_BASE_URL"):
-            monkeypatch.delenv(var, raising=False)
-        from openchia_cli.main import _has_any_provider_configured
-        assert _has_any_provider_configured() is True
-
-    @staticmethod
-    def _clear_provider_env(monkeypatch):
-        """Clear every provider env var so early checks can't short-circuit."""
-        _all_vars = {"OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
-                     "ANTHROPIC_TOKEN", "OPENAI_BASE_URL"}
-        for pconfig in PROVIDER_REGISTRY.values():
-            if pconfig.auth_type == "api_key":
-                _all_vars.update(pconfig.api_key_env_vars)
-        for var in _all_vars:
-            monkeypatch.delenv(var, raising=False)
-
-    def _setup_home(self, monkeypatch, tmp_path):
-        from openchia_cli import config as config_module
-        hermes_home = tmp_path / ".hermes"
-        hermes_home.mkdir()
-        monkeypatch.setattr(config_module, "get_env_path", lambda: hermes_home / ".env")
-        monkeypatch.setattr(config_module, "get_hermes_home", lambda: hermes_home)
-        monkeypatch.setenv("HERMES_HOME", str(hermes_home))
-        self._clear_provider_env(monkeypatch)
-        return hermes_home
-
-    def test_config_provider_skips_registry_sweep(self, monkeypatch, tmp_path):
-        """model.provider in config.yaml must short-circuit BEFORE the slow
-        provider-registry sweep (gh subprocess etc.) is ever invoked.
-
-        Regression test for the auth-first ordering: get_auth_status is
-        booby-trapped to fail loudly if the sweep runs. The sweep wraps its
-        loop in ``except Exception``, so we also record every call — any
-        recorded call proves the sweep ran even if the raise was swallowed.
-        """
-        import hermes_yaml as yaml
-        hermes_home = self._setup_home(monkeypatch, tmp_path)
-        (hermes_home / "config.yaml").write_text(yaml.safe_dump({
-            "model": {"default": "anthropic/claude-opus-4.6", "provider": "openrouter"},
-        }))
-        sweep_calls = []
-
-        def _trap(provider_id):
-            sweep_calls.append(provider_id)
-            raise AssertionError("sweep must be skipped")
-
-        monkeypatch.setattr("openchia_cli.auth.get_auth_status", _trap)
-        from openchia_cli.main import _has_any_provider_configured
-        assert _has_any_provider_configured() is True
-        assert sweep_calls == [], (
-            f"provider registry sweep ran before config short-circuit: {sweep_calls}"
-        )
-
-    def test_config_base_url_api_key_skips_registry_sweep(self, monkeypatch, tmp_path):
-        """Custom endpoint (base_url/api_key in config, no provider) must also
-        short-circuit before the registry sweep."""
-        import hermes_yaml as yaml
-        hermes_home = self._setup_home(monkeypatch, tmp_path)
-        (hermes_home / "config.yaml").write_text(yaml.safe_dump({
-            "model": {
-                "default": "local/custom-model",
-                "base_url": "http://localhost:8000/v1",
-                "api_key": "sk-local-test",
-            },
-        }))
-        sweep_calls = []
-
-        def _trap(provider_id):
-            sweep_calls.append(provider_id)
-            raise AssertionError("sweep must be skipped")
-
-        monkeypatch.setattr("openchia_cli.auth.get_auth_status", _trap)
-        from openchia_cli.main import _has_any_provider_configured
-        assert _has_any_provider_configured() is True
-        assert sweep_calls == [], (
-            f"provider registry sweep ran before config short-circuit: {sweep_calls}"
-        )
-
-    def test_auth_json_skips_registry_sweep(self, monkeypatch, tmp_path):
-        """auth.json with a logged-in active provider must short-circuit before
-        the registry sweep. get_auth_status may be called ONLY for the active
-        provider from auth.json — any other provider id means the sweep ran.
-        """
-        import json
-        hermes_home = self._setup_home(monkeypatch, tmp_path)
-        (hermes_home / "auth.json").write_text(json.dumps({
-            "active_provider": "nous",
-        }))
-        calls = []
-
-        def _guarded_status(provider_id):
-            calls.append(provider_id)
-            assert provider_id == "nous", "sweep must be skipped"
-            return {"logged_in": True}
-
-        monkeypatch.setattr("openchia_cli.auth.get_auth_status", _guarded_status)
-        from openchia_cli.main import _has_any_provider_configured
-        assert _has_any_provider_configured() is True
-        assert calls == ["nous"], (
-            f"provider registry sweep ran before auth.json short-circuit: {calls}"
-        )
 
 
 # =============================================================================
@@ -740,34 +551,6 @@ class TestNovitaProvider:
 
 
 # =============================================================================
-# MiniMax OAuth provider tests (added by feat/minimax-oauth-provider)
-# =============================================================================
-
-class TestMinimaxOAuthProvider:
-    """Tests for the minimax-oauth OAuth provider."""
-
-
-    def test_minimax_oauth_aux_model_registered(self):
-        # Aux model for the minimax-oauth provider now lives on the
-        # ProviderProfile (plugins/model-providers/minimax/__init__.py),
-        # not the legacy _API_KEY_PROVIDER_AUX_MODELS dict in
-        # agent/auxiliary_client.py. The profile layer is the source
-        # of truth; _get_aux_model_for_provider() reads from it first
-        # and only falls back to the dict when no profile is registered.
-        import model_tools  # noqa: F401  -- triggers plugin discovery
-        import providers
-
-        profile = providers.get_provider_profile("minimax-oauth")
-        assert profile is not None, "minimax-oauth provider profile must be registered"
-        assert profile.default_aux_model, (
-            "minimax-oauth profile must advertise a non-empty default_aux_model "
-            "so the auxiliary client (compression / vision / session-search) "
-            "doesn't fire the 'No auxiliary LLM provider configured' warning "
-            "for every minimax-oauth session."
-        )
-
-
-# =============================================================================
 # DeepInfra provider tests
 # =============================================================================
 # Registration / alias / env-var invariants are asserted in
@@ -965,36 +748,6 @@ class TestDeepInfraPricingFetcher:
         assert float(result["vendor/model-a"]["completion"]) == pytest.approx(0.3 / 1_000_000)
         assert "input_cache_read" in result["vendor/model-a"]
         assert "input_cache_read" not in result["vendor/model-b"]
-
-
-class TestDeepInfraProviderProfile:
-    """plugins/model-providers/deepinfra registration + aux resolution."""
-
-    def test_profile_registered_with_alias_and_aux(self):
-        from providers import get_provider_profile
-        from agent.auxiliary_client import _get_aux_model_for_provider
-        from openchia_cli.auth import resolve_provider
-        from openchia_cli.config import OPTIONAL_ENV_VARS
-        from openchia_cli.models import CANONICAL_PROVIDERS
-
-        profile = get_provider_profile("deepinfra")
-        assert profile is not None
-        assert profile.name == "deepinfra"
-        assert profile.auth_type == "api_key"
-        # Alias resolves to the same profile.
-        assert get_provider_profile("deep-infra") is profile
-        assert resolve_provider("deep-infra") == "deepinfra"
-        assert PROVIDER_REGISTRY["deepinfra"].inference_base_url == profile.base_url
-        assert any(entry.slug == "deepinfra" for entry in CANONICAL_PROVIDERS)
-        assert OPTIONAL_ENV_VARS["DEEPINFRA_API_KEY"]["password"] is True
-        assert OPTIONAL_ENV_VARS["DEEPINFRA_BASE_URL"]["password"] is False
-        # Aux model is resolved via the profile (not via the legacy
-        # _API_KEY_PROVIDER_AUX_MODELS_FALLBACK dict, which has no
-        # deepinfra entry).
-        assert _get_aux_model_for_provider("deepinfra")
-        # Fallback list intentionally empty — live catalog is the source
-        # of truth. Pin the shape only, not contents.
-        assert isinstance(profile.fallback_models, tuple)
 
 
 class TestRuntimeAlibabaRegionalAndTokenPlan:

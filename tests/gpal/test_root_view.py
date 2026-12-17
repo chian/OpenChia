@@ -619,6 +619,69 @@ def test_a_report_shown_shorter_still_tells_how_each_asked_piece_came_out(tmp_pa
     assert not any("saved_in" in line or "pieces found" in line for line in lines.values())
 
 
+# -- a folder commissioned again as it stands: what each time added, and what its reports said when nothing ---------
+
+REVISED = "Episode0011"
+NEVER_PRINTED = f"{outcome_words.NOT_LOOKED}: the check never printed its DONE: line"
+STILL_OPEN = {"what": "finish the list and check it", "why": f"{outcome_words.NOT_LOOKED}: the check has not printed its count yet"}
+
+
+def _again(child, at):
+    """A commission of ``child`` whose report says the same as every other one made with it."""
+
+    taken = {"found": {}, "not_settled": {PIECE: NEVER_PRINTED}, "needs": [STILL_OPEN], "rows": [], "written": []}
+    return {"choice": "run", "commissioned": [{"child": child, "request": SENT, "taken": taken}], "at": at, "started": 0.0}
+
+
+def _revision(at):
+    """A design of REVISED that revises EPISODE: the folder changed, under a name of its own."""
+
+    design = _design(0, REVISED)
+    [entry] = design["commissioned"]
+    return {**design, "commissioned": [{**entry, "request": {**entry["request"], "revise": EPISODE}}], "at": at, "started": 0.0}
+
+
+def _episodes_after(outcomes, tmp_path):
+    summary = internal_summary({"task": TASK}, outcomes)
+    return summary, _standing(root_view.view(summary, Children(tmp_path), 10.0 * len(outcomes), TEXT_CHARS, tmp_path / "saved").under(None))["episodes"]
+
+
+def test_a_folder_commissioned_again_as_it_stands_says_each_time_what_it_added_and_once_with_its_count_each_line_said_when_nothing(tmp_path):
+    outcomes = [*_long_run(8), *(_again(EPISODE, 10.0 * go) for go in (9, 10, 11))]
+    summary, episodes = _episodes_after(outcomes, tmp_path)
+    stands = episodes[EPISODE][root_view.AS_IT_STANDS]
+    added = [root_tried.credit_added(summary, go) for go in (9, 10, 11)]
+    nothing = [go for go, gain in zip((9, 10, 11), added) if gain == 0]
+    assert len(nothing) >= 2
+
+    assert stands["added_each_time"] == added and len(added) == episodes[EPISODE]["runs"]
+    assert stands["added_nothing"]["times"] == len(nothing) and stands["added_nothing"]["goes"] == nothing
+    # Every line the reports said stands once, with how many of the commissions that added nothing said it.
+    lines = {each["line"]: each["times"] for each in stands["added_nothing"]["said"]}
+    assert lines == {f"{PIECE}: {NEVER_PRINTED}": len(nothing), f"{STILL_OPEN['what']}: {STILL_OPEN['why']}": len(nothing)}
+    # The design that sends it back holds it in "revise" and all of that in "went_wrong", each line said once.
+    send = episodes[EPISODE][root_view.SEND_BACK]
+    assert send["choice"] == "design" and send["revise"] == EPISODE
+    for line, times in lines.items():
+        assert send["went_wrong"].count(line) == 1 and f"({times}) {line}" in send["went_wrong"]
+
+
+def test_once_the_folder_is_changed_the_count_starts_again_and_a_folder_not_yet_commissioned_shows_neither(tmp_path):
+    before = [*_long_run(8), *(_again(EPISODE, 10.0 * go) for go in (9, 10))]
+    outcomes = [*before, _revision(110.0), _again(REVISED, 120.0)]
+    _, episodes = _episodes_after(outcomes, tmp_path)
+    _, kept = _episodes_after(before, tmp_path)
+
+    # The old folder keeps what it was; the revision counts only its own commissions.
+    assert episodes[EPISODE][root_view.AS_IT_STANDS] == kept[EPISODE][root_view.AS_IT_STANDS]
+    revised = episodes[REVISED][root_view.AS_IT_STANDS]
+    assert revised["designed_at_go"] == len(before) + 1 and len(revised["added_each_time"]) == episodes[REVISED]["runs"] == 1
+    assert revised.get("added_nothing", {"times": 0})["times"] <= 1 < kept[EPISODE][root_view.AS_IT_STANDS]["added_nothing"]["times"]
+    # A folder not yet commissioned shows neither.
+    _, designed = _episodes_after([*before, _revision(110.0)], tmp_path)
+    assert root_view.AS_IT_STANDS not in designed[REVISED] and root_view.SEND_BACK not in designed[REVISED]
+
+
 # -- the last lines: what the yield estimator reads as no longer paying, and a run close to its end ---------------
 
 ANSWER_FILE = {"name": "answer_file", "quoted_from_task": HOURS}

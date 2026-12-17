@@ -29,7 +29,7 @@ from gpal.episodic_workflow.episode_support.tells_apart import (
     tells_apart,
 )
 from gpal.episodic_workflow.root.design_child.credit import scoring
-from method_loop.episode_folder import loaded
+from episode_runtime.episode_folder import loaded
 
 TASK, SUMMARY, REPORT = "task.py", "messages/internal_summary.py", "messages/final_to_parent.py"
 
@@ -544,12 +544,13 @@ def test_the_credit_of_a_folder_that_meets_the_pairs_is_higher_by_what_the_crite
 def _without_what_was_seen(monkeypatch):
     """The library with every line of what a test saw unreadable: each such line is made after the verdict, so a
     test made so must judge the same and show nothing it saw."""
-    from gpal.episodic_workflow.episode_support import criteria_tests, seen_lines, takes_in, tells_apart as pairs
+    from gpal.episodic_workflow.episode_support import criteria_tests, failures_reported, failures_said, results_kept, seen_lines, takes_in
+    from gpal.episodic_workflow.episode_support import tells_apart as pairs
 
     def unreadable(*args, **kwargs):
         raise ValueError("what was seen is not read here")
 
-    for module in (pairs, folder_tests, criteria_tests, takes_in):
+    for module in (pairs, folder_tests, criteria_tests, takes_in, failures_reported, results_kept, failures_said):
         for name in seen_lines.__all__:
             if callable(getattr(module, name, None)):
                 monkeypatch.setattr(module, name, unreadable)

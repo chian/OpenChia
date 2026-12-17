@@ -1,6 +1,6 @@
 """Web Search Provider Registry.
 
-Populated by plugins via :meth:`PluginContext.register_web_search_provider`;
+Populated with the bundled providers under ``plugins/web/`` by :func:`load_bundled_providers`;
 consumed by the ``web_search`` / ``web_extract`` wrappers in :mod:`tools.web_tools`.
 
 Active selection, in precedence order (the ``supports_search`` /
@@ -18,6 +18,7 @@ provider configured as ``web.extract_backend`` falls through):
 
 from __future__ import annotations
 
+import importlib
 import logging
 from typing import Optional
 
@@ -31,6 +32,52 @@ _registry: ProviderRegistry[WebSearchProvider] = ProviderRegistry(
     label="Web", provider_cls=WebSearchProvider, logger=logger,
 )
 _registry.export(globals())
+
+# Bundled web providers, loaded directly: (folder under plugins/web, provider class).
+_BUNDLED_PROVIDERS = (
+    ("brave_free", "BraveFreeWebSearchProvider"), ("ddgs", "DDGSWebSearchProvider"),
+    ("exa", "ExaWebSearchProvider"), ("firecrawl", "FirecrawlWebSearchProvider"),
+    ("keenable", "KeenableWebSearchProvider"), ("openai_native", "OpenAINativeWebSearchProvider"),
+    ("parallel", "ParallelWebSearchProvider"), ("perplexity", "PerplexityWebSearchProvider"),
+    ("searxng", "SearXNGWebSearchProvider"), ("tavily", "TavilyWebSearchProvider"),
+    ("xai", "XAIWebSearchProvider"),
+)
+_bundled_loaded = False
+
+
+def _bundled_names(vendor: str) -> set:
+    """Names that switch a bundled provider off in ``plugins.disabled``: ``web/<vendor>`` or ``web-<vendor>``."""
+    return {f"web/{vendor}", "web-" + vendor.replace("_", "-")}
+
+
+def _disabled_names() -> set:
+    """``plugins.disabled`` from config.yaml (empty on miss)."""
+    try:
+        from openchia_cli.config import load_config_readonly
+
+        listed = (load_config_readonly().get("plugins") or {}).get("disabled") or []
+    except Exception as exc:  # noqa: BLE001 — config layer optional
+        logger.debug("plugins.disabled read failed: %s", exc)
+        return set()
+    return {str(name).strip() for name in listed} if isinstance(listed, list) else set()
+
+
+def load_bundled_providers() -> None:
+    """Register every bundled web provider not named in ``plugins.disabled``, once per process. A
+    provider whose module fails to import is skipped with a warning; the rest still register."""
+    global _bundled_loaded
+    if _bundled_loaded:
+        return
+    _bundled_loaded = True
+    disabled = _disabled_names()
+    for vendor, class_name in _BUNDLED_PROVIDERS:
+        if _bundled_names(vendor) & disabled:
+            continue
+        try:
+            provider_cls = getattr(importlib.import_module(f"plugins.web.{vendor}.provider"), class_name)
+            _registry.register(provider_cls())
+        except Exception as exc:  # noqa: BLE001 — one broken provider must not hide the others
+            logger.warning("Web provider '%s' failed to load (skipped): %s", vendor, exc)
 
 def _read_config_key(*path: str) -> Optional[str]:
     """Resolve a dotted config key from ``config.yaml``. Returns None on miss."""
@@ -151,20 +198,14 @@ def _keyless_tier_enabled() -> bool:
 
 
 def _disabled_web_plugin_for(configured: Optional[str] = None, *, capability: Optional[str] = None) -> Optional[str]:
-    """Plugin key of a *disabled* bundled web plugin that would have provided
-    the configured backend (``web.<capability>_backend`` → ``web.backend``), or None.
+    """Key (``web/<vendor>``) of a bundled web provider switched off in ``plugins.disabled`` that would
+    have served the configured backend (``web.<capability>_backend`` → ``web.backend``), or None.
 
-    Lets the dispatcher say "re-enable web-firecrawl" instead of "No web extract
-    provider configured". Resolved from config.yaml rather than the resolved
-    backend because a disabled provider fails the availability gate and silently
-    drops to the default. Bundled web plugins live under ``web/<vendor>`` with
-    the provider name differing only by hyphen/underscore, so both are normalized.
-
-    When a user sets ``web.extract_backend: firecrawl`` (or the search equivalent) but also lists
-    ``web-firecrawl`` in ``plugins.disabled``, the provider never registers and the dispatcher would
-    otherwise emit a misleading "No web extract provider configured. Set web.extract_backend to ..." error —
-    even though the backend IS configured correctly. This helper detects that case so the dispatcher can
-    point the user at the actual cause (issue #40190 follow-up: pi314's disabled-plugin symptom).
+    Lets the dispatcher say "re-enable web/firecrawl" instead of a misleading "No web extract
+    provider configured" when the backend IS configured but its provider was never registered.
+    Resolved from config.yaml rather than the resolved backend because a disabled provider never
+    registers and the walk silently drops to the default. Provider names differ from folder names
+    only by hyphen/underscore, so both are normalized.
     """
     def _norm(s: str) -> str:
         return s.strip().lower().replace("-", "_")
@@ -175,18 +216,10 @@ def _disabled_web_plugin_for(configured: Optional[str] = None, *, capability: Op
         return None
 
     want = _norm(configured)
-    try:
-        from openchia_cli.plugins import get_plugin_manager
-
-        pm = get_plugin_manager()
-        for key, loaded in pm._plugins.items():
-            if (
-                isinstance(key, str) and key.startswith("web/") and not loaded.enabled
-                and loaded.error == "disabled via config" and _norm(key.split("/", 1)[1]) == want
-            ):
-                return key
-    except Exception as exc:  # noqa: BLE001 — diagnostics are best-effort
-        logger.debug("disabled-web-plugin lookup failed: %s", exc)
+    disabled = _disabled_names()
+    for vendor, _ in _BUNDLED_PROVIDERS:
+        if vendor == want and _bundled_names(vendor) & disabled:
+            return f"web/{vendor}"
     return None
 
 

@@ -28,7 +28,7 @@ So the tree survives the run that made it: whoever opens the same store later
 and everything learned of each.
 
 **Identity.** A version is identified by a hash of its files, made exactly as
-``method_loop.episode_folder.content_hash`` hashes a folder, but over every file
+``episode_runtime.episode_folder.content_hash`` hashes a folder, but over every file
 (``identity``). For a folder that holds no child Episode folder of its own that
 is the very hash a run's record carries as ``"folder"``, so a run in any record
 is tied to the version that ran with no bookkeeping. The settings file
@@ -60,8 +60,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
 from episode_runtime.folder_runner import RECORD, recorded_runs
-from method_loop.episode_folder import PARTS, EpisodeFolderError
-from method_loop.episode_folder_run import supplied
+from episode_runtime.episode_folder import PARTS, EpisodeFolderError
+from episode_runtime.episode_folder_run import supplied
 
 # Where the trees of the folders of one directory are kept, inside that directory.
 STORE = ".versions"
@@ -449,7 +449,7 @@ def run_evidence(
     goes: list[Mapping[str, Any]], ended_by: str | None, failed: str | None, source: str, run: str | None = None
 ) -> dict[str, Any]:
     """What a real run of a version showed, as evidence of it: how many goes it made, how it ended (its own stop,
-    the time it was given, a failure, or not ended), its credit at the start, the most it held and the last, and
+    the bound in seconds or in goes its commission gave it, a failure, or not ended), its credit at the start, the most it held and the last, and
     ``source``, who made the run. A run read from a record carries its id as "run" and as its "key", so reading it
     again, further on, stands in its place."""
 

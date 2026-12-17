@@ -18,26 +18,86 @@ both Episodes are described in `docs/openchia/episode_folder.md`.
 - `gpal/episodic_workflow/root/` is the root Episode's folder.
 - `root/design_child/` is the designing Episode's folder, which writes or revises
   one Episode folder.
-- `gpal/episodic_workflow/episode_support/` is GPAL's support: the reusable tools
-  Episodes bind by name (the single command, the file tools that read, write,
+- `gpal/episodic_workflow/episode_support/` is GPAL's support, private to GPAL and
+  not part of the lookup: GPAL's own copies of the reusable tools its Episodes
+  bind by name (the single command, the file tools that read, write,
   patch and search and hand back each Python edit tested, asking the model, the
   printed-number check, the statistical tests, the stand-in judge of a handed-in
   file (`judging`), the clock, the four words for how what was tried came out
-  (`outcome_words`), the lookup of example Episodes like the one being designed
-  (`example_lookup`, with a worked parent and child in `example_episodes/`), the
+  (`outcome_words`), the lookup of the library's example Episodes like the one
+  being designed (`example_lookup`, which reads `function_library/episodes/`), the
+  lookup of the library's lessons (`lesson_lookup`, which reads each type's
+  `lessons/` folder), the search of the library for what bears on a need
+  (`library_search`: a map of its folders, a ranking of the lessons that hold the
+  need's words by how rare each word is and how directly the example Episodes use
+  the thing, then a reading of the leading ones by the model, which says which fit
+  and sums them up; it imports no library file), the
   ready stop rules a built Episode binds in its `yield_estimator.py`
-  (`stop_rules`: `finite_target`, `bounded_quality` and `open_search`), what the
+  (`stop_rules`: `finite_target`, `bounded_quality` and `open_search`, fitting the
+  `completion` and `accumulation` formulas), what the
   library says of itself and when that is worth showing (`library_entries`), the
   tree of versions of a folder (`version_tree`), the checks of an Episode folder,
   the graders that judge one, and the tests of a folder built ahead of time
-  (among them `answers_shown`, `takes_in`, `tells_apart`, `seen_lines`, and the
+  (among them `answers_shown`, `takes_in`, `tells_apart`, `failures_reported`, `results_kept`,
+  `failures_said`, `seen_lines`, and the
   table of which test a change to which file triggers and what each needs in
   place). Nothing only one Episode uses goes in it.
 - `gpal/run.py`, `config.py`, `__main__.py`, `__init__.py` are the entry; it
   calls `episode_runtime.folder_runner.run_tree` on the root folder, or
-  `continue_tree` when DIR already holds that task's record.
-- Nothing else lives in `gpal/`. The loop, folder loading and message checks
-  live in `method_loop/`.
+  `continue_tree` when DIR already holds that task's record. `gpal/run.py` is
+  also the only GPAL module the `openchia` interface imports (the design entry
+  `design_folder` and the test-and-attach call `version_tested` among it); the
+  interface never imports `episode_support/`.
+- Nothing else lives in `gpal/`. The central code is two packages at the
+  repository root, organized as in `gene_annotation_episode`: `method_loop/` is
+  the loop itself (the Episode loop, its forms, the Episode type), and
+  `episode_runtime/` is the runner, apart from it: the folder runner GPAL and the
+  hand designs run on (folder loading, message checks, `folder_runner.py`, the
+  tree of versions of a folder) and the runner of Episodes declared as classes
+  (`runner.py` with its journal, store and services). `yield_control/` holds the
+  yield controllers the Episode type binds.
+
+**The library** is `function_library/` at the repository root, where both
+OpenChia and GPAL reach it: every shared function and example Episode GPAL has
+built, kept by type, for lookup reference and inspiration (`episodes/`,
+`yield_estimators/`, `credit_assignors/`, `commands/`, `file_tools/`,
+`model_asking/`, `printed_numbers/`, `statistical_tests/`, `judging/`,
+`outcome_words/`, `clock/`, `reports/`, `web_reading/`), and the
+working code of the gene annotation system, copied as it is (only import lines and
+what names a place differ from the originals, which `brought_from.json` records):
+its Episodes under `episodes/gene_annotation/` and its support library by its own
+groups (`grading/`, `forms/`, `readers/`, `records/`, `tools/`, `jobs/`,
+`acquisition/`, `calculations/`, `configuration/`, `findings/`, `instructions/`,
+`literature/`, `model_exchange/`) and the older modules they still import
+(`gene_annotation_episode/`). That system's method loop and runner are not in the
+library: the copied files import them as the originals do. Central code (the method
+loop, the runner, the tree of versions of a folder, `episode_runtime/version_tree.py`)
+is never a library entry. Those copies run on that system and are examples to
+read; the folders GPAL built are ready to copy and bind. The designing Episode reads
+it through the lookup; a built Episode gets its own copy of what it takes from it
+(a shared function into that Episode's support, an Episode file into its place in
+the folder). A library file is a standalone copy: it imports nothing from
+`gpal/`, and a helper it needs is in the library too.
+
+**Lessons** are a fixed part of the library's folders: what a designer is taught
+about a thing of the library is kept in the library beside it, never in GPAL's
+words. A function or class `<name>` of `function_library/<type>/<module>.py` has
+its lessons in `function_library/<type>/lessons/<module>/<name>/<topic>.py`, and
+an example Episode in `function_library/episodes/lessons/<its folder>/<topic>.py`
+(beside the Episode folders, since an Episode folder holds only its parts). A
+lesson file holds one literal, `LESSON = {...}` (`topic`, `use_when`, `files`,
+`says`, and optionally `shows` with `runs`, `when`, `with`, `seen_in`, `leads_to`); a lesson maps
+together every library file that is part of it (`seen_in`, each with what to look at
+there), the sets of different lessons may overlap, and a lesson says which lessons
+it leads to next (`leads_to`); the format is in
+`lesson_lookup`'s docstring. A lesson is written for each thing worth teaching, not
+for each function: similar files share one lesson that maps them all, and what
+differs between them is taught as a variation. Every file that is not a tool
+(`tools/` and the older modules in `gene_annotation_episode/`) and every registered
+example Episode is taught, by a lesson that lives with it or one that maps it
+(`tests/function_library/test_lessons.py`), so adding one to the library means
+adding or extending its lesson with it. GPAL names no library entry
+in its fixed words and reads nothing of the library at load.
 
 **An Episode** is found by its folder, and its children are folders. It owns its
 parts and can be tuned alone; Episodes share only reusable library tools, bound
@@ -60,10 +120,22 @@ by name in its `episode.py`:
   does every grader of an Episode folder; sheets are combined afterwards by a
   scoring sheet, in which an empty column erases nothing.
 - The model is a swappable transport, never a design decision.
-- No agent of anyone else's runs inside an Episode. GPAL uses no Hermes agent
-  and no Hermes concept; a single tool of that code may be wrapped in GPAL's own
-  library (`terminal_command`, `file_tools`) and is then called as one step of a
-  go. A tool that makes many model-chosen steps inside one call is never added
+- A tool and an Episode differ by iteration that is ours to control, and by
+  nothing else. A tool is anything that takes an input and gives back an output,
+  however complicated it is inside: a whole workflow of many steps and many
+  model calls is a tool. An Episode is work whose iteration is controlled: goes
+  chosen in the light of earlier goes, credit, and its own stop rule. Whether a
+  thing is a tool or an Episode is decided by whether there is value in
+  iterating on it, never by whether a model is inside. A tool is called as one
+  step of a go; it gets a child Episode of its own only when its results need
+  iterating on and summing up before the parent can use them.
+- Episodes pass three messages and no others: one down from a parent to a child
+  when the child starts, one from go to go inside an Episode, and one report up
+  when the child ends. A child never asks its parent anything, and Episodes
+  never converse.
+- GPAL uses no Hermes agent and no Hermes concept; a single tool of that code
+  may be wrapped in GPAL's own library (`terminal_command`, `file_tools`,
+  `web_reading`) and is then called as one step of a go
   (`tests/gpal/test_no_outside_agent.py`).
 - A benchmark's answers are kept from Episodes by an enforced sandbox around the
   whole run, never by instruction, and a run follows the rules of the benchmark
@@ -105,19 +177,31 @@ design.
 
 For tests, use the independent test environment in `CONTRIBUTING.md` (or Nix);
 PM activation's `PYTHONPATH` does not survive the test runner's environment scrub.
-`scripts/run_tests.sh` probes `.venv`, then `venv`, then `$HOME/.hermes/hermes-agent/venv`
-(worktrees sharing the main checkout's venv).
+`scripts/run_tests.sh` uses the activated checkout's test interpreter, activating the
+checkout when that environment is missing or stale; without an activation it honours an
+explicit `HERMES_PYTHON` that has pytest (for example `HERMES_PYTHON=.venv/bin/python`).
 
 ## Project Structure
 
 Counts shift constantly; the filesystem is canonical. Load-bearing entry points:
 
 ```
-hermes-agent/
-├── method_loop/          # generic Episode loop, nesting, identities, and routing
-├── numeric_control_library/ # credit, rarefaction, continuation, and composition
-├── scripts/              # run_tests.sh, release.py, ci/
-└── tests/                # Pytest suite (~39k tests / ~3.7k files, Sep 2026)
+OpenChia/
+├── gpal/                 # GPAL: entry, root Episode, designing Episode, GPAL's private support
+├── method_loop/          # the Episode loop, its forms and the Episode type
+├── episode_runtime/      # the runner, apart from the loop: folder contract, message checks, folder_runner.py, version_tree.py, and the runner of Episodes declared as classes
+├── yield_control/        # the yield controllers the Episode type binds
+├── function_library/     # reference shelves by type that a designer copies from
+├── llm_call_library/     # the model transport GPAL calls
+├── cli.py, openchia_cli/ # the openchia interface, its providers, and the config the wrapped tools read
+├── providers/            # model provider profiles the interface resolves to a transport
+├── plugins/              # bundled model-provider and web-search plugins, loaded by file
+├── agent/                # per-provider wire adapters and transports, and what the wrapped tools import
+├── tools/                # the Hermes tools GPAL wraps (terminal, file, web), approvals, and what they import
+├── pm/                   # dependency ownership and the test interpreter
+├── hermes_platform/      # machine facts and resource lookup
+├── scripts/              # run_tests.sh, run_tests_parallel.py, ci/
+└── tests/                # Pytest suite, placed to mirror the source tree
 ```
 
 ## Code Shape Rules
@@ -256,4 +340,5 @@ extract, not to regex around it.
 
 | Area | Read | Covers |
 |---|---|---|
-| Episode parent/child communication | `docs/openchia/episode_communication.md` | Parent-owned measurement/report contracts, synthesis, separate credit, and method-owned model-input delivery |
+| Episode parent/child communication | `docs/openchia/episode_communication.md` | A parent asks for what its next decision needs; the folder's `messages/` files, the message and report forms, and what each side is shown |
+| The `openchia` interface | `docs/openchia/openchia_interface.md` | Who the human talks with, the commands, the borrowed Hermes interface parts, how a human edit becomes a version, and what GPAL exposes to the interface |

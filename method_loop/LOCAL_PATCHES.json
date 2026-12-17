@@ -1,0 +1,117 @@
+{
+  "patch_id": "generic_loop_outcomes_forms",
+  "upstream_revision": "7576c096c39bc6af4225d2df6e10be81b189fc60",
+  "upstream_hashes_remain_in": "SOURCE.json",
+  "license": "Original MIT license retained unchanged in LICENSE.",
+  "purpose": "The ordinary Episode loop and controlled return boundary, reduced to what the one system Episode type (episode_runtime/episode_type.py) uses: asynchronous only, one Episode at a time, no pending, detached, suspended, redelivered or goal-revising work, and one end of an Episode (its controller's stop). Added: unit outcomes and updates in the trace, view and resume; the typed forms. The Episode type, journal, custody and every application behaviour live in episode_runtime and are not part of this library.",
+  "changes": [
+    {
+      "path": "episode.py",
+      "upstream_sha256": "1b5d37613b9e76530d5b6d207e4a7f0424a5cf60484bb3a7a8cef63fb8fd336d",
+      "local_sha256": "6715725ced7b044d34f140a994eb291f2e09c622a85c0650e05991d8bf912426",
+      "details": [
+        "Contribution, UnitRecord, UnitView and ResumeUnit carry the unit's outcome; a child unit's ResumeUnit and Contribution also carry its EpisodeUpdate, which EpisodeUpdate.as_record/from_record restore exactly, so EpisodeView.updates, child_reports and outcomes are the same after a resume.",
+        "Episode carries parent_input and records (a read-only reader supplied by the builder); EpisodeView exposes parent_input, outcomes, records, with_unit(outcome); Episode.view_of(record) gives the closed view.",
+        "ChildEpisodeUnit has one projection callback (ChildProjection: report, outcome, controller_input) instead of separate report and credit callbacks; the callback is called once per child.",
+        "JsonRecord (a closed JSON record) lives here.",
+        "Deleted: asynchronous-ownership machinery (DeferredUnit, PendingAction, ClosedChildUnit, start_async, allow_suspension, owned-child waiting, pending acquisition/observation/return bookkeeping, failed-source accounting hooks bind_execution_context, suspension_changed, record_execution_failure), report redelivery (ReportRedelivery, ReportDeliveryError, receive_failure, delivery_contract, delivery_failures), goal revision (GoalProposal, GoalPreview, GoalState, EpochMutation, next_epoch, goal_result, Context.transition), synchronous run, run_unit_async, resume_owned_accounting_async, leaves(), model_inputs.",
+        "_record_value raises for a value that is not JSON instead of returning its repr.",
+        "Deleted with archive.py: Episode.archive_record, EpisodeRecord.archived_record and archived(), the archived branch of EpisodeRecord.as_record, Episode._archive_completed_child; UnitRecord.child_result is a ClosedRecord.",
+        "Deleted: SourceEnd, END_SOURCE_FAILED, SOURCE_END_KINDS, SOURCE_END_REASONS and the end_reason field of EpisodeCompletion and EpisodeRecord, which only carried a SourceEnd kind.",
+        "Deleted: END_EXHAUSTED. An Episode ends in one way only: its controller's step for a completed unit says stop (END_YIELD_STOP; EPISODE_END_KINDS has that one value). A UnitSource always returns a unit; a source that returns None raises TypeError ('an Episode source must return a unit: only the controller ends an Episode'). Stopping belongs to the yield estimator alone."
+      ]
+    },
+    {
+      "path": "runtime.py",
+      "upstream_sha256": "634b0ee8b9cfe552d7ccd50b7b1757706ca3b78b5dae6416bf7c7014cca95a74",
+      "local_sha256": "f7260842fc0fdb8986cc260ef020ce7541a1b87658461a3a493c3f6cc60d4bf5",
+      "details": [
+        "A controller step needs only a boolean stop; transitioned/transition_scope, requests_transition and the optional observe_unit port are removed."
+      ]
+    },
+    {
+      "path": "communication.py",
+      "upstream_sha256": "357d4ee021d55b645318f296d1c86fab8c3100d7adf8a3f0f64eb5208c288005",
+      "local_sha256": "f1023808c548418031af1bc6ba4da2faaedb0bbd8630b905c726d58aee0aee18",
+      "details": [
+        "ParentModelInputError and ParentReport.validate_model_inputs removed (the model-input boundary they enforced is gone)."
+      ]
+    },
+    {
+      "path": "__init__.py",
+      "upstream_sha256": "15329d32cc2ae6160c2d292d6dd7f9f727b2a3a382e05eef51b45b7ccc3599a9",
+      "local_sha256": "d7fe1a84e55e70dded29cb9fea0ed5ecdd613490bd52862d30fd638a84082814",
+      "details": [
+        "Exports the typed forms, ChildProjection, EpisodeUpdate, EpisodeView, JsonRecord and ResumeUnit; no longer exports the deleted machinery (also exports the concrete episode contract of episode_type.py; v9: nor SourceEnd, END_SOURCE_FAILED, SOURCE_END_KINDS, SOURCE_END_REASONS; v10: nor END_EXHAUSTED)."
+      ]
+    },
+    {
+      "path": "binding.py",
+      "upstream_sha256": "b647c2304c4bae8c5dade5713fe04ea00bd2743f524e1de336c4c846320ca93e",
+      "local_sha256": "46074984da7fd719ad9ea04126f86e2c3ef8c437cb91dd3b0b0ce8f59e162f47",
+      "details": [
+        "EpisodeBindingDeclaration gains the optional role internal_summary (an EpisodeFunctionBinding): the summary an Episode's task sees before each unit, a function of its EpisodeView."
+      ]
+    },
+    {
+      "path": "episode_type.py",
+      "upstream_sha256": null,
+      "local_sha256": "01deb05a88281d8543718adad2588454e963d184a0779ab5ed3739a187427cea",
+      "details": [
+        "New: the concrete episode contract (EpisodeBinding, ChildCall, ChildMessage, ModelRequest, Rejected, ToolCall, SIGNATURES, SUPPLIED_BY_FILE, YIELD_CONTROLLERS, closing_credit, checked_members), moved from episode_runtime/episode_type.py by the owner's decision of 2026-11-20 so that the structure lives in method_loop and episode_runtime is the runner. Only its imports became relative to method_loop and its interface name now reads 'method_loop.episode_type.<role>'; nothing stored in a journal or run held the old string. It also imports yield_control. episode_runtime re-exports its names for the episodes until their imports are moved.",
+        "Outdated text left unchanged: SOURCE.json scope and this file's purpose and deleted_files still name episode_runtime/episode_type.py as the place of the Episode type; it is method_loop/episode_type.py.",
+        "Added (2026-11-21, owner's decision): credit.py supplies max_potential(summary, records, action_type, arguments, ctx) beside credit and task.py supplies offered_actions(summary, ctx) (episode_lacks_members otherwise); the constant UNBOUNDED (exported by method_loop) is what a max_potential returns, deliberately, for an action whose credit has no finite upper bound. The unit source asks for the max potential of every offered action after decide and again for the chosen action after action; max_potential is the episode's estimate; episode_runtime journals the offered max potentials, the chosen max potential and the rise (table max_potentials).",
+        "Added (2026-11-21, owner's decision): the fourth yield controller, yield_control.ForecastYieldController, is in YIELD_CONTROLLERS. When an Episode's controller state is a ForecastYieldState the unit source (a) gives the controller, in each unit's estimation_context['forecast'], the action type and its max_potential, the unit's measured seconds, the decision seconds and the max_potentials the next decision offers (computed from the summary after the unit), (b) adds one row per offered action to the decision's ModelRequest context under the key action_forecasts (action_type, max_potential, forecast_gain, expected_seconds; facts only), and (c) records the chosen action's forecast in the estimate ledger before the unit and its rise and seconds after it, through BoundEpisode.forecast_ledger (episode_runtime/forecast_ledger.py). The three older controllers are untouched; the design is docs/plan/designs/forecast_yield_controller.md.",
+        "Added (2026-11-21, owner's decision): the per-action gate of the forecast controller. After `action` has made a call and its max_potential is asked with its arguments, the chosen action's forecast row (yield_control.forecast_actions) is compared with its threshold (expected seconds x exchange rate); if not worth it the response is raised as `Rejected` ({'status': 'invalid', 'category': 'forecast', 'code': 'action_forecast_not_worth_its_cost', 'detail': {action_type, max_potential, forecast_gain, expected_seconds, threshold}}), so no unit is made and `decide` is called again with that feedback; an unknown forecast is not refused; episodes whose controller is not the forecast controller are not gated. The `action_forecasts` rows of the decision context gain `worth`.",
+        "Removed (2026-11-27, the owner: \"task.py is the decider. Period. Any separate check from anywhere else is a gate and invalid. ... The yield and cost are for INFORMING the agent in task.py.\"): the per-action gate of the entry above (_gate and its two calls in the unit source, the feedback action_forecast_not_worth_its_cost and choose_from). The forecast rows are still added to what the model is shown; after the task's action nothing prices or checks the choice. The optional member best_arguments stays: the row names the commission its numbers are of.",
+        "Removed (2026-11-27, the owner: \"After the model chooses, there is no more choosing to be done.\"): the class Rejected and the loop of the unit source that caught it and called decide again with the feedback. decide is now decide(summary, ctx) (SIGNATURES); action turns the model's answer into the step and the step runs; an answer that cannot be made into a step fails the run with its error.",
+        "Added (2026-11-27, the owner: \"a fix for a bad answer is different than a decision gate. that's merely a return for fix judge or a fixing LLM call. That is allowed as part of task.py (which should have an LLM call to make sure commands are valid).\"): FixRequest. action may return a FixRequest when the model's answer cannot be made into a command at all; the unit source makes that call and gives the answer to action again. It repairs the form of the same command and never judges the choice.",
+        "Removed (2026-11-27, the owner: \"Either we have a control or we do not. If you are gaming around it anyway, we might as well not have it\"): FixRequest and its loop in the unit source. With the model available to every function of an episode, a task's action asks for a valid form itself (model_exchange.validity_fix.valid_answer).",
+        "Added (2026-11-27, the owner: \"There should be no limit on who can use a model\" and \"Either we have a control or we do not. If you are gaming around it anyway, we might as well not have it\"): episode_model(), exported by method_loop and episode_runtime: the model of the Episode whose code is running, set by the Episode type around every call it makes into an episode's code (every supplied function and every tool) and restored after it. Any function of an episode, and any library function it calls, asks it directly; nobody is handed a model. EpisodeBinding.parent_input takes the Episode's model (the runner builds it before the parent input is read) and _summary takes the bound. SIGNATURES are unchanged.",
+        "Changed (2026-11-27, the owner: \"that message making needs to go in the appropriate place in the messages subfolder. ... That does not belong to task. it's not a decision. it's message passing b/c building the message is part of the message passing design.\"): for a ChildCall the unit source calls msg_to_child first, with what the task's action carries, and the unit's arguments (priced by max_potential and situations, recorded in the outcome and journaled) are those with the fields of ChildMessage.message over them. SIGNATURES is unchanged. Nothing judges the message or the choice.",
+        "Added (2026-11-21, owner's decision): the stop rule and the gate can never disagree about a commission. An episode may supply the OPTIONAL member credit.py `best_arguments(summary, records, action_type, ctx)` (OPTIONAL_MEMBERS; checked like the others when present): the arguments of the commission whose max_potential is the one `max_potential` returns for arguments None (a dict, or None where no choice of arguments matters). The `action_forecasts` row of such an action gains `best_arguments`, and the gate's refusal feedback detail gains `choose_from` (the same arguments). A101's bvbrc_msa max_potential for arguments None is the largest over the commissions its checks would accept now, so the row shown and the stop rule are about one commission the model can name; when that commission is not worth its cost no offered action's forecast exceeds its threshold and the episode stops.",
+        "Added (2026-11-21, owner's rule): a unit whose outcome is pending is not an observation of its action. An episode may supply the OPTIONAL member credit.py `outcome_pending(summary, records, position)` (summary after unit `position`; returns a bool, else TypeError `episode_outcome_pending_must_be_a_boolean`): True when the unit's action started work that a later unit of the same action finishes (a child that returned parked: its job launched, not extracted). With a ForecastYieldController the unit's estimation_context['forecast'] gains the required boolean `pending` (yield_control raises `forecast_pending_must_be_a_boolean`; a journal written before it lacks the key and raises `forecast_context_requires_exactly` on resume); the controller learns no share, gain or unit seconds of the action from a pending unit (forecast_actions skips it; its decision seconds and the episode's median unit still count it), and the ledger row of the unit is resolved with outcome `pending`, which ForecastLedger.history skips for shares and seconds (any outcome other than finished or pending raises `forecast_row_outcome_unknown`). The later unit that continues the work (the same action, until extracted) is the observation as usual. No default treats a pending unit as an observed 0: an Episode with a forecast controller and child slots that does not supply `outcome_pending` raises `forecast_episode_with_children_must_supply_outcome_pending`; one without children has no unit that can be pending.",
+        "Added (2026-11-21, owner's decision: the head must finish parked jobs): an episode may supply the OPTIONAL member task.py `resume_action(summary, records, ctx)` (OPTIONAL_MEMBERS; checked like the others when present): None while it holds no work it started and has not finished, else {'action_type' (a tool or child slot), 'arguments' (exactly those its own action would make), 'due' (bool: the work is expected to have ended)}, else TypeError `episode_resume_action_must_be_none_or_action_type_arguments_due`. With a ForecastYieldController: (a) each unit's estimation_context['forecast'] gains the required boolean `must_continue` (a resume is owed after the unit; yield_control raises `forecast_must_continue_must_be_a_boolean`; a journal written before it lacks the key and raises `forecast_context_requires_exactly` on resume) and the controller does not stop while it is True (ForecastDecision gains `must_continue`); (b) while a resume is owed its action type must be among offered_actions (LookupError `episode_resume_not_offered`) and when it is due it is the only action offered (the decision's offered max_potentials and the facts' next_offered); (c) the unit source takes the resume as the unit without asking the model when it is due or when no offered action's forecast is worth its cost; (d) the gate (`_gate(..., owed=)`) never refuses that resume, only that exact action type and arguments (same_json); its forecast is still expected and resolved in the ledger. The episode's offered actions are now asked before `decide` (same decision context). An Episode with a forecast controller and child slots that does not supply it raises `forecast_episode_with_children_must_supply_resume_action`; one whose controller is not a forecast controller and supplies it raises `resume_action_requires_a_forecast_controller`.",
+        "Changed (2026-11-21, owner's decision; text only): the declaration's stopping text of an AccumulationYieldController (nano-graphrag's estimator controller, which has no cost) is read from its own control and items (_accumulation_stopping_text): it stops after streak_length flat units in a row, a unit being flat, from window_size units attempted and subsample_size observed, when the upper bound of the expected next marginal hypervolume credit is at or below gamma (adaptive or fixed), or when none of its items remains. _controller_text reads cost only for the bounded-quality and completion controllers.",
+        "Added (2026-11-21, owner's rule: the yield estimator stops when the number of items on the episode's list is zero): an episode may supply the OPTIONAL member yield_estimator.py `items_remaining(summary)` (OPTIONAL_MEMBERS; checked like the others when present; summary after the unit): None while its list is not settled, else the number of items left on its list (an integer >= 0, else TypeError `episode_items_remaining_must_be_none_or_an_integer_at_least_0`). The number is given to the yield controller in the unit's estimation_context['items_remaining']; yield_control.AccumulationYieldController sets its remaining count to it (no countdown) and stops at 0 (stopped_by 'items'). For an episode whose list is not known at its start (a search's hits, a page's candidates). The declaration's stopping text gains ITEMS_REMAINING_STOPPING_TEXT for such an episode. Nothing else ends an Episode; the controller's type and formula are unchanged.",
+        "Added (2026-11-25, owner's decision: \"Yes, that is much better if you can cluster by situation\"): an episode with a forecast controller may supply the OPTIONAL member credit.py `situations(summary, records, action_type, arguments, ctx)` (OPTIONAL_MEMBERS; checked like the others when present): the situations of an action, each a list of names from general to specific; with arguments exactly the one situation of that action, with arguments None every situation it could still be taken in now. The unit source asks it wherever it asks `max_potential`, passes the result to the controller's forecast (yield_control.forecast_actions), puts the unit's own situation and the next decision's situations in the unit's facts (estimation_context['forecast']: `situation`, `next_situations`), has the unit's ledger row record its situation, shows the model each situation's forecast in `action_forecasts`, and names the refused situation in the gate's refusal. An episode that does not supply the member records and computes nothing new. One whose controller is not a forecast controller may not supply it (situations_requires_a_forecast_controller)."
+      ]
+    },
+    {
+      "path": "forms.py",
+      "upstream_sha256": null,
+      "local_sha256": "53c7d3d02ab525ff26d8b993d7c3af7cfc24ea8e4eaf9a0faa58e25622efd54a",
+      "details": [
+        "New: RecordForm, Field, DeclaredField, ChoiceField, SubsetField, FormError, Commission; typed request/return admission. record_refs field type and RecordForm.record_refs(admitted). RecordForm.select(names): an optional field (required=False) of a return form is a field its Episode declares it can return when asked, a commission selects among them (Commission.selection), and the selected fields become required.",
+        "Uses jsonvalue for closed copies and JSON equality."
+      ]
+    },
+    {
+      "path": "jsonvalue.py",
+      "upstream_sha256": null,
+      "local_sha256": "9c497b87e71f9537face8cf8dd466e1de5f00cc3eb1c7689109296440d176f73",
+      "details": [
+        "New: the one implementation of canonical JSON, content digest, closed JSON copy and JSON equality (the journal, recording, forms, work tables and the Episode type use it)."
+      ]
+    }
+  ],
+  "deleted_files": [
+    "independent.py",
+    "reconstruction.py",
+    "episode_type.py (moved to episode_runtime/episode_type.py)",
+    "archive.py (upstream; nothing set Episode.archive_record)",
+    "durable.py (local; its commission/return/receiver-claim half deleted, its native event target half moved to gene_annotation_episode/episodic_workflow/episode_support/jobs/native_event_ledger.py)",
+    "durable_worker.py (local; ran an Episode in a detached process)",
+    "suspension.py (local; nothing bound a SuspensionState)"
+  ],
+  "verification": [
+    "episode_runtime/tests/test_system_recording.py",
+    "episode_runtime/tests/test_probe_runs.py",
+    "episode_runtime/tests/test_link.py",
+    "episode_runtime/tests/test_class_definition.py",
+    "episode_runtime/tests/test_journal_and_progress.py",
+    "episode_runtime/tests/test_scoped_store.py",
+    "episode_runtime/tests/test_library_boundary.py",
+    "episode_runtime/tests/test_model_run.py (-m model_run)"
+  ]
+}

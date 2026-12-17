@@ -20,10 +20,10 @@ from hermes_constants import get_process_hermes_home
 from tools.environments.base import BaseEnvironment
 from tools.environments.base_output import _pipe_stdin
 from openchia_cli._subprocess_compat import windows_hide_flags
-from tools.environments.local_env_policy import (  # noqa: F401 — _HERMES_PROVIDER_ENV_BLOCKLIST stays importable from here
-    _ALWAYS_STRIP_KEYS, _HERMES_PROVIDER_ENV_BLOCKLIST, _HERMES_PROVIDER_ENV_FORCE_PREFIX,
-    _is_hermes_internal_secret, _is_provider_env_blocklisted, _is_terminal_first_party_env,
-    _matches_terminal_first_party_prefix, _plugin_terminal_env_strip_keys, strip_profile_gate_env)
+from tools.environments.delegated_child_env import delegated_child_subprocess_env
+from tools.environments.local_env_policy import (
+    _ALWAYS_STRIP_KEYS, _HERMES_PROVIDER_ENV_FORCE_PREFIX, _is_hermes_internal_secret,
+    _is_provider_env_blocklisted, _plugin_terminal_env_strip_keys)
 from tools.environments.local_pythonpath import (
     _build_hermes_repo_root_aliases, _strip_hermes_owned_pythonpath_and_runtime_markers)
 
@@ -218,33 +218,12 @@ def _apply_profile_home(env: dict) -> None:
     apply_subprocess_home_env(env)
 
 
-def _inject_session_context_env(env: dict) -> None:
-    """Bridge gateway session ContextVars (HERMES_SESSION_*) into a child env.
-    Cross-session leak guard: the vars' last-writer-wins ``os.environ`` mirror may
-    belong to another turn on a concurrent multi-session host, so once the session
-    context is engaged ContextVars are authoritative — a bound value (incl. "") wins
-    and an _UNSET var is STRIPPED, not inherited. An unengaged CLI keeps the mirror."""
-    try:
-        from gateway.session_context import _UNSET, _VAR_MAP, session_context_engaged
-    except Exception:
-        return
-    _engaged = session_context_engaged()
-    for var_name, var in _VAR_MAP.items():
-        value = var.get()
-        if value is not _UNSET:
-            env[var_name] = "" if value is None else str(value)
-        elif _engaged:
-            env.pop(var_name, None)
-
-
 def _filter_secret_env(
     items: Mapping[str, str], out: dict, *, unwrap_force: bool,
     plugin_strip: frozenset = frozenset()) -> None:
-    """Copy *items* into *out*, dropping Hermes-managed secrets. ``_HERMES_FORCE_<NAME>``
-    unwraps to ``NAME`` when ``unwrap_force`` (caller extras / terminal env), else is
-    dropped. Blocklisted names survive only via env_passthrough registration or as
-    context-entitled first-party ``BUZZ_*`` vars; the latter are used directly, never
-    scope-resolved (UnscopedSecretError under multiplex)."""
+    """Copy *items* into *out*, dropping managed secrets. ``_HERMES_FORCE_<NAME>`` unwraps to
+    ``NAME`` when ``unwrap_force`` (caller extras / terminal env), else is dropped.
+    Blocklisted names survive only via env_passthrough registration."""
     try:
         from tools.env_passthrough import is_env_passthrough, resolve_passthrough_value
     except Exception:
@@ -260,25 +239,22 @@ def _filter_secret_env(
             continue
         if _is_hermes_internal_secret(key) or key.upper() in plugin_strip_folded:
             continue
-        first_party = _is_terminal_first_party_env(key)
         passthrough = is_env_passthrough(key)
-        if _is_provider_env_blocklisted(key) and not (passthrough or first_party):
+        if _is_provider_env_blocklisted(key) and not passthrough:
             continue
-        if passthrough and not first_party:
+        if passthrough:
             value = resolve_passthrough_value(key, value)
         if value is not None:
             out[key] = value
 
 
 def _finalize_child_env(env: dict) -> dict:
-    """Guards shared by every spawn surface: profile-home propagation, session-context
-    bridging, Hermes-owned PYTHONPATH + venv-marker strip, MSYS defaults, delegate_task
-    Kanban scrub. Returns the (possibly new) dict."""
+    """Guards shared by every spawn surface: profile-home propagation, repository-owned
+    PYTHONPATH + venv-marker strip, MSYS defaults, Kanban worker fence. Returns the
+    (possibly new) dict."""
     _apply_profile_home(env)
-    _inject_session_context_env(env)
     _strip_hermes_owned_pythonpath_and_runtime_markers(env)
     _apply_windows_msys_bash_env_defaults(env)
-    from agent.delegation_context import delegated_child_subprocess_env
     return delegated_child_subprocess_env(env)
 
 
@@ -363,7 +339,6 @@ def build_subprocess_env(
         _apply_profile_home(env)
     if extra:
         env.update(extra)
-    from agent.delegation_context import delegated_child_subprocess_env
     return delegated_child_subprocess_env(env)
 
 
@@ -411,21 +386,6 @@ def served_profile_child_env(
     return env
 
 
-def host_gateway_child_env(
-    base: "Mapping[str, str] | None" = None,
-) -> dict[str, str]:
-    """Child env for the host gateway: the default profile's secrets, never the launcher's.
-
-    ``served_profile_child_env`` — not ``os.environ.copy()``. A profile-scoped parent
-    (desktop, fleet restart, detached watcher) must not donate its dotenv to the
-    multiplexer that owns the primary adapter map.
-    """
-    from hermes_constants import get_default_hermes_root
-    return served_profile_child_env(
-        base=base, target_home=get_default_hermes_root(), inherit_credentials=True,
-    )
-
-
 def _is_routed_home(target_home: "str | Path") -> bool:
     """True when ``target_home`` is not the process's own (launch) home.
 
@@ -466,10 +426,7 @@ def strip_launch_profile_env(env: dict, target_home: "str | Path | None" = None)
         if not _is_global_env(key.upper()) or key.upper().startswith("TERMINAL_")}
     for key in [k for k in env if k.upper() in residue_names]:
         del env[key]
-    # Authorization gates are the one residue a name list cannot see: a unit-file ``Environment=``
-    # or an operator export never appears in the launch ``.env``, the secret scrub ignores
-    # non-credentials, and the target's own ``.env`` rarely defines the key to overwrite it (#113270).
-    return strip_profile_gate_env(env)
+    return env
 
 
 # --- Shell discovery ---
@@ -829,10 +786,14 @@ def _kill_known_pids(proc, descendants) -> None:
 
 
 def _kill_process_windows(proc) -> None:
-    """Identity-checked terminate (start time guards against PID reuse), else kill."""
+    """Kill the wrapper and its descendants. ``proc`` is our own Popen, whose open handle keeps
+    Windows from recycling its PID, so psutil reaches the right process tree."""
     try:
-        from gateway.status import get_process_start_time, terminate_pid
-        terminate_pid(proc.pid, force=True, expected_start_time=get_process_start_time(proc.pid))
+        import psutil
+        root = psutil.Process(proc.pid)
+        for target in (*root.children(recursive=True), root):
+            with contextlib.suppress(psutil.NoSuchProcess):
+                target.kill()
     except Exception:
         proc.kill()
     with contextlib.suppress(subprocess.TimeoutExpired, OSError):
@@ -849,17 +810,6 @@ class LocalEnvironment(BaseEnvironment):
     # Commands run on the Hermes host itself — controller-side platform behavior
     # (macOS TCC pruning, etc.) legitimately applies here.
     is_local = True
-
-    def _additional_profile_scoped_passthrough_names(self) -> tuple[str, ...]:
-        """First-party ``BUZZ_*`` names present in the env, excluded from the shared
-        session snapshot. env_passthrough can never list them (it refuses blocklisted
-        names), so under a multiplexed gateway profile A's BUZZ_PRIVATE_KEY would land
-        in the snapshot and be sourced by profile B. Prefix-only and monotonic on
-        purpose: conservative even when the context-gated carve-out is inactive."""
-        merged = dict(os.environ | self.env)
-        return tuple(sorted(
-            name for name in merged
-            if isinstance(name, str) and _matches_terminal_first_party_prefix(name)))
 
     def __init__(self, cwd: str = "", timeout: int = 60, env: dict = None):
         super().__init__(cwd=_resolve_local_initial_cwd(cwd), timeout=timeout, env=env)

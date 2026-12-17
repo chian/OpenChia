@@ -20,7 +20,7 @@ import math
 import pytest
 
 from gpal.episodic_workflow.root.design_child import yield_estimator
-from method_loop.episode_folder_run import check_fit
+from episode_runtime.episode_folder_run import check_fit
 
 SETTINGS = yield_estimator.SETTINGS
 TOP = yield_estimator.most()
@@ -113,19 +113,20 @@ def _without_nothing(record: list[dict]) -> list[dict]:
 
 @pytest.mark.parametrize("place", list(PLACES.values()), ids=list(PLACES))
 @pytest.mark.parametrize("steps", list(STEPS.values()), ids=list(STEPS))
-def test_a_go_that_did_nothing_changes_nothing_in_the_fit(steps, place):
+def test_a_go_that_did_nothing_is_observed_as_a_go_that_added_nothing(steps, place):
     record = _record(_with_nothing(steps, place))
     without = _without_nothing(record)
 
+    # However a go comes to nothing, it is a zero: every go of the record is observed.
     assert len(record) > len(without)
-    assert _fit(record) == _fit(without)
+    assert _fit(record)["actions"] == len(record) > _fit(without)["actions"]
 
 
-def test_a_record_of_only_goes_that_did_nothing_is_not_fitted_and_never_stopped():
+def test_a_record_of_only_goes_that_did_nothing_is_fitted_and_stopped_like_any_other():
     record = _record([("nothing", 0.0)] * 30)
 
-    assert _fit(record)["fitted"] is False
-    assert _stop_at(record) is None
+    assert _fit(record)["fitted"] is True
+    assert _stop_at(record) is not None
 
 
 def test_a_record_whose_outcomes_hold_no_times_is_not_stopped_short_of_the_target():

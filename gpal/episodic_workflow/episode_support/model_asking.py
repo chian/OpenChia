@@ -28,7 +28,7 @@ from llm_call_library import (
     structured_json_completion,
 )
 from llm_call_library.transport import REFUSED_REQUEST, model_call_scope
-from method_loop.episode_folder_run import supplied
+from episode_runtime.episode_folder_run import supplied
 
 DEFAULT_MODEL_TYPE = "reasoning"
 
@@ -83,17 +83,15 @@ class RefusedByFirewall(RequestRefused):
 _STATUS_403 = re.compile(r"\bHTTP 403\b:?\s*(?P<said>.*)\Z", re.DOTALL)
 _TITLE = re.compile(r"<title[^>]*>(?P<title>.*?)</title>", re.IGNORECASE | re.DOTALL)
 _TAG = re.compile(r"<[^>]+>")
-# How much of a refusing page's own words the reason keeps.
-_PAGE_SHOWN = 160
 
 
 def _page_words(said: str) -> str:
-    """A refusing page's title, or its first words with its markup taken out."""
+    """A refusing page's title, or its words with its markup taken out, whole."""
 
     title = _TITLE.search(said)
     words = title.group("title") if title else _TAG.sub(" ", said)
     words = " ".join(html.unescape(words).split())
-    return words[:_PAGE_SHOWN] + ("..." if len(words) > _PAGE_SHOWN else "")
+    return words
 
 
 def firewall_refusal(message: str) -> str | None:

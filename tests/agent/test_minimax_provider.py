@@ -3,16 +3,12 @@
 from unittest.mock import patch
 
 
-
-
 class TestMinimaxM3StaleCacheGuard:
     """Pre-catalog builds resolved M3 via the generic 'minimax' catch-all
     (204,800) and persisted it before the 'minimax-m3' (1M) catalog entry
     existed.  The step-1 cache guard must drop that stale value and re-resolve
     to 1M, while leaving correct M2.x entries (204,800) untouched.
     """
-
-
 
 
     def test_m2_cache_not_clobbered(self, tmp_path, monkeypatch):
@@ -28,7 +24,6 @@ class TestMinimaxM3StaleCacheGuard:
                 slug, base_url=base, api_key="", provider="minimax-cn"
             )
             assert ctx == 204_800, f"{slug} should stay 204800, got {ctx}"
-
 
 
 class TestMinimaxThinkingSupport:
@@ -54,10 +49,6 @@ class TestMinimaxThinkingSupport:
         assert "budget_tokens" in kwargs["thinking"]
         # MiniMax should NOT get adaptive thinking or output_config
         assert "output_config" not in kwargs
-
-
-
-
 
 
 class TestMinimaxBetaHeaders:
@@ -95,18 +86,10 @@ class TestMinimaxBetaHeaders:
     # -- MiniMax China ---------------------------------------------------
 
 
-
     # -- Non-MiniMax keeps full betas ------------------------------------
 
 
-
-
     # -- _common_betas_for_base_url unit tests ---------------------------
-
-
-
-
-
 
 
 class TestMinimaxApiMode:
@@ -123,12 +106,6 @@ class TestMinimaxApiMode:
         assert determine_api_mode("minimax") == "anthropic_messages"
 
 
-
-
-
-
-
-
 class TestMinimaxPreserveDots:
     """Verify that MiniMax model names preserve dots through the Anthropic adapter.
 
@@ -136,70 +113,7 @@ class TestMinimaxPreserveDots:
     hyphens — the endpoint expects the exact name with dots.
     """
 
-    def test_minimax_provider_preserves_dots(self):
-        from types import SimpleNamespace
-        agent = SimpleNamespace(provider="minimax", base_url="")
-        from run_agent import AIAgent
-        assert AIAgent._anthropic_preserve_dots(agent) is True
-
-
-
-
-
-
-
-
 
     def test_normalize_preserves_m25_free_dot(self):
         from agent.anthropic_message_convert import normalize_model_name
         assert normalize_model_name("minimax-m2.5-free", preserve_dots=True) == "minimax-m2.5-free"
-
-
-
-
-
-class TestMinimaxSwitchModelCredentialGuard:
-    """Verify switch_model() does not leak Anthropic credentials to MiniMax.
-
-    The __init__ path correctly guards against this (line 761), but switch_model()
-    must mirror that guard. Without it, /model switch to minimax with no explicit
-    api_key would fall back to resolve_anthropic_token() and send Anthropic creds
-    to the MiniMax endpoint.
-    """
-
-    def test_switch_to_minimax_does_not_resolve_anthropic_token(self):
-        """switch_model() should NOT call resolve_anthropic_token() for MiniMax."""
-        from unittest.mock import patch, MagicMock
-
-        with patch("run_agent.AIAgent.__init__", return_value=None):
-            from run_agent import AIAgent
-            agent = AIAgent.__new__(AIAgent)
-            agent.provider = "anthropic"
-            agent.model = "claude-sonnet-4"
-            agent.api_key = "sk-ant-fake"
-            agent.base_url = "https://api.anthropic.com"
-            agent.api_mode = "anthropic_messages"
-            agent._anthropic_base_url = "https://api.anthropic.com"
-            agent._anthropic_api_key = "sk-ant-fake"
-            agent._is_anthropic_oauth = False
-            agent._client_kwargs = {}
-            agent.client = None
-            agent._anthropic_client = MagicMock()
-            agent._fallback_chain = []
-
-        with patch("agent.anthropic_adapter.build_anthropic_client") as mock_build, \
-             patch("agent.anthropic_credentials.resolve_anthropic_token", return_value="sk-ant-leaked") as mock_resolve, \
-             patch("agent.anthropic_credentials._is_oauth_token", return_value=False):
-
-            agent.switch_model(
-                new_model="MiniMax-M2.7",
-                new_provider="minimax",
-                api_mode="anthropic_messages",
-                api_key="mm-key-123",
-                base_url="https://api.minimax.io/anthropic",
-            )
-            # resolve_anthropic_token should NOT be called for non-Anthropic providers
-            mock_resolve.assert_not_called()
-            # The key passed to build_anthropic_client should be the MiniMax key
-            build_args = mock_build.call_args
-            assert build_args[0][0] == "mm-key-123"

@@ -183,23 +183,16 @@ def read_install_method() -> str | None:
     return (method or "").strip().lower() or None
 
 
-def print_fast_version_info(*, check_updates: bool = True) -> None:
+def print_fast_version_info() -> None:
     """THE canonical ``hermes --version`` output (also used by /version).
 
     Every lazy block degrades gracefully — a broken/heavy import can never take the basic version
     output down.
     """
-    # Registry-owned banner label (includes "· upstream <sha>" for git installs); banner.py keeps
-    # rich/prompt_toolkit lazy, so this import is light.
-    try:
-        from openchia_cli.banner import format_banner_version_label
+    from openchia_cli import __release_date__
+    from openchia_cli.version_info import get_version_info
 
-        print(format_banner_version_label())
-    except Exception:
-        from openchia_cli import __release_date__
-        from openchia_cli.version_info import get_version_info
-
-        print(f"Hermes Agent v{get_version_info().derived_version} ({__release_date__})")
+    print(f"Hermes Agent v{get_version_info().derived_version} ({__release_date__})")
     print(f"Install directory: {project_root_str()}")
     # Authoritative resolver first (code-scoped stamp → managed → nix → git → pip; also self-heals
     # poisoned shared-home 'docker' stamps); cheap stdlib stamp probe only if it fails.
@@ -216,31 +209,12 @@ def print_fast_version_info(*, check_updates: bool = True) -> None:
     print(f"Python: {sys.version.split()[0]}")
     openai_version = read_openai_version()
     print(f"OpenAI SDK: {openai_version}" if openai_version else "OpenAI SDK: Not installed")
-    if not check_updates:
-        return
-    # Synchronous update status — bounded by check_for_updates' own subprocess/network timeouts
-    # and its 6-hour cache; any failure prints nothing.
-    try:
-        from openchia_cli.source_check import UPDATE_AVAILABLE_NO_COUNT, check_for_updates
-        from openchia_cli.config import recommended_update_command
-
-        behind = check_for_updates(passive=True).get("behind")
-        if behind == UPDATE_AVAILABLE_NO_COUNT:
-            print(f"Update available — run '{recommended_update_command()}'")
-        elif behind and behind > 0:
-            commits_word = "commit" if behind == 1 else "commits"
-            print(f"Update available: {behind} {commits_word} behind — run '{recommended_update_command()}'")
-        elif behind == 0:
-            print("Up to date")
-    except Exception:
-        pass
 
 
 def try_fast_version(argv: list[str] | None = None) -> bool:
     """Handle ``hermes --version`` before the heavy import wall.
 
-    Only ``--version``/``-V`` (the ``version`` subcommand was removed —
-    ``--version`` now carries the full output incl. update status), and
+    Only ``--version``/``-V`` (the ``version`` subcommand was removed), and
     never when container mode may need to route the command into the
     container.
     """

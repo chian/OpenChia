@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from episode_runtime.folder_runner import RECORD, recorded_runs
-from method_loop.episode_folder_run import supplied
+from episode_runtime.episode_folder_run import supplied
 
 SAVED = "saved"
 

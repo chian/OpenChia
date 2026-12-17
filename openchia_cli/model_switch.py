@@ -1160,15 +1160,6 @@ def _apply_direct_alias_endpoint(st: "_Switch", da: DirectAlias) -> None:
     st.api_mode = ""  # clear so determine_api_mode re-detects from URL
 
 
-def _moa_default_preset() -> str:
-    try:
-        from openchia_cli.config import load_config
-        from openchia_cli.moa_config import normalize_moa_config
-        return normalize_moa_config(load_config().get("moa") or {})["default_preset"]
-    except Exception:
-        return "default"
-
-
 @dataclass
 class _Switch:
     """Mutable state threaded through the ``switch_model`` steps.
@@ -1228,8 +1219,6 @@ def _route_explicit_provider(st: _Switch) -> Optional[ModelSwitchResult]:
         return st.fail(_unknown_provider_message(st.explicit_provider))
 
     st.target_provider, st.provider_label = pdef.id, pdef.name  # label is re-derived in the credential step
-    if st.target_provider == "moa" and not st.new_model:
-        st.new_model = _moa_default_preset()
 
     agg_err = _aggregator_alias_error(
         st.explicit_provider, st.target_provider, st.current_provider, st.user_providers, st.custom_providers)
@@ -1346,33 +1335,24 @@ def _route_configured_provider(st: _Switch) -> Optional[ModelSwitchResult] | boo
 
 
 def _route_from_model_input(st: _Switch) -> Optional[ModelSwitchResult]:
-    """PATH B (no ``--provider``): MoA preset / alias on the current provider (a) -> alias
+    """PATH B (no ``--provider``): alias on the current provider (a) -> alias
     fallback (b) or ``vendor:model`` conversion (c) -> aggregator catalog search (d) ->
     configured-provider match (d.5) -> detect_provider_for_model() as last resort (e)."""
     from openchia_cli.models import detect_provider_for_model
     raw_input, current_provider = st.raw_input, st.current_provider
     try:
-        from openchia_cli.config import load_config
-        from openchia_cli.moa_config import exact_moa_preset_name, normalize_moa_config
-        moa_match = exact_moa_preset_name(normalize_moa_config(load_config().get("moa") or {}), raw_input)
-    except Exception:
-        moa_match = None  # MoA config unreadable: fall through to plain alias resolution
-    if moa_match:
-        st.target_provider, st.new_model, st.resolved_alias = "moa", moa_match, ""
+        alias_result = resolve_alias(raw_input, current_provider, st.user_providers, st.custom_providers)
+    except AmbiguousAliasError as err:
+        return st.fail(_ambiguous_alias_message(err))
+    if alias_result is not None:
+        st.target_provider, st.new_model, st.resolved_alias = alias_result
+        logger.debug("Alias '%s' resolved to %s on %s", st.resolved_alias, st.new_model, st.target_provider)
+    elif raw_input.strip().lower() in MODEL_ALIASES:
+        fail = _route_alias_fallback(st, raw_input.strip().lower())
+        if fail is not None:
+            return fail
     else:
-        try:
-            alias_result = resolve_alias(raw_input, current_provider, st.user_providers, st.custom_providers)
-        except AmbiguousAliasError as err:
-            return st.fail(_ambiguous_alias_message(err))
-        if alias_result is not None:
-            st.target_provider, st.new_model, st.resolved_alias = alias_result
-            logger.debug("Alias '%s' resolved to %s on %s", st.resolved_alias, st.new_model, st.target_provider)
-        elif raw_input.strip().lower() in MODEL_ALIASES:
-            fail = _route_alias_fallback(st, raw_input.strip().lower())
-            if fail is not None:
-                return fail
-        else:
-            _convert_vendor_colon_slug(st)
+        _convert_vendor_colon_slug(st)
 
     # Step d: if the CURRENT provider's live catalog resolved the model, step e must not
     # second-guess and switch providers — flat-namespace resellers (opencode-go/zen) return bare
@@ -1388,14 +1368,6 @@ def _route_from_model_input(st: _Switch) -> Optional[ModelSwitchResult]:
     # Steps d.5 / e only apply while the request is still unrouted on the current provider.
     if st.resolved_alias or resolved_in_current_catalog or st.target_provider != current_provider:
         return None
-    if current_provider == "nous":
-        # The welcome host serves nous/welcome only; a model outside it needs an account or a key.
-        # Never hop to another provider on the user's behalf here (there is no key to hop to).
-        from openchia_cli.anon_auth import GUEST_MODEL, route_is_welcome_host
-        if route_is_welcome_host(st.current_base_url) and st.new_model != GUEST_MODEL:
-            return st.fail(
-                f"{st.new_model} needs a Nous account or an API key. "
-                "Use /login to sign in, or /model to pick another provider.")
     config_routed = _route_configured_provider(st)  # d.5 — deliberately NOT gated on ``not is_custom``
     if isinstance(config_routed, ModelSwitchResult):
         return config_routed
@@ -1592,11 +1564,10 @@ def _resolve_switch_credentials(st: _Switch) -> Optional[ModelSwitchResult]:
 
     # Fills an empty mode (alias cleared it) and overrides a STALE mode carried from previous
     # session state when the host mandates one wire protocol (e.g. gpt-5.x on api.openai.com
-    # would otherwise 400 on tools+reasoning). ``codex_app_server`` is the resolver's
-    # ``model.openai_runtime`` opt-in, not a wire protocol the host can mandate: keep it.
+    # would otherwise 400 on tools+reasoning).
     from openchia_cli.providers import is_actual_route
     mandated_mode = "chat_completions" if is_actual_route(st.target_provider, st.base_url) else host_mandated_api_mode(st.base_url)
-    if mandated_mode is not None and st.api_mode != "codex_app_server":
+    if mandated_mode is not None:
         st.api_mode = mandated_mode
     st.api_mode = st.api_mode or determine_api_mode(st.target_provider, st.base_url)
     return None
@@ -1610,7 +1581,7 @@ def _validate_switch(st: _Switch) -> Optional[ModelSwitchResult]:
     st.new_model = _resolve_named_custom_model_id(st.new_model, st.target_provider, st.custom_providers)
     st.new_model = normalize_model_for_provider(st.new_model, st.target_provider)
 
-    from openchia_cli.chat_catalog import is_known_non_chat_model
+    from openchia_cli.models_chat_catalog import is_known_non_chat_model
     if is_known_non_chat_model(st.new_model):
         return st.fail(
             f"`{st.new_model}` is a generation model and cannot be used for chat. "
@@ -1714,10 +1685,6 @@ def _build_switch_result(st: _Switch) -> ModelSwitchResult:
         st.base_url = normalize_opencode_base_url(st.target_provider, st.api_mode, st.base_url)
 
     capabilities = get_model_capabilities(st.target_provider, st.new_model, allow_network=True)
-    from agent.native_compaction import resolve_native_compaction_capabilities
-    runtime_capabilities = resolve_native_compaction_capabilities(
-        model=st.new_model, base_url=st.base_url, provider=st.target_provider,
-        is_codex_backend=st.target_provider.strip().lower() == "openai-codex")
     model_info = get_model_info(st.target_provider, st.new_model, allow_network=True)
 
     warnings = [w for w in (st.validation.get("message"), _check_hermes_model_warning(st.new_model)) if w]
@@ -1736,8 +1703,6 @@ def _build_switch_result(st: _Switch) -> ModelSwitchResult:
         provider_changed=st.provider_changed, api_key=st.api_key, base_url=st.base_url, api_mode=st.api_mode,
         request_overrides=dict(request_overrides or {}), warning_message=" | ".join(warnings) if warnings else "",
         provider_label=st.provider_label, resolved_via_alias=st.resolved_alias, capabilities=capabilities,
-        runtime_capabilities={
-            k: v for k, v in runtime_capabilities.items() if isinstance(k, str) and isinstance(v, bool)},
         model_info=model_info, is_global=st.is_global)
 
 

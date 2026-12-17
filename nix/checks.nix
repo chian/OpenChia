@@ -175,32 +175,6 @@ json.dump(sorted(leaf_paths(DEFAULT_CONFIG)), sys.stdout, indent=2)
           echo "ok" > $out/result
         '';
 
-        # Inspect the shipped assets: successful JS compilation alone does
-        # not prove Vite copied the generated public files into the package.
-        frontend-icons = pkgs.runCommand "hermes-frontend-icons" {
-          nativeBuildInputs = [ (pkgs.python3.withPackages (ps: [ ps.pillow ])) ];
-        } ''
-          python3 - <<'PY'
-          from pathlib import Path
-          from PIL import Image
-
-          desktop = Path('${self'.packages.desktop}/share')
-          dist = desktop / 'hermes-desktop/dist'
-          launcher = desktop / 'icons/hicolor/1024x1024/apps/hermes.png'
-          for path in [launcher, dist / 'apple-touch-icon.png',
-                       dist / 'nous-girl.png', dist / 'nous-girl-dark.png',
-                       Path('${self'.packages.web}/favicon.ico')]:
-              with Image.open(path) as image:
-                  image.load()
-                  assert image.width > 0 and image.height > 0, path
-          with Image.open(launcher) as image, Image.open(dist / 'apple-touch-icon.png') as window_icon:
-              assert image.size == window_icon.size
-              assert image.convert('RGBA').tobytes() == window_icon.convert('RGBA').tobytes()
-          print('PASS: desktop and web ship decodable generated icons; launcher matches window icon')
-          PY
-          mkdir -p $out
-        '';
-
         # Verify the devShell builds successfully (cross-platform).
         build-devshell = pkgs.runCommand "hermes-build-devshell" { } ''
           echo "PASS: devShell built at ${self'.devShells.default}"
@@ -389,177 +363,6 @@ json.dump(sorted(leaf_paths(DEFAULT_CONFIG)), sys.stdout, indent=2)
             else
               ''
                 ${lib.concatMapStringsSep "\n" (c: ''echo "PASS: ${c.name}"'') cases}
-                mkdir -p $out
-                echo "ok" > $out/result
-              ''
-          );
-
-        # ── The desktop application shares one HERMES_HOME ───────────────
-        # `programs.enable` exports HERMES_HOME with home.sessionVariables,
-        # which reaches an interactive shell only. Home Manager writes that
-        # file to etc/profile.d, and a launcher from the desktop menu reads
-        # no shell profile. Thus the desktop application would open ~/.hermes
-        # while the services use the HERMES_HOME of the module, and the user
-        # would see an empty application with no sessions and no keys.
-        #
-        # The launcher must therefore carry the value itself. This check
-        # reads the real wrapper text of the package that the module
-        # installs, and not an option value.
-        home-manager-desktop =
-          let
-            tokenFile = "/run/secrets/hermes-desktop-token";
-
-            enabled = evalHomeSplit {
-              programs = {
-                enable = true;
-                desktop.enable = true;
-              };
-              services = {
-                enable = true;
-                hermesHome = "/home/hermes-check/.hermes-work";
-                # An override on purpose. Without one the effective package
-                # IS the default package, so a launcher that pinned the plain
-                # default would look correct while it shipped a second
-                # runtime to anyone who customises theirs.
-                extraDependencyGroups = [ "honcho" ];
-                backend = {
-                  mode = "serve";
-                  port = 9231;
-                  sessionTokenFile = tokenFile;
-                };
-              };
-            };
-            cfg = enabled.config;
-
-            desktopPackages = builtins.filter (p: (p.pname or "") == "hermes-desktop") cfg.home.packages;
-            desktop = lib.head desktopPackages;
-            wrapper = desktop.installPhase;
-
-            # Read the value that each --set flag gives the launcher. The
-            # quotes are not part of the test: escapeShellArg adds them only
-            # when the value needs them, and a path with no special character
-            # arrives bare.
-            setValue =
-              name:
-              let
-                m = builtins.match ".*--set ${name} ['\"]?([^'\"\n ]*)['\"]?.*" wrapper;
-              in
-              if m == null then null else lib.head m;
-
-            # The agent package that the module installs, and the runtime
-            # that the launcher pins. These must be the same store path: a
-            # second Hermes runtime beside the services is the fault that
-            # `programs.enable` plus a plain desktop package would give.
-            agentPackages = builtins.filter (p: (p.pname or "") == "hermes-agent") cfg.home.packages;
-
-            # The backend of the service, as the unit or the agent runs it.
-            backendScript =
-              let
-                argv =
-                  if pkgs.stdenv.hostPlatform.isDarwin then
-                    cfg.launchd.agents.hermes-backend.config.ProgramArguments
-                  else
-                    [ cfg.systemd.user.services.hermes-backend.Service.ExecStart ];
-                first = lib.head (lib.flatten argv);
-                # writeShellScript gives a store path. Read the real text, so
-                # the check tests the script and not the option that made it.
-                path = lib.head (lib.splitString " " first);
-              in
-              builtins.readFile path;
-
-            failures =
-              lib.optional (
-                lib.length desktopPackages != 1
-              ) "programs.desktop.enable must install exactly one hermes-desktop package, got ${toString (lib.length desktopPackages)}"
-              ++ lib.optional (
-                setValue "HERMES_HOME" != "/home/hermes-check/.hermes-work"
-              ) "the launcher must carry HERMES_HOME: a GUI launcher reads no shell profile, so home.sessionVariables never reaches it (got: ${toString (setValue "HERMES_HOME")})"
-              ++ lib.optional (
-                setValue "HERMES_MANAGED" != "home-manager"
-              ) "the launcher must report HERMES_MANAGED=home-manager while the services own the configuration (got: ${toString (setValue "HERMES_MANAGED")})"
-              ++ lib.optional (
-                lib.length agentPackages == 1
-                && setValue "HERMES_DESKTOP_HERMES" != "${lib.head agentPackages}/bin/hermes"
-              ) "the launcher must pin the agent package that programs.enable installs, and not a second runtime: ${toString (setValue "HERMES_DESKTOP_HERMES")}"
-
-              # ── The application reaches the backend of the service ──────
-              ++ lib.optional (
-                setValue "HERMES_DESKTOP_REMOTE_URL" != "http://127.0.0.1:9231"
-              ) "the launcher must name the backend of the service, or the application starts a second one (got: ${toString (setValue "HERMES_DESKTOP_REMOTE_URL")})"
-              ++ lib.optional (
-                !lib.hasInfix "HERMES_DESKTOP_REMOTE_TOKEN" wrapper
-              ) "the launcher must give a token with the URL: the desktop resolver throws when the URL is set alone"
-              ++ lib.optional (
-                !lib.hasInfix "HERMES_DASHBOARD_SESSION_TOKEN" backendScript
-              ) "the backend must read the session token, or it makes a new one that the application cannot know"
-
-              # ── The token never enters the Nix store ────────────────────
-              # Each side must read the file at start time. A --set flag or
-              # an Environment= value writes the literal into a store path
-              # that all users can read.
-              ++ lib.optional (
-                !lib.hasInfix tokenFile wrapper || !lib.hasInfix "--run" wrapper
-              ) "the launcher must read the token from ${tokenFile} at start time, with --run"
-              ++ lib.optional (
-                !lib.hasInfix tokenFile backendScript
-              ) "the backend must read the token from ${tokenFile} at start time"
-              ++ lib.optional (
-                setValue "HERMES_DESKTOP_REMOTE_TOKEN" != null
-              ) "the token must never be a --set value: makeWrapper writes it into the world-readable Nix store";
-          in
-          pkgs.runCommand "hermes-home-manager-desktop" { } (
-            if failures != [ ] then
-              throw "Home Manager desktop check failed:\n${lib.concatMapStringsSep "\n" (f: "  - ${f}") failures}"
-            else
-              ''
-                echo "PASS: the desktop launcher shares HERMES_HOME, the runtime and the backend of the service"
-                mkdir -p $out
-                echo "ok" > $out/result
-              ''
-          );
-
-        # ── The desktop application without the services ─────────────────
-        # A person can want the application on a machine that runs no daemon.
-        # Then nothing writes config.yaml or the .managed marker, so the
-        # launcher must not claim a managed install: the CLI would refuse an
-        # edit that nothing else owns. It must also not name a backend, since
-        # there is none.
-        home-manager-desktop-standalone =
-          let
-            enabled = evalHomeSplit {
-              programs = {
-                enable = true;
-                desktop.enable = true;
-              };
-            };
-            cfg = enabled.config;
-
-            desktopPackages = builtins.filter (p: (p.pname or "") == "hermes-desktop") cfg.home.packages;
-            wrapper = (lib.head desktopPackages).installPhase;
-
-            failures =
-              lib.optional (
-                lib.length desktopPackages != 1
-              ) "programs.desktop.enable must install the application with no services enabled"
-              ++ lib.optional (
-                !lib.hasInfix "--set HERMES_HOME" wrapper
-              ) "the launcher must carry HERMES_HOME even with no services"
-              ++ lib.optional (
-                lib.hasInfix "HERMES_MANAGED" wrapper
-              ) "the launcher must not claim a managed install when no activation writes one"
-              ++ lib.optional (
-                lib.hasInfix "HERMES_DESKTOP_REMOTE_URL" wrapper
-              ) "the launcher must not name a backend when the services run none"
-              ++ lib.optional (
-                cfg.systemd.user.services ? hermes-backend || cfg.launchd.agents ? hermes-backend
-              ) "programs.enable alone must start no service";
-          in
-          pkgs.runCommand "hermes-home-manager-desktop-standalone" { } (
-            if failures != [ ] then
-              throw "Home Manager standalone desktop check failed:\n${lib.concatMapStringsSep "\n" (f: "  - ${f}") failures}"
-            else
-              ''
-                echo "PASS: the application runs with no services, and claims nothing that no activation wrote"
                 mkdir -p $out
                 echo "ok" > $out/result
               ''
@@ -1053,22 +856,12 @@ json.dump(sorted(leaf_paths(DEFAULT_CONFIG)), sys.stdout, indent=2)
           mkdir -p $out
         '';
 
-        # A pre-existing CLI install must not override the package's backend.
-        desktop-backend = pkgs.runCommand "hermes-desktop-backend" {
-          nativeBuildInputs = [ hermes-agent.python pkgs.cage ];
-        } ''
-          python3 ${./tests/desktop-backend.py} \
-            ${self'.packages.desktop}/bin/hermes-desktop ${hermes-agent}/bin/hermes
-          mkdir -p $out
-        '';
-
         # Verify CLI subcommands are accessible
         cli-commands = pkgs.runCommand "hermes-cli-commands" { } ''
           set -e
           export HOME=$(mktemp -d)
 
           echo "=== Checking hermes --help ==="
-          ${hermes-agent}/bin/hermes --help 2>&1 | grep -q "gateway" || (echo "FAIL: gateway subcommand missing"; exit 1)
           ${hermes-agent}/bin/hermes --help 2>&1 | grep -q "config" || (echo "FAIL: config subcommand missing"; exit 1)
           echo "PASS: All subcommands accessible"
 
@@ -1077,47 +870,16 @@ json.dump(sorted(leaf_paths(DEFAULT_CONFIG)), sys.stdout, indent=2)
           echo "ok" > $out/result
         '';
 
-        # Verify bundled skills are present in the package
-        bundled-skills = pkgs.runCommand "hermes-bundled-skills" { } ''
-          set -e
-          echo "=== Checking bundled skills ==="
-          test -d ${hermes-agent}/share/hermes-agent/skills || (echo "FAIL: skills directory missing"; exit 1)
-          echo "PASS: skills directory exists"
-
-          # -L: skills/ is a symlink to the filtered source store path
-          SKILL_COUNT=$(find -L ${hermes-agent}/share/hermes-agent/skills -name "SKILL.md" | wc -l)
-          test "$SKILL_COUNT" -gt 0 || (echo "FAIL: no SKILL.md files found in skills directory"; exit 1)
-          echo "PASS: $SKILL_COUNT bundled skills found"
-
-          grep -q "HERMES_BUNDLED_SKILLS" ${hermes-agent}/bin/hermes || \
-            (echo "FAIL: HERMES_BUNDLED_SKILLS not in wrapper"; exit 1)
-          echo "PASS: HERMES_BUNDLED_SKILLS set in wrapper"
-
-          # Optional skills ship via the wrapper too (pythonSrc excludes
-          # them from the wheel, so the env var is the only path in nix).
-          test -d ${hermes-agent}/share/hermes-agent/optional-skills || \
-            (echo "FAIL: optional-skills directory missing"; exit 1)
-          OPT_COUNT=$(find -L ${hermes-agent}/share/hermes-agent/optional-skills -name "SKILL.md" | wc -l)
-          test "$OPT_COUNT" -gt 0 || (echo "FAIL: no SKILL.md files in optional-skills"; exit 1)
-          grep -q "HERMES_OPTIONAL_SKILLS" ${hermes-agent}/bin/hermes || \
-            (echo "FAIL: HERMES_OPTIONAL_SKILLS not in wrapper"; exit 1)
-          echo "PASS: $OPT_COUNT optional skills found, HERMES_OPTIONAL_SKILLS set in wrapper"
-
-          echo "=== All bundled skills checks passed ==="
-          mkdir -p $out
-          echo "ok" > $out/result
-        '';
-
-        # Verify bundled plugins (platforms, memory, context_engine) are present
+        # Verify bundled plugins (model-providers) are present
         bundled-plugins = pkgs.runCommand "hermes-bundled-plugins" { } ''
           set -e
           echo "=== Checking bundled plugins ==="
           test -d ${hermes-agent}/share/hermes-agent/plugins || (echo "FAIL: plugins directory missing"; exit 1)
           echo "PASS: plugins directory exists"
 
-          test -f ${hermes-agent}/share/hermes-agent/plugins/platforms/irc/plugin.yaml || \
-            (echo "FAIL: irc plugin manifest missing"; exit 1)
-          echo "PASS: irc plugin manifest present"
+          test -f ${hermes-agent}/share/hermes-agent/plugins/model-providers/openrouter/plugin.yaml || \
+            (echo "FAIL: openrouter provider manifest missing"; exit 1)
+          echo "PASS: openrouter provider manifest present"
 
           grep -q "HERMES_BUNDLED_PLUGINS" ${hermes-agent}/bin/hermes || \
             (echo "FAIL: HERMES_BUNDLED_PLUGINS not in wrapper"; exit 1)
@@ -1160,55 +922,6 @@ json.dump(sorted(leaf_paths(DEFAULT_CONFIG)), sys.stdout, indent=2)
           echo "PASS: i18n renders a human string via the wrapper override"
 
           echo "=== All bundled locales checks passed ==="
-          mkdir -p $out
-          echo "ok" > $out/result
-        '';
-
-        # Verify bundled optional-mcps catalog is present and resolvable.
-        # optional-mcps/ is a bare data dir shipped via symlink +
-        # HERMES_OPTIONAL_MCPS (not via wheel data-files).
-        bundled-mcps = pkgs.runCommand "hermes-bundled-mcps" { } ''
-          set -e
-          echo "=== Checking bundled optional-mcps ==="
-          test -d ${hermes-agent}/share/hermes-agent/optional-mcps || (echo "FAIL: optional-mcps directory missing"; exit 1)
-          echo "PASS: optional-mcps directory exists"
-
-          MANIFEST_COUNT=$(find -L ${hermes-agent}/share/hermes-agent/optional-mcps -name "manifest.yaml" | wc -l)
-          test "$MANIFEST_COUNT" -gt 0 || (echo "FAIL: no manifest.yaml files found"; exit 1)
-          echo "PASS: $MANIFEST_COUNT catalog manifests found"
-
-          grep -q "HERMES_OPTIONAL_MCPS" ${hermes-agent}/bin/hermes || \
-            (echo "FAIL: HERMES_OPTIONAL_MCPS not in wrapper"; exit 1)
-          echo "PASS: HERMES_OPTIONAL_MCPS set in wrapper"
-
-          export HOME=$(mktemp -d)
-          CATALOG=$(cd "$HOME" && ${hermes-agent}/bin/hermes mcp catalog 2>/dev/null || true)
-          echo "catalog output: $CATALOG"
-          test -n "$CATALOG" || (echo "FAIL: hermes mcp catalog returned empty"; exit 1)
-          echo "PASS: mcp catalog resolves entries"
-
-          echo "=== All bundled optional-mcps checks passed ==="
-          mkdir -p $out
-          echo "ok" > $out/result
-        '';
-
-        # Verify bundled TUI is present and compiled
-        bundled-tui = pkgs.runCommand "hermes-bundled-tui" { } ''
-          set -e
-          echo "=== Checking bundled TUI ==="
-          test -d ${hermes-agent}/ui-tui || (echo "FAIL: ui-tui directory missing"; exit 1)
-          echo "PASS: ui-tui directory exists"
-
-          test -f ${hermes-agent}/ui-tui/dist/entry.js || (echo "FAIL: compiled entry.js missing"; exit 1)
-          echo "PASS: compiled entry.js present"
-
-          # self-contained bundle; no runtime node_modules expected
-
-          grep -q "HERMES_TUI_DIR" ${hermes-agent}/bin/hermes || \
-            (echo "FAIL: HERMES_TUI_DIR not in wrapper"; exit 1)
-          echo "PASS: HERMES_TUI_DIR set in wrapper"
-
-          echo "=== All bundled TUI checks passed ==="
           mkdir -p $out
           echo "ok" > $out/result
         '';

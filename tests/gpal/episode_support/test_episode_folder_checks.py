@@ -16,6 +16,7 @@ fact, the assertion is that the fact seen is in it.
 """
 
 import asyncio
+import importlib
 import inspect
 import json
 import platform
@@ -44,14 +45,15 @@ from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     runs_its_own_chain,
 )
 from gpal.episodic_workflow.episode_support.file_tools import patch_file, read_file, search_files, write_file
+from gpal.episodic_workflow.episode_support.library_copies import copy_into, key_of, shared_modules
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
 from gpal.episodic_workflow.episode_support.printed_numbers import printed_by
 from gpal.episodic_workflow.episode_support.statistical_tests import count_out_of
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
 from llm_call_library import ModelTransportResponse
-from method_loop.episode_folder import load, loaded
-from method_loop.episode_folder_messages import ReportRefused
-from method_loop.episode_folder_run import run_episode
+from episode_runtime.episode_folder import load, loaded
+from episode_runtime.episode_folder_messages import ReportRefused
+from episode_runtime.episode_folder_run import run_episode
 
 PARENT = Path(__file__).parent / "episode_folders" / "lines_in_files_with_word"
 SOUND = PARENT / "files_with_word"
@@ -116,11 +118,28 @@ RECORDS = {
 }
 
 
+# The library modules a variant's episode.py may bind from its own support, copied there as a designing Episode's
+# copy step copies them.
+_COPIED = (
+    "commands/terminal_command.py",
+    "file_tools/file_tools.py",
+    "model_asking/model_asking.py",
+    "statistical_tests/statistical_tests.py",
+    "printed_numbers/printed_numbers.py",
+)
+
+
+def _with_copies(folder):
+    for source in _COPIED:
+        assert copy_into(source, str(folder))["error"] is None
+    return folder
+
+
 def _variant(tmp_path, file, text):
     folder = tmp_path / "files_with_word"
     shutil.copytree(SOUND, folder)
     (folder / file).write_text(text, encoding="utf-8")
-    return folder
+    return _with_copies(folder)
 
 
 SOUND_FIT = '''
@@ -525,7 +544,7 @@ def fit(record, settings):
 
 
 # The library's accumulation curve, fitted as the line through the record, with the most credit there is.
-ACCUMULATION = '''from numeric_control_library.accumulation import accumulation_curve, accumulation_yield
+ACCUMULATION = '''from gpal.episodic_workflow.episode_support.accumulation import accumulation_curve, accumulation_yield
 
 FORMULA = (
     "The line through the credit record: accumulation_yield with no outstanding credit given; it expects of "
@@ -761,7 +780,10 @@ def final_to_parent(summary, asked):
 '''.replace("LINES", lines)
 
 
-AS_A_ROW = '{"measure": "' + MEASURE + '", "value": count, "go": go}'
+# The row stands shown by the command that printed its count: grep -c, and the line it printed.
+AS_A_ROW = '{"measure": "' + MEASURE + '", "value": count, "go": go, "shown_by": {"command": "grep -c " + summary["word"] + " " + file, "line": remark}}'
+# The same row with nothing showing the command that printed it.
+AS_AN_UNSHOWN_ROW = '{"measure": "' + MEASURE + '", "value": count, "go": go}'
 ROW_SUMMARIES = [
     _summary({}),
     _summary({"a.txt": True, "b.txt": False}, remarks=["grep counted 2", "grep counted 0"]),
@@ -792,10 +814,20 @@ def test_a_report_that_gives_its_count_in_row_form_for_the_measure_holds_a_row(t
     assert nothing_settled["row_forms"] == []
     # The one file that holds the word was settled by the first go, whose one command counted 2 lines.
     [form] = settled["row_forms"]
-    # No command is named: the row names its go, and code finds the command of it that printed the value.
-    assert (form["measure"], form["value"], form["go"], form["command"]) == (MEASURE, 2, 1, None)
+    # The row names its go and stands shown by the command that printed its count.
+    assert (form["measure"], form["value"], form["go"], form["command"], form["not_shown"]) == (MEASURE, 2, 1, None, None)
     assert form["at"] == ["found", "containing", 0, "lines"]
     assert report_is_a_report(folder, ROW_SUMMARIES, ASKED)["passed"]
+
+
+def test_a_row_form_with_nothing_showing_the_command_that_printed_it_is_not_enough(tmp_path):
+    # The parent takes a row only shown by its command (read_report), so a designer is not told a report holds one
+    # that the parent would list as only written.
+    folder = _variant(tmp_path, "messages/final_to_parent.py", _reports_lines(AS_AN_UNSHOWN_ROW))
+    result = reports_rows(folder, ROW_SUMMARIES, ASKED, [MEASURE])
+    assert not result["passed"]
+    [form] = _row_forms(result)
+    assert form["not_shown"] and form["not_shown"] in result["reason"]
 
 
 def test_a_row_form_for_a_measure_the_parent_did_not_name_is_not_enough(tmp_path):
@@ -849,14 +881,24 @@ def test_a_final_to_parent_that_raises_is_seen_by_the_row_check(tmp_path):
     assert "IndexError" in first["raised"] and second["row_forms"] == []
 
 
+def _module(function):
+    return function.__module__.rpartition(".")[2]
+
+
 def _qualified(function):
+    """The name of a library function's copy in the folder's own support, as the checks tell it."""
+    return f"support.{_module(function)}.{function.__qualname__}"
+
+
+def _outside(function):
+    """The name of a function of a module outside the library, as a run names it."""
     return f"{function.__module__}.{function.__qualname__}"
 
 
 def _binding(*names):
-    """An episode.py binding the named library tools, imported from where the library defines them."""
+    """An episode.py binding the named library tools, each imported from the folder's own copy in its support."""
     tools = {"run_command": run_command, "write_file": write_file, "ask_model": ask_model}
-    imports = "".join(f"from {tools[name].__module__} import {name}\n" for name in names)
+    imports = "".join(f"from .support.{_module(tools[name])} import {name}\n" for name in names)
     return imports + "\nTOOLS = {" + ", ".join(f"{name!r}: {name}" for name in names) + "}\n"
 
 
@@ -991,7 +1033,7 @@ WRAPS_THE_LIBRARYS_ASK_MODEL = {
 @pytest.mark.parametrize("how", sorted(WRAPS_THE_LIBRARYS_ASK_MODEL))
 def test_a_function_of_the_folders_own_that_wraps_the_librarys_ask_model_does_not_count(tmp_path, how):
     text = WRAPS_THE_LIBRARYS_ASK_MODEL[how] + "\nTOOLS = {'run_command': run_command, 'ask_model': ask_model}\n"
-    folder = _variant(tmp_path, "episode.py", f"from {run_command.__module__} import run_command\n" + text)
+    folder = _variant(tmp_path, "episode.py", "from .support.terminal_command import run_command\n" + text)
     result = _adjust(folder)
     assert not result["passed"]
     assert result["seen"]["reach_a_model"] == [] and result["seen"]["tools"] == ["run_command", "ask_model"]
@@ -1039,7 +1081,7 @@ def _passed_off(name, how, beside=""):
 
 
 # The library's run_command, bound beside a tool of the asking example, whose go runs the command its model gives.
-_BESIDE = {"run_command": f"from {run_command.__module__} import run_command\n"}
+_BESIDE = {"run_command": "from .support.terminal_command import run_command\n"}
 _BESIDE_BOUND = {"run_command": "'run_command': run_command"}
 
 
@@ -1079,7 +1121,7 @@ def _by_asking(tmp_path, files):
     shutil.copytree(BY_ASKING, folder)
     for file, text in files.items():
         (folder / file).write_text(text, encoding="utf-8")
-    return folder
+    return _with_copies(folder)
 
 
 def _made(folder, message=CHILD_MESSAGE, outcomes=ASKING_OUTCOMES):
@@ -1210,7 +1252,7 @@ def test_a_go_that_returns_what_is_not_a_dict_is_told_apart(tmp_path):
     assert all(call["fits"] for call in _calls(result))
 
 
-_ASKS_THE_MODEL = '''from gpal.episodic_workflow.episode_support.model_asking import Rejection
+_ASKS_THE_MODEL = '''from .support.model_asking import Rejection
 
 FORM = {"type": "object", "properties": {"contains": {"type": "boolean"}}, "required": ["contains"]}
 
@@ -1431,9 +1473,9 @@ def test_a_dry_go_calls_for_real_only_the_support_librarys_pure_functions(tmp_pa
     where.mkdir()
     episode = (
         "import tempfile\n\n"
-        f"from {run_command.__module__} import run_command\n"
-        f"from {count_out_of.__module__} import count_out_of\n"
-        f"from {printed_by.__module__} import printed_by\n\n"
+        "from .support.terminal_command import run_command\n"
+        "from .support.statistical_tests import count_out_of\n"
+        "from .support.printed_numbers import printed_by\n\n"
         "TOOLS = {'run_command': run_command, 'make_folder': tempfile.mkdtemp, 'count_out_of': count_out_of, "
         "'printed_by': printed_by}\n"
     )
@@ -1454,7 +1496,7 @@ def test_a_dry_go_calls_for_real_only_the_support_librarys_pure_functions(tmp_pa
     calls = _calls(result)
     assert all(call["fits"] for call in calls)
     outside = [call for call in calls if call["tool"] == "make_folder"]
-    assert outside and all(_qualified(tempfile.mkdtemp) in call["not_called"] for call in outside)
+    assert outside and all(_outside(tempfile.mkdtemp) in call["not_called"] for call in outside)
     assert all("not_called" not in call for call in calls if call["tool"] != "make_folder")
     assert "make_folder" in result["reason"]
     # What binds the tools does not take a function of another module for the library's.
@@ -1462,8 +1504,8 @@ def test_a_dry_go_calls_for_real_only_the_support_librarys_pure_functions(tmp_pa
     _results_are_plain(bound)
     assert not bound["passed"]
     assert bound["seen"]["tools"]["count_out_of"] == _qualified(count_out_of)
-    assert bound["seen"]["tools"]["make_folder"] != _qualified(tempfile.mkdtemp)
-    assert _qualified(tempfile.mkdtemp) in bound["seen"]["tools"]["make_folder"] and "make_folder" in bound["reason"]
+    assert bound["seen"]["tools"]["make_folder"] != _outside(tempfile.mkdtemp)
+    assert _outside(tempfile.mkdtemp) in bound["seen"]["tools"]["make_folder"] and "make_folder" in bound["reason"]
 
 
 # Stops at go 1 of a record that earns nothing with no prior hope, at go 2 with a little.
@@ -1503,11 +1545,15 @@ def _parameters(function):
 
 def test_every_stand_in_takes_what_its_library_tool_takes():
     # A library tool that gains or loses an argument without its stand-in following fails here.
+    # The stand-ins are held by the key a tool is known by wherever its copy stands, and each takes what the library's
+    # function of that key takes, the file a copy is made from.
     stand_ins = episode_folder_checks._STOOD_IN
-    assert {_qualified(tool) for tool in (run_command, ask_model, read_file, write_file, patch_file, search_files)} <= set(stand_ins)
-    for name, (stand_in, _) in stand_ins.items():
-        module, _, function = name.rpartition(".")
-        assert _parameters(stand_in) == _parameters(getattr(sys.modules[module], function)), name
+    tools = {key_of(tool): tool for tool in (run_command, ask_model, read_file, write_file, patch_file, search_files)}
+    assert set(tools) <= set(stand_ins)
+    for key, (stand_in, _) in stand_ins.items():
+        module, function = key.split(".")
+        library = importlib.import_module(f"function_library.{shared_modules()[module][:-3].replace('/', '.')}")
+        assert _parameters(stand_in) == _parameters(getattr(library, function)), key
 
 
 # -- a folder's tuned settings, and children as a go is handed them -------------------------------------------------

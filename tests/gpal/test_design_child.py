@@ -29,12 +29,13 @@ show about the library runs as written.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import copy
+import importlib
 import inspect
 import json
 import re
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -52,10 +53,10 @@ from gpal.episodic_workflow.root.messages.msg_to_child import DESIGN_ASKED, DESI
 from gpal.episodic_workflow.episode_support.outcome_words import NOT_LOOKED
 from gpal.episodic_workflow.root.messages.read_from_child import design_held, read_from_child
 from llm_call_library import ModelTransportResponse
-from method_loop.episode_folder import PARTS, loaded
+from episode_runtime.episode_folder import PARTS, loaded
 from gpal.episodic_workflow.root.design_child.messages.internal_summary_parts import FOLDER_PARTS, OPEN, part_of
 from gpal.episodic_workflow.root.design_child.task_parts import numbered
-from method_loop.episode_folder_messages import message_problems, report_problems
+from episode_runtime.episode_folder_messages import message_problems, report_problems
 
 DESIGN_CHILD_FOLDER = Path(design_task.__file__).resolve().parent
 NAME = "tokens"
@@ -89,7 +90,7 @@ TINY = {
     ),
     "yield_estimator.py": (
         '"""The line through the record."""\n'
-        "from numeric_control_library.accumulation import accumulation_curve, accumulation_yield\n\n"
+        "from gpal.episodic_workflow.episode_support.accumulation import accumulation_curve, accumulation_yield\n\n"
         'FORMULA = "expected_next_gain = (initial_expectation + gained) / (n + 1)"\n'
         'SETTINGS = {"initial_expectation": 2.0, "score_resolution": 0.5}\n\n\n'
         "def fit(record, settings):\n"
@@ -298,7 +299,9 @@ class Designing:
             goes, report = self.runs.pop(0)
             reader = self.design.parts["read_from_child"].read_from_child
             taken = _plain(reader(entry["child"], copy.deepcopy(report), copy.deepcopy(summary), copy.deepcopy(goes)))
-            outcome.setdefault("commissioned", []).append({"child": entry["child"], "request": entry["request"], "taken": taken, "ended_by": "time_given"})
+            # As the runner says it: "ended_by" only when the bound the commission gave ended the run.
+            bounded = {"ended_by": taken["ended_by"]} if taken["ended_by"] != "yield_stop" else {}
+            outcome.setdefault("commissioned", []).append({"child": entry["child"], "request": entry["request"], "taken": taken, **bounded})
         self.outcomes.append(outcome)
         self.record.append({"go": len(self.record) + 1, "credit_before": before, "credit_after": self.credit(), "outcome": outcome})
         return outcome
@@ -549,14 +552,17 @@ def test_every_go_records_when_it_started_and_ended_and_the_model_is_not_shown_t
         assert repr(outcome["started"]) not in designing.shown() and repr(outcome["ended"]) not in designing.shown()
 
 
-def test_a_go_whose_answer_could_not_be_used_is_no_observation(designing):
+def test_a_go_whose_answer_could_not_be_used_is_observed_as_a_go_that_added_nothing(designing):
     designing.write_all(TINY, ALL_MET)
     without = copy.deepcopy(designing.record)
     refused = designing.go(REFUSED)
 
     assert refused["did"] == "nothing" and refused["nothing_done"] is True
     assert designing.summary()["rejected"]["why"]
-    assert designing.fit() == designing.fit(without)
+    # However a go comes to nothing, it is a zero: it is counted, and it can only lower what the next is expected to add.
+    with_it, before = designing.fit(), designing.fit(without)
+    assert with_it["actions"] == before["actions"] + 1
+    assert with_it["expected_next_gain"] <= before["expected_next_gain"]
 
 
 def test_the_report_says_what_came_of_the_whole_design_and_keeps_the_checks_and_sheets_to_itself(designing):
@@ -729,31 +735,19 @@ def test_the_designing_folder_loads_and_its_words_build(design):
 # -- the examples the words show -------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["ROW_EXAMPLE", "GRADED_EXAMPLE", "OWN_GRADER_EXAMPLE"])
-def test_each_python_example_runs_as_written(name):
-    source = getattr(design_task, name)
-    exec(compile(source, name, "exec"), {})
+def test_the_python_example_the_words_hold_runs_as_written(tmp_path, monkeypatch):
+    folder = tmp_path / "built"
+    folder.mkdir()
+    (folder / "__init__.py").write_text("", encoding="utf-8")
+    (folder / "example.py").write_text(design_task.OWN_GRADER_EXAMPLE, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    importlib.import_module(f"{folder.name}.example")
 
 
 def test_the_whole_check_answer_shown_is_one_the_task_admits():
     admitted = design_task._admit_choice(json.loads(design_task.CHECK_EXAMPLE))
 
     assert admitted["choice"] == "check"
-
-
-def test_every_excerpt_the_words_show_stands_in_the_worked_examples_own_file_and_in_the_words():
-    words = design_task._choosing()
-
-    assert design_task.SHOWN.keys() == design_task.EXCERPTS.keys()
-    for name, (file, names) in design_task.EXCERPTS.items():
-        text = (example_lookup.EXAMPLES / file).read_text(encoding="utf-8")
-        shown = design_task.SHOWN[name]
-        # An excerpt holds lines of its file, in the file's order (a whole file: every line after its opening words).
-        left = iter(text.splitlines())
-        lines = [line for line in shown.splitlines() if line.strip()]
-        assert lines and all(any(line == held for held in left) for line in lines), name
-        assert names or text.endswith(shown), name
-        assert all(line in words for line in lines), name
 
 
 def test_the_part_open_shows_its_file_whole_however_long_with_its_lines_numbered_and_each_other_part_one_line(designing):
@@ -775,11 +769,25 @@ def test_the_part_open_shows_its_file_whole_however_long_with_its_lines_numbered
             assert len(checklist_lines(checklist, part_of(file))) == 1, file
 
 
-def test_the_measuring_command_shown_runs_and_prints_a_count(tmp_path):
-    (tmp_path / "tok").mkdir()
-    (tmp_path / "tok" / "errors.json").write_text(json.dumps({"bpe": 0.142}))
+# -- the copy step: the library copied into the folder ----------------------------------------------
 
-    done = subprocess.run(["bash", "-c", design_task.MEASURE_EXAMPLE], cwd=tmp_path, capture_output=True, text=True, timeout=60)
-    assert done.returncode == 0
-    assert done.stdout.split() == ["measured", "1"]
 
+def test_a_copy_puts_the_librarys_file_in_the_folders_support_and_shows_an_unchanged_copy_as_one_line(designing):
+    outcome = designing.go({"choice": "copy", "file": "yield_estimators/stop_rules.py"}, ALL_MET)
+    support = designing.folder / "support"
+
+    # The rule, with the library modules it imports, each importing its neighbours in the folder's own support.
+    assert outcome["did"] == "write" and outcome["copied_from"] == "yield_estimators/stop_rules.py"
+    assert {"support/stop_rules.py", "support/accumulation.py", "support/completion.py"} <= set(outcome["wrote"])
+    for copy in support.glob("*.py"):
+        tree = ast.parse(copy.read_text(encoding="utf-8"))
+        assert not [node for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.level == 0 and (node.module or "").startswith("function_library")]
+    # It changed the folder as a write does, so the checks and graders followed it.
+    assert "checks" in outcome and "sheets" in outcome
+    designing.go(READ, ALL_MET)
+    shown = designing.shown()
+    assert "support/stop_rules.py: the library's yield_estimators/stop_rules.py as copied, unchanged" in shown
+    assert (support / "stop_rules.py").read_text(encoding="utf-8") not in shown
+    # A second copy keeps the folder's own, which may have been changed on purpose.
+    again = designing.go({"choice": "copy", "file": "yield_estimators/stop_rules.py"}, ALL_MET)
+    assert "support/stop_rules.py" in again["kept"] and not again["wrote"]

@@ -32,7 +32,8 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 
 from gpal.episodic_workflow.episode_support.example_lookup import TEXTS
-from method_loop.episode_folder import PARTS_FOR_CHILDREN, SETTINGS_FILE
+from gpal.episodic_workflow.episode_support.library_copies import support_copy
+from episode_runtime.episode_folder import PARTS_FOR_CHILDREN, SETTINGS_FILE
 
 # The parts of a folder, in the order the checklist names them, each with the files it holds. The folder as a whole
 # holds its checks, its real run, its criteria, and every file no other part holds (a grader of its own, say).
@@ -55,7 +56,7 @@ PART_WORDS = {
     "task": "one go at the work",
     "credit": "how much is established",
     "stop_rule": "the yield estimator and the stop rule",
-    "tools": "the library tools it binds",
+    "tools": "the library tools it binds: episode.py, and its own copies of them in support/",
     "from_parent": "the message from its parent",
     "summary": "what it keeps from go to go",
     "report": "the one report to its parent",
@@ -72,14 +73,17 @@ OPEN_PART, EXAMPLES_READ, READ_IN_PARTS, NOT_A_PART = "open_part", "examples_rea
 
 
 def part_of(file: str) -> str:
-    """The part a file of the folder belongs to: the part that holds it, or the folder as a whole."""
+    """The part a file of the folder belongs to: the part that holds it, the tools for a copy in the folder's own
+    support, or the folder as a whole."""
 
+    if support_copy(file) is not None:
+        return "tools"
     return next((part for part, files in FOLDER_PARTS.items() if file in files), WHOLE)
 
 
 def example_part(path: str) -> str | None:
     """The part an example Episode's file is like: the part holding the file its path inside the examples place ends
-    with ("why_jobs_fail/messages/read_from_child.py" is like the children's), or None."""
+    with ("<name>/messages/read_from_child.py" is like the children's), or None."""
 
     for part, files in FOLDER_PARTS.items():
         if any(path == file or path.endswith(f"/{file}") for file in files):

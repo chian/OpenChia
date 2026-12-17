@@ -5,18 +5,26 @@ OpenChia is based on Hermes Agent at commit
 MIT `LICENSE` (copyright 2025 Nous Research).
 
 The `method_loop/` package is adapted from `chian/nano-graphrag` at commit
-`efe161dfec7595f7168b3ea626d61011147cc130`. The source-backed question-pipeline
-Episode collection in `episode_library/` and its numerical components in
-`numeric_control_library/` come from commit
-`546526a77bd34ca79ea16f16549640d22fa86851`.
+`efe161dfec7595f7168b3ea626d61011147cc130`.
 
-`numeric_control_library/preferential_discovery.py` is adapted from
-`question_pipeline/utilities/rarefaction.py` at nano-graphrag commit
-`60a167f9eeda0c9ea2ca294724174948947baf3f`, under the same license. It differs
-from that file in how its uncertainty bands and the covariance behind them are
-computed.
-`numeric_control_library/preferential_control.py` supplies OpenChia library
-registration and closed-record integration around it.
+Numerical code in the reference library `function_library/` comes from
+nano-graphrag, by way of the former `numeric_control_library/`, which was
+removed when its functions were ported into the library:
+
+- `function_library/yield_estimators/paired_incidence.py` (the incidence
+  estimate, Chao2 from singletons and doubletons, with its bands) and the
+  dominated-volume credit in `function_library/credit_assignors/column_volume.py`
+  come from nano-graphrag commit `546526a77bd34ca79ea16f16549640d22fa86851`.
+- `function_library/yield_estimators/preferential_discovery.py` and the
+  balanced-volume credit in `function_library/credit_assignors/column_volume.py`
+  are adapted from `question_pipeline/utilities/rarefaction.py` at
+  nano-graphrag commit `60a167f9eeda0c9ea2ca294724174948947baf3f`. They differ
+  from that file in how their uncertainty bands and the covariance behind them
+  are computed.
+- `function_library/yield_estimators/completion.py`, and GPAL's own copy
+  `gpal/episodic_workflow/episode_support/completion.py`, carry the incidence
+  kernel of that same file and revision (its numeric band, quadrature kernel
+  and full-history fit), reduced to the parts the completion estimator uses.
 
 These remain covered by the nano-graphrag MIT license:
 

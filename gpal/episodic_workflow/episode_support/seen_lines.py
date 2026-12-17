@@ -1,4 +1,4 @@
-"""What a prebuilt test of an Episode folder saw, in a few short lines beside the sentence it says.
+"""What a prebuilt test of an Episode folder saw, in a few lines beside the sentence it says.
 
 A failing test's sentence says what is wrong, not what the test did. Recorded runs of the designing Episode showed it
 rewriting a file five times against one sentence and then searching its working folder about ninety times for the
@@ -7,8 +7,7 @@ the test already has in hand when it judges: the thing it planted or handed in, 
 returned it (the piece it stood under and that piece's value), the same place in the last summary, and the piece of
 the report where it should have been.
 
-Every value is written as one line of JSON text, cut at ``SHOWN_CHARS`` characters with the cut marked, so that what
-one failing test adds stays a few lines. Nothing here judges: a test's verdict is made before its lines are, from the
+Every value is written whole as one line of JSON text; nothing of it is dropped. Nothing here judges: a test's verdict is made before its lines are, from the
 same readings, and nothing in them changes it.
 """
 
@@ -20,34 +19,58 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 from gpal.episodic_workflow.episode_support.information_flow import line_stands
 
 __all__ = [
-    "SHOWN_CHARS", "at_the_place", "cut", "difference", "named", "piece_at", "pieces", "returned_by", "shown", "shown_at", "stands_at",
+    "at_the_place", "cut", "difference", "measured", "named", "piece_at", "pieces", "returned_by", "shown", "shown_at", "stands_at",
     "trail",
 ]
-
-# The longest a value is shown before it is cut; the cut is marked with how long the whole is.
-SHOWN_CHARS = 160
-# How many pieces of a summary are named when none of them holds what was looked for.
-_PIECES_NAMED = 12
 
 # What ``piece_at`` gives when the path leads to nothing.
 _NOTHING = object()
 
 
 def cut(text: str) -> str:
-    """``text`` as one line, runs of white space as one, cut at SHOWN_CHARS with the cut marked."""
-    flat = " ".join(text.split())
-    if len(flat) <= SHOWN_CHARS:
-        return flat
-    return f"{flat[:SHOWN_CHARS]}... (cut; {len(flat):,} characters in all)"
+    """``text`` whole as one line, runs of white space as one."""
+    return " ".join(text.split())
 
 
 def shown(value: Any) -> str:
-    """``value`` as one line of JSON text (its repr where JSON cannot hold it), cut as ``cut`` cuts it."""
+    """``value`` as one line of JSON text (its repr where JSON cannot hold it), whole, as ``cut`` writes a line."""
     try:
         text = json.dumps(value, ensure_ascii=False, default=repr)
     except (TypeError, ValueError, RecursionError):  # a value the folder's code made that JSON cannot write
         text = repr(value)
     return cut(text)
+
+
+def measured(value: Any) -> str:
+    """What ``value`` holds, piece by piece, each with its size and none of its content: a text by its characters and
+    lines, a list by how many things of each kind it holds, a number as it is. It is how a line says what a go or a
+    tool returned. What is done next turns on which pieces there are and how large each is; the content is as long
+    as the tool made it, and a line that carried it would hand a tool's whole return on."""
+    if isinstance(value, str):
+        lines = len(value.splitlines())
+        return f"a text of {len(value):,} characters" + (f" in {lines:,} lines" if lines > 1 else "")
+    if isinstance(value, Mapping):
+        return "{" + ", ".join(f"{shown(str(key))}: {measured(inner)}" for key, inner in value.items()) + "}"
+    if isinstance(value, (list, tuple)):
+        kinds: dict[str, int] = {}
+        for inner in value:
+            kind = _kind(inner)
+            kinds[kind] = kinds.get(kind, 0) + 1
+        of = f" ({', '.join(f'{count:,} {kind}' for kind, count in kinds.items())})" if kinds else ""
+        return f"a list of {len(value):,}{of}"
+    return shown(value)
+
+
+def _kind(value: Any) -> str:
+    if isinstance(value, str):
+        return "text"
+    if isinstance(value, Mapping):
+        return "of named pieces"
+    if isinstance(value, (list, tuple)):
+        return "list"
+    if isinstance(value, bool) or value is None:
+        return shown(value)
+    return "number" if isinstance(value, (int, float)) else type(value).__name__
 
 
 def named(path: Sequence[Any]) -> str:
@@ -97,12 +120,11 @@ def shown_at(value: Any, path: Sequence[Any]) -> str:
 
 
 def pieces(value: Any) -> str:
-    """The pieces a summary holds, by name, for when none of them holds what was looked for."""
+    """Every piece a summary holds, by name, for when none of them holds what was looked for."""
     if not isinstance(value, Mapping):
         return f"it is {shown(value)}"
     names = [str(key) for key in value]
-    more = f" and {len(names) - _PIECES_NAMED} more" if len(names) > _PIECES_NAMED else ""
-    return "its pieces are " + (", ".join(names[:_PIECES_NAMED]) + more if names else "none")
+    return "its pieces are " + (", ".join(names) if names else "none")
 
 
 def at_the_place(value: Any, path: Sequence[Any]) -> str:
@@ -162,7 +184,7 @@ def trail(
     ``thing`` is what is followed and ``line`` the whole line planted that holds it; ``goes`` the run's goes in the
     runner's shape; ``summaries`` the summary after each of them (anything not a dict where none was made);
     ``report`` the report's pieces that are looked at, or None when no report was made; ``returned_in`` the goes on
-    which the line came back. Every value is cut short.
+    which the line came back. Every value is shown whole.
     """
     if not goes or not returned_in:
         return []

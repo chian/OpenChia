@@ -17,8 +17,6 @@ from typing import Callable, Dict, Iterator, List, Optional, Tuple
 from openchia_cli.config import cfg_get
 from hermes_constants import get_hermes_dir, get_hermes_home
 
-from agent.skill_utils import EXCLUDED_SKILL_DIRS
-
 try:  # pragma: no cover - exercised via the fail-closed test below
     from agent.file_safety import get_read_block_error
 except ImportError:  # noqa: F401 - sentinel consumed in register_credential_file
@@ -161,22 +159,19 @@ def get_credential_file_mounts() -> List[Dict[str, str]]:
 
 # --- Skills directory mounts ---
 
-def _skill_dir_roots(container_base: str) -> Iterator[Tuple[Path, str]]:
-    """Yield ``(host_dir, container_root)`` for every existing skills directory.
+# Bookkeeping and dependency trees a sandbox never reads.
+EXCLUDED_SKILL_DIRS = frozenset((
+    ".git", ".github", ".hub", ".archive", ".curator_backups", ".locks",
+    ".venv", "venv", "node_modules", "site-packages", "__pycache__",
+    ".tox", ".nox", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+))
 
-    Local skills mount at ``<base>/skills``, external at ``<base>/external_skills/<i>``, trusted
-    project-local at ``<base>/project_skills/<i>`` (own namespace so paths stay stable if external_dirs change).
-    """
-    base = container_base.rstrip("/")
+
+def _skill_dir_roots(container_base: str) -> Iterator[Tuple[Path, str]]:
+    """Yield ``(host_dir, container_root)`` for the local skills directory, mounted at ``<base>/skills``."""
     skills_dir = get_hermes_home() / "skills"
     if skills_dir.is_dir():
-        yield skills_dir, f"{base}/skills"
-    try:
-        from agent.skill_utils import get_external_skills_dirs, get_project_skills_dirs
-    except ImportError:
-        return
-    for label, dirs in (("external_skills", get_external_skills_dirs()), ("project_skills", get_project_skills_dirs())):
-        yield from ((d, f"{base}/{label}/{idx}") for idx, d in enumerate(dirs) if d.is_dir())
+        yield skills_dir, f"{container_base.rstrip('/')}/skills"
 
 
 def _walk_skill_tree(root: Path) -> Iterator[Tuple[Path, List[Path]]]:
@@ -195,7 +190,7 @@ def _walk_skill_tree(root: Path) -> Iterator[Tuple[Path, List[Path]]]:
 
 
 def get_skills_directory_mount(container_base: str = "/root/.hermes") -> list[Dict[str, str]]:
-    """Directory mount entries for all skill dirs (local + external + project).
+    """Directory mount entries for the skills dir.
 
     Bind mounts follow symlinks, so a dir containing any symlink is replaced by a sanitized
     temp copy (regular files only); symlink-free dirs are returned directly, zero overhead.

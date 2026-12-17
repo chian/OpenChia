@@ -56,7 +56,7 @@ from gpal.episodic_workflow.episode_support.episode_graders_questions import (
 )
 from gpal.episodic_workflow.episode_support.model_asking import RefusedByFirewall, Rejection, ask_model
 from gpal.episodic_workflow.episode_support.stop_rules import bound_rule
-from method_loop.episode_folder import PARTS
+from episode_runtime.episode_folder import PARTS
 
 __all__ = [
     "BOUND_FORMULA",
@@ -496,8 +496,7 @@ async def grade(element: str, files: Mapping[str, str | None], request: Mapping[
                 FORM,
             )
         except Rejection as rejection:
-            gave = rejection.rejected if len(rejection.rejected) <= 300 else rejection.rejected[:300] + "..."
-            failed = f"the model's answer could not be used ({rejection.detail}); it gave: {gave or 'nothing'}"
+            failed = f"the model's answer could not be used ({rejection.detail}); it gave: {rejection.rejected or 'nothing'}"
             return _tabulated(element, [], failed, read)
         except RefusedByFirewall as refused:
             # The folder's own text was refused on its way to the model, so this element goes unjudged: its column is

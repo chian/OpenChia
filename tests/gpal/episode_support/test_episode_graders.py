@@ -323,6 +323,15 @@ def test_an_unusable_answer_gives_a_failed_sheet_and_the_scoring_sheet_leaves_it
     assert scored["credit"] == alone["credit"] and scored["most"] == alone["most"]
 
 
+def test_a_failed_sheet_gives_the_unusable_answer_whole(supply):
+    unusable = "I will look at the folder first. " + "It has many parts. " * 60 + "THE-LAST-WORDS"
+    supply(SOUND, raw={"goal": [unusable]})
+
+    sheet = run(grade("goal", SOUND, REQUEST, FACTS))
+
+    assert unusable in sheet["failed"]
+
+
 def test_a_failed_sheet_is_not_kept_but_asked_again(supply):
     transport = supply(SOUND, raw={"goal": ["not an answer"]})
     first = run(grade_all(SOUND, REQUEST, FACTS))

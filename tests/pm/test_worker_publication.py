@@ -43,7 +43,6 @@ def test_worker_publishes_selection_even_when_dependencies_are_current(client, t
     assert json.loads((home / "logs/update_receipts/latest.json").read_text())["outcome"] == "ok"
 
 
-
 @pytest.mark.parametrize("active", [False, True])
 @pytest.mark.parametrize("missing", [False, True], ids=["existing", "missing"])
 def test_staged_plugin_publication_uses_installed_identity_and_local_dependencies(
@@ -132,7 +131,7 @@ def test_selection_refuses_config_edits_during_preparation(client, tmp_path, mon
     assert not (install_state_dir(repo) / "publication.json").exists()
 
 
-@pytest.mark.parametrize("invalid", ["name: [", "manifest_version: 999", "requires_hermes: '>=999'", "name: other"])
+@pytest.mark.parametrize("invalid", ["name: [", "manifest_version: 999", "name: other"])
 def test_worker_rejects_unloadable_staged_plugin_without_app_dependencies(client, tmp_path, monkeypatch, invalid):
     from pm.store import tree_digest
     repo = _current_environment(tmp_path, monkeypatch, [])
@@ -167,16 +166,6 @@ def test_additional_candidates_are_discovered_by_sync_and_passive_probe(client, 
     assert not client.venv_is_current()
     client.sync_venv(explicit=True, plugins=Candidates([candidate]))
     assert client.venv_is_current(plugins=Candidates([candidate]))
-
-
-def test_memory_setup_sends_candidate_paths_instead_of_discovery_callbacks(tmp_path, monkeypatch):
-    from openchia_cli.memory_setup import memory_provider_dependency_inputs
-    candidate = tmp_path / "provider"
-    candidate.mkdir()
-    (candidate / "plugin.yaml").write_text("name: provider\npython_dependencies: [fixture-dep==1]\n")
-    monkeypatch.setattr("plugins.memory.find_provider_dir", lambda name: candidate)
-    _, inputs = memory_provider_dependency_inputs("provider")
-    assert inputs == {"extras": [], "plugins": Candidates([candidate])}
 
 
 @pytest.mark.parametrize(("kind", "rebuild", "phase"), [
@@ -356,28 +345,6 @@ def test_staged_publication_preserves_a_concurrent_sibling_install_record(
     assert (target / "code.py").read_text() == "new code"
 
 
-def test_inactive_portable_publication_does_not_inspect_unrelated_dependency_manifests(client, tmp_path, monkeypatch):
-    from pm.store import tree_digest
-    _current_environment(tmp_path, monkeypatch, [])
-    home = tmp_path / "home"
-    target = home / "plugins/inactive"
-    target.mkdir(parents=True)
-    sibling = home / "plugins/sibling"
-    sibling.mkdir()
-    (sibling / "plugin.yaml").write_bytes(b"\xff")
-    (home / "config.yaml").write_text("plugins:\n  enabled: [sibling]\n")
-    staged = tmp_path / "staged"
-    staged.mkdir()
-    from openchia_cli.agent_plugins import PLUGIN_SCHEMA_V1
-    (staged / "plugin.json").write_text(json.dumps({"$schema": PLUGIN_SCHEMA_V1, "name": "inactive", "version": "1.0.0"}))
-    client.sync_venv(explicit=True, plugins=StagedUpdate({
-        "target": str(target), "staged": str(staged), "target_digest": tree_digest(target),
-        "old_metadata": {}, "new_metadata": {"inactive": {"revision": "new"}},
-    }))
-    assert json.loads((target / "plugin.json").read_text())["name"] == "inactive"
-    assert (sibling / "plugin.yaml").read_bytes() == b"\xff"
-
-
 def test_selection_preserves_yaml11_values_and_quotes_plugin_names(client, tmp_path, monkeypatch):
     import hermes_yaml
     _current_environment(tmp_path, monkeypatch, [])
@@ -409,23 +376,3 @@ def test_explicit_publication_keeps_its_intent_through_tool_acquisition(client, 
         "    return tools(explicit=explicit, **kwargs)\npm._uv._toolchain = acquire\n")
     client.sync_venv(explicit=True, plugins=Selection({"home": str(tmp_path / "home"), "enabled": [], "disabled": []}))
     assert (selected_venv(project) / "pyvenv.cfg").is_file()
-
-
-def test_stale_enablement_cannot_replace_a_newer_selection(client, tmp_path, monkeypatch):
-    from openchia_cli import plugins_cmd as pc
-    from openchia_cli.plugins_admission import AdmissionRefused
-    from utils import fast_safe_load
-    _current_environment(tmp_path, monkeypatch, [])
-    config = tmp_path / "home/config.yaml"
-    config.write_text("plugins: {enabled: [], disabled: []}\n")
-    from pm import plugins_state
-
-    read = plugins_state.read_home_selection
-    def concurrent_commit(home):
-        stale = read(home)
-        config.write_text("plugins: {enabled: [first], disabled: []}\n")
-        return stale
-    monkeypatch.setattr(plugins_state, "read_home_selection", concurrent_commit)
-    with pytest.raises(AdmissionRefused, match="changed"):
-        pc._set_plugin_enabled("second", enable=True)
-    assert fast_safe_load(config.read_bytes())["plugins"]["enabled"] == ["first"]

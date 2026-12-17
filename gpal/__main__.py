@@ -47,7 +47,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     home = out.joinpath(*PROCESS_HOME)
     os.environ["HERMES_HOME"] = str(home)
     # Imported only now: the run reaches the wrapped tools, which read their home as they load.
-    from method_loop.episode_folder import EpisodeFolderError
+    from episode_runtime.episode_folder import EpisodeFolderError
 
     from .run import RESULT, run_task, run_to_continue
 

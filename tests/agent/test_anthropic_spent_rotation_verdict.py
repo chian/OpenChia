@@ -34,7 +34,6 @@ import time
 import pytest
 
 from agent import anthropic_credentials as AA
-from agent.auxiliary_client import _refresh_provider_credentials
 from agent.credential_pool import AUTH_TYPE_OAUTH
 
 _EXPIRED_MS = 1_000
@@ -165,8 +164,6 @@ def test_registry_stays_bounded():
 # ---------------------------------------------------------------------------
 
 
-
-
 def test_resolve_returns_none_when_the_rotation_could_not_commit(
     hermes_home, claude_credentials, monkeypatch
 ):
@@ -182,23 +179,6 @@ def test_resolve_returns_none_when_the_rotation_could_not_commit(
     assert AA.resolve_anthropic_token() is None, (
         "a consumed-but-uncommitted rotation must not resolve to a usable token"
     )
-
-
-
-
-def test_auxiliary_refresh_reports_failure_for_a_lost_commit(
-    hermes_home, claude_credentials, monkeypatch
-):
-    """``_refresh_provider_credentials`` must fail when this is the only credential.
-
-    Returning True here evicts the cached clients and tells the retry loop the
-    provider recovered, which is the point at which the failure stops being
-    visible anywhere.
-    """
-    monkeypatch.setattr(AA, "refresh_anthropic_oauth_pure", _rotating_refresh)
-    _break_durable_write(monkeypatch)
-
-    assert _refresh_provider_credentials("anthropic", failed_api_key=_STALE_ACCESS) is False
 
 
 def test_independent_pool_credential_stays_eligible(

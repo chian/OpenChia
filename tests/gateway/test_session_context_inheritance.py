@@ -39,19 +39,9 @@ from gateway.session_context import (
     reset_session_vars,
     set_session_vars,
 )
-from tools.environments.local import _make_run_env
 
 SESSION_VARS = list(_VAR_MAP.keys())
 
-MINE = dict(
-    session_key="agent:main:discord:thread:MINE:MINE",
-    platform="discord",
-    chat_id="MINE_CHAT",
-    thread_id="MINE_THREAD",
-    user_id="MINE_USER",
-    chat_name="mine",
-    message_id="MINE_MSG",
-)
 FOREIGN = dict(
     session_key="agent:main:discord:thread:FOREIGN:FOREIGN",
     platform="discord",
@@ -90,62 +80,8 @@ def _isolate_session_context():
                 os.environ[k] = v
 
 
-def _spawn_view():
-    """What a subprocess spawned right now would see for the session vars."""
-    env = _make_run_env({})
-    return {
-        "HERMES_SESSION_CHAT_ID": env.get("HERMES_SESSION_CHAT_ID"),
-        "HERMES_SESSION_THREAD_ID": env.get("HERMES_SESSION_THREAD_ID"),
-        "HERMES_SESSION_KEY": env.get("HERMES_SESSION_KEY"),
-    }
-
-
-async def _child_turn(reset_first: bool):
-    """Simulate message B's processing task: created (copy_context) from a
-    parent context where message A already bound its session.
-
-    Returns the subprocess view from the *pre-bind window* — before B calls its
-    own set_session_vars. With ``reset_first`` (the fix), B resets at entry.
-    """
-    captured = {}
-
-    def _b_body():
-        if reset_first:
-            reset_session_vars()  # THE FIX: handler-entry reset
-        captured["window"] = _spawn_view()  # pre-bind window
-        set_session_vars(**FOREIGN)  # B binds its own session
-        captured["bound"] = _spawn_view()
-
-    # create_task snapshots the CURRENT (A-bound) context, exactly like the
-    # gateway's per-message dispatch.
-    await asyncio.create_task(_async_noop(_b_body))
-    return captured
-
-
 async def _async_noop(fn):
     fn()
-
-
-def test_reset_session_vars_closes_inheritance_leak():
-    """THE FIX: resetting at handler entry strips the inherited identity.
-
-    After reset_session_vars(), the pre-bind window must see NO session vars
-    (stripped, because they are _UNSET in this context and the process is
-    engaged) — NOT the parent's MINE_*. B's own bind then takes effect normally.
-    """
-    set_session_vars(**MINE)  # parent A binds in the current context
-
-    captured = asyncio.run(_child_turn(reset_first=True))
-
-    window = captured["window"]
-    for var in ("HERMES_SESSION_CHAT_ID", "HERMES_SESSION_THREAD_ID", "HERMES_SESSION_KEY"):
-        assert window[var] is None, (
-            f"{var} leaked the parent session after reset: {window[var]!r}"
-        )
-
-    # B's own session still binds correctly after the reset window.
-    assert captured["bound"]["HERMES_SESSION_CHAT_ID"] == "FOREIGN_CHAT"
-    assert captured["bound"]["HERMES_SESSION_KEY"] == FOREIGN["session_key"]
 
 
 # ---------------------------------------------------------------------------

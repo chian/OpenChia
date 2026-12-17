@@ -36,21 +36,19 @@ layer reads from it:
   `zai`, `openrouter`, `custom` — those need bespoke token resolution).
 - `openchia_cli/models.py` extends `CANONICAL_PROVIDERS` and calls
   `profile.fetch_models()` inside `provider_model_ids()`.
-- `openchia_cli/doctor.py` adds a `/models` health check for each
-  `auth_type="api_key"` profile.
 - `openchia_cli/config.py` injects every `env_var` into
   `OPTIONAL_ENV_VARS` so the setup wizard knows about it.
 - `openchia_cli/runtime_provider.py` reads `profile.api_mode` as a fallback
   when URL detection finds nothing.
 - `agent/model_metadata.py` maps hostname → provider via
   `profile.get_hostname()`.
-- `agent/auxiliary_client.py` reads `profile.default_aux_model` first
-  before falling back to the legacy hardcoded dict.
 - `agent/transports/chat_completions.py::_build_kwargs_from_profile()`
   invokes `profile.prepare_messages()`, `profile.build_extra_body()`,
-  and `profile.build_api_kwargs_extras()` on every call.
-- `run_agent.py` passes `provider_profile=<ProviderProfile>` so the
-  transport takes the profile path instead of the legacy flag path.
+  and `profile.build_api_kwargs_extras()` when it is given a
+  `provider_profile`.
+- `openchia_cli/runtime_provider_transport.py::resolve_model()` reads the
+  profile's `default_headers` and `unsupported_response_formats` into the
+  `ResolvedModel` that a run's model transport is built from.
 
 ---
 

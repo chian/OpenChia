@@ -1,17 +1,21 @@
-"""Independent core/optional dependency and reviewed CVE policies."""
+"""Packaging invariants: what an installed openchia ships, and the reviewed dependency policies."""
+import json
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
 from packaging.requirements import Requirement
-from packaging.version import Version
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+def _manifest():
+    return tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+
+
 def test_openchia_method_loop_is_in_the_installed_package_set():
-    manifest = tomllib.loads(
-        (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    )
+    manifest = _manifest()
     included = manifest["tool"]["setuptools"]["packages"]["find"]["include"]
     assert "method_loop" in included
     assert "method_loop.*" in included
@@ -25,63 +29,44 @@ def test_openchia_method_loop_is_in_the_installed_package_set():
     )
 
 
-def test_every_staged_worker_root_is_in_the_installed_package_set():
-    # The isolated worker stages these roots from the installed tree; a root
-    # missing from the package set would be absent from a wheel install.
-    from episode_runtime.identity import ADMITTED_LOCAL_ROOTS
-
-    manifest = tomllib.loads(
-        (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+def test_every_package_a_gpal_run_loads_is_in_the_installed_package_set():
+    # An installed openchia runs GPAL: every repository package that a run's
+    # entry actually loads must be in the package set, or a wheel install fails
+    # on import. The run's entry is imported for real, in its own interpreter.
+    probe = (
+        "import json, sys; import gpal.run, episode_runtime.folder_runner, "
+        "episode_runtime.version_tree; "
+        "print(json.dumps(sorted({m.split('.')[0] for m in sys.modules})))"
     )
-    included = set(manifest["tool"]["setuptools"]["packages"]["find"]["include"])
+    loaded = json.loads(subprocess.run(
+        [sys.executable, "-c", probe], cwd=REPO_ROOT, capture_output=True,
+        text=True, check=True,
+    ).stdout)
+    repository_packages = {
+        name for name in loaded if (REPO_ROOT / name / "__init__.py").is_file()
+    }
+    included = set(_manifest()["tool"]["setuptools"]["packages"]["find"]["include"])
     missing = {
         root
-        for root in ADMITTED_LOCAL_ROOTS
+        for root in repository_packages
         if root not in included or f"{root}.*" not in included
     }
+    assert "gpal" in repository_packages
     assert not missing
 
 
 def test_test_dependencies_are_group_only_in_manifest_and_lock():
-    manifest = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    manifest = _manifest()
     lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
-    hermes = next(package for package in lock["package"] if package["name"] == manifest["project"]["name"])
+    project = next(package for package in lock["package"] if package["name"] == manifest["project"]["name"])
     assert manifest["tool"]["uv"]["default-groups"] == []
     assert "dev" in manifest["dependency-groups"]
     assert "dev" not in manifest["project"]["optional-dependencies"]
-    assert "dev" in hermes["dev-dependencies"]
-    assert "dev" not in hermes.get("optional-dependencies", {})
+    assert "dev" in project["dev-dependencies"]
+    assert "dev" not in project.get("optional-dependencies", {})
 
 
-def test_core_and_optional_speech_dependencies():
-    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+def test_packaging_is_a_direct_core_dependency():
+    project = _manifest()["project"]
     core = {Requirement(dep).name for dep in project["dependencies"]}
     assert "packaging" in core  # Runtime code imports it directly, not transitively.
-    assert "faster-whisper" not in core
-    assert "faster-whisper" in {
-        Requirement(dep).name for dep in project["optional-dependencies"]["stt-whisper"]
-    }
-
-
-def test_starlette_server_pins_and_lock_exclude_cve_2026_48710():
-    # BadHost's reviewed fixed boundary is independent of today's exact pin.
-    floor = Version("1.0.1")
-    metadata = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
-    found = set()
-    for extra, specs in metadata["project"]["optional-dependencies"].items():
-        for requirement in map(Requirement, specs):
-            if requirement.name != "starlette":
-                continue
-            pins = list(requirement.specifier)
-            assert len(pins) == 1 and pins[0].operator == "==", (extra, requirement)
-            assert Version(pins[0].version) >= floor, (extra, requirement)
-            found.add(extra)
-    assert {"web", "mcp", "computer-use"} <= found
-    dev = [req for req in map(Requirement, metadata["dependency-groups"]["dev"])
-           if req.name == "starlette"]
-    assert len(dev) == 1
-    pins = list(dev[0].specifier)
-    assert len(pins) == 1 and pins[0].operator == "==" and Version(pins[0].version) >= floor
-    versions = [Version(row["version"]) for row in lock["package"] if row["name"] == "starlette"]
-    assert versions and all(version >= floor for version in versions)

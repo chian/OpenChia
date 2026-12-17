@@ -266,15 +266,6 @@ def test_strip_responses_mixed_formats():
     assert result[1]["parameters"]["type"] == "object"
 
 
-# ─────────────────────────────────────────────────────────────────────────
-# strip_slash_enum — reactive recovery when xAI's /v1/responses (and
-# /v1/chat/completions) grammar-compiler rejects enum values containing
-# a forward slash. Symptom: HTTP 400 "Invalid arguments passed to the
-# model" before any token is emitted. Most commonly hit by MCP-derived
-# tools whose enum lists HuggingFace IDs like "Qwen/Qwen3.5-0.8B".
-# ─────────────────────────────────────────────────────────────────────────
-
-
 # ---------------------------------------------------------------------------
 # Property-key renaming (provider ^[a-zA-Z0-9_.-]{1,64}$ pattern compat)
 # Real-world source: Cloudflare flat API MCP ships keys like
@@ -467,127 +458,8 @@ def test_branch_with_mismatched_declared_type_left_alone():
     assert out == schema
 
 
-def test_null_plus_const_union_ordering_with_nullable_strip():
-    """MCP pipeline: nullable strip runs first, then const collapse.
-
-    ``anyOf: [{const a}, {const b}, {type: null}]`` has TWO non-null branches
-    so strip_nullable_unions leaves it; collapse_const_unions must then handle
-    the remaining null branch by collapsing consts and keeping nullability as
-    a hint.
-    """
-    from tools.mcp_tool_schema import _normalize_mcp_input_schema
-
-    schema = {
-        "type": "object",
-        "properties": {
-            "mode": {
-                "anyOf": [
-                    {"const": "fast"},
-                    {"const": "slow"},
-                    {"type": "null"},
-                ],
-                "default": None,
-            }
-        },
-    }
-    out = _normalize_mcp_input_schema(schema)
-    mode = out["properties"]["mode"]
-    assert mode["type"] == "string"
-    assert mode["enum"] == ["fast", "slow"]
-    assert mode.get("nullable") is True
-
-
-def test_normalize_mcp_input_schema_collapses_const_unions():
-    from tools.mcp_tool_schema import _normalize_mcp_input_schema
-
-    schema = {
-        "type": "object",
-        "properties": {
-            "color": {
-                "description": "Pick one",
-                "anyOf": [{"const": "red"}, {"const": "green"}],
-            }
-        },
-    }
-    out = _normalize_mcp_input_schema(schema)
-    assert out["properties"]["color"] == {
-        "description": "Pick one",
-        "type": "string",
-        "enum": ["red", "green"],
-    }
-
-
 def test_collapse_const_unions_does_not_mutate_input():
     schema = {"anyOf": [{"const": "x"}, {"const": "y"}]}
     snapshot = copy.deepcopy(schema)
     collapse_const_unions(schema)
     assert schema == snapshot
-
-
-def test_normalize_mcp_input_schema_preserves_constraint_fragments():
-    """``oneOf``/``if``/``then``/``else``/``not`` branches carrying ``required`` without
-    ``properties`` are constraints on the parent instance, not object declarations (#107141).
-
-    Regression: ``_repair_object_shape`` stamped ``type: object`` + ``properties: {}`` on them
-    and then pruned every name out of ``required``, so ``if: {required: [action]}`` matched
-    every object and the ``then`` branch (``effects: false``) always applied — the tool was
-    registered with "never effects" instead of "action OR effects" and every ``effects`` call
-    failed client-side validation while the MCP server was healthy.
-    """
-    from jsonschema.validators import Draft202012Validator  # what tool_search_validation selects
-    from tools.mcp_tool_schema import _normalize_mcp_input_schema
-
-    out = _normalize_mcp_input_schema({
-        "type": "object",
-        "properties": {"action": {"type": "string"}, "effects": {"type": "array"},
-                       "chain": {"type": "string"}, "chainId": {"type": "integer"}},
-        "if": {"required": ["action"]},
-        "then": {"properties": {"effects": False}},
-        "else": {"required": ["effects"]},
-        "allOf": [{"oneOf": [{"required": ["chain"], "not": {"required": ["chainId"]}},
-                             {"required": ["chainId"], "not": {"required": ["chain"]}}]}],
-    })
-    assert out["if"] == {"required": ["action"]}
-    assert out["else"] == {"required": ["effects"]}
-    assert out["allOf"] == [{"oneOf": [{"required": ["chain"], "not": {"required": ["chainId"]}},
-                                       {"required": ["chainId"], "not": {"required": ["chain"]}}]}]
-
-    valid = Draft202012Validator(out).is_valid
-    assert valid({"action": "enable", "chain": "eth"})
-    assert valid({"effects": ["blur"], "chainId": 1})
-    assert not valid({"action": "enable", "effects": ["blur"], "chain": "eth"})
-    assert not valid({"chain": "eth"})  # neither action nor effects
-    assert not valid({"action": "x", "chain": "eth", "chainId": 1})  # oneOf mutex
-
-
-def test_normalize_mcp_input_schema_still_repairs_declared_objects():
-    """The dangling-``required`` repair (PR #4651, Gemini 400s otherwise) still fires on the
-    root and on nested nodes that declare ``properties``/``type`` — only bare fragments are exempt."""
-    from tools.mcp_tool_schema import _normalize_mcp_input_schema
-
-    out = _normalize_mcp_input_schema({
-        "type": "object",
-        "properties": {"a": {"type": "string"}, "opts": {"properties": {"x": {"type": "string"}}}},
-        "required": ["a", "ghost"],
-    })
-    assert out["required"] == ["a"]
-    assert out["properties"]["opts"] == {"type": "object", "properties": {"x": {"type": "string"}}, "required": []}
-    bare = _normalize_mcp_input_schema({"type": "object", "required": ["a"]})
-    assert bare["properties"] == {} and bare["required"] == []
-
-
-
-
-def test_builtin_tool_without_required_gets_empty_required_list():
-    """Object nodes that never had ``required`` are coerced to ``required: []`` (#56123):
-    strict OpenAI-compatible backends read a missing key as ``null`` and 400 the request."""
-    from tools.read_window_tool import READ_WINDOW_BELOW_SCHEMA
-
-    tools = [{"type": "function", "function": copy.deepcopy(READ_WINDOW_BELOW_SCHEMA)}]
-    params = sanitize_tool_schemas(tools)[0]["function"]["parameters"]
-    assert params["required"] == []
-    nested = sanitize_tool_schemas([_tool("t", {
-        "type": "object",
-        "properties": {"opts": {"type": "object", "properties": {"k": {"type": "string"}}}},
-    })])[0]["function"]["parameters"]
-    assert nested["properties"]["opts"]["required"] == []

@@ -1,268 +1,70 @@
-"""Strict host/worker runtime foundation for approved Episode Runs."""
+"""The generic episode runner: link, record and resume a subtree of episodes.
 
-from .broker import (
-    ADMITTED_MODEL_TASKS,
-    ModelBrokerError,
-    ScopedModelBroker,
-    admit_model_request,
-    admit_model_response,
-    model_request_hash,
-    model_request_record,
-    model_response_hash,
-    model_response_record,
-)
-from .http_broker import (
-    CredentialSpec,
-    HostHttpTransport,
-    HttpxHostTransport,
-    ResponseTooLarge,
-    ScopedHttpBroker,
-    load_egress_config,
-)
-from .http_contracts import (
-    HttpBrokerError,
-    admit_http_request,
-    admit_http_response,
-    http_request_hash,
-    http_response_hash,
-)
-from .audit_contracts import (
-    RunAuditChunk,
-    RunAuditLog,
-    RunEvidence,
-)
-from .contracts import (
-    ExecutorKind,
-    expected_executor_unit_name,
-    DEFAULT_MAX_FRAME_BYTES,
-    MAX_MAX_FRAME_BYTES,
-    RUNTIME_WORKER_ENTRYPOINT,
-    TERMINAL_EVENT_KINDS,
-    EffectReceipt,
-    InterpreterRuntimeIdentity,
-    InspectedExecutorAttestation,
-    ReadOnlyRuntimeMount,
-    RunEffectMode,
-    RunEvent,
-    RunEventKind,
-    RunEventOrigin,
-    RunRegistration,
-    RunTerminalStatus,
-    RuntimeIdentity,
-    RuntimeMountKind,
-    RuntimePolicy,
-    RuntimeSourceManifest,
-    derive_executor_instance_id,
-)
-from .executor import (
-    ExecutorResources,
-    RunExecutor,
-    RunExecutorFactory,
-    RunExecutionError,
-    SystemdRunExecutor,
-    make_systemd_run_executor_factory,
-)
-from .container_executor import (
-    CONTAINER_USER,
-    ContainerRunExecutor,
-    ContainerRuntime,
-    ContainerRuntimeError,
-    DEFAULT_CONTAINER_IMAGE,
-    inspect_container_runtime,
-    make_container_run_executor_factory,
-)
-from .executor_selection import (
-    CONTAINER_IMAGE_ENV,
-    EXECUTOR_BACKEND_ENV,
-    make_run_executor_factory,
-    resolve_executor_backend,
-)
-from .interpreter import (
-    InterpreterPathError,
-    current_interpreter_executable,
-)
-from .identity import (
-    ADMITTED_LOCAL_ROOTS,
-    BOOTSTRAP_SOURCE_PATH,
-    RUNTIME_MANIFEST_FILENAME,
-    SYNTHETIC_PACKAGES,
-    WORKER_ENTRYPOINT,
-    RuntimeIdentityError,
-    inspect_interpreter_runtime,
-    inspect_runtime_identity,
-    inspect_runtime_source_manifest,
-    load_runtime_source_manifest,
-    load_verified_bootstrap_program,
-    materialize_runtime_source_package,
-    runtime_identity_from_manifest,
-    verify_interpreter_runtime,
-    verify_runtime_identity,
-    verify_runtime_source_package,
-)
-from .seccomp import (
-    SeccompError,
-    SeccompPolicyReceipt,
-    apply_seccomp_policy,
-    seccomp_policy_hash,
-    seccomp_policy_record,
-)
-from .landlock import (
-    LANDLOCK_ABI_VERSION,
-    LANDLOCK_HANDLED_ACCESS_FS,
-    LANDLOCK_HANDLED_ACCESS_NET,
-    LANDLOCK_SCOPED_RIGHTS,
-    LandlockError,
-    LandlockPolicyReceipt,
-    apply_landlock_abi7,
-    landlock_abi7_policy_hash,
-    landlock_abi7_policy_record,
-)
-from .linker import (
-    ActivatedSourcePackage,
-    LinkedEpisodeRun,
-    PreparedSourcePackage,
-    RunEventSink,
-    RuntimeLinkError,
-    current_runtime_episode_id,
-    prepare_source_package,
-)
-from .protocol import (
-    CancelKind,
-    FrameDecoder,
-    FrameEncoder,
-    FrameSender,
-    HostFrameType,
-    ProtocolBinding,
-    ProtocolError,
-    ProtocolFrame,
-    WorkerFrameType,
-    decode_frame,
-    encode_frame,
-)
-from .store import (
-    RunStore,
-    RunStoreConflict,
-    RunStoreCorruption,
-    RunStoreError,
-    RunStoreNotFound,
-)
+This package belongs to no episode tree. It knows no role, episode or evidence axis. Every episode binding
+inherits directly from ``EpisodeBinding`` (``method_loop/episode_type.py``), which carries the system behaviour on
+top of the generic method loop (``method_loop``). The runner links a registry of binding instances below any entry
+(grains -> declared tree -> Context -> entry Episode with child builders), gives each Episode its recording
+services (``recording.py``: model calls, record custody, unit attempts; ``store_scope.py``,
+``work_tables.py`` and ``store_ledger.py``: the run's Store under custody, its work tables and the receipts of
+what units produced; ``scratch.py``: the scratch directories of tool units; ``progress.py``: clock points;
+``services.py``, with ``work_cache.py``: the cache a run may give its episodes as a service), writes every
+commission, unit attempt, outcome, controller step, model call, service read of a decision, receipt, return,
+setting, service and result to the run journal, and resumes a recorded run from it
+(docs/axis_restructure_20261117/BINDING_CONTRACT.md). A run's caller may step the entry Episode in place of
+running it: ``EpisodeRun.next_decision()`` (what its ``decide`` returns first, no model call) and
+``EpisodeRun.run_unit(tool_call)`` (one journaled tool unit), with ``EpisodeRun.view`` for the Episode's view.
 
+``EPISODE_API`` names what an episode's files and the support library may import from this package. Everything
+else (``Custody``, ``UnitAttempts``, ``UnitPosition``, ``RecordedModel``, ``ServiceReads``, ``InitialCredit``,
+``BoundEpisode``, ``ChildBuilder``, ``WorkRows``, ``StoreLedger``, the pass functions of ``recording.py``) belongs
+to the runner.
+"""
+from .bindings import BindingRegistry, MissingBinding
+from .collaborators import STANDARD_COLLABORATORS, interface_failures
+# The episode contract is defined in method_loop (the owner's decision of 2026-11-20); episodes still import it from
+# here until their imports are moved (step 2).
+from method_loop import (ChildCall, ChildMessage, EpisodeBinding, ModelRequest, SIGNATURES,
+                         SUPPLIED_BY_FILE, ToolCall, episode_model)
+from .journal import JournalError, RunJournal
+from .progress import DecisionClock, ProgressClock
+from .recording import CustodyError, DecisionContext, UnitContext
+from .runner import BoundEpisode, ChildBuilder, EpisodeRun, LinkError, link, resume
+from .scratch import ScratchDirectory
+from .services import DecisionServices, EpisodeServices, RunServices, ServiceReader
+from .store_scope import RecordReader, ScopedStore
+from .work_cache import WorkCache
+from .work_tables import ScopedTable, TableDeclaration, TableReader, WorkTableError
 
-__all__ = [
-    "CONTAINER_IMAGE_ENV",
-    "CONTAINER_USER",
-    "ContainerRunExecutor",
-    "ContainerRuntime",
-    "ContainerRuntimeError",
-    "DEFAULT_CONTAINER_IMAGE",
-    "EXECUTOR_BACKEND_ENV",
-    "ExecutorKind",
-    "RunExecutor",
-    "expected_executor_unit_name",
-    "inspect_container_runtime",
-    "make_container_run_executor_factory",
-    "make_run_executor_factory",
-    "resolve_executor_backend",
-    "InterpreterPathError",
-    "current_interpreter_executable",
-    "ADMITTED_MODEL_TASKS",
-    "ADMITTED_LOCAL_ROOTS",
-    "BOOTSTRAP_SOURCE_PATH",
-    "DEFAULT_MAX_FRAME_BYTES",
-    "LANDLOCK_ABI_VERSION",
-    "LANDLOCK_HANDLED_ACCESS_FS",
-    "LANDLOCK_HANDLED_ACCESS_NET",
-    "LANDLOCK_SCOPED_RIGHTS",
-    "MAX_MAX_FRAME_BYTES",
-    "RUNTIME_WORKER_ENTRYPOINT",
-    "TERMINAL_EVENT_KINDS",
-    "CancelKind",
-    "ActivatedSourcePackage",
-    "EffectReceipt",
-    "InterpreterRuntimeIdentity",
-    "ExecutorResources",
-    "FrameDecoder",
-    "FrameEncoder",
-    "FrameSender",
-    "HostFrameType",
-    "InspectedExecutorAttestation",
-    "ReadOnlyRuntimeMount",
-    "LandlockError",
-    "LandlockPolicyReceipt",
-    "LinkedEpisodeRun",
-    "ModelBrokerError",
-    "RUNTIME_MANIFEST_FILENAME",
-    "SYNTHETIC_PACKAGES",
-    "PreparedSourcePackage",
-    "ProtocolBinding",
-    "ProtocolError",
-    "ProtocolFrame",
-    "RunEffectMode",
-    "RunAuditLog",
-    "RunAuditChunk",
-    "RunEventSink",
-    "RunEvent",
-    "RunEventKind",
-    "RunEventOrigin",
-    "RunEvidence",
-    "RunExecutorFactory",
-    "RunExecutionError",
-    "RunRegistration",
-    "RunStore",
-    "RunStoreConflict",
-    "RunStoreCorruption",
-    "RunStoreError",
-    "RunStoreNotFound",
-    "RunTerminalStatus",
-    "RuntimeIdentity",
-    "RuntimeIdentityError",
-    "RuntimeLinkError",
-    "RuntimeMountKind",
-    "RuntimePolicy",
-    "RuntimeSourceManifest",
-    "SeccompError",
-    "SeccompPolicyReceipt",
-    "ScopedModelBroker",
-    "ScopedHttpBroker",
-    "CredentialSpec",
-    "HostHttpTransport",
-    "HttpxHostTransport",
-    "HttpBrokerError",
-    "ResponseTooLarge",
-    "admit_http_request",
-    "admit_http_response",
-    "http_request_hash",
-    "http_response_hash",
-    "load_egress_config",
-    "SystemdRunExecutor",
-    "WORKER_ENTRYPOINT",
-    "WorkerFrameType",
-    "apply_landlock_abi7",
-    "apply_seccomp_policy",
-    "admit_model_request",
-    "admit_model_response",
-    "current_runtime_episode_id",
-    "decode_frame",
-    "derive_executor_instance_id",
-    "encode_frame",
-    "inspect_interpreter_runtime",
-    "inspect_runtime_identity",
-    "inspect_runtime_source_manifest",
-    "landlock_abi7_policy_hash",
-    "landlock_abi7_policy_record",
-    "load_runtime_source_manifest",
-    "load_verified_bootstrap_program",
-    "make_systemd_run_executor_factory",
-    "materialize_runtime_source_package",
-    "model_request_hash",
-    "model_request_record",
-    "model_response_hash",
-    "model_response_record",
-    "prepare_source_package",
-    "runtime_identity_from_manifest",
-    "seccomp_policy_hash",
-    "seccomp_policy_record",
-    "verify_interpreter_runtime",
-    "verify_runtime_identity",
-    "verify_runtime_source_package",
-]
+# What episode files and the support library may import from ``episode_runtime``.
+EPISODE_API = ('ChildCall', 'ChildMessage', 'CustodyError', 'DecisionClock', 'DecisionContext', 'EpisodeBinding',
+               'ModelRequest', 'RecordReader', 'ScopedStore', 'ScopedTable', 'ScratchDirectory',
+               'ServiceReader', 'TableDeclaration', 'TableReader', 'ToolCall', 'UnitContext', 'WorkTableError',
+               'episode_model')
+
+__all__ = ['BindingRegistry', 'BoundEpisode', 'ChildBuilder', 'ChildCall', 'ChildMessage', 'CustodyError',
+           'DecisionClock', 'DecisionContext', 'DecisionServices', 'EPISODE_API', 'EpisodeBinding', 'EpisodeRun',
+           'EpisodeServices', 'JournalError', 'LinkError', 'MissingBinding', 'ModelRequest', 'ProgressClock',
+           'RecordReader', 'RunJournal', 'RunServices', 'SIGNATURES', 'STANDARD_COLLABORATORS',
+           'SUPPLIED_BY_FILE', 'ScopedStore', 'ScopedTable', 'ScratchDirectory', 'ServiceReader',
+           'TableDeclaration', 'TableReader', 'ToolCall',
+           'UnitContext', 'WorkCache', 'WorkTableError', 'episode_model', 'interface_failures', 'link', 'resume']
+
+# The folder runner: Episodes kept as folders are loaded, checked, run and continued through these names.
+from .episode_folder import (
+    PARTS,
+    PARTS_FOR_CHILDREN,
+    SETTINGS_FILE,
+    EpisodeFolder,
+    EpisodeFolderError,
+    children_in,
+    content_hash,
+    folder_paths_in,
+    load,
+    loaded,
+    problems,
+    release,
+)
+from .episode_folder_messages import MessageRefused, ReportRefused, message_problems, report_problems
+from .episode_folder_run import RecordedRun, run_episode, supplied
+from .folder_runner import RECORD, as_loaded, continue_tree, recorded_runs, run_tree
+

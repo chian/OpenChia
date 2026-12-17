@@ -111,18 +111,6 @@ if (-not (Test-Path $envFile)) {
 }
 
 # ---------------------------------------------------------------------------
-# Seed bundled skills into ~/.hermes/skills/
-# ---------------------------------------------------------------------------
-$skillsDir = if ($env:HERMES_HOME) { Join-Path $env:HERMES_HOME 'skills' } else { Join-Path $HOME '.hermes/skills' }
-New-Item -ItemType Directory -Force -Path $skillsDir | Out-Null
-$sync = Join-Path $repo 'tools/skills_sync.py'
-$venvPy = Join-Path $repo 'venv/Scripts/python.exe'
-if ((Test-Path $sync) -and (Test-Path $venvPy)) {
-    & $venvPy $sync 2>$null
-    Write-Host 'Skills synced' -ForegroundColor Green
-}
-
-# ---------------------------------------------------------------------------
 # Done
 # ---------------------------------------------------------------------------
 Write-Host ''
@@ -133,9 +121,13 @@ Write-Host ''
 Write-Host '  1. Activate the dev environment (venv-style, in THIS session):'
 Write-Host '     .\activate.ps1'
 Write-Host ''
-Write-Host '  2. Start an OpenChia Duet:'
+Write-Host '  2. Open the OpenChia conversation, where everything acts on Episodes:'
 Write-Host '     openchia'
 Write-Host ''
-Write-Host 'Environment command:'
+Write-Host '  Or run GPAL on a task with no human in the loop:'
+Write-Host '     python -m gpal --task-file F --out DIR'
+Write-Host ''
+Write-Host 'Environment commands:'
+Write-Host '  hermes pm <command>   # PM: lock, install, repair, doctor (dependencies only)'
 Write-Host '  deactivate            # Undo the activation (restore PATH etc.)'
 Write-Host ''

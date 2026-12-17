@@ -1,7 +1,10 @@
-"""Provider setup wizard helpers: provider picker, custom-provider save/remove, auxiliary-model
-routing menu, API-key/reasoning prompts, Anthropic OAuth.
+"""First-run provider setup: provider picker, custom-provider save/remove, API-key and reasoning prompts,
+Anthropic OAuth.
 
-Split out of ``openchia_cli/main.py``. Names that still live in main are imported lazily at call time.
+What setup saves is the run's model: the config's ``model:`` section, which
+``openchia_cli.runtime_provider_transport`` resolves into the ``ModelTransport``
+every Episode's ``ask_model`` goes through. There is one model per run; no
+per-task side models.
 """
 
 import contextlib
@@ -34,8 +37,8 @@ def _short_url(url: str) -> str:
 
 
 def _clear_stale_openai_base_url():
-    """Remove OPENAI_BASE_URL from ~/.hermes/.env unless the active provider is 'custom' — a
-    leftover value routes provider:auto auxiliary clients to the old custom endpoint."""
+    """Remove OPENAI_BASE_URL from the .env unless the active provider is 'custom' — a leftover
+    value routes a provider:auto resolution to the old custom endpoint."""
     from openchia_cli.config import get_env_value, save_env_value, load_config
     model_cfg = load_config().get("model", {})
     provider = (model_cfg.get("provider") or "").strip().lower() if isinstance(model_cfg, dict) else ""
@@ -47,315 +50,6 @@ def _clear_stale_openai_base_url():
         save_env_value("OPENAI_BASE_URL", "")
         shown = f"{stale_url[:40]}..." if len(stale_url) > 40 else stale_url
         print(f"Cleared stale OPENAI_BASE_URL from .env (was: {shown})")
-
-
-# (task_key, display_name, short_description)
-_AUX_TASKS: list[tuple[str, str, str]] = [
-    ("vision", "Vision", "image/screenshot analysis"),
-    ("compression", "Compression", "context summarization"),
-    ("approval", "Approval", "smart command approval"),
-    ("mcp", "MCP", "MCP tool reasoning"),
-    ("title_generation", "Title generation", "session titles"),
-    ("review", "Review", "/review reviewer subagent"),
-    ("memory_query_rewrite", "Memory query rewrite", "memory retrieval queries"),
-    ("tts_audio_tags", "TTS audio tags", "Gemini TTS tag insertion"),
-    ("skills_hub", "Skills hub", "skills search/install"),
-    ("triage_specifier", "Triage specifier", "kanban spec fleshing"),
-    ("kanban_decomposer", "Kanban decomposer", "task decomposition"),
-    ("profile_describer", "Profile describer", "auto profile descriptions"),
-    ("curator", "Curator", "skill-usage review pass")]
-
-# Special non-auxiliary task surfaced in the same picker: subagent delegation. Routing lives
-# under top-level `delegation.*` (NOT `auxiliary.delegation`) because delegate_task spawns full
-# child agents via tools/delegate_tool.py::_resolve_delegation_credentials(), which reads that
-# section directly. "auto" means "inherit the parent agent" and is stored as empty strings —
-# never persist the literal "auto", or it would be resolved as a provider name.
-_DELEGATION_TASK_KEY = "delegation"
-_DELEGATION_TASK_NAME = "Delegation"
-_DELEGATION_TASK_DESC = "subagent model (delegate_task)"
-
-
-def _all_aux_tasks() -> list[tuple[str, str, str]]:
-    """Built-in aux tasks (in order) followed by plugin-registered ones
-    (:meth:`openchia_cli.plugins.PluginContext.register_auxiliary_task`)."""
-    tasks = list(_AUX_TASKS)
-    # Plugin discovery failure must not break the aux config UI.
-    with contextlib.suppress(Exception):
-        from openchia_cli.plugins import get_plugin_auxiliary_tasks
-        for entry in get_plugin_auxiliary_tasks():
-            tasks.append((entry["key"], entry["display_name"], entry["description"]))
-    return tasks
-
-
-def _format_aux_current(task_cfg: dict) -> str:
-    """Render the current aux config for display in the task menu."""
-    if not isinstance(task_cfg, dict):
-        return "auto"
-    base_url = str(task_cfg.get("base_url") or "").strip()
-    provider = str(task_cfg.get("provider") or "auto").strip() or "auto"
-    model = str(task_cfg.get("model") or "").strip()
-    effort = _aux_effort_word(task_cfg)
-    suffix = (f" · {model}" if model else "") + (f" · {effort}" if effort else "")
-    if base_url:
-        return f"custom ({_short_url(base_url)})" + suffix
-    if provider == "auto":
-        return "auto" + suffix
-    if model:
-        return f"{provider}{suffix}"
-    return provider + suffix
-
-
-def _aux_effort_word(task_cfg: dict) -> str:
-    """The stored ``reasoning_effort`` as a display word ("" = provider default; YAML False = "none")."""
-    raw = task_cfg.get("reasoning_effort") if isinstance(task_cfg, dict) else None
-    if raw is False:
-        return "none"
-    return str(raw or "").strip().lower()
-
-
-def _delegation_cfg_as_task(cfg: dict) -> dict:
-    """Project the top-level ``delegation`` section into aux-task shape (provider/model/
-    base_url/api_key); an empty provider means "inherit parent" and renders as "auto"."""
-    d = cfg.get("delegation")
-    if not isinstance(d, dict):
-        d = {}
-    out = {k: str(d.get(k) or "").strip() for k in ("provider", "model", "base_url", "api_key")}
-    out["reasoning_effort"] = d.get("reasoning_effort", "")
-    return out
-
-
-def _aux_task_cfg(cfg: dict, task: str) -> dict:
-    """The stored routing dict for *task* (delegation reads its top-level section)."""
-    if task == _DELEGATION_TASK_KEY:
-        return _delegation_cfg_as_task(cfg)
-    aux = cfg.get("auxiliary", {}) if isinstance(cfg.get("auxiliary"), dict) else {}
-    return aux.get(task, {}) if isinstance(aux.get(task), dict) else {}
-
-
-def _aux_task_display_name(task: str) -> str:
-    """Display name for a task key, covering the special delegation entry."""
-    if task == _DELEGATION_TASK_KEY:
-        return _DELEGATION_TASK_NAME
-    return next((name for key, name, _ in _all_aux_tasks() if key == task), task)
-
-
-def _save_aux_choice(task: str, *, provider: str, model: str = "", base_url: str = "",
-                     api_key: str = "", reasoning_effort: Optional[str] = None) -> None:
-    """Persist an aux task's four routing fields (timeout etc. untouched; main model config never
-    modified). ``delegation`` writes the top-level section, with "auto" stored as an empty provider.
-    ``reasoning_effort``: a level word or "" (provider default) to write; None leaves the key alone."""
-    from openchia_cli.config import load_config, save_config
-    cfg = load_config()
-    if task == _DELEGATION_TASK_KEY:
-        entry = _ensure_dict_section(cfg, "delegation")
-        provider = "" if provider == "auto" else provider
-    else:
-        entry = _ensure_dict_section(_ensure_dict_section(cfg, "auxiliary"), task)
-    entry["provider"] = provider
-    entry["model"] = model or ""
-    entry["base_url"] = base_url or ""
-    entry["api_key"] = api_key or ""
-    if reasoning_effort is not None and _aux_task_takes_reasoning(task):
-        entry["reasoning_effort"] = reasoning_effort
-    save_config(cfg)
-
-
-def _aux_task_takes_reasoning(task: str) -> bool:
-    """Whether the task's config block honours ``reasoning_effort``. MoA slots and
-    ``memory_query_rewrite`` omit the key by design (``config_defaults._aux``); ``review``
-    routes through delegation which reads ``delegation.reasoning_effort``, not its own block."""
-    if task == _DELEGATION_TASK_KEY:
-        return True
-    from openchia_cli.config_defaults import DEFAULT_CONFIG
-    block = (DEFAULT_CONFIG.get("auxiliary") or {}).get(task)
-    if isinstance(block, dict):
-        return "reasoning_effort" in block
-    return True  # plugin-registered task: the runtime folds the key in via _get_task_extra_body
-
-
-def _prompt_aux_reasoning_effort(task: str, current: str) -> Optional[str]:
-    """Effort step for an aux task: a level, "none", "" (provider default / inherit parent), or None to
-    keep current. The empty-value row is "Inherit parent" for delegation (a child inherits the parent's
-    effort; wording from #105431 by @fangliquanflq) and "Provider default" for aux tasks."""
-    from hermes_constants import VALID_REASONING_EFFORTS
-    label = "Inherit parent" if task == _DELEGATION_TASK_KEY else "Provider default"
-    return _prompt_reasoning_effort_selection(
-        list(VALID_REASONING_EFFORTS), current_effort=current, default_label=label)
-
-
-def _reset_aux_to_auto() -> int:
-    """Reset every known aux task (built-in + plugin) back to auto/empty. Returns number reset."""
-    from openchia_cli.config import load_config, save_config
-    def _clear(entry: dict, auto: str) -> bool:
-        # Only the routing fields; timeout/download_timeout (aux) and max_concurrent_children
-        # etc. (delegation) are user-tuned and preserved. *auto* is the reset provider value
-        # ("auto" for aux tasks, "" for delegation); anything else counts as a change.
-        changed = False
-        if entry.get("provider") not in {None, "", auto}:
-            entry["provider"] = auto
-            changed = True
-        for field in ("model", "base_url", "api_key", "reasoning_effort"):
-            if entry.get(field) or entry.get(field) is False:
-                entry[field] = ""
-                changed = True
-        return changed
-
-    cfg = load_config()
-    aux = _ensure_dict_section(cfg, "auxiliary")
-    count = sum(_clear(_ensure_dict_section(aux, task), "auto") for task, _name, _desc in _all_aux_tasks())
-    dele = cfg.get("delegation")
-    if isinstance(dele, dict):
-        count += _clear(dele, "")
-    save_config(cfg)
-    return count
-
-
-def _aux_config_menu() -> None:
-    """Top-level auxiliary-model picker; loops until the user picks "Back"."""
-    from openchia_cli.config import load_config
-    while True:
-        cfg = load_config()
-        _say("", "  Auxiliary models — side-task routing", "",
-             "  Side tasks (vision, compression, web extraction, etc.) default",
-             '  to your main chat model.  "auto" means "use my main model" —',
-             "  Hermes only falls back to a lightweight backend (OpenRouter,",
-             "  Nous Portal) if the main model is unavailable.  Override a",
-             "  task below if you want it pinned to a specific provider/model.", "")
-
-        menu_tasks = _all_aux_tasks() + [(_DELEGATION_TASK_KEY, _DELEGATION_TASK_NAME, _DELEGATION_TASK_DESC)]
-        name_col = max(len(name) for _, name, _ in menu_tasks) + 2
-        desc_col = max(len(desc) for _, _, desc in menu_tasks) + 4
-        entries = [
-            (task_key, f"{name.ljust(name_col)}{('(' + desc + ')').ljust(desc_col)}"
-                       f"{_format_aux_current(_aux_task_cfg(cfg, task_key))}")
-            for task_key, name, desc in menu_tasks]
-        entries.append(("__reset__", "Reset all to auto"))
-        entries.append(("__back__", "Back"))
-
-        idx = _prompt_provider_choice([label for _, label in entries], default=0)
-        if idx is None:
-            return
-        key = entries[idx][0]
-        if key == "__back__":
-            return
-        if key == "__reset__":
-            n = _reset_aux_to_auto()
-            _say(f"Reset {n} auxiliary task(s) to auto." if n else "All auxiliary tasks were already set to auto.",
-                 "")
-            continue
-        _aux_select_for_task(key)
-
-
-def _aux_select_for_task(task: str) -> None:
-    """Pick a provider + model for one aux task and persist it. Rows come from
-    ``build_aux_picker_rows()`` (shared substrate): only already-configured providers appear."""
-    from openchia_cli.config import load_config
-    from openchia_cli.inventory import build_aux_picker_rows, format_aux_picker_entries
-    task_cfg = _aux_task_cfg(load_config(), task)
-    current_provider = str(task_cfg.get("provider") or "auto").strip() or "auto"
-    current_model = str(task_cfg.get("model") or "").strip()
-    current_base_url = str(task_cfg.get("base_url") or "").strip()
-    display_name = _aux_task_display_name(task)
-
-    try:
-        providers = build_aux_picker_rows(current_provider=current_provider, current_model=current_model,
-                                          current_base_url=current_base_url)
-    except Exception as exc:
-        print(f"Could not detect authenticated providers: {exc}")
-        providers = []
-
-    # (slug, label, models); "auto" always first
-    auto_marker = "  ← current" if current_provider == "auto" and not current_base_url else ""
-    auto_label = "auto (inherit main agent)" if task == _DELEGATION_TASK_KEY else "auto (recommended)"
-    entries: list[tuple[str, str, list[str]]] = [("__auto__", f"{auto_label}{auto_marker}", [])]
-    entries.extend(format_aux_picker_entries(providers, current_provider=current_provider,
-                                             current_base_url=current_base_url))
-    custom_marker = "  ← current" if current_base_url else ""
-    entries.append(("__custom__", f"Custom endpoint (direct URL){custom_marker}", []))
-    entries.append(("__back__", "Back", []))
-
-    _say("", f"  Configure {display_name} — current: {_format_aux_current(task_cfg)}", "")
-    idx = _prompt_provider_choice([label for _, label, _ in entries], default=0)
-    if idx is None:
-        return
-    slug, _label, models = entries[idx]
-    if slug == "__back__":
-        return
-    if slug == "__auto__":
-        _save_aux_choice(task, provider="auto", model="", base_url="", api_key="", reasoning_effort="")
-        print(f"{display_name}: reset to auto.")
-    elif slug == "__custom__":
-        _aux_flow_custom_endpoint(task, task_cfg)
-    else:
-        _aux_flow_provider_model(task, slug, models, current_model, current_effort=_aux_effort_word(task_cfg))
-
-
-def _aux_flow_provider_model(task: str, provider_slug: str, curated_models: list,
-                             current_model: str = "", current_effort: str = "") -> None:
-    """Prompt for a model under an already-authenticated provider (then its reasoning effort),
-    save to aux."""
-    from openchia_cli.auth import _prompt_model_selection
-    from openchia_cli.models_pricing import get_pricing_for_provider
-    display_name = _aux_task_display_name(task)
-    try:
-        pricing = get_pricing_for_provider(provider_slug) or {}
-    except Exception:
-        pricing = {}
-
-    model_list = list(curated_models)
-    # _prompt_model_selection supports "Enter custom model name" and cancel; with no curated
-    # list (rare) fall back to a raw input prompt.
-    if not model_list:
-        _say(f"No curated model list for {provider_slug}.", "Enter a model slug manually (blank = use provider default):")
-        selected = _ask("Model: ", cancel_msg="")
-        if selected is None:
-            return
-    else:
-        selected = _prompt_model_selection(model_list, current_model=current_model, pricing=pricing,
-                                           confirm_provider=provider_slug)
-        if selected is None:
-            print("No change.")
-            return
-
-    effort = _prompt_aux_reasoning_effort(task, current_effort) if _aux_task_takes_reasoning(task) else None
-    _save_aux_choice(task, provider=provider_slug, model=selected or "", base_url="", api_key="",
-                     reasoning_effort=effort)
-    effort_note = f" · reasoning {effort}" if effort else ""
-    if selected:
-        print(f"{display_name}: {provider_slug} · {selected}{effort_note}")
-    else:
-        print(f"{display_name}: {provider_slug} (provider default model){effort_note}")
-
-
-def _aux_flow_custom_endpoint(task: str, task_cfg: dict) -> None:
-    """Prompt for a direct OpenAI-compatible base_url + optional api_key/model."""
-    display_name = _aux_task_display_name(task)
-    current_base_url = str(task_cfg.get("base_url") or "").strip()
-    current_model = str(task_cfg.get("model") or "").strip()
-
-    _say("", f"  Custom endpoint for {display_name}",
-         "  Provide an OpenAI-compatible base URL (e.g. http://localhost:11434/v1)", "")
-    url = _ask(f"Base URL [{current_base_url}]: " if current_base_url else "Base URL: ", cancel_msg="")
-    if url is None:
-        return
-    url = url or current_base_url
-    if not url:
-        print("No URL provided. No change.")
-        return
-    model = _ask(f"Model slug (optional) [{current_model}]: " if current_model else "Model slug (optional): ",
-                 cancel_msg="")
-    if model is None:
-        return
-    model = model or current_model
-    api_key = _ask("API key (optional, blank = use OPENAI_API_KEY): ", secret=True, cancel_msg="")
-    if api_key is None:
-        return
-    effort = (_prompt_aux_reasoning_effort(task, _aux_effort_word(task_cfg))
-              if _aux_task_takes_reasoning(task) else None)
-
-    _save_aux_choice(task, provider="custom", model=model, base_url=url, api_key=api_key, reasoning_effort=effort)
-    print(f"{display_name}: custom ({_short_url(url)})" + (f" · {model}" if model else "")
-          + (f" · reasoning {effort}" if effort else ""))
 
 
 _CANCELLED = object()
@@ -583,7 +277,7 @@ def _prompt_reasoning_effort_selection(efforts, current_effort="", *, default_la
 
     disable_label = "Disable reasoning"
     skip_label = "Skip (keep current)"
-    # (return value, label) for the rows after the ladder; "" = provider default (aux tasks only).
+    # (return value, label) for the rows after the ladder; "" = provider default.
     tail: list[tuple[Optional[str], str]] = [("none", disable_label)]
     if default_label:
         tail.append(("", default_label + ("  ← currently in use" if current_effort == "" else "")))
@@ -921,14 +615,6 @@ def _build_provider_picker_rows(config: dict, active: str, provider_labels: dict
         else:
             slug = row["slug"]
             label = canonical_descs.get(slug, provider_labels.get(slug, slug))
-            if slug == "nous":
-                # Same free-tier rule as the gateway/TUI pickers: relabel for a guest, hide
-                # when nous.guest is off, untouched for a real account.
-                from openchia_cli.model_switch_providers import _free_tier_nous_row
-                tier_row = _free_tier_nous_row({"name": label, "models": []})
-                if tier_row is None:
-                    continue
-                label = tier_row["name"]
             _add(slug, label, [], bool(active) and slug == active)
 
     for key, provider_info in custom_provider_map.items():
@@ -941,6 +627,156 @@ def _build_provider_picker_rows(config: dict, active: str, provider_labels: dict
     if isinstance(config.get("custom_providers"), list) and config.get("custom_providers"):
         ordered.append(("remove-custom", "Remove a saved custom provider", []))
     ordered.append(("reasoning", "Reasoning effort for the current model...", []))
-    ordered.append(("aux-config", "Configure auxiliary models...", []))
     ordered.append(("cancel", "Leave unchanged", []))
     return ordered, default_idx
+
+
+# ── The setup entry: pick a provider, then a model, and save it as the run's model ─────────
+
+# Provider id -> flow(config, current_model, args). Each flow prompts for what its provider
+# needs (key, sign-in, endpoint), picks a model and saves the config's ``model:`` section.
+# Resolved from ``model_setup_flows`` at call time. ``custom:*``, remove-custom and the
+# generic API-key set are the fallthrough branches in ``select_provider_and_model``.
+_PROVIDER_MODEL_FLOWS = {
+    "openrouter": lambda f, c, m, a: f._model_flow_openrouter(c, m),
+    "ai-gateway": lambda f, c, m, a: f._model_flow_ai_gateway(c, m),
+    "nous": lambda f, c, m, a: f._model_flow_nous(c, m, args=a),
+    "openai-codex": lambda f, c, m, a: f._model_flow_openai_codex(c, m),
+    "xai-oauth": lambda f, c, m, a: f._model_flow_xai_oauth(c, m, args=a),
+    "qwen-oauth": lambda f, c, m, a: f._model_flow_qwen_oauth(c, m),
+    "minimax-oauth": lambda f, c, m, a: f._model_flow_minimax_oauth(c, m, args=a),
+    "copilot": lambda f, c, m, a: f._model_flow_copilot(c, m),
+    "custom": lambda f, c, m, a: f._model_flow_custom(c),
+    "anthropic": lambda f, c, m, a: f._model_flow_anthropic(c, m),
+    "kimi-coding": lambda f, c, m, a: f._model_flow_kimi(c, m),
+    "stepfun": lambda f, c, m, a: f._model_flow_stepfun(c, m),
+    "bedrock": lambda f, c, m, a: f._model_flow_bedrock(c, m),
+    "vertex": lambda f, c, m, a: f._model_flow_vertex(c, m),
+    "azure-foundry": lambda f, c, m, a: f._model_flow_azure_foundry(c, m),
+}
+
+
+def _norm_base_url(url: str) -> str:
+    return str(url or "").strip().rstrip("/").lower()
+
+
+def _resolve_active_provider(config, model_cfg, effective_provider, custom_provider_map):
+    """The provider now in effect (the picker's default row), or None.
+
+    Order: a saved custom provider whose base_url matches ``model.base_url``, then the
+    configured provider, then auto-detection.
+    """
+    from openchia_cli.auth import AuthError, format_auth_error, resolve_provider
+    from openchia_cli.config import get_compatible_custom_providers, get_env_value
+    from openchia_cli.providers import custom_provider_aliases, resolve_provider_full
+
+    active = ""
+    if effective_provider == "custom" and isinstance(model_cfg, dict):
+        current_base = _norm_base_url(model_cfg.get("base_url", ""))
+        if current_base:
+            active = next(
+                (k for k, info in custom_provider_map.items() if _norm_base_url(info.get("base_url", "")) == current_base),
+                "",
+            )
+    if not active and effective_provider != "auto":
+        active_def = resolve_provider_full(effective_provider, config.get("providers"), get_compatible_custom_providers(config))
+        if active_def is not None:
+            active = active_def.id
+            if active_def.source == "user-config":
+                requested = str(active or "").strip().lower()
+                active = next(
+                    (k for k, info in custom_provider_map.items()
+                     if requested in custom_provider_aliases(info.get("name", ""), info.get("provider_key", ""))),
+                    active,
+                )
+        else:
+            print(f"Warning: Unknown provider '{effective_provider}'. Falling back to auto provider detection.")
+    if not active:
+        try:
+            active = resolve_provider("auto")
+        except AuthError as exc:
+            if exc.code == "no_provider_configured":
+                print("No provider is set up yet — pick one below.")
+            elif effective_provider == "auto":
+                print(f"Warning: {format_auth_error(exc)} Falling back to auto provider detection.")
+            active = None
+    if active == "openrouter" and get_env_value("OPENAI_BASE_URL"):
+        active = "custom"
+    return active
+
+
+def _pick_provider(config, active, provider_labels, custom_provider_map):
+    """Provider picker (and a group's member sub-picker) -> one provider slug, or None on cancel."""
+    ordered, default_idx = _build_provider_picker_rows(config, active, provider_labels, custom_provider_map)
+    provider_idx = _prompt_provider_choice([label for _, label, _ in ordered], default=default_idx)
+    if provider_idx is None or ordered[provider_idx][0] == "cancel":
+        return None
+    selected_key, group_label, selected_members = ordered[provider_idx]
+    if not selected_members:
+        return selected_key
+    member_idx = _prompt_provider_choice(
+        [provider_labels.get(m, m) for m in selected_members],
+        default=selected_members.index(active) if active in selected_members else 0,
+        title=f"Select {group_label.split(' ▸', 1)[0]} provider:",
+    )
+    return None if member_idx is None else selected_members[member_idx]
+
+
+def select_provider_and_model(args=None):
+    """First-run setup and ``/setup``: pick a provider, sign in or give its key, pick a model, and save it.
+
+    What is saved is the config's ``model:`` section, the run's model, which
+    ``openchia_cli.runtime_provider_transport.model_transport`` makes into the transport
+    every Episode is asked through.
+    """
+    import os
+
+    from openchia_cli import model_setup_flows as flows
+    from openchia_cli.config import load_config
+    from openchia_cli.models import _PROVIDER_LABELS
+
+    config = load_config()
+    model_cfg = config.get("model")
+    current_model = (model_cfg.get("default", "") if isinstance(model_cfg, dict) else model_cfg) or "(not set)"
+    config_provider = model_cfg.get("provider") if isinstance(model_cfg, dict) else None
+    effective_provider = config_provider or os.getenv("HERMES_INFERENCE_PROVIDER") or "auto"
+    custom_provider_map = _named_custom_provider_map(config)
+    active = _resolve_active_provider(config, model_cfg, effective_provider, custom_provider_map)
+
+    provider_labels = dict(_PROVIDER_LABELS)
+    if active and active in custom_provider_map:
+        active_label = custom_provider_map[active]["name"]
+    else:
+        active_label = provider_labels.get(active, active) if active else "none"
+    print()
+    print(f"  Current model:    {current_model}")
+    print(f"  Active provider:  {active_label}")
+    print()
+
+    selected_provider = _pick_provider(config, active, provider_labels, custom_provider_map)
+    if selected_provider is None:
+        print("No change.")
+        return
+    if selected_provider == "reasoning":
+        _prompt_main_reasoning_effort(current_model, active or "")
+        return
+
+    flow = _PROVIDER_MODEL_FLOWS.get(selected_provider)
+    if flow is None and flows._is_profile_plugin_flow_provider(selected_provider):
+        flow = lambda f, c, m, a: f._model_flow_plugin_provider(c, selected_provider, m)  # noqa: E731
+    if flow is not None:
+        flow(flows, config, current_model, args)
+    elif selected_provider.startswith("custom:") or selected_provider in custom_provider_map:
+        provider_info = _named_custom_provider_map(load_config()).get(selected_provider)
+        if provider_info is None:
+            print("Warning: the selected saved custom provider is no longer in config.yaml. No change.")
+            return
+        flows._model_flow_named_custom(config, provider_info)
+    elif selected_provider == "remove-custom":
+        _remove_custom_provider(config)
+    elif selected_provider in _GENERIC_API_KEY_PROVIDERS or _is_profile_api_key_provider(selected_provider):
+        flows._model_flow_api_key_provider(config, selected_provider, current_model)
+
+    _offer_reasoning_after_pick(current_model)
+    if selected_provider not in {"custom", "cancel", "remove-custom"} and not selected_provider.startswith("custom:"):
+        _clear_stale_openai_base_url()

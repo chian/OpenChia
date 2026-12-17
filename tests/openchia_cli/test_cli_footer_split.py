@@ -57,32 +57,6 @@ def _render_once(layout, kb, style, tty, rows=50, columns=200):
     asyncio.run(run())
 
 
-def test_footer_survives_a_row_appearing_between_measure_and_paint(monkeypatch):
-    monkeypatch.setenv("HERMES_DEFER_AGENT_STARTUP", "1")
-    from cli import OpenChiaCLIBase
-
-    cli = OpenChiaCLIBase(model="fixture", provider="openai-compat", api_key="fixture", base_url="http://127.0.0.1:1/v1")
-    cli._tui_init_run_state()
-    kb = KeyBindings()
-    layout, style = cli._tui_build_layout(kb)
-    root = layout.container
-
-    measured = HSplit.preferred_height
-
-    def measure_then_agent_starts(self, width, max_available_height):
-        dimension = measured(self, width, max_available_height)
-        if self is root:
-            # The agent thread flips these right after the renderer measured the footer.
-            cli._agent_running = True
-            cli._spinner_text = "⠋ Thinking..."
-        return dimension
-
-    monkeypatch.setattr(HSplit, "preferred_height", measure_then_agent_starts)
-    tty = _Tty()
-    _render_once(layout, kb, style, tty)
-
-    assert "Window too small" not in tty.text
-    assert "❯" in tty.text, "the composer prompt must survive the frame"
 
 
 def test_footer_split_clips_from_the_top_when_minimums_overflow():

@@ -21,81 +21,8 @@ from __future__ import annotations
 import subprocess
 import sys
 import time
-from unittest.mock import MagicMock
 
 import pytest
-
-import agent.deadline as deadline_mod
-
-
-class _FakeProc:
-    def __init__(self, pid=54321):
-        self.pid = pid
-        self.kill_calls = 0
-
-    def kill(self):
-        self.kill_calls += 1
-
-
-# ---------------------------------------------------------------------------
-# (1) openchia_cli._subprocess_compat.kill_process_tree
-# ---------------------------------------------------------------------------
-
-
-
-# ---------------------------------------------------------------------------
-# (2) tools.browser_tool_lifecycle._kill_process_tree
-# ---------------------------------------------------------------------------
-
-
-
-# ---------------------------------------------------------------------------
-# (3) tools.code_execution_tool._kill_process_group
-# ---------------------------------------------------------------------------
-
-class TestCodeExecutionDelegation:
-
-    @pytest.mark.platforms("linux")
-    def test_escalate_waits_then_sigkills_tree(self, monkeypatch):
-        import signal as _signal
-
-        from tools import code_execution_tool
-
-        calls = []
-        monkeypatch.setattr(
-            deadline_mod,
-            "kill_process_tree",
-            lambda pid, sig=None: calls.append((pid, sig)) or True,
-        )
-        proc = MagicMock()
-        proc.pid = 6666
-        proc.wait.side_effect = subprocess.TimeoutExpired(cmd="x", timeout=5)
-        code_execution_tool._kill_process_group(proc, escalate=True)
-        assert calls == [(6666, _signal.SIGTERM), (6666, _signal.SIGKILL)]
-        proc.wait.assert_called_once_with(timeout=5)
-
-    def test_swallows_delegation_raise_falls_back_to_plain_kill(self, monkeypatch):
-        from tools import code_execution_tool
-
-        def _boom(pid, **kw):
-            raise PermissionError("nope")
-
-        monkeypatch.setattr(deadline_mod, "kill_process_tree", _boom)
-        proc = _FakeProc(pid=7777)
-        code_execution_tool._kill_process_group(proc)  # must not raise
-        assert proc.kill_calls == 1
-
-    def test_even_proc_kill_raise_is_swallowed(self, monkeypatch):
-        from tools import code_execution_tool
-
-        def _boom(pid, **kw):
-            raise PermissionError("nope")
-
-        monkeypatch.setattr(deadline_mod, "kill_process_tree", _boom)
-        proc = MagicMock()
-        proc.pid = 8888
-        proc.kill.side_effect = OSError("already reaped")
-        code_execution_tool._kill_process_group(proc)  # must not raise
 
 
 # ---------------------------------------------------------------------------

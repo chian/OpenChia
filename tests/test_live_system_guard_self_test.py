@@ -285,29 +285,8 @@ def test_subprocess_killall_hermes_blocked():
 # ──────────────────── real gateway runtime spawn ─────────────────
 
 
-def test_subprocess_popen_real_gateway_restart_blocked():
-    """``python -m openchia_cli.main gateway restart`` is a detached child that
-    inherits the pytest-tmp HERMES_HOME, resolves the developer's real
-    ``hermes-gateway`` unit, and outlives the test (39 six-day orphans squatted
-    the webhook port, 2026-09-03). Blocked at the spawn primitive."""
-    with pytest.raises(RuntimeError, match="live-system guard"):
-        subprocess.Popen(
-            [sys.executable, "-m", "openchia_cli.main", "gateway", "restart"],
-            start_new_session=True,
-        )
 
 
-def test_subprocess_popen_inline_source_restart_watcher_blocked():
-    """``gateway._spawn_gateway_restart_watcher`` hides the real gateway argv behind
-    ``python -c <src> <old_pid> …``. The identity matcher must ignore that trailing argv (#107002),
-    but the guard reads it as SPAWN INTENT — otherwise the watcher sails through, waits out its
-    120s deadline and leaves a real detached gateway squatting the webhook port."""
-    with pytest.raises(RuntimeError, match="live-system guard"):
-        subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(1)", "4242",
-             sys.executable, "-m", "openchia_cli.main", "gateway", "run"],
-            start_new_session=True,
-        )
 
 
 def test_subprocess_run_gateway_status_passes_through():

@@ -1,15 +1,13 @@
 """Tests for openchia_cli/terminal_breadcrumbs.py — per-terminal ``hermes -c``.
 
 Covers terminal id derivation (tty vs env vars vs none), breadcrumb
-write/read roundtrip under a temp HERMES_HOME, stale-session fallback
-(breadcrumb pointing at a deleted session), compression-tip projection,
-and the session.terminal_continue config gate.
+write/read roundtrip under a temp HERMES_HOME, stale breadcrumbs, and the
+session.terminal_continue config gate.
 """
 
 import json
 import os
 import time
-from pathlib import Path
 
 import pytest
 
@@ -122,47 +120,9 @@ def test_corrupt_breadcrumb_returns_none(hermes_home, monkeypatch, no_terminal_e
     (directory / "tty-dev-pts-1").write_text("not json{")
     assert tb.read_breadcrumb() is None
 
-# ------------------------------------------------------------- resolution
-
-def _make_session(home: Path, session_id: str):
-    from hermes_state import SessionDB
-
-    db = SessionDB()
-    db.create_session(session_id, "cli")
-    db.close()
-
-def test_resolve_picks_this_terminals_session(hermes_home, monkeypatch, no_terminal_env):
-    _fake_tty(monkeypatch, "/dev/pts/5")
-    _make_session(hermes_home, "20260815_100000_aaaaaa")
-    _make_session(hermes_home, "20260815_110000_bbbbbb")  # newer, other terminal
-    tb.write_breadcrumb("20260815_100000_aaaaaa")
-    assert tb.resolve_breadcrumb_session() == "20260815_100000_aaaaaa"
-
-def test_resolve_falls_back_when_session_deleted(hermes_home, monkeypatch, no_terminal_env):
-    _fake_tty(monkeypatch, "/dev/pts/5")
-    _make_session(hermes_home, "20260815_110000_bbbbbb")
-    tb.write_breadcrumb("20260815_100000_deleted")  # never existed / deleted
-    assert tb.resolve_breadcrumb_session() is None
-
-def test_resolve_projects_through_compression_chain(hermes_home, monkeypatch, no_terminal_env):
-    _fake_tty(monkeypatch, "/dev/pts/5")
-    _make_session(hermes_home, "20260815_100000_parent")
-    tb.write_breadcrumb("20260815_100000_parent")
-
-    from hermes_state import SessionDB
-
-    monkeypatch.setattr(
-        SessionDB,
-        "get_compression_tip",
-        lambda self, sid: "20260815_110000_child",
-    )
-    assert tb.resolve_breadcrumb_session() == "20260815_110000_child"
-
 # ------------------------------------------------------------ config gate
 
-def test_config_gate_off_disables_writes_and_resolution(
-    hermes_home, monkeypatch, no_terminal_env
-):
+def test_config_gate_off_disables_writes(hermes_home, monkeypatch, no_terminal_env):
     _fake_tty(monkeypatch, "/dev/pts/9")
     import openchia_cli.config as config_mod
 
@@ -171,10 +131,3 @@ def test_config_gate_off_disables_writes_and_resolution(
     )
     tb.write_breadcrumb("20260815_120000_abc123")
     assert not (hermes_home / "terminal-sessions").exists()
-    # Even with a pre-existing breadcrumb, resolution must decline
-    monkeypatch.setattr(config_mod, "load_config", lambda: {})
-    tb.write_breadcrumb("20260815_120000_abc123")
-    monkeypatch.setattr(
-        config_mod, "load_config", lambda: {"session": {"terminal_continue": False}}
-    )
-    assert tb.resolve_breadcrumb_session() is None

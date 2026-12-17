@@ -5,8 +5,6 @@ mangling, crashes, and divergent hashing that made day-to-day agent use on
 Windows unpleasant. Each test names the issue it pins.
 """
 
-import sys
-from pathlib import Path
 
 import pytest
 
@@ -38,41 +36,6 @@ class TestSplitCommandLine:
     def test_unbalanced_quote_raises(self):
         with pytest.raises(ValueError):
             split_command_line('run "unterminated')
-
-
-class TestShellHooksWindowsPaths:
-    """#78293 — hook script paths with backslashes resolve correctly."""
-
-    @pytest.mark.platforms("windows")
-    def test_command_script_path_keeps_backslashes(self):
-        from agent.shell_hooks import _command_script_path
-
-        path = _command_script_path(r"C:\hooks\guard.py --strict")
-        assert path == r"C:\hooks\guard.py"
-
-    @pytest.mark.platforms("windows")
-    def test_script_is_executable_finds_real_file(self, tmp_path):
-        from agent.shell_hooks import script_is_executable
-
-        script = tmp_path / "hook.py"
-        script.write_text("print('ok')\n", encoding="utf-8")
-        #
-
-        assert script_is_executable(f'python "{script}"') or script_is_executable(
-            f"python {script}"
-        )
-
-
-class TestWindowsMarketingVersion:
-    """#51755 — Windows 11 must not be reported as Windows 10."""
-
-    @pytest.mark.platforms("windows")
-    def test_matches_build_number(self):
-        from agent.prompt_builder import _windows_marketing_version
-
-        build = sys.getwindowsversion().build
-        expected = "11" if build >= 22000 else "10"
-        assert _windows_marketing_version() == expected
 
 
 class TestAutocompleteDevicePaths:
@@ -109,82 +72,6 @@ class TestAutocompleteDevicePaths:
         files = cc.SlashCommandCompleter()._get_project_files()
 
         assert files == ["real.txt"]
-
-
-class TestBrowserScreenshotPathRegex:
-    """#83884 — Windows drive-letter screenshot paths must be detected."""
-
-    def _re(self):
-        from tools.browser_use_cli import _IMAGE_PATH_RE
-
-        return _IMAGE_PATH_RE
-
-    def test_windows_backslash_path(self):
-        m = self._re().findall(r"Saved screenshot to C:\Users\u\shots\page.png done")
-        assert m == [r"C:\Users\u\shots\page.png"]
-
-    def test_windows_forward_slash_path(self):
-        m = self._re().findall("shot: C:/Users/u/shots/page.jpeg")
-        assert m == ["C:/Users/u/shots/page.jpeg"]
-
-    def test_posix_path_still_matches(self):
-        m = self._re().findall("wrote /tmp/bu-task/shot.webp")
-        assert m == ["/tmp/bu-task/shot.webp"]
-
-    def test_plain_words_do_not_match(self):
-        assert self._re().findall("no images here, just prose.png-like text /x") == []
-
-
-class TestSkillHashSymmetry:
-    """#62310 — disk hash and bundle hash must agree on every OS."""
-
-    def _make_skill(self, root: Path) -> Path:
-        skill = root / "demo-skill"
-        (skill / "references" / "methods").mkdir(parents=True)
-        (skill / "SKILL.md").write_text("---\nname: demo\n---\nbody\n", encoding="utf-8")
-        (skill / "references" / "methods" / "x.md").write_text("x\n", encoding="utf-8")
-        # Mixed-case name exercises the case-sensitive sort divergence.
-        (skill / "Zeta.md").write_text("z\n", encoding="utf-8")
-        return skill
-
-    def test_disk_and_bundle_hashes_match(self, tmp_path):
-        from tools.skills_guard import content_hash
-        from tools.skills_hub_install import bundle_content_hash
-        from tools.skills_hub_models import SkillBundle
-
-        skill = self._make_skill(tmp_path)
-        disk = content_hash(skill)
-
-        files = {}
-        for f in skill.rglob("*"):
-            if f.is_file():
-                # Native separators — what Windows bundle construction produces.
-                files[str(f.relative_to(skill))] = f.read_bytes()
-        bundle = SkillBundle(
-            name="demo-skill", files=files, source="test",
-            identifier="test/demo-skill", trust_level="community",
-        )
-        assert bundle_content_hash(bundle) == disk
-
-    def test_backslash_and_posix_keys_hash_identically(self):
-        from tools.skills_hub_install import bundle_content_hash
-        from tools.skills_hub_models import SkillBundle
-
-        posix = SkillBundle(
-            name="s",
-            files={"references/a.md": b"a", "SKILL.md": b"s"},
-            source="test",
-            identifier="t/s",
-            trust_level="community",
-        )
-        windows = SkillBundle(
-            name="s",
-            files={"references\\a.md": b"a", "SKILL.md": b"s"},
-            source="test",
-            identifier="t/s",
-            trust_level="community",
-        )
-        assert bundle_content_hash(posix) == bundle_content_hash(windows)
 
 
 class TestLineEndingPreservation:

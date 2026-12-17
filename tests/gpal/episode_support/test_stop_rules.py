@@ -24,8 +24,8 @@ from gpal.episodic_workflow.episode_support.stop_rules import (
     finite_target,
     open_search,
 )
-from method_loop.episode_folder import SETTINGS_FILE, load, loaded, problems, release
-from method_loop.episode_folder_run import check_fit
+from episode_runtime.episode_folder import SETTINGS_FILE, load, loaded, problems, release
+from episode_runtime.episode_folder_run import check_fit
 
 ESTIMATOR, CREDIT = "yield_estimator.py", "credit.py"
 WITHIN = "credit_stays_within_the_declared_most"
@@ -72,11 +72,9 @@ class HandWritten:
         return fit_result["expected_next_gain"] < 0.05
 
 
-RULES = {
-    "finite_target": finite_target(),
-    "bounded_quality": bounded_quality(most=1.0),
-    "open_search": open_search(),
-}
+BUILDERS = {"finite_target": finite_target, "bounded_quality": bounded_quality, "open_search": open_search}
+NUMBERS = {"finite_target": {}, "bounded_quality": {"most": 1.0}, "open_search": {}}
+RULES = {name: BUILDERS[name](**NUMBERS[name]) for name in BUILDERS}
 COMPLETION = ("finite_target", "bounded_quality")
 # For each rule at its defaults: a gain on every go it lets go on (a hundredth of the most, and in an open search the
 # size of what one go is hoped to add), how many such goes, and how many goes without a gain after them are looked
@@ -119,9 +117,26 @@ def test_with_nothing_gained_each_ready_rule_waits_longer_than_the_hand_written_
     assert ready > hand
 
 
+def _with_a_time_limit(name):
+    """The rule of that name, built as for a task that names a time limit: only then is a go's real time read."""
+    return BUILDERS[name](**{**NUMBERS[name], "time_limit_seconds": 3600.0})
+
+
+@pytest.mark.parametrize("name", RULES)
+def test_with_no_time_limit_every_go_counts_as_one_go_however_long_it_took(name):
+    rule = RULES[name]
+    before = [(0.05, 10.0)] * 5
+    long_go = rule.fit(record(before + [(0.0, 4000.0)]), rule.SETTINGS)
+    quick_go = rule.fit(record(before + [(0.0, 1.0)]), rule.SETTINGS)
+
+    assert rule.SETTINGS["time_limit_seconds"] is None
+    for said in ("expected_next_gain", "upper"):
+        assert long_go[said] == pytest.approx(quick_go[said], rel=1e-9)
+
+
 @pytest.mark.parametrize("name", RULES)
 def test_one_long_empty_go_moves_the_fit_as_the_same_time_in_quick_empty_goes_does(name):
-    rule = RULES[name]
+    rule = _with_a_time_limit(name)
     before = [(0.05, 10.0)] * 5
     long_go = rule.fit(record(before + [(0.0, 40.0)]), rule.SETTINGS)
     quick_goes = rule.fit(record(before + [(0.0, 10.0)] * 4), rule.SETTINGS)
@@ -134,7 +149,7 @@ def test_one_long_empty_go_moves_the_fit_as_the_same_time_in_quick_empty_goes_do
 
 @pytest.mark.parametrize("name", RULES)
 def test_a_go_shorter_than_the_typical_go_moves_the_fit_less_than_a_typical_one(name):
-    rule = RULES[name]
+    rule = _with_a_time_limit(name)
     before = [(0.05, 10.0)] * 5
     short = rule.fit(record(before + [(0.0, 2.0)]), rule.SETTINGS)
     typical = rule.fit(record(before + [(0.0, 10.0)]), rule.SETTINGS)
@@ -147,7 +162,7 @@ def test_a_go_shorter_than_the_typical_go_moves_the_fit_less_than_a_typical_one(
 
 
 def test_an_open_search_on_goes_of_one_length_expects_what_the_librarys_accumulation_yield_expects():
-    from numeric_control_library.accumulation import accumulation_curve, accumulation_yield
+    from gpal.episodic_workflow.episode_support.accumulation import accumulation_curve, accumulation_yield
 
     rule = open_search(initial_expectation=0.7, score_resolution=0.01)
     # The credit falls after its best and ends under it: the library fits the most it has held.
@@ -160,19 +175,17 @@ def test_an_open_search_on_goes_of_one_length_expects_what_the_librarys_accumula
 
 
 @pytest.mark.parametrize("name", RULES)
-def test_a_go_on_which_nothing_could_happen_leaves_the_fit_exactly_as_it_was(name):
+def test_a_go_that_did_nothing_counts_as_a_go_that_added_nothing(name):
     rule = RULES[name]
     goes = [(0.0, 8.0), (0.2, 30.0), (0.0, 9.0)]
     nothing = (0.0, 500.0, {"nothing_done": True, "rejected": "an answer that could not be used"})
+    added_nothing = (0.0, 500.0)
 
-    without = rule.fit(record(goes), rule.SETTINGS)
-    with_it = rule.fit(record(goes[:2] + [nothing] + goes[2:]), rule.SETTINGS)
-    at_the_start = rule.fit(record([nothing] + goes), rule.SETTINGS)
-    at_the_end = rule.fit(record(goes + [nothing]), rule.SETTINGS)
-
-    assert with_it == without
-    assert at_the_start == without
-    assert at_the_end == without
+    # However a go comes to nothing, it is a zero: the fit is what it is with an ordinary go that added nothing and
+    # took as long, wherever it stands, and never what it would be without it.
+    for at in range(len(goes) + 1):
+        assert rule.fit(record(goes[:at] + [nothing] + goes[at:]), rule.SETTINGS) == rule.fit(record(goes[:at] + [added_nothing] + goes[at:]), rule.SETTINGS)
+    assert rule.fit(record(goes + [nothing]), rule.SETTINGS) != rule.fit(record(goes), rule.SETTINGS)
 
 
 @pytest.mark.parametrize("name", COMPLETION)
@@ -244,7 +257,7 @@ def test_bound_rule_reads_from_a_files_text_the_rule_it_binds_with_its_numbers()
     unread = bound_rule(text.replace("most=MOST", "most=float(open('m').read())"))[1]
     assert unread.FORMULA == made.FORMULA and set(unread.SETTINGS) == set(made.SETTINGS)
     assert bound_rule("FORMULA = 'mine'\nSETTINGS = {}\n") is None
-    assert bound_rule("from numeric_control_library.completion import CompletionYieldEstimator\n") is None
+    assert bound_rule("from gpal.episodic_workflow.episode_support.completion import CompletionYieldEstimator\n") is None
 
 
 def test_the_most_a_rule_declares_is_read_from_its_settings_and_only_there():

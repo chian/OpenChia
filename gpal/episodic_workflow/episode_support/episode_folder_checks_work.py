@@ -41,7 +41,6 @@ from typing import Any, Callable, Mapping
 
 from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     _CALLED_FOR_REAL,
-    _LIBRARY,
     _STOOD_IN,
     HowFarACheckLooks,
     _credit_of,
@@ -49,6 +48,7 @@ from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     _folder_texts,
     _NoChildren,
     _not_loaded,
+    _kind,
     _origin,
     _plain,
     _qualified,
@@ -59,9 +59,10 @@ from gpal.episodic_workflow.episode_support.episode_folder_checks import (
     sheet_rows,
 )
 from gpal.episodic_workflow.episode_support.episode_graders_questions import own_graders
+from gpal.episodic_workflow.episode_support.library_copies import key_of, kin_of
 from gpal.episodic_workflow.episode_support.model_asking import Rejection, ask_model
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
-from method_loop.episode_folder import EpisodeFolder, EpisodeFolderError, loaded
+from episode_runtime.episode_folder import EpisodeFolder, EpisodeFolderError, loaded
 
 __all__ = [
     "OWN_SHEET",
@@ -367,17 +368,21 @@ async def _trial_go(
 
         return stand_in
 
-    async def asked(role: str, instructions: str, text: str, admit: Callable[[Any], Any], form: Mapping[str, Any]) -> Any:
-        counted()
-        shown.append([role, instructions, text])
-        if len(shown) > len(answers):
-            raise Rejection(
-                "unusable_answer",
-                "answer",
-                "this go was made by a check, which asks no model and was given no made-up answer for this ask, so the "
-                "answer is refused as an answer that cannot be used is",
-            )
-        return admit(copy.deepcopy(answers[len(shown) - 1]))
+    def asking(rejection: type) -> Callable[..., Any]:
+        # A refusal is the Rejection beside the bound ask_model, so the task catches it as its own copy's.
+        async def asked(role: str, instructions: str, text: str, admit: Callable[[Any], Any], form: Mapping[str, Any]) -> Any:
+            counted()
+            shown.append([role, instructions, text])
+            if len(shown) > len(answers):
+                raise rejection(
+                    "unusable_answer",
+                    "answer",
+                    "this go was made by a check, which asks no model and was given no made-up answer for this ask, so "
+                    "the answer is refused as an answer that cannot be used is",
+                )
+            return admit(copy.deepcopy(answers[len(shown) - 1]))
+
+        return asked
 
     def stood_in(answer: Callable[..., Any]) -> Callable[..., Any]:
         # A run hands every tool so that go awaits it, whether the function is a plain one or an async one.
@@ -394,14 +399,14 @@ async def _trial_go(
 
     tools: dict[str, Callable[..., Any]] = {}
     for name, tool in folder.parts["episode"].TOOLS.items():
-        where, named = _origin(tool, folder.path)
-        if where == _LIBRARY and named == _qualified(run_command):
+        kind = _kind(*_origin(tool, folder.path)) or ""
+        if kind == key_of(run_command):
             tools[name] = commanded(name)
-        elif where == _LIBRARY and named == _qualified(ask_model):
-            tools[name] = asked
-        elif where == _LIBRARY and named in _STOOD_IN:
-            tools[name] = stood_in(_STOOD_IN[named][0])
-        elif where == _LIBRARY and named.startswith(_CALLED_FOR_REAL):
+        elif kind == key_of(ask_model):
+            tools[name] = asking(kin_of(tool, "Rejection", Rejection))
+        elif kind in _STOOD_IN:
+            tools[name] = stood_in(_STOOD_IN[kind][0])
+        elif kind.startswith(_CALLED_FOR_REAL):
             tools[name] = stood_in(tool)
         else:
             tools[name] = not_called

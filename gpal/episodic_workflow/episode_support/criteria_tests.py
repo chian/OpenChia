@@ -37,7 +37,7 @@ reads it as it came is right.
 A test not met says, in ``"seen"``, a few lines of what it saw
 (``seen_lines``): the telling words of a criterion that a text lacks, or the
 planted line, the go that returned it, where it stood in the summary and the
-report, each value cut short; they are made after the row is judged and change
+report, each value shown whole; they are made after the row is judged and change
 nothing of it.
 
 The folder's own code is given ``folder_tests.SECONDS_A_TEST`` per call, in a
@@ -64,12 +64,13 @@ from typing import Any, Callable, Mapping, Optional
 from gpal.episodic_workflow.episode_support.file_tools import read_file, search_files
 from gpal.episodic_workflow.episode_support.folder_tests import SECONDS_A_TEST
 from gpal.episodic_workflow.episode_support.information_flow import information_flow
+from gpal.episodic_workflow.episode_support.library_copies import key_of, tool_key
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
 from gpal.episodic_workflow.episode_support.pieces_read import CREDIT_FILE, REPORT_FILE, SUMMARY_FILE
 from gpal.episodic_workflow.episode_support.printed_numbers import TERMINAL_TOOLS, commands_of
 from gpal.episodic_workflow.episode_support.scripted_goes import scripted_goes
 from gpal.episodic_workflow.episode_support.seen_lines import cut, shown, stands_at, trail
-from method_loop.episode_folder import EpisodeFolder, load, release
+from episode_runtime.episode_folder import EpisodeFolder, load, release
 
 __all__ = [
     "COMMON_WORDS",
@@ -361,15 +362,14 @@ def _made_goes(place: _Place, which: str) -> dict:
     return run
 
 
-_ASK = f"{ask_model.__module__}.{ask_model.__qualname__}"
-_READ = f"{read_file.__module__}.{read_file.__qualname__}"
-_SEARCH = f"{search_files.__module__}.{search_files.__qualname__}"
+# Each by the key it is known by in a record, wherever the copy a folder binds stands.
+_ASK, _READ, _SEARCH = key_of(ask_model), key_of(read_file), key_of(search_files)
 
 
 def _first_ask(goes: list) -> tuple[int, str]:
     for entry in goes:
         for call in _listed(entry.get("calls")):
-            if isinstance(call, Mapping) and call.get("library") == _ASK:
+            if isinstance(call, Mapping) and tool_key(call.get("library")) == _ASK:
                 arguments = call.get("arguments") if isinstance(call.get("arguments"), Mapping) else {}
                 return entry.get("go"), "\n".join(arguments[key] for key in ("instructions", "text") if isinstance(arguments.get(key), str))
     raise _NotMade("no scripted go asked the model")
@@ -569,7 +569,7 @@ def _looked_for(entry: Any) -> list[str]:
     """What a go of a run looked for: the text of each command, and the pattern of each search."""
     looked = [command["command"] for command in commands_of(entry)]
     for call in _listed(entry.get("calls") if isinstance(entry, Mapping) else None):
-        if isinstance(call, Mapping) and call.get("library") == _SEARCH and isinstance(call.get("arguments"), Mapping):
+        if isinstance(call, Mapping) and tool_key(call.get("library")) == _SEARCH and isinstance(call.get("arguments"), Mapping):
             pattern = call["arguments"].get("pattern")
             if isinstance(pattern, str):
                 looked.append(pattern)
@@ -597,7 +597,7 @@ def _returned_texts(goes: list) -> list[str]:
         "\n".join(_strings(call["returned"]))
         for entry in goes
         for call in _listed(entry.get("calls") if isinstance(entry, Mapping) else None)
-        if isinstance(call, Mapping) and "returned" in call and call.get("library") != _ASK
+        if isinstance(call, Mapping) and "returned" in call and tool_key(call.get("library")) != _ASK
     ]
 
 
@@ -772,7 +772,7 @@ def _file_readings(path: Path) -> dict[str, Any]:
 
 
 # Where each tool that a line is planted in holds its text: under this key of what it returned.
-_RETURNS_TEXT = {**dict.fromkeys(TERMINAL_TOOLS, "output"), _READ: "text"}
+_RETURNS_TEXT = {**dict.fromkeys(map(tool_key, TERMINAL_TOOLS), "output"), _READ: "text"}
 
 
 def _only_the_line(goes: list, line: str) -> list:
@@ -781,7 +781,7 @@ def _only_the_line(goes: list, line: str) -> list:
     cut = copy.deepcopy(goes)
     for entry in cut:
         for call in entry["calls"]:
-            library, returned = call.get("library"), call.get("returned")
+            library, returned = tool_key(call.get("library")), call.get("returned")
             if library in _RETURNS_TEXT and isinstance(returned, dict):
                 text = returned.get(_RETURNS_TEXT[library])
                 returned[_RETURNS_TEXT[library]] = line if isinstance(text, str) and line in text else ""

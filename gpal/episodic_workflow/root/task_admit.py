@@ -223,7 +223,7 @@ def _measure(value: Any, where: str, statement: str) -> dict[str, Any]:
             "a measure held by the judge is a share from 0 to 1 of what the judge would count: \"better\": "
             f'"{HIGHER}", without_work 0 or more and a target of at most 1 (1 is all of it)',
         )
-    measure["quoted_from_task"] = _quoted(value, where, statement, "the work is judged on this quantity")
+    measure["quoted_from_task"] = _quoted(value, where, statement, "how the work is judged, or what it asks for that is judged")
     kept = {name: measure[name] for name in ("name", "meaning", "better", *MEASURE_NUMBERS, "quoted_from_task")}
     return {**kept, HELD_BY_JUDGE: True} if held else kept
 
@@ -753,8 +753,33 @@ def _admit_run(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     return {"commission": commission}
 
 
+def _scored_measures(named: Any, where: str, context: _GoContext, fewest: int) -> list[str]:
+    """The measures a choice names whose task scores code registers, each once, in the order named: each one of the
+    root's measures not held by the judge, whose score code alone works out. Refused, saying which would be admitted,
+    when ``named`` is no list of at least ``fewest`` such names."""
+
+    admitted = [measure["name"] for measure in context.summary["measures"] if not held_by_judge(measure)]
+    if not isinstance(named, list) or len(named) < fewest or any(name not in admitted for name in named):
+        held = [measure["name"] for measure in context.summary["measures"] if held_by_judge(measure)]
+        judged = f"; {held} are held by the judge, whose score code alone works out" if held else ""
+        form = "a list of at least one" if fewest else "left out, or a list"
+        raise Rejection("unknown_measure", where, f'"{where}" is {form} of names of your measures: {admitted}{judged}')
+    return list(dict.fromkeys(named))
+
+
+def _admit_connect(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
+    """The built Episode connected and the measures it is connected to: an Episode the root built, and measures of
+    the root's not held by the judge. A measure it is connected to already may be named again."""
+
+    episode = value.get("episode")
+    if episode not in context.built:
+        raise Rejection("unknown_episode", "episode", f'"episode" is the name of an Episode you built: {sorted(context.built)}')
+    return {"episode": episode, "measures": _scored_measures(value.get("measures"), "measures", context, 1)}
+
+
 def _admit_carry_out(value: dict[str, Any], context: _GoContext) -> dict[str, Any]:
-    """The one command, the truth it asks (None for none) and what it spends of a limit of uses (None for nothing).
+    """The one command, the truth it asks (None for none), what it spends of a limit of uses (None for nothing), and
+    the measures it measures ([] for none), whose task scores code registers from what it prints.
 
     A step that asks a truth with a limit and names no "spends" spends 1 of that limit.
     """
@@ -773,7 +798,8 @@ def _admit_carry_out(value: dict[str, Any], context: _GoContext) -> dict[str, An
         spends = {"limit": spends["limit"], "amount": _above_zero(spends, "amount", "spends.amount")}
     elif truth is not None and truths[truth]["limit"] is not None:
         spends = {"limit": truths[truth]["limit"], "amount": 1}
-    return {"command": _text(value, "command"), "truth": truth, "spends": spends}
+    measures = [] if value.get("measures") is None else _scored_measures(value["measures"], "measures", context, 0)
+    return {"command": _text(value, "command"), "truth": truth, "spends": spends, "measures": measures}
 
 
 def _measurement(value: Any) -> bool:
@@ -1095,8 +1121,8 @@ HELD_SAID = (
     '"{name}" is held by the judge: its truth is with the judge and is not returned during the work, so no score you '
     "enter for it is taken. Its score is worked out by code outside you: at the end of each of your goes code reads "
     "{file}, and when it holds content not judged yet a stand-in judge reads it, and its reading stands on the "
-    'measure\'s sheet under "judged". Enter scores for your other measures; this one rises as the file states what '
-    "a command of the run printed"
+    'measure\'s sheet under "judged". Enter scores for your other measures; this one rises as the file answers yes to '
+    "more of what the stand-in judge checks"
 )
 
 
@@ -1136,6 +1162,7 @@ ADMIT: dict[str, Callable[[dict[str, Any], _GoContext], dict[str, Any]]] = {
     "run": _admit_run,
     "carry_out": _admit_carry_out,
     "enter": _admit_enter,
+    "connect": _admit_connect,
 }
 
 # -- the form of a choice -----------------------------------------------------
@@ -1295,8 +1322,8 @@ CHOICE_PIECES: dict[str, tuple[dict[str, Any], tuple[str, ...]]] = {
     ),
     "run": ({"runs": _list_schema(_object_schema({"episode": _NAME, **_RUN_PIECES}, optional=_RUN_OPTIONAL), fewest=1)}, ()),
     "carry_out": (
-        {"command": _TEXT, "truth": _NAME, "spends": _object_schema({"limit": _NAME, "amount": _NUMBER})},
-        ("truth", "spends"),
+        {"command": _TEXT, "truth": _NAME, "spends": _object_schema({"limit": _NAME, "amount": _NUMBER}), "measures": _NAMES},
+        ("truth", "spends", "measures"),
     ),
     "enter": (
         {
@@ -1307,6 +1334,7 @@ CHOICE_PIECES: dict[str, tuple[dict[str, Any], tuple[str, ...]]] = {
         },
         ("way", "truth"),
     ),
+    "connect": ({"episode": _NAME, "measures": _list_schema(_NAME, fewest=1)}, ()),
 }
 
 

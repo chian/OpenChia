@@ -53,14 +53,8 @@ def _run_ddgs_search(query: str, safe_limit: int) -> list[dict[str, Any]]:
 
 
 def _plugins_path_entry() -> str:
-    """``sys.path`` entry that makes ``import plugins`` work in the child (live package
-    location first; correct for source checkouts and site-packages)."""
-    try:
-        import plugins as plugins_pkg
-        if pkg_file := getattr(plugins_pkg, "__file__", None):
-            return os.path.dirname(os.path.dirname(os.path.abspath(pkg_file)))
-    except Exception:  # noqa: BLE001 — fall through to path-walk fallback
-        pass
+    """``sys.path`` entry that makes ``import plugins`` work in the child: the folder holding
+    ``plugins/`` (``plugins/web/ddgs/provider.py`` is four levels below it)."""
     return os.path.abspath(os.path.join(__file__, *([os.pardir] * 4)))
 
 

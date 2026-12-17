@@ -5,12 +5,7 @@ xAI's direct API catalog: https://docs.aws.amazon.com/bedrock/latest/userguide/m
 Only provider I/O is stubbed; cache/config readers and compressor are real.
 """
 
-import json
-import os
-import subprocess
-import sys
 import time
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -18,7 +13,6 @@ import hermes_yaml as yaml
 
 from agent import bedrock_adapter as ba
 from agent import model_metadata as mm
-from agent.context_compressor import ContextCompressor
 
 
 @pytest.fixture(autouse=True)
@@ -28,53 +22,6 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setattr(ba, "resolve_bedrock_region", lambda: "us-east-1")
     yield tmp_path
     mm._BEDROCK_PROBE_FAILURE_CACHE.clear()
-
-
-@pytest.mark.parametrize("model", ["global.xai.grok-4.6"])  # prefix variants resolve identically
-@pytest.mark.parametrize("base_url", ["", "https://bedrock-runtime.us-east-1.amazonaws.com"])
-@pytest.mark.parametrize("legacy", [None, 128_000, 700_000])
-@pytest.mark.parametrize("probed", [None, 128_000, 800_000])
-def test_bedrock_resolution_migrates_ambiguous_cache_and_preserves_probe(
-    isolated_home, monkeypatch, model, base_url, legacy, probed,
-):
-    """Neither an old small nor large scalar proves where it came from.
-
-    A successful probe is authoritative, including below-table limits. Its
-    provenance must survive unrelated writes and an actual process restart.
-    """
-    cache_url = base_url or "bedrock://"
-    key = mm._context_cache_key(model, cache_url)
-    cache_file = isolated_home / "context_length_cache.yaml"
-    if legacy is not None:
-        cache_file.write_text(yaml.safe_dump({"context_lengths": {key: legacy}}))
-    probe = Mock(return_value=probed)
-    monkeypatch.setattr(ba, "probe_bedrock_context_length", probe)
-    expected = probed if probed is not None else 500_000
-    compressor = ContextCompressor(model, provider="bedrock", base_url=base_url, quiet_mode=True)
-    assert compressor.context_length == expected
-    # Preserve the existing raise-only 75% floor for windows below 512K.
-    expected_threshold = int(expected * (0.75 if expected < 512_000 else 0.5))
-    assert compressor.threshold_tokens == expected_threshold
-    assert mm.get_model_context_length(model, provider="bedrock", base_url=base_url) == expected
-    probe.assert_called_once_with(model, "us-east-1")
-    assert mm.get_cached_context_length(model, cache_url, bedrock_confirmed=True) == probed
-    # Ordinary cache updates must not erase another entry's provenance.
-    mm.save_context_length("other-model", "https://other.example/v1", 64_000)
-    mm._invalidate_cached_context_length("other-model", "https://other.example/v1")
-    if probed is None:
-        assert yaml.safe_load(cache_file.read_text())["context_lengths"].get(key) == legacy
-    else:
-        script = '''
-import json, sys
-from agent import bedrock_adapter as ba
-from agent.context_compressor import ContextCompressor
-ba.probe_bedrock_context_length = lambda *a, **k: (_ for _ in ()).throw(AssertionError("reprobed persisted success"))
-c = ContextCompressor(sys.argv[1], provider="bedrock", base_url=sys.argv[2], quiet_mode=True)
-print(json.dumps([c.context_length, c.threshold_tokens]))
-'''
-        result = subprocess.run([sys.executable, "-c", script, model, base_url],
-                                env=dict(os.environ), text=True, capture_output=True, check=True)
-        assert json.loads(result.stdout) == [expected, expected_threshold]
 
 
 @pytest.mark.parametrize("base_url", ["", "https://bedrock-runtime.us-east-1.amazonaws.com"])
@@ -108,26 +55,6 @@ def test_failure_memo_retry_scope_and_expiry(isolated_home, monkeypatch, base_ur
         assert not mm._BEDROCK_PROBE_FAILURE_CACHE
 
 
-@pytest.mark.parametrize("base_url", ["", "https://bedrock-runtime.us-east-1.amazonaws.com"])
-@pytest.mark.parametrize("override", ["argument", "config"])
-def test_explicit_context_override_and_compressor_caps_win(isolated_home, monkeypatch, base_url, override):
-    model = "us.xai.grok-4.6"
-    probe = Mock(side_effect=AssertionError("explicit override must not probe"))
-    monkeypatch.setattr(ba, "probe_bedrock_context_length", probe)
-    explicit_context = 80_000 if override == "argument" else None
-    if override == "config":
-        (isolated_home / "config.yaml").write_text(yaml.safe_dump({
-            "model_overrides": {"bedrock": {model: {"context_window": 80_000}}},
-        }))
-    compressor = ContextCompressor(model, provider="bedrock", base_url=base_url,
-                                   threshold_tokens_cap=30_000, max_tokens=10_000,
-                                   quiet_mode=True, config_context_length=explicit_context)
-    assert compressor.context_length == 80_000
-    assert compressor.threshold_tokens == 30_000
-    assert not (isolated_home / "context_length_cache.yaml").exists()
-    probe.assert_not_called()
-
-
 def test_unknown_model_fallback_and_host_inference(monkeypatch):
     probe = Mock(return_value=None)
     monkeypatch.setattr(ba, "probe_bedrock_context_length", probe)
@@ -135,41 +62,6 @@ def test_unknown_model_fallback_and_host_inference(monkeypatch):
     assert mm.get_model_context_length("unknown.future-model", base_url=base_url) == ba.BEDROCK_DEFAULT_CONTEXT_LENGTH
     assert mm.get_model_context_length("xai.grok-4.6", base_url=base_url) == 500_000
     assert mm.get_cached_context_length("unknown.future-model", base_url) is None
-
-
-@pytest.mark.parametrize("base_url", ["", "https://bedrock-runtime.us-east-1.amazonaws.com"])
-@pytest.mark.parametrize("writer", ["overflow", "usage"])
-def test_provider_confirmed_writers_survive_restart(monkeypatch, base_url, writer):
-    from agent.turn_overflow import _adopt_provider_context_limit
-    from agent.turn_usage import record_response_usage
-
-    model = "global.xai.grok-4.6"
-    compressor = ContextCompressor(model, base_url=base_url, provider="bedrock", quiet_mode=True)
-    compressor.context_length = 500_000
-    agent = SimpleNamespace(model=model, provider="bedrock", api_mode="bedrock", base_url=base_url,
-                            context_compressor=compressor, _buffer_vprint=lambda *a: None,
-                            _safe_print=lambda *a: None, log_prefix="", client=None,
-                            _session_db=None, verbose_logging=False, quiet_mode=True,
-                            session_api_calls=0, session_estimated_cost_usd=0)
-    if writer == "overflow":
-        assert _adopt_provider_context_limit(SimpleNamespace(agent=agent),
-            "maximum context length is 96000 tokens", 500_000) == 96_000
-    else:
-        compressor.context_length = 96_000
-        compressor._context_probed = compressor._context_probe_persistable = True
-        for name in ("prompt", "completion", "total", "input", "output", "cache_read", "cache_write", "reasoning"):
-            setattr(agent, f"session_{name}_tokens", 0)
-        response = SimpleNamespace(usage={"input_tokens": 100, "output_tokens": 5})
-        record_response_usage(agent, response, messages=[{"role": "user", "content": "hi"}],
-                              api_call_count=1, api_duration=0.1, compression_attempts=0, max_compression_attempts=3)
-    assert mm.get_cached_context_length(model, base_url or "bedrock://") == 96_000
-    script = '''
-import sys
-from agent import model_metadata as mm, bedrock_adapter as ba
-ba.probe_bedrock_context_length = lambda *a, **k: (_ for _ in ()).throw(AssertionError("lost provider limit"))
-assert mm.get_model_context_length(sys.argv[1], base_url=sys.argv[2], provider="bedrock") == 96000
-'''
-    subprocess.run([sys.executable, "-c", script, model, base_url], check=True, capture_output=True, text=True)
 
 
 @pytest.mark.parametrize("base_url", ["", "https://bedrock-runtime.us-east-1.amazonaws.com"])

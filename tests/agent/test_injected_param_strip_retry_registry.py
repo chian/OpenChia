@@ -24,8 +24,6 @@ bug into a friendly lie (error-classifier policy, AGENTS.md).
 """
 
 import copy
-from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 
@@ -34,7 +32,6 @@ from agent.error_classifier import (
     _SERVER_INJECTED_PARAM_SENDERS,
     classify_api_error,
 )
-from agent.auxiliary_client import call_llm
 
 
 class MockAPIError(Exception):
@@ -173,36 +170,6 @@ class TestClassifierPathRegistryWalk:
 # Path 2 — auxiliary call path (call_llm reactive strip-and-retry rungs)
 # ---------------------------------------------------------------------------
 
-class _FlakyClient:
-    """Fake OpenAI-SDK client: chat.completions.create 400s once, then OK."""
-
-    def __init__(self, error):
-        self.base_url = "https://api.openai.com/v1"
-        self.calls = []
-        self._error = error
-        self.chat = SimpleNamespace(
-            completions=SimpleNamespace(create=self._create)
-        )
-
-    def _create(self, **kwargs):
-        self.calls.append(copy.deepcopy(kwargs))
-        if len(self.calls) == 1:
-            raise self._error
-        return {"ok": True}
-
-
-def _aux_patches(client):
-    # gpt-4.1: a model the aux path still SENDS temperature to. gpt-5.x omits it up front
-    # (#51083), which would leave the reactive strip rung nothing to strip.
-    return (
-        patch("agent.auxiliary_client._resolve_task_provider_model",
-              return_value=("openai-codex", "gpt-4.1", None, None, None)),
-        patch("agent.auxiliary_client._get_cached_client",
-              return_value=(client, "gpt-4.1")),
-        patch("agent.auxiliary_client._validate_llm_response",
-              side_effect=lambda resp, _task, **_kw: resp),
-    )
-
 
 # Every parameter the auxiliary path knows how to strip, with a real provider
 # phrasing and the kwargs that inject it. If a new strip rung is added to
@@ -230,40 +197,3 @@ AUX_STRIPPABLE = [
         id="response_format",
     ),
 ]
-
-
-class TestAuxiliaryPathStripRetryWalk:
-    """call_llm must strip the rejected injected param and retry to success."""
-
-    @pytest.mark.parametrize("inject_kwargs,error_msg,stripped_ok", AUX_STRIPPABLE)
-    def test_strips_param_and_completes(self, inject_kwargs, error_msg, stripped_ok):
-        """#89897/#90257 class: provider 400 names a param we injected — the
-        aux call must retry once WITHOUT the param and return the response."""
-        client = _FlakyClient(RuntimeError(error_msg))
-        p1, p2, p3 = _aux_patches(client)
-        with p1, p2, p3:
-            result = call_llm(
-                task="session_search",
-                messages=[{"role": "user", "content": "hi"}],
-                **inject_kwargs,
-            )
-        assert result == {"ok": True}
-        assert len(client.calls) == 2, "expected exactly one strip-and-retry"
-        assert stripped_ok(client.calls[1]), (
-            f"retry still carried the rejected param: {client.calls[1].keys()}"
-        )
-
-    def test_guard_unregistered_param_still_raises(self):
-        """A 400 naming a param the aux path has no strip rung for must
-        surface — no blind stripping, no silent success (#91164 policy)."""
-        client = _FlakyClient(
-            RuntimeError("HTTP 400: Unsupported parameter: frobnication_level")
-        )
-        p1, p2, p3 = _aux_patches(client)
-        with p1, p2, p3:
-            with pytest.raises(RuntimeError, match="frobnication_level"):
-                call_llm(
-                    task="session_search",
-                    messages=[{"role": "user", "content": "hi"}],
-                )
-        assert len(client.calls) == 1, "must not retry an unknown-param 400"

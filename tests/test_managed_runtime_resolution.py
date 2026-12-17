@@ -66,6 +66,9 @@ _EXEMPT_DIRS = (
     ".venv",
     "venv",
     ".worktrees",
+    # Run records (untracked, and they hold whole benchmark environments), and the bundled interpreter.
+    "runs",
+    ".dev-runtime",
 )
 
 # Call sites where a bare PATH lookup is the correct answer. Each entry is
@@ -77,30 +80,9 @@ _ALLOWED: dict[tuple[str, str], str] = {
         "can only run what is on that subshell's PATH, which local.py populates "
         "with the managed dirs — so PATH is the correct question to ask here."
     ),
-    ("openchia_cli/main_tui_launch.py", "node"): (
-        "PM-composed launch context: `which(node)` runs against the PATH "
-        "pm.ensure('node'|'npm') just composed (store dirs first), not the ambient one."
-    ),
-    ("openchia_cli/main_tui_launch.py", "npm"): (
-        "Same PM-composed launch context as the node lookup above."
-    ),
-    ("openchia_cli/source_build.py", "node"): (
-        "PM-composed build context: `which(node)` runs against the PATH pm's "
-        "ensure('npm')/env_for('node') just composed, not the ambient one."
-    ),
-    ("openchia_cli/source_build.py", "npm"): (
-        "Same PM-composed build context as the node lookup above."
-    ),
-    ("openchia_cli/main_desktop.py", "npm"): (
-        "Desktop build resolves npm inside the PM-prepared build_env PATH."
-    ),
     ("pm/workspace.py", "npm"): (
         "Plugin workspace installs resolve npm inside the PM runner env that "
         "pm.ensure('npm') just composed."
-    ),
-    ("apps/desktop/electron/fixtures/source-backend.py", "uv"): (
-        "Test fixture drives the real uv deliberately placed on the test "
-        "runner's PATH; it is not Hermes-owned subprocess resolution."
     ),
 }
 
@@ -359,12 +341,3 @@ def test_managed_node_helpers_exist(helper):
     assert callable(getattr(hermes_constants, helper))
 
 
-def test_managed_uv_helpers_exist():
-    """The old managed_uv module is a retirement shim on the PM branch: it
-    exists only so the frozen historical updater fixture can import it, and
-    its entry points route to relaunch instead of doing venv work. PM owns
-    real uv resolution now; the module itself must keep the names live."""
-    from openchia_cli import managed_uv
-
-    assert callable(managed_uv.resolve_uv)
-    assert callable(managed_uv.ensure_uv)

@@ -60,8 +60,8 @@ import statistics
 from typing import Any, Callable, Mapping, Sequence
 
 from gpal.episodic_workflow.episode_support.settings_replay import looked_ahead, replay
-from method_loop.episode_folder import EpisodeFolderError
-from method_loop.episode_folder_run import check_fit
+from episode_runtime.episode_folder import EpisodeFolderError
+from episode_runtime.episode_folder_run import check_fit
 
 # How many gains of ``step`` come before the goes that gain nothing, one record each.
 GAINS = (1, 3, 10)

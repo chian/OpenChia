@@ -163,59 +163,6 @@ class TestOpenRouterModelReasoningCapabilities:
         assert openrouter_model_reasoning_capabilities("a/b") is None
 
 
-class TestSupportsReasoningExtraBodyMetadataGate:
-    """AIAgent._supports_reasoning_extra_body: metadata-first with fallback."""
-
-    def _make_agent(self, model):
-        from run_agent import AIAgent
-        agent = AIAgent(
-            api_key="test-key",
-            base_url="https://openrouter.ai/api/v1",
-            model=model,
-            quiet_mode=True,
-            skip_context_files=True,
-            skip_memory=True,
-        )
-        return agent
-
-    def test_metadata_positive_overrides_static_list(self, monkeypatch):
-        import openchia_cli.models as models_mod
-        monkeypatch.setattr(models_mod, "_openrouter_reasoning_caps_failed_at", None)
-        monkeypatch.setattr(models_mod, "_openrouter_reasoning_caps_cache", {
-            # nvidia/ is NOT in the static prefix allowlist (#75386) —
-            # metadata must make it work without a code change.
-            "nvidia/nemotron-3-ultra": {
-                "supports_reasoning": True,
-                "supported_efforts": ["low", "medium", "high"],
-                "mandatory": False,
-            },
-        })
-        agent = self._make_agent("nvidia/nemotron-3-ultra")
-        assert agent._supports_reasoning_extra_body() is True
-
-    def test_metadata_negative_overrides_static_list(self, monkeypatch):
-        import openchia_cli.models as models_mod
-        monkeypatch.setattr(models_mod, "_openrouter_reasoning_caps_failed_at", None)
-        monkeypatch.setattr(models_mod, "_openrouter_reasoning_caps_cache", {
-            # openai/ IS in the static prefix list, but the catalog says this
-            # route rejects reasoning controls — the definitive negative wins.
-            "openai/gpt-4o-mini": {"supports_reasoning": False},
-        })
-        agent = self._make_agent("openai/gpt-4o-mini")
-        assert agent._supports_reasoning_extra_body() is False
-
-    def test_unknown_falls_back_to_static_prefixes(self, monkeypatch):
-        import openchia_cli.models as models_mod
-        monkeypatch.setattr(models_mod, "_openrouter_reasoning_caps_cache", {"a/b": None})
-        monkeypatch.setattr(models_mod, "_openrouter_reasoning_caps_failed_at", None)
-        # deepseek/ is in the static list; unlisted in catalog → fallback True.
-        agent = self._make_agent("deepseek/deepseek-chat")
-        assert agent._supports_reasoning_extra_body() is True
-        # unknown vendor absent from both → False.
-        agent2 = self._make_agent("someveryunknown/model-x")
-        assert agent2._supports_reasoning_extra_body() is False
-
-
 class TestOpenRouterProfileClamp:
     def test_clamp_applied_in_build_api_kwargs_extras(self, monkeypatch):
         import openchia_cli.models as models_mod

@@ -11,10 +11,10 @@ import textwrap
 
 import pytest
 
-from gpal.episodic_workflow.episode_support import example_lookup, folder_tests
+from gpal.episodic_workflow.episode_support import folder_tests
 from gpal.episodic_workflow.episode_support.takes_in import pieces_for, takes_in, takes_in_made
-from method_loop.episode_folder import load, release
-from method_loop.episode_folder_messages import message_problems
+from episode_runtime.episode_folder import load, release
+from episode_runtime.episode_folder_messages import message_problems
 
 READER, SUMMARY = "messages/read_from_parent.py", "messages/internal_summary.py"
 NEED = {"name": "evidence", "what": "the passages that settle it", "for": "the answer"}
@@ -264,16 +264,3 @@ def test_the_tables_entry_is_what_the_test_gives_of_the_folder(tmp_path):
 
     assert entry["made"] and entry["level"] == made["level"] and entry["share"] == made["share"]
     assert entry["by_file"] == made["by_file"]
-
-
-@pytest.mark.parametrize(
-    ("folder", "message"),
-    [
-        ("why_jobs_fail", {"settle": "why the nightly import jobs fail", "for": "fixing them", "asked": ["cause"], "given": {"folders": ["jobs", "old_jobs"]}}),
-        ("why_jobs_fail/failure_in_logs", {"settle": "which lines of the logs in jobs say why", "for": "choosing where to look next", "asked": ["cause"], "given": {"folder": "jobs"}}),
-    ],
-)
-def test_the_example_episodes_take_in_and_show_every_piece_they_were_not_told_of(folder, message):
-    made = asyncio.run(takes_in(example_lookup.EXAMPLES / folder, message))
-
-    assert made["made"] and made["share"] == 1.0, made["seen"]

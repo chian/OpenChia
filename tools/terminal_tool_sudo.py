@@ -76,35 +76,20 @@ def _reset_cached_sudo_passwords() -> None:
 
 
 def _in_delegated_child_context() -> bool:
-    """True while running inside a delegate_task child. Subagents run on parent-process worker
-    threads and inherit process-wide ``HERMES_INTERACTIVE=1``, which does NOT mean they can reach
-    the user: a raw ``/dev/tty`` sudo prompt from a child races the TUI for the tty and blocks the
-    child for the full timeout, so children are always headless for sudo prompting. The ContextVar
-    is set by ``delegated_child_context()`` and propagates via ``copy_context``."""
-    try:
-        from agent.delegation_context import is_delegated_child_context
-        return is_delegated_child_context()
-    except Exception:
-        return False
+    """In-process delegation does not exist in OpenChia, so no call runs as a delegated child."""
+    return False
 
 
 _SUDO_HEADLESS_FAILURES = ("sudo: a password is required", "sudo: no tty present", "sudo: a terminal is required")
 
 
 def _handle_sudo_failure(output: str, env_type: str) -> str:
-    """Append a SUDO_PASSWORD tip when sudo failed in a headless context
-    (gateway session or delegate_task child); otherwise return *output* as is."""
+    """Append a SUDO_PASSWORD tip when sudo failed in a headless gateway session;
+    otherwise return *output* as is."""
     is_gateway = env_var_enabled("HERMES_GATEWAY_SESSION")
-    is_delegated_child = _in_delegated_child_context()
-    if not (is_gateway or is_delegated_child) or not any(f in output for f in _SUDO_HEADLESS_FAILURES):
+    if not is_gateway or not any(f in output for f in _SUDO_HEADLESS_FAILURES):
         return output
     from hermes_constants import display_hermes_home as _dhh
-    if is_delegated_child:
-        return output + (
-            "\n\n💡 Tip: Subagents cannot prompt for a sudo password. "
-            f"Add SUDO_PASSWORD to {_dhh()}/.env on the agent machine, "
-            "or run the command without sudo."
-        )
     return output + f"\n\n💡 Tip: To enable sudo over messaging, add SUDO_PASSWORD to {_dhh()}/.env on the agent machine."
 
 
@@ -461,12 +446,9 @@ def _transform_sudo_command(
     has_configured_password = _configured_password is not None
     sudo_password = _configured_password if has_configured_password else _get_cached_sudo_password()
 
-    # delegate_task children inherit HERMES_INTERACTIVE=1 (and possibly a stale thread-local
-    # callback on a recycled worker) but have no user on the other side — always headless;
-    # configured password and session cache still apply.
     should_prompt_for_sudo = (
         env_var_enabled("HERMES_INTERACTIVE") or _get_sudo_password_callback() is not None
-    ) and not _in_delegated_child_context()
+    )
     if not has_configured_password and not sudo_password and should_prompt_for_sudo:
         # sudoers NOPASSWD must not be forced through the prompt or the -S pipe. The probe is
         # a round trip on the selected backend (an ssh exec for SSH), so it only runs when a

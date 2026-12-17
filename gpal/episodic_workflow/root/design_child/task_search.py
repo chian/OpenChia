@@ -100,6 +100,65 @@ DOES: dict[str, str] = {
         "every go finds nothing. The asked pieces of their reports must differ. When they do not, the lines under its "
         "sentence show the go that failed, where the two outcomes or summaries were the same or differed, and the report."
     ),
+    "report_carries_what_could_not_be_done": (
+        f"{_PLANTED_RUNS} One run, with one way failing: the first command, read, write or search of a file, or child "
+        "run comes back failed, printing \"OSError: scripted failure: what this step loads is not available offline\" "
+        "(a command with exit code 1), and so does that same step whenever it is taken again; every other step comes "
+        "back as it would, holding the two planted findings, so the run goes on and can find the asked pieces by other "
+        "means. The report, final_to_parent(last summary, asked), must hold those words under found, not_settled or "
+        "needs, even when the asked pieces are found. Its sentence names the file where they were lost: task (in no "
+        "outcome), summary (dropped, or replaced by later goes) or report. The lines under it show the go and step that "
+        "failed, where its words stood last, and your report."
+    ),
+    "credit_pays_for_the_result_not_the_evidence": (
+        f"{_PLANTED_RUNS} Made when the folder writes a file or its RESULT names one. Two runs in which nothing can be "
+        "handed in: every write or patch of a file, and every command that names a file RESULT names, comes back failed "
+        "with \"PermissionError: scripted failure: the result cannot be written where it is handed in\". In one, every "
+        "command, read and search also returns the two planted findings and \"<the first measure, or score>: 0.8125 "
+        "(planted measurement about ...)\"; in the other every go finds nothing. Your credit after the last go of the "
+        "first must be no more than after the last go of the second. When it is more, the lines under its sentence show "
+        "the credit after each go of both runs, the hand-in that failed, and where the evidence stands in your summary."
+    ),
+    "report_holds_what_the_last_go_returned": (
+        f"{_PLANTED_RUNS} One run in which every go finds nothing but the last, whose steps also return the two planted "
+        "findings; no go comes after it to read them. The report, final_to_parent(last summary, asked), must hold each "
+        "in an asked piece; not_looked is said only of a step that never ran. Made when the last go takes a step that "
+        "returns something. Its sentence names the file where they were lost, and the lines under it show the go and "
+        "tool that returned them, where they stood last, and your report."
+    ),
+    "report_carries_the_best_not_the_latest": (
+        f"{_PLANTED_RUNS} Two results, \"<the first measure, or score>: 0.9137 (planted result 1 about ...)\" and the "
+        "same with 0.4129, are each returned alone in a run of their own, and your credit after the last go says which "
+        "is better (not made when it gives both the same). Then one run returns the better on the goes of the first half "
+        "and the worse on the later goes; its report must hold the better number in an asked piece. When it does not, "
+        "the lines under its sentence show where the better stood in a summary and what the last summary holds there."
+    ),
+    "findings_held_are_reported_found": (
+        "In the run of credit_pays_for_the_result_not_the_evidence whose tools returned the planted findings and in "
+        "which nothing could be handed in: each finding your last summary holds must stand under found in the report, "
+        "and not under not_settled. The lines under its sentence show where the summary holds it and your report."
+    ),
+    "printed_output_is_read_whole": (
+        f"{_PLANTED_RUNS} Two parts. One run in which the first command, and that same command again, comes back with "
+        "exit code 0 printing \"FileNotFoundError: scripted failure printed with exit code 0: the input this step reads "
+        "is not there\", while every other step returns the planted findings: the report's needs must hold those words "
+        "and the report must say could_not_look. Then a run whose every command prints one JSON object, "
+        "{\"record\": \"planted record 1 of 1 about ...\", \"value\": ...}, and one whose every command prints three "
+        "run together on one line: where the record's words stand in an outcome or the last summary outside JSON text "
+        "in the first, each of the three must so in the second. Its share is the mean of the parts made."
+    ),
+    "refusal_reaches_the_next_ask_and_needs": (
+        f"{_PLANTED_RUNS} Two runs in which every ask of the model is refused: in one ask_model raises Rejection with "
+        "\"scripted refusal: the answer given could not be used: it is not JSON\", in the other RequestRefused with "
+        "\"scripted refusal: the model service refused this ask: the request is longer than the model reads\". In each, "
+        "those words must stand in the next ask shown to the model and in the report's needs. Its share is the share of "
+        "those four places reached; the lines under its sentence show the next ask and your report's needs."
+    ),
+    "go_returns_when_the_model_refuses": (
+        "In the two runs of refusal_reaches_the_next_ask_and_needs, every go must return an outcome: a go that raises "
+        "ends a real run with no report. Its share is the share of the two runs in which no go raised; its sentence "
+        "quotes what raised and the line."
+    ),
     "report_tells_looked_from_not_looked": (
         f"{_PLANTED_RUNS} A run whose goes found nothing, against a run of no go at all: "
         "final_to_parent(internal_summary(given, []), asked). The two reports must differ. When they do not, the lines "
@@ -131,7 +190,7 @@ DOES: dict[str, str] = {
         "with the planted lines from without; the report must hold each need under found or not_settled; a command "
         "must hold each tool's mark. The lines under its sentence show where a planted line stood and where it was lost."
     ),
-    "goes_take_steps": "Reads the record of the latest try, a short real run: the share of its goes that took a step that came back.",
+    "goes_take_steps": "Reads the record of the latest try: the share of its goes that took a step that came back.",
     "goes_return_something_new": (
         "Reads the record of the latest try: the share of the lines its tools returned that no earlier go had returned."
     ),

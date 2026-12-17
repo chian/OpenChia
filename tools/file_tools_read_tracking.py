@@ -24,7 +24,7 @@ import threading
 import time
 
 from tools.file_state import _evict_oldest
-from tools.file_tools_paths import _authoritative_workspace_root, _resolve_path_for_task
+from tools.file_tools_paths import _resolve_path_for_task
 
 logger = logging.getLogger("tools.file_tools")
 
@@ -344,24 +344,3 @@ def _check_file_staleness(filepath: str, task_id: str) -> str | None:
             "(external edit or concurrent agent). The content you read may be "
             "stale. Consider re-reading the file to verify before writing.")
     return None
-
-
-def _mark_verification_stale(task_id: str, resolved_paths: list[str],
-                             session_id: str | None = None) -> None:
-    """Best-effort note that successful edits made prior verification stale. cwd: the
-    first edited path's recognised project root, else the workspace root, else the first parent."""
-    from pathlib import Path
-
-    paths = [p for p in resolved_paths if p]
-    if not paths:
-        return
-    try:
-        from agent.coding_context import project_facts_for
-        from agent.verification_evidence import mark_workspace_edited
-
-        parents = [str(Path(p).parent) for p in paths]
-        cwd = (next((c for c in parents if project_facts_for(c)), None)
-               or _authoritative_workspace_root(task_id) or parents[0])
-        mark_workspace_edited(session_id=session_id or task_id, cwd=cwd, paths=paths)
-    except Exception:
-        logger.debug("verification stale marker failed", exc_info=True)

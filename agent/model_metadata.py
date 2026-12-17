@@ -2085,30 +2085,6 @@ def _resolve_custom_codex_route_context_length(model: str, base_url: str, api_ke
     return _resolve_custom_endpoint_context_length(model, base_url, api_key, provider)
 
 
-def _resolve_moa_context_length(model: str, custom_providers: list | None) -> Optional[int]:
-    """Step 0a: MoA virtual provider — ``model`` is a preset name, so every probe would miss. Resolve
-    the aggregator's real provider+model (references are advisory). None on any failure."""
-    try:
-        from openchia_cli.config import get_compatible_custom_providers, load_config
-        from openchia_cli.moa_config import resolve_moa_preset
-        from openchia_cli.runtime_provider import resolve_runtime_provider
-        config = load_config()
-        if custom_providers is None:
-            custom_providers = get_compatible_custom_providers(config)
-        agg = resolve_moa_preset(config.get("moa") or {}, model).get("aggregator") or {}
-        agg_provider = str(agg.get("provider") or "").strip()
-        agg_model = str(agg.get("model") or "").strip()
-        if agg_model and agg_provider and agg_provider.lower() != "moa":
-            rt = resolve_runtime_provider(requested=agg_provider, target_model=agg_model)
-            return get_model_context_length(
-                agg_model, base_url=rt.get("base_url", "") or "", api_key=rt.get("api_key", "") or "",
-                provider=rt.get("provider") or agg_provider, custom_providers=custom_providers,
-            )
-    except Exception:
-        logger.debug("MoA aggregator context-length resolution failed", exc_info=True)
-    return None
-
-
 def _config_override_context_length(model: str, base_url: str, provider: str, custom_providers: list | None) -> Optional[int]:
     """Steps 0b-0c: config-only overrides (never touch the network). 0b: EXPLICIT model_overrides
     only — fill-gap _default entries apply inside lookup_models_dev_context once the catalog has
@@ -2196,7 +2172,7 @@ def get_model_context_length(
     model: str, base_url: str = "", api_key: str = "", config_context_length: int | None = None,
     provider: str = "", custom_providers: list | None = None,
 ) -> int:
-    """Context length for a model. Resolution order: 0 config override / MoA aggregator /
+    """Context length for a model. Resolution order: 0 config override /
     model_overrides / custom_providers / endpoint-scoped; 1 persistent cache (Nous, LM
     Studio, Codex OAuth bypass it) and Bedrock; 2-3 custom endpoints (/models, local
     probe, Ollama); 4 Anthropic /v1/models (API keys only); 5 provider-aware (Copilot,
@@ -2205,10 +2181,6 @@ def get_model_context_length(
     # 0. Explicit config override — user knows best
     if isinstance(config_context_length, int) and config_context_length > 0:
         return config_context_length
-    if (provider or "").strip().lower() == "moa":
-        ctx = _resolve_moa_context_length(model, custom_providers)
-        if ctx is not None:
-            return ctx
     ctx = _config_override_context_length(model, base_url, provider, custom_providers)
     if ctx is not None:
         return ctx
@@ -2350,16 +2322,17 @@ def estimate_tokens_rough(text: str) -> int:
     return dense + ((len(stripped.encode("utf-8", "replace")) + 3) // CHARS_PER_TOKEN)
 
 
+# Rough per-image token price; vision models charge a roughly fixed amount per image.
+_IMAGE_TOKEN_COST = 1500
+
+
 def estimate_messages_tokens_rough(messages: List[Dict[str, Any]], *, charge_stale_thinking: bool = True) -> int:
-    """Rough token estimate for a message list (pre-flight only). Images cost the per-image price
-    learned from provider usage (``agent.image_token_cost``; flat default before calibration)
-    rather than their base64 length. ``charge_stale_thinking=False`` mirrors the tail-budget
+    """Rough token estimate for a message list (pre-flight only). Images cost a flat per-image
+    price (``_IMAGE_TOKEN_COST``) rather than their base64 length. ``charge_stale_thinking=False`` mirrors the tail-budget
     walk (``context_compressor._estimate_msg_budget_tokens``): on non-echo routes stale reasoning
     rides the wire only for the NEWEST assistant turn, so excluding it keeps the compaction TRIGGER
     in the same size class as the walk — otherwise reasoning-heavy sessions fire preflight forever."""
-    from agent.image_token_cost import current_image_token_cost
-
-    image_cost = current_image_token_cost()
+    image_cost = _IMAGE_TOKEN_COST
     if not charge_stale_thinking:
         messages = _strip_stale_thinking_for_estimate(messages)
     return sum(_estimate_message_tokens_cached(msg, image_cost) for msg in messages)

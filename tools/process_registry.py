@@ -30,7 +30,7 @@ from openchia_cli._subprocess_compat import windows_hide_flags
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, NamedTuple, Optional
 
-from openchia_cli.config import get_hermes_home
+from hermes_constants import get_hermes_home
 
 from tools.process_registry_notifications import format_process_notification
 from tools.process_registry_checkpoint import ProcessCheckpointMixin
@@ -287,23 +287,10 @@ def _systemd_run_user_scope_available() -> bool:
 
 
 def _is_supervised_gateway_process() -> bool:
-    """Whether this process is the live, supervised Hermes gateway itself.
-    Supervisor markers and ``_HERMES_GATEWAY`` are inherited by every descendant (and
-    importing ``gateway.run`` sets the latter), so also require ownership of the live
-    gateway PID file — scopes are for the gateway, not terminal children or CLIs.
-    Reads the launch marker (``HERMES_SUPERVISED_CHILD`` included), not the restart-route
-    probe: a Windows Scheduled-Task gateway sets only that marker, and the self-kill guards
-    gated here must protect it too (#113667)."""
-    if os.environ.get("_HERMES_GATEWAY") != "1":
-        return False
-    try:
-        from gateway.restart import is_supervised_gateway_launch
-        from gateway.status import get_running_pid
-
-        return is_supervised_gateway_launch() and get_running_pid(cleanup_stale=False) == os.getpid()
-    except Exception as exc:
-        logger.debug("Could not verify supervised gateway process identity: %s", exc)
-        return False
+    """Whether this process is a supervised messaging gateway. OpenChia runs none: a
+    process that uses the terminal tool is a GPAL run or the OpenChia interface, so the
+    answer is always no. ``terminal_tool_guards`` and ``code_execution_tool`` still ask."""
+    return False
 
 
 def _build_systemd_scope_argv(shell_argv: List[str], unit_suffix: str) -> List[str]:
@@ -632,7 +619,6 @@ class ProcessRegistry(ProcessCheckpointMixin):
         "tcsetattr: Inappropriate ioctl for device")
 
     # Class default so registries built via __new__ (tests) still restore on first drain.
-    _completions_restored = False
 
     def __init__(self):
         self._running: Dict[str, ProcessSession] = {}
@@ -644,11 +630,6 @@ class ProcessRegistry(ProcessCheckpointMixin):
         # process_loop and the gateway drain it after each agent turn to trigger new turns.
         import queue as _queue_mod
         self.completion_queue: _queue_mod.Queue = _queue_mod.Queue()
-        # Durable delegation completions are rehydrated by restore_completions(), NOT here: the
-        # module-level singleton runs __init__ on `import model_tools`, and the replay opens
-        # (creates, migrates) the launch profile's state.db (#123265). Importing the module is
-        # side-effect free and keeps its import-order contract for later completion writers.
-        import tools.async_delegation  # noqa: F401
         # Completions the agent already consumed via wait()/read_log() (output in
         # hand): drain loops AND gateway/tui watchers skip them.
         self._completion_consumed: set = set()
@@ -900,14 +881,14 @@ class ProcessRegistry(ProcessCheckpointMixin):
             return False
         # ``os.kill(pid, 0)`` is NOT a no-op on Windows (bpo-14484) — use the
         # cross-platform existence check.
-        from gateway.status import _pid_exists
-        return _pid_exists(pid)
+        from hermes_platform.host.processes import pid_exists
+        return pid_exists(pid)
 
     @staticmethod
     def _safe_host_start_time(pid: Optional[int]) -> Optional[int]:
         """Kernel start ticks for a host PID, or None when unavailable."""
         try:
-            from gateway.status import get_process_start_time
+            from hermes_platform.host.processes import get_process_start_time
             return get_process_start_time(pid) if pid else None
         except Exception:
             return None
@@ -1196,12 +1177,10 @@ class ProcessRegistry(ProcessCheckpointMixin):
 
     @staticmethod
     def _new_session(command, task_id, owner_task_id, session_key, cwd, **extra) -> ProcessSession:
-        from gateway.session_context import get_session_env
-
         return ProcessSession(
             id=f"proc_{uuid.uuid4().hex[:12]}", command=command, task_id=task_id,
             owner_task_id=owner_task_id, session_key=session_key, cwd=cwd,
-            parent_session_id=get_session_env("HERMES_SESSION_ID", ""),
+            parent_session_id=os.environ.get("HERMES_SESSION_ID", ""),
             started_at=time.time(), **extra)
 
     @staticmethod
@@ -1219,22 +1198,9 @@ class ProcessRegistry(ProcessCheckpointMixin):
 
     def _scope_argv(self, session: ProcessSession, safe_command: str, unit_suffix: str, label: str) -> List[str]:
         """Login-shell argv for *safe_command* (parity with LocalEnvironment: rc files
-        sourced, user tools on PATH), wrapped in a transient systemd scope when we are
-        the supervised gateway (own cgroup: an OOM kills only the worker, not the
-        gateway and its messaging control plane)."""
-        argv = [_find_shell(), "-lic", f"set +m; {safe_command}"]
-        # This applies to both pipe mode and the PTY path above. See #70716.
-        in_supervised_gateway = _IS_LINUX and _is_supervised_gateway_process()
-        if in_supervised_gateway and _systemd_run_user_scope_available():
-            session.systemd_unit = f"hermes-worker-{unit_suffix}.scope"
-            return _build_systemd_scope_argv(argv, unit_suffix=unit_suffix)
-        if in_supervised_gateway:
-            # Under a supervisor but no private cgroup: a worker OOM can still take
-            # the whole gateway down.
-            logger.debug(
-                "%s background executor not isolated in a systemd scope "
-                "(systemd-run --user unavailable); worker shares the gateway cgroup.", label)
-        return argv
+        sourced, user tools on PATH). The systemd scope that kept a worker's OOM from
+        taking down a supervised gateway is not needed: OpenChia runs no gateway."""
+        return [_find_shell(), "-lic", f"set +m; {safe_command}"]
 
     @staticmethod
     def _spawn_env(env_vars: dict) -> dict:
@@ -1907,28 +1873,6 @@ class ProcessRegistry(ProcessCheckpointMixin):
         # ownership, so leave them for the owner.
         return not (is_async_delegation and evt.get("restored"))
 
-    def restore_completions(self) -> int:
-        """Rehydrate durable delegation completions from the LAUNCH profile's ledger, once per
-        process. Called by the first consumer that drains the queue (CLI/TUI drain, gateway boot,
-        TUI poller) so a mere ``import model_tools`` never touches state.db (#123265). The replay
-        always runs in the launch scope: the TUI poller / prompt_turn drain call this under the
-        session's profile binding, and a once-per-process replay taken under a secondary's scope
-        would leave the launch ledger unreplayed for the life of the process. Secondaries are
-        replayed by the gateway's ``_restore_secondary_completion_ledgers``."""
-        if self._completions_restored:
-            return 0
-        self._completions_restored = True
-        from hermes_constants import reset_hermes_home_override, set_hermes_home_override
-        token = set_hermes_home_override(None)
-        try:
-            from tools.async_delegation import restore_undelivered_completions
-            return restore_undelivered_completions(self.completion_queue)
-        except Exception as exc:
-            logger.warning("Could not restore async delegation completions: %s", exc)
-            return 0
-        finally:
-            reset_hermes_home_override(token)
-
     def drain_notifications(
         self, session_key: str = "", owns_event=None, *, skip_poll_observed: bool = True,
     ) -> "list[tuple[dict, str]]":
@@ -1940,7 +1884,6 @@ class ProcessRegistry(ProcessCheckpointMixin):
         compression-chain-aware check) consumes ONLY on True, ``session_key`` uses plain
         equality; non-owned events are re-queued for their owner. No filter consumes
         everything (legacy single-session) except restored delegation payloads (fail-closed)."""
-        self.restore_completions()
         results: "list[tuple[dict, str]]" = []
         requeue: "list[dict]" = []
         # delegation.surface_child_process_notifications, read at most once per drain
@@ -2643,17 +2586,14 @@ PROCESS_SCHEMA = {
         "poll: status + new output. log: full output, paged. wait: block "
         "until exit or timeout (partial output on timeout). write vs "
         "submit: submit appends Enter — use it to answer prompts; write "
-        "sends raw bytes, no newline. close: EOF stdin. kill: terminate. "
-        "handoff (subagents only): transfer a running process you started to your parent agent, which then "
-        "receives its completion; `data` = one sentence on its purpose. Subagent-owned processes are otherwise "
-        "killed when the subagent finishes and their notifications never reach the parent."
+        "sends raw bytes, no newline. close: EOF stdin. kill: terminate."
     ),
     "parameters": {
         "type": "object",
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["list", "poll", "log", "wait", "kill", "write", "submit", "close", "handoff"]
+                "enum": ["list", "poll", "log", "wait", "kill", "write", "submit", "close"]
             },
             "session_id": {
                 "type": "string",
@@ -2661,7 +2601,7 @@ PROCESS_SCHEMA = {
             },
             "data": {
                 "type": "string",
-                "description": "Stdin text for write/submit; purpose sentence for handoff."
+                "description": "Stdin text for write/submit."
             },
             "timeout": {
                 "type": "integer",
@@ -2683,22 +2623,11 @@ PROCESS_SCHEMA = {
 }
 
 
-def transform_process_output(output: str, *, command: str, returncode: Optional[int], task_id: str = "") -> str:
-    """``transform_terminal_output`` seam for background-process output — the poll/wait/log/kill
-    results and the completion/heartbeat/watch notifications — so a plugin that rewrites terminal
-    output sees the same command output whether it ran in the foreground or not (#70760).
-    Same helper as the foreground path; callers redact AFTER it, never before, so a replacement
-    the plugin returns is still masked. ``returncode`` is None while the process is running and
-    ``env_type`` is not recorded per process, so it is passed empty."""
-    from tools.terminal_tool_result import _apply_output_transform_hook
-    return _apply_output_transform_hook(command, output, returncode, task_id or "", "")
-
-
 def _redact_process_result(result: dict) -> dict:
-    """Transform, then redact secrets from background-process output before it reaches the
-    model, session.db and CLI, mirroring the foreground ``terminal`` pipeline (hook first,
-    redaction after) so the two surfaces can't diverge. Respects ``security.redact_secrets``;
-    ``redact_terminal_output`` picks ``code_file`` from the recorded command.
+    """Redact secrets from background-process output before it reaches the model, the same
+    way the foreground ``terminal`` result is redacted, so the two surfaces can't diverge.
+    Respects ``security.redact_secrets``; ``redact_terminal_output`` picks ``code_file``
+    from the recorded command.
 
     The command string itself is also redacted in case it carried an inline credential. See #43025.
     """
@@ -2707,13 +2636,8 @@ def _redact_process_result(result: dict) -> dict:
     from agent.redact import redact_sensitive_text, redact_terminal_output
 
     command = result.get("command") or ""
-    # The hook's task_id is the process OWNER's (poll/log/wait results carry only session_id).
-    task_id = str(result.get("task_id") or "")
-    if not task_id and (session := process_registry.get(str(result.get("session_id") or ""))) is not None:
-        task_id = str(getattr(session, "task_id", "") or "")
     for key in ("output", "output_preview"):
         if isinstance(value := result.get(key), str) and value:
-            value = transform_process_output(value, command=command, returncode=result.get("exit_code"), task_id=task_id)
             result[key] = redact_terminal_output(value, command)
     if isinstance(command, str) and command:
         result["command"] = redact_sensitive_text(command, code_file=True)
@@ -2747,64 +2671,19 @@ _SESSION_ACTIONS = {
 }
 
 
-def _handoff_process(session_id: str, args: dict, task_id: Optional[str]) -> dict:
-    """Subagent-only: transfer a running background process to the parent agent so its completion is delivered THERE
-    (child-owned process notices are suppressed and child teardown kills what it owns). Validated against the live spawn
-    tree: the caller must be a registered child and must own the process; anything else is an error, never a silent
-    no-op, so a PID mentioned in prose can't masquerade as a transfer."""
-    from tools.delegate_tool_registry import _active_subagents, _active_subagents_lock
-    from tools.terminal_tool import _resolve_container_task_id
-    with _active_subagents_lock:
-        record = _active_subagents.get(str(task_id or ""))
-    child = record.get("agent") if record else None
-    parent_ref = getattr(child, "_delegate_parent_ref", None)
-    parent = parent_ref() if callable(parent_ref) else None
-    if parent is None:
-        return {"error": "handoff is only available to a running subagent with a live parent; you are not one."}
-    parent_owner = str(getattr(parent, "_current_task_id", "") or getattr(parent, "session_id", "") or "")
-    if not parent_owner:
-        return {"error": "parent has no process owner id yet; retry after the parent's turn has started."}
-    handed = getattr(child, "_handed_off_processes", None)
-    if handed is None:
-        handed = child._handed_off_processes = []
-    if len(handed) >= _MAX_HANDOFFS_PER_CHILD:
-        return {"error": f"handoff cap reached ({_MAX_HANDOFFS_PER_CHILD} per subagent); wait on or kill the rest yourself."}
-    note = str(args.get("data") or "").strip()
-    if not note:
-        return {"error": "handoff requires `data`: one sentence saying what the process is for and what the parent should do with its result."}
-    session = process_registry.transfer_ownership(
-        session_id, from_owner=str(task_id or ""), to_owner=parent_owner,
-        to_task_id=_resolve_container_task_id(parent_owner),
-        to_session_key=str(getattr(parent, "session_id", "") or ""), note=note)
-    if session is None:
-        return {"error": f"cannot hand off {session_id}: not a running process you own (already exited? read its result "
-                         "with poll/log and report it instead)."}
-    handed.append({"session_id": session.id, "command": session.command, "note": note})
-    return {"status": "handed_off", "session_id": session.id, "command": session.command,
-            "note": "Your parent now owns this process and will receive its completion; you will not. Mention the handoff "
-                    "in your final answer."}
-
-
-_MAX_HANDOFFS_PER_CHILD = 3
-
-
 def _handle_process(args, **kw):
     action = args.get("action", "")
     # Coerce to string — some models send session_id as an integer
     session_id = str(args.get("session_id", "")) if args.get("session_id") is not None else ""
     if action == "list":
         return json.dumps(_list_processes(kw.get("task_id")), ensure_ascii=False)
-    if action == "handoff":
-        if not session_id:
-            return tool_error("session_id is required for handoff")
-        return json.dumps(_handoff_process(session_id, args, kw.get("task_id")), ensure_ascii=False)
     if action in _SESSION_ACTIONS:
         if not session_id:
             return tool_error(f"session_id is required for {action}")
         handler, redact = _SESSION_ACTIONS[action]
         result = handler(session_id, args)
         return json.dumps(_redact_process_result(result) if redact else result, ensure_ascii=False)
-    return tool_error(f"Unknown process action: {action}. Use: list, poll, log, wait, kill, write, submit, close, handoff")
+    return tool_error(f"Unknown process action: {action}. Use: list, poll, log, wait, kill, write, submit, close")
 
 
 registry.register(

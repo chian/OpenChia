@@ -81,38 +81,6 @@ class TestLoadConfigCacheEnvStaleness:
         assert first["providers"]["mistral"]["api_key"] == "key-stable"
 
 
-class TestLoadCliConfigExpansion:
-    """Verify that load_cli_config() also expands ${VAR} references."""
-
-    def test_cli_config_ignores_empty_terminal_section(self, tmp_path, monkeypatch):
-        config_file = tmp_path / "config.yaml"
-        config_file.write_text("terminal:\n")
-
-        monkeypatch.setattr("cli._hermes_home", tmp_path)
-
-        from cli import load_cli_config
-        config = load_cli_config()
-
-        assert isinstance(config["terminal"], dict)
-        assert config["terminal"]["env_type"] == "local"
-
-
-    def test_cli_config_unresolved_kept_verbatim(self, tmp_path, monkeypatch):
-        config_yaml = (
-            "auxiliary:\n"
-            "  vision:\n"
-            "    api_key: ${UNSET_CLI_VAR_ABC}\n"
-        )
-        config_file = tmp_path / "config.yaml"
-        config_file.write_text(config_yaml)
-
-        monkeypatch.delenv("UNSET_CLI_VAR_ABC", raising=False)
-        monkeypatch.setattr("cli._hermes_home", tmp_path)
-
-        from cli import load_cli_config
-        config = load_cli_config()
-
-        assert config["auxiliary"]["vision"]["api_key"] == "${UNSET_CLI_VAR_ABC}"
 
 
 class TestExpansionUnderProfileScope:

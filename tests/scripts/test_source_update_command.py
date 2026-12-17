@@ -47,34 +47,3 @@ fi
     assert "Channel object not found" not in result.stderr
 
 
-@pytest.mark.platforms("posix")
-@pytest.mark.live_system_guard_bypass  # --help exits in argparse, before the update handler.
-def test_installed_cli_help_drives_explicit_staged_branch(tmp_path):
-    # Use the real update parser's help, not a synthetic one-line help fixture.
-    # The fake executable only replaces the destructive update action.
-    env = dict(os.environ, HERMES_DISABLE_LAZY_INSTALLS="1", PYTHONDONTWRITEBYTECODE="1")
-    help_result = subprocess.run(
-        [sys.executable, "-m", "openchia_cli.main", "update", "--help"],
-        cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=60,
-    )
-    assert help_result.returncode == 0, help_result.stderr
-    cli = tmp_path / "installed hermes"
-    cli.write_text('''#!/usr/bin/env bash
-[[ "$1" == update ]] || exit 2
-shift
-[[ " $* " == *" --yes "* && " $* " == *" --branch main "* ]] || {
-  printf 'Channel object not found: releases/channels/main.json\\n' >&2
-  exit 1
-}
-printf 'selected staged main: %s\\n' "$*"
-''', encoding="utf-8")
-    cli.chmod(0o755)
-    result = subprocess.run(
-        ["bash", "-euc", 'source "$HELPER"; source "$SOURCE_BUILD_ENV"; '
-         'build_source_update_command "$CLI" "$HELP_TEXT"; source_build_env "${update_cmd[@]}"'],
-        env=dict(env, HELPER=str(HELPER), SOURCE_BUILD_ENV=str(SOURCE_BUILD_ENV),
-                 CLI=str(cli), HELP_TEXT=help_result.stdout),
-        cwd=REPO_ROOT, capture_output=True, text=True, timeout=30,
-    )
-    assert result.returncode == 0, result.stderr
-    assert "selected staged main: --yes --branch main" in result.stdout

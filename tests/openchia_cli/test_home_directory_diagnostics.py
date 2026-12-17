@@ -58,7 +58,6 @@ def test_initialization_preserves_external_directory_modes(tmp_path, monkeypatch
     config.ensure_hermes_home()
 
     assert all((home / name).is_dir() for name in config._HERMES_HOME_SUBDIRS)
-    assert (home / "SOUL.md").is_file()
     if linked != "plain":
         assert (home if linked == "home" else home / "logs").is_symlink()
         assert target.stat().st_mode & 0o777 == 0o750

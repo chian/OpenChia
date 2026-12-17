@@ -49,17 +49,16 @@ from gpal.episodic_workflow.root.design_child.messages.internal_summary_parts im
     opened,
     part_of,
 )
-from method_loop.episode_folder import PARTS, PARTS_FOR_CHILDREN
+from episode_runtime.episode_folder import PARTS, PARTS_FOR_CHILDREN
+from tests.gpal.example_place import CHILD_PATH, LIKE_THE_CHILD, LIKE_THE_PARENT, examples_place  # noqa: F401
 from tests.gpal.test_design_child import ALL_MET, TINY, checklist_lines, design, designing, section_at, shown_section  # noqa: F401
 
 # Two elements answered against the folder, so that there are questions met and questions not met.
 VERDICTS = {**ALL_MET, "goal": "not_met", "credit": "not_met"}
 LISTING = {"choice": "read", "file": "notes/listing.txt", "where": "working_folder"}
-EXAMPLE_CREDIT = "why_jobs_fail/failure_in_logs/credit.py"
-EXAMPLE_GOAL = "why_jobs_fail/failure_in_logs/goal.py"
-# What a lookup is asked about: words that rank the library's worked child first, and words that rank its parent first.
-LIKE_THE_CHILD = "search the log lines that say why a job failed in one folder"
-LIKE_THE_PARENT = "a parent that sends a child to several folders, why jobs fail"
+# Two files of the example child Episode the test's own examples place holds (``example_place``), by their paths there.
+EXAMPLE_CREDIT = f"{CHILD_PATH}/credit.py"
+EXAMPLE_GOAL = f"{CHILD_PATH}/goal.py"
 # The heading of the section that holds the example files the part open does not show.
 EXAMPLES_KEPT = "EXAMPLE FILES YOU HAVE READ"
 # The heading of the section that holds the folder's files the part open does not show.
@@ -77,7 +76,7 @@ def _sent(summary: dict, part: str) -> tuple[str, str]:
 
 
 @pytest.fixture
-def worked(designing):
+def worked(designing, examples_place):
     """A folder written whole, then a read of the working folder, of an example's file and of one of its own files,
     and a search: the summary a go after them is made on."""
 
@@ -284,7 +283,7 @@ def _said_of(line: str, path: str) -> str | None:
 
 
 @pytest.mark.parametrize("about", [LIKE_THE_CHILD, LIKE_THE_PARENT])
-def test_after_a_lookup_every_own_file_of_its_first_example_stands_whole_once_whichever_part_is_open(designing, about):
+def test_after_a_lookup_every_own_file_of_its_first_example_stands_whole_once_whichever_part_is_open(designing, examples_place, about):
     designing.write_all(TINY, VERDICTS)
     outcome = designing.go({"choice": "lookup", "about": about}, VERDICTS)
     designing.go(LISTING, VERDICTS)
@@ -310,7 +309,7 @@ def test_after_a_lookup_every_own_file_of_its_first_example_stands_whole_once_wh
         assert example_lookup.TEXTS not in other
 
 
-def test_a_file_a_lookup_brought_and_a_read_then_took_stands_once_and_is_said_read(designing):
+def test_a_file_a_lookup_brought_and_a_read_then_took_stands_once_and_is_said_read(designing, examples_place):
     designing.write_all(TINY, VERDICTS)
     outcome = designing.go({"choice": "lookup", "about": LIKE_THE_CHILD}, VERDICTS)
     read = designing.go({"choice": "read", "file": EXAMPLE_GOAL, "where": "examples"}, VERDICTS)

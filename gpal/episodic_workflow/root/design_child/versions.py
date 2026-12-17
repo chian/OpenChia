@@ -46,7 +46,6 @@ from gpal.episodic_workflow.episode_support.folder_tests import CRITERIA, LEVELS
 from gpal.episodic_workflow.episode_support.version_tree import best, line_of, made_from
 
 from .credit import scoring
-from .real_go_request import REAL_GO_SECONDS
 
 # What evidence keeps of each prebuilt test: enough for the report's notion of ready to be read again, and no more.
 TEST_PARTS = ("level", "made", "kept", "share", "by_file")
@@ -54,8 +53,9 @@ TEST_PARTS = ("level", "made", "kept", "share", "by_file")
 SHOWN_WHOLE = 12
 # The most characters of what changed one line shows.
 CHANGED_SHOWN = 40
-# How a real run ended, in the block's words.
-ENDED_SHORT = {"yield_stop": "own stop", "time_given": "time up", None: "not ended"}
+# How a real run ended, in the block's words: by its own stop rule, or at the bound a try set for it, in seconds or in
+# goes.
+ENDED_SHORT = {"yield_stop": "own stop", "time_given": "at its seconds bound", "goes_given": "at its goes bound", None: "not ended"}
 
 # The piece of an answer that names the version a step works from.
 VERSION = "version"
@@ -97,6 +97,15 @@ def _tests(results: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
     return {name: {part: entry.get(part) for part in TEST_PARTS} for name, entry in (results or {}).items()}
 
 
+def _load_problems(found: Mapping[str, Any]) -> dict[str, Any]:
+    """Why a check found the folder does not load, in the check's own words, kept so the report can say it of this
+    very version; nothing when it loaded."""
+
+    seen = found.get("seen")
+    problems = seen.get("load_problems") if isinstance(seen, Mapping) else None
+    return {"seen": {"load_problems": list(problems)}} if problems else {}
+
+
 def judged_evidence(outcome: Mapping[str, Any], made_up: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """What a write, a patch or a check learned of the version it left: the tests a change triggered with the shares
     of their levels, and the checks, the graders' shares and what was measured, with the made-up inputs the checks
@@ -110,7 +119,7 @@ def judged_evidence(outcome: Mapping[str, Any], made_up: Mapping[str, Any] | Non
     if "checks" in outcome:
         measured = outcome.get("measured")
         evidence |= {
-            "checks": {name: {"passed": found.get("passed") is True} for name, found in outcome["checks"].items()},
+            "checks": {name: {"passed": found.get("passed") is True, **_load_problems(found)} for name, found in outcome["checks"].items()},
             "sheets": {
                 element: {"share": sheet.get("share"), "failed": sheet.get("failed")}
                 for element, sheet in (outcome.get("sheets") or {}).items()
@@ -124,16 +133,19 @@ def judged_evidence(outcome: Mapping[str, Any], made_up: Mapping[str, Any] | Non
 # What evidence of a real run keeps of what read_from_child took beside the reading: the run shown as it happened
 # (real_go_shown), what it came to in a few words, and the go of this design that made it.
 SHOWN_PARTS = ("shown", "words", "go")
-# Who made a real run this designing Episode commissioned: code's one real go of a new version, or its own try.
+# Who made a real run this designing Episode commissioned: code's real go of a new version, which runs the built folder
+# until its own stop rule ends it, or its own try, the same run with a failsafe bound it set.
 REAL_GO, TRY = "real_go", "try"
-# Where a change's outcome keeps the seconds the commission of its real go gave (a try's outcome keeps "seconds").
-SECONDS_GIVEN = "seconds_given"
+# Where the outcome of a go that commissioned a real run says which of the two it was.
+SOURCE = "source"
 
 
-def source_of(seconds: Any) -> str:
-    """Who made a real run, from the seconds its commission gave it: a real go is given REAL_GO_SECONDS, a try more."""
+def source_of(outcome: Mapping[str, Any]) -> str:
+    """Which real run a go commissioned, REAL_GO or TRY, as its outcome says under SOURCE. An outcome recorded before
+    outcomes said so is read by what the go did: a try is a go that chose to try, a real go rides on a write or a
+    patch."""
 
-    return REAL_GO if isinstance(seconds, (int, float)) and seconds <= REAL_GO_SECONDS else TRY
+    return outcome.get(SOURCE) or (TRY if outcome.get("did") == "try" else REAL_GO)
 
 
 def reading_evidence(taken: Mapping[str, Any] | None, failed: str | None = None, source: str = TRY) -> dict[str, Any]:
@@ -163,7 +175,7 @@ def try_evidence(outcome: Mapping[str, Any]) -> dict[str, Any] | None:
     if "commissioned" not in outcome:
         return None
     came = outcome["commissioned"][0]
-    return reading_evidence(came.get("taken"), came.get("failed"), source_of(outcome.get(SECONDS_GIVEN, outcome.get("seconds"))))
+    return reading_evidence(came.get("taken"), came.get("failed"), source_of(outcome))
 
 
 # Where a replay's outcome keeps its evidence (task_replay.REPLAYED): what the stop rule did under other settings on
@@ -337,6 +349,7 @@ def standing(node: Mapping[str, Any], given: Mapping[str, Any]) -> dict[str, Any
         "given": dict(given),
         "tests": {"results": results} if results is not None else None,
         "real_run": reading,
+        "checks": checks,
         "files": {path: {"text": ""} for path in node["files"]},
         "levels": levels,
     }

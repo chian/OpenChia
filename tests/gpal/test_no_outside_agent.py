@@ -1,11 +1,9 @@
-"""GPAL runs no agent of anyone else's.
+"""GPAL uses no Hermes agent and no Hermes concept.
 
-An Episode's go is an iteration the Episode itself governs: a model call on what its own summary kept, with code
-doing the steps between. A library tool that started an outside agent inside one go (the removed ``sitting``, which
-ran the Hermes agent loop) hid that agent's choices from the Episode's credit, yield estimator and messages, and put
-what GPAL can reach in the hands of that agent's own settings. These tests fail if such a thing comes back: importing
-all of GPAL, and running a command through its library, must never load the agent loop, and a command must still run
-with that loop made unloadable.
+A library tool that ran the Hermes agent loop (the removed ``sitting``) is not to come back. These tests fail if it
+does: importing all of GPAL, and running a command through its library, must never load the agent loop, and a
+command must still run with that loop made unloadable. They say nothing about what a tool may be inside: a tool is
+anything that takes an input and gives back an output, however many steps or model calls it makes.
 """
 
 import subprocess

@@ -1,80 +1,86 @@
-"""OpenChia's command surface must inherit every exit spelling the base CLI accepts.
+"""The ``openchia`` commands: one table read by help, completion and dispatch, and the human's edits kept as
+versions so that no earlier text is ever lost."""
 
-`/exit` is the base CLI's alias of `/quit` (openchia_cli/commands.py), but OpenChia's
-inherited-command allowlist only carried `/quit`, so `/exit` was rejected with
-"That command is outside the OpenChia Duet/Episode surface" and the only way out
-was `/quit` or Ctrl+C.
-"""
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from openchia_cli.duet_cli import OpenChiaCLI
+from episode_runtime.version_tree import read_tree
+from openchia_cli.cli_commands_mixin import CLICommandsMixin, looks_like_command
+from openchia_cli.commands import COMMAND_REGISTRY, COMMANDS, resolve_command
+from openchia_cli.openchia_commands import HANDLERS
+from openchia_cli.slash_exec import run_slash
 
 
-def _stub():
-    return SimpleNamespace(
-        _openchia_commands=OpenChiaCLI._openchia_commands,
-        _inherited_commands=OpenChiaCLI._inherited_commands,
-    )
+def test_every_command_in_the_table_has_a_handler_and_every_handler_a_command():
+    assert {command.handler for command in COMMAND_REGISTRY} == set(HANDLERS)
+    for command in COMMAND_REGISTRY:
+        for name in (command.name, *command.aliases):
+            assert f"/{name}" in COMMANDS
+            assert resolve_command(f"/{name.upper()}") is command
 
 
-@pytest.mark.parametrize("command", ["/exit", "/quit", "/EXIT", "/exit --delete"])
-def test_exit_spellings_are_available(command):
-    assert OpenChiaCLI._command_available(_stub(), command) is True
+@pytest.mark.parametrize("name", ["/done", "/stop", "/approve", "/deny", "/goal", "/delegate"])
+def test_no_command_ends_stops_or_approves_an_episode(name):
+    assert resolve_command(name) is None
 
 
-@pytest.mark.parametrize("command", ["/delegate", "/skills", "/tools"])
-def test_non_surface_commands_stay_rejected(command):
-    assert OpenChiaCLI._command_available(_stub(), command) is False
+def test_a_path_typed_as_words_goes_to_an_episode_not_to_dispatch():
+    assert not looks_like_command("/home/me/data holds the logs; find why jobs fail")
+    assert looks_like_command("/open ./folder")
+    sent, said = [], []
+    shell = SimpleNamespace(_episode_turn=sent.append, _say=lambda style, text: said.append(text),
+                            process_command=lambda line: said.append(("command", line)))
+    CLICommandsMixin._handle_line(shell, "/home/me/data holds the logs")
+    assert sent == ["/home/me/data holds the logs"]
 
 
-@pytest.mark.parametrize("state,command", [
-    ("continuing", "/stop"),
-    ("interrupted", "/run continue"),
-    ("resource_limited", "/run continue"),
-    ("cancelled", "/run continue"),
-    ("cancelled_before_claim", "/run continue"),
-    ("ownership_unknown", "/run status"),
-    ("invalid", "/run evidence"),
-])
-def test_run_recovery_status_is_not_rendered_as_idle_verified_workflow(state, command):
-    from openchia_cli.openchia_commands import render_openchia_status
-
-    rendered = render_openchia_status({
-        "episode_architecture": {"revision": 1}, "state": "sealed",
-        "build": {"state": "verified"}, "run": {"state": state},
-    })
-    assert state in rendered
-    assert command in rendered
-    assert "Target Workflow verified" not in rendered
-    if state == "ownership_unknown":
-        assert "/run continue" not in rendered
+def _folder(tmp_path: Path) -> Path:
+    folder = tmp_path / "counts_lines"
+    (folder / "messages").mkdir(parents=True)
+    for part in ("goal.py", "task.py", "credit.py", "yield_estimator.py", "episode.py"):
+        (folder / part).write_text(f"# {part}\n", encoding="utf-8")
+    (folder / "messages" / "read_from_parent.py").write_text("# read\n", encoding="utf-8")
+    return folder
 
 
-@pytest.mark.parametrize("build_state,run_state,expected", [
-    ("verified", "continuing", "run:continuing"),
-    ("verified", "interrupted", "run:interrupted"),
-    ("verified", "ownership_unknown", "run:ownership_unknown"),
-    ("continuing", "interrupted", "build:continuing"),
-])
-def test_background_listing_exposes_the_same_recovery_state(build_state, run_state, expected):
-    from threading import RLock
-    from openchia_cli.openchia_background import OpenChiaBackgroundDuetsMixin
+def _shell(folder: Path):
+    said: list[str] = []
+    shell = SimpleNamespace(folder=folder, viewing=None, run_dir=None, said=said,
+                            _say=lambda style, text: said.append(str(text)))
+    return shell
 
-    output = []
-    context = SimpleNamespace(
-        duet_id="duet_saved", ordinal=1, thread=None, last_error=None, pending_prompts=[],
-        host=SimpleNamespace(status=lambda: {
-            "state": "sealed", "build": {"state": build_state}, "run": {"state": run_state},
-        }),
-    )
-    cli = SimpleNamespace(
-        _background_duets={context.duet_id: context}, _background_duets_lock=RLock(),
-        _print_openchia=output.append,
-    )
-    OpenChiaBackgroundDuetsMixin._list_background_duets(cli)
-    assert expected in output[0]
-    assert ("/bg duet_saved run continue" in output[0]) == (expected == "run:interrupted")
+
+def test_saved_edits_are_versions_by_the_human_and_going_back_loses_nothing(tmp_path):
+    folder = _folder(tmp_path)
+    shell = _shell(folder)
+    assert run_slash(shell, '/save "first"')
+    first = shell.viewing
+    (folder / "task.py").write_text("# task.py\nasync def go(summary, tools, children): ...\n", encoding="utf-8")
+    run_slash(shell, '/save "the task makes a go"')
+    second = shell.viewing
+    assert second != first
+
+    shell.said.clear()
+    run_slash(shell, f"/diff {first} {second}")
+    assert "+async def go(summary, tools, children): ..." in shell.said
+
+    # An edit not saved is kept as a version before an earlier one is checked out.
+    (folder / "task.py").write_text("# an edit never saved\n", encoding="utf-8")
+    run_slash(shell, f"/use {first}")
+    assert (folder / "task.py").read_text(encoding="utf-8") == "# task.py\n"
+    tree = read_tree(folder)
+    assert all(node["by"] == "human" for node in tree)
+    kept = [node for node in tree if node["changed"]["said"].startswith("kept before")]
+    assert len(kept) == 1
+    assert any(reach["from"] == kept[0]["number"] for node in tree if node["number"] == first for reach in node["reached"])
+
+
+def test_a_command_that_cannot_be_carried_out_is_answered_in_words(tmp_path):
+    shell = _shell(_folder(tmp_path))
+    assert run_slash(shell, "/use 7")
+    assert any("holds no version 7" in line for line in shell.said)
+    assert run_slash(shell, "/nonesuch") is False

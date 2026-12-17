@@ -1,7 +1,7 @@
 """Abstract base for provider transports.
 A transport owns one api_mode's data path (convert_messages -> convert_tools -> build_kwargs
--> normalize_response), NOT client construction, streaming, credentials, caching, interrupts
-or retries — those stay on AIAgent."""
+-> normalize_response), NOT client construction, credentials or retries — those belong to the
+run's model transport (llm_call_library.provider_transport / adapter_transport)."""
 
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional

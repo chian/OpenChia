@@ -53,8 +53,6 @@ class TestMultiplexActiveFailClosed:
             ss.reset_secret_scope(token)
 
 
-
-
 class TestScopedSingleProfile:
     """Multiplex OFF with a scope installed: the scope is an overlay, not a
     blindfold. The cron scheduler installs a ``<home>/.env`` scope around every
@@ -166,103 +164,6 @@ class TestRoutedForeignHomeScope:
         finally:
             ss.reset_secret_scope(token)
 
-    def test_profile_runtime_scope_binds_foreign_home_e2e(self, monkeypatch, tmp_path):
-        """End to end through the real binder: ``_profile_runtime_scope`` (the same
-        guard the desktop backend and routed turns use) installs the home override +
-        secret scope together. Inside it, a miss must not borrow launch env, while
-        the foreign profile's own .env resolves and the adapter-facing reader agrees."""
-        from gateway.platforms._shared import get_scoped_secret
-        from gateway.run import _profile_runtime_scope
-
-        foreign = tmp_path / "profiles" / "team_b"
-        foreign.mkdir(parents=True)
-        (foreign / ".env").write_text("TEAM_B_KEY=from-b\n", encoding="utf-8")
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-launch-profile")
-
-        with _profile_runtime_scope(foreign, hydrate_secrets=False):
-            assert ss.serves_routed_profile() is True
-            assert ss.get_secret("OPENAI_API_KEY") is None
-            assert ss.get_secret("TEAM_B_KEY") == "from-b"
-            # The reader adapters actually call takes the same fail-closed path.
-            assert get_scoped_secret("OPENAI_API_KEY") is None
-
-    def test_worker_profile_scope_bind_home_false_e2e(self, monkeypatch, tmp_path):
-        """The kanban spawn-env build binds the assignee's secret scope with
-        ``bind_home=False`` — no home override, because the passthrough POLICY
-        belongs to the dispatcher. The profile_home stamp must still make scoped
-        misses fail closed, or the dispatcher's env leaks into B's worker env."""
-        from openchia_cli.kanban_db_dispatch import _worker_profile_scope
-
-        foreign = tmp_path / "profiles" / "assignee"
-        foreign.mkdir(parents=True)
-        (foreign / ".env").write_text("ASSIGNEE_KEY=from-assignee\n", encoding="utf-8")
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-dispatcher")
-
-        with _worker_profile_scope(str(foreign), bind_home=False):
-            assert ss.serves_routed_profile() is True
-            assert ss.get_secret("OPENAI_API_KEY") is None
-            assert ss.get_secret("ASSIGNEE_KEY") == "from-assignee"
-
-
-class TestScopeSetupRecovery:
-    """A raise mid-scope-setup must release whatever was already bound — a leaked
-    HERMES_HOME override or secret scope silently re-homes every later read in
-    the caller's context."""
-
-    def test_profile_runtime_scope_setup_failure_restores_override(self, monkeypatch, tmp_path):
-        from gateway.run import _profile_runtime_scope
-        from hermes_constants import get_hermes_home_override
-
-        foreign = tmp_path / "profiles" / "b"
-        foreign.mkdir(parents=True)
-
-        def boom(home):
-            raise RuntimeError("corrupt profile home")
-
-        monkeypatch.setattr("agent.secret_scope.build_profile_secret_scope", boom)
-        with pytest.raises(RuntimeError):
-            with _profile_runtime_scope(foreign, hydrate_secrets=False):
-                pass
-        assert get_hermes_home_override() is None
-        assert ss.current_secret_scope() is None
-
-    def test_worker_profile_scope_setup_failure_restores_override(self, monkeypatch, tmp_path):
-        from openchia_cli.kanban_db_dispatch import _worker_profile_scope
-        from hermes_constants import get_hermes_home_override
-
-        foreign = tmp_path / "profiles" / "assignee"
-        foreign.mkdir(parents=True)
-
-        def boom(home):
-            raise RuntimeError("corrupt profile home")
-
-        monkeypatch.setattr("agent.secret_scope.build_profile_secret_scope", boom)
-        with pytest.raises(RuntimeError):
-            with _worker_profile_scope(str(foreign), bind_home=True):
-                pass
-        assert get_hermes_home_override() is None
-        assert ss.current_secret_scope() is None
-
-    def test_model_switch_bind_releases_partial_scopes_on_raise(self, monkeypatch, tmp_path):
-        """The scopes object never reaches the caller when the bind raises, so the
-        bind must release what it already bound (home override + secret scope).
-        Driven through ``server`` — the split module's functions run rebound on
-        server.py's globals (``bind_module``)."""
-        from tui_gateway import server
-        from hermes_constants import get_hermes_home_override
-
-        home = tmp_path / "profiles" / "b"
-        home.mkdir(parents=True)
-
-        def boom(home, env_overlay=None):
-            raise RuntimeError("terminal policy unreadable")
-
-        monkeypatch.setattr("tools.terminal_scope.install_profile_terminal_scope", boom)
-        with pytest.raises(RuntimeError):
-            server._profile_runtime_scope_tokens(home, hydrate_secrets=False)
-        assert get_hermes_home_override() is None
-        assert ss.current_secret_scope() is None
-
 
 class TestScopeIsolation:
     """Two scopes never see each other's secrets."""
@@ -352,8 +253,6 @@ class TestEnvFileParsing:
         quoted = _quote_env_value(original)
         (tmp_path / ".env").write_text(f"MY_TOKEN={quoted} # rotated 2026-08\n")
         assert ss.load_env_file(tmp_path / ".env") == {"MY_TOKEN": original}
-
-
 
 
     def test_strips_utf8_bom_from_first_key(self, tmp_path):

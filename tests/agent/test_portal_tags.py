@@ -3,10 +3,6 @@
 from __future__ import annotations
 
 
-
-
-
-
 def test_nous_portal_tags_contains_product_and_client():
     """Every Nous Portal request gets BOTH the product tag and the base-version tag."""
     from agent.portal_tags import nous_portal_tags
@@ -17,19 +13,7 @@ def test_nous_portal_tags_contains_product_and_client():
     assert f"client=hermes-client-v{get_version_info().base_version}" in tags
 
 
-
-
-
-
-
-
-
-
 # ── Ambient conversation context (ContextVar) ────────────────────────────────
-
-
-
-
 
 
 def test_ambient_context_set_none_clears():
@@ -100,12 +84,6 @@ def test_ambient_context_propagates_via_thread_context_helper():
     assert conversation_tag("moa-root") in propagated
 
 
-
-
-
-
-
-
 def test_nous_sticky_key_matches_conversation_tag():
     """Sticky routing key must resolve like the ``conversation=`` tag does.
 
@@ -137,41 +115,5 @@ def test_nous_sticky_key_matches_conversation_tag():
         # Auxiliary call sites pass no session_id but inherit the context.
         aux = profile.build_extra_body()
         assert aux["session_id"] == "root-conversation"
-    finally:
-        reset_conversation_context(token)
-
-
-
-
-
-
-def test_compress_context_preserves_ambient_context(monkeypatch):
-    """In-turn compaction inherits the turn's root and restores it untouched."""
-    import agent.conversation_compression as cc
-    from agent.portal_tags import (
-        get_conversation_context,
-        reset_conversation_context,
-        set_conversation_context,
-    )
-    from run_agent import AIAgent
-
-    seen = {}
-
-    def _fake_compress(agent, messages, system_message, **kwargs):
-        seen["conversation"] = get_conversation_context()
-        return ([], "")
-
-    monkeypatch.setattr(cc, "compress_context", _fake_compress)
-
-    class _Agent:
-        def _conversation_root_id(self):
-            # A rotated segment id must never win over the ambient root.
-            return "segment-after-compaction"
-
-    token = set_conversation_context("outer-root")
-    try:
-        AIAgent._compress_context(_Agent(), [], "sys")
-        assert seen["conversation"] == "outer-root"
-        assert get_conversation_context() == "outer-root"
     finally:
         reset_conversation_context(token)

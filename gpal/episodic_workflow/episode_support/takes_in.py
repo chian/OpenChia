@@ -28,7 +28,7 @@ capture them. Each piece is judged by itself, so the share, the pieces met
 over the pieces sent, is the same whatever order they stand in.
 
 What a piece not met is said with is worked out by code from what the test
-saw: the piece and its value, cut short, and the refusal in the runner's own
+saw: the piece and its value, whole, and the refusal in the runner's own
 words, or where the piece was lost on its way to the ask (what read_from_parent
 gave, the summary that go was handed, the ask). Whether a piece is still shown
 on the next go's ask is counted, not judged.
@@ -50,8 +50,8 @@ from gpal.episodic_workflow.episode_support.episode_graders import CRITERIA
 from gpal.episodic_workflow.episode_support.information_flow import line_stands
 from gpal.episodic_workflow.episode_support.scripted_goes import scripted_goes
 from gpal.episodic_workflow.episode_support.seen_lines import cut, shown
-from method_loop.episode_folder import EpisodeFolder, EpisodeFolderError, content_hash, load, release
-from method_loop.episode_folder_messages import message_problems
+from episode_runtime.episode_folder import EpisodeFolder, EpisodeFolderError, content_hash, load, release
+from episode_runtime.episode_folder_messages import message_problems
 
 __all__ = ["LEVEL", "NAME", "READS", "TakesInNotMade", "pieces_for", "takes_in", "takes_in_made"]
 

@@ -1,17 +1,20 @@
 """What the designing Episode is shown of a real go of the folder it writes, and when code makes one by itself.
 
-The real goes here are made as a try makes them: a parent Episode commissions the built folder, the runner runs it
-with the library's real ask_model and run_command, the model answers from a script and the commands run for real in
+The real runs here are made as the designing Episode makes them: a parent Episode commissions the built folder, with
+no bound as code commissions the real go of a new version or with the bound a try sets, and the runner runs it with
+the library's real ask_model and run_command, the model answers from a script and the commands run for real in
 a working folder of the test's own. The parent's read_from_child keeps the run's goes and report as the runner hands
 them, which is where the designing Episode reads a try. When a real go is due is read from summaries the designing
 Episode's own goes make, with the real file tools, tests and checks (``test_design_child``'s ``designing``).
 
-The contracts: the text of a real go holds the command that really ran and the lines it really printed, the first
-ones only; a command that fails or is cut off is said so, with its exit code and what it printed; an answer the built
+The contracts: the text of a real go holds the command that really ran and what it really printed by its measure, with where the whole is kept; a
+command that fails or is cut off is said so, with its exit code and all it printed; an answer the built
 Episode's own check refused is marked with the check's words; a go that repeats an earlier step is marked, and marked
 differently when its model had not been shown that step; a folder that is not whole, or whose scripted goes do not
 go through, is not due a real go; a folder unchanged, in what can change a go, since its last real go is not due
-another.
+another; the real go of a new version carries no bound and runs until the built folder's own stop rule ends it; a try
+bounded at one go makes exactly that go and says the bound ended it, one bounded in seconds is ended between goes
+once they have passed, and one whose folder's own stop rule ends it first says so.
 """
 
 from __future__ import annotations
@@ -34,8 +37,8 @@ from gpal.episodic_workflow.root.design_child import real_go_due, real_go_reques
 from gpal.episodic_workflow.episode_support.report_reading import PASS_IN
 from gpal.episodic_workflow.root.design_child.messages.msg_to_child import message_of, request_of
 from llm_call_library import ModelTransportResponse
-from method_loop.episode_folder import load, loaded, release
-from method_loop.episode_folder_run import run_episode
+from episode_runtime.episode_folder import load, loaded, release
+from episode_runtime.episode_folder_run import run_episode
 from tests.gpal.test_design_child import ALL_MET, DESIGN_CHILD_FOLDER, NAME, Service, _message, _write, design, designing, shown_section  # noqa: F401
 from tests.gpal.test_design_child_tries import SOUND
 
@@ -185,13 +188,15 @@ class Answers:
         return ModelTransportResponse(self.answers.pop(0), {})
 
 
-def _commissioned(tmp_path: Path, answers: list[str], shows_tried: bool = True, one_go: bool = False, timeout: int = 60, message=None):
-    """A real run of the built Episode, commissioned as a try commissions it, or as a real go is commissioned when
-    ``one_go``: what the runner put under "commissioned" for it, and the path of its folder."""
+def _commissioned(
+    tmp_path: Path, answers: list[str], shows_tried: bool = True, one_go: bool = False, timeout: int = 60, message=None, bound=None
+):
+    """A real run of the built Episode, commissioned as code commissions the real go of a new version, with no bound;
+    with ``bound``, as a try that set it commissions it, and with ``one_go`` as a try bounded at one go: what the
+    runner put under "commissioned" for it, and the path of its folder."""
 
-    commission = {"child": "built", "request": {"message": message or MESSAGE}}
-    if one_go:
-        commission = {**real_go_request.real_go_commission("built"), **commission}
+    bound = {"goes": 1} if one_go else (bound or {})
+    commission = {**real_go_request.real_go_commission("built"), "request": {"message": message or MESSAGE}, **bound}
     parent = _folder(tmp_path / "trier", _trier(commission))
     built = _folder(parent / "built", _built(shows_tried))
     working = tmp_path / "working"
@@ -235,22 +240,23 @@ def _ran(entry) -> list[dict]:
     return [call for call in entry["calls"] if call["library"] == RUN]
 
 
-def test_the_text_of_a_real_go_holds_the_command_that_really_ran_and_the_first_lines_it_really_printed(tmp_path):
+def test_the_text_of_a_real_go_holds_the_command_that_really_ran_and_says_what_it_printed_by_its_measure(tmp_path):
     goes, report, _, built = _really_run(tmp_path, [_answer("cat data/numbers.txt")], one_go=True)
     [entry] = goes
     [call] = _ran(entry)
-    printed = [line for line in call["returned"]["output"].splitlines() if line.strip()]
+    output = call["returned"]["output"]
+    printed = [line for line in output.splitlines() if line.strip()]
 
-    text = _go_text(built, goes, report)
-    block = text.split(" and printed:\n", 1)[1].split("\nSummary after it:", 1)[0].splitlines()
+    with loaded(built) as folder:
+        text = real_go_shown.go_text(folder, MESSAGE, goes, report, VERSION, record="the record")
 
     assert f"REAL GO of version {VERSION}" in text.splitlines()[0]
     assert call["arguments"]["command"] in text
-    assert printed[: real_go_shown.FIRST_LINES] == [line.strip() for line in block[: real_go_shown.FIRST_LINES]]
-    # Past the first lines, what it printed is left out and the cut says how many lines there were.
-    assert len(printed) > real_go_shown.FIRST_LINES
-    assert not any(line in "\n".join(block) for line in printed[real_go_shown.FIRST_LINES :])
-    assert f"of {len(printed)} lines" in block[-1]
+    # What it printed is said by its size, true to what the command returned, and its content is not carried.
+    assert f"printed a text of {len(output):,} characters in {len(output.splitlines()):,} lines" in text
+    assert output.strip() not in text and not set(printed) & set(text.splitlines())
+    # Where the whole can be read is named, by the go and the call that hold it.
+    assert f"kept whole as go {entry['go']} call {call['call']}" in text and "the record" in text
     # The report it would send had it ended there is the run's own, which it sent ending there.
     assert json.dumps(report["found"]["count"])[:40] in text
 
@@ -264,8 +270,8 @@ def test_a_command_that_fails_or_is_cut_off_is_said_so_with_what_it_printed(tmp_
         returned = call["returned"]
         assert returned["exit_code"] not in (0, None)
         text = _go_text(folder, goes, said)
-        last = [line for line in returned["output"].splitlines() if line.strip()][-1]
-        assert f"exit code {returned['exit_code']}" in text and last in text
+        printed = [line for line in returned["output"].splitlines() if line.strip()]
+        assert f"exit code {returned['exit_code']}" in text and all(line.strip() in text for line in printed)
         # Cut off is said of the one the terminal cut off, and of no other.
         assert ("was cut off" in text) == (returned["exit_code"] == real_go_shown.CUT_OFF)
     assert _ran(cut_off[0])[0]["returned"]["exit_code"] == real_go_shown.CUT_OFF
@@ -449,12 +455,51 @@ def test_a_refused_answer_is_shown_when_the_record_holds_it_and_only_the_checks_
         assert (REFUSED_ANSWER in text) == holds and (REFUSED_ANSWER in line) == holds
 
 
-def test_a_real_go_given_the_least_time_is_one_go_however_quick(tmp_path):
+def test_the_real_go_of_a_new_version_carries_no_bound_and_runs_until_the_built_folders_own_stop_rule_ends_it(tmp_path):
+    # Two goes that gain, then the two goes that add nothing after which the built Episode's own stop rule says stop.
+    answers = [_answer("echo one"), _answer("echo two"), _answer("echo two"), _answer("echo two")]
+
+    came, _ = _commissioned(tmp_path, answers)
+
+    assert not {"seconds", "goes"} & set(real_go_request.real_go_commission("built"))
+    goes = came["taken"]["goes"]
+    assert len(goes) == len(answers) > 1
+    assert goes[-1]["stop"] is True and not any(go["stop"] for go in goes[:-1])
+    assert "ended_by" not in came
+
+
+def test_a_try_bounded_at_one_go_makes_exactly_that_go_and_says_the_bound_ended_it(tmp_path):
     # The script has answers for more goes, and the built Episode's own stop rule goes on after a go that gained.
     came, _ = _commissioned(tmp_path, [_answer("echo quick")] * 3, one_go=True)
 
     [go] = came["taken"]["goes"]
-    assert go["credit_after"] > go["credit_before"] and came["ended_by"] == "time_given"
+    assert go["credit_after"] > go["credit_before"] and go["stop"] is False and came["ended_by"] == "goes_given"
+
+
+SLOW_GO = 1.0
+
+
+def test_a_try_bounded_in_seconds_is_ended_between_goes_once_they_have_passed(tmp_path):
+    given = 1.5 * SLOW_GO  # passes during the second go
+    answers = [_answer(f"sleep {SLOW_GO}; echo {number}") for number in range(6)]
+
+    came, _ = _commissioned(tmp_path, answers, bound={"seconds": given})
+
+    goes = came["taken"]["goes"]
+    assert came["ended_by"] == "time_given" and len(goes) < len(answers)
+    # Checked between goes: the time had not passed before the last go began, and the own rule never said stop.
+    assert sum(go["seconds"] for go in goes[:-1]) < given
+    assert not any(go["stop"] for go in goes)
+
+
+def test_a_try_whose_folders_own_stop_rule_ends_it_before_its_bound_says_so(tmp_path):
+    # One go that gains and two that add nothing: the built Episode's own stop rule ends it at the third.
+    answers = [_answer("echo same")] * 3
+
+    came, _ = _commissioned(tmp_path, answers, bound={"goes": 10, "seconds": 3600})
+
+    goes = came["taken"]["goes"]
+    assert len(goes) == 3 and goes[-1]["stop"] is True and "ended_by" not in came
 
 
 HANGS = "import time\n\n\ndef internal_summary(given, outcomes):\n    while True:\n        time.sleep(0.05)\n"
@@ -504,13 +549,25 @@ def test_the_pieces_the_root_would_pass_reach_the_built_episodes_model_in_a_real
     with loaded(built) as folder:
         text = real_go_shown.go_text(folder, passing, came["taken"]["goes"], came["taken"]["report"], VERSION)
     [line] = [line for line in text.splitlines() if line.startswith("Its model was shown")]
-    assert "Look in data." in line and real_go_shown.model_shown(ask) == line
+    # What it was shown is said by its measure; the text itself is in the ask, as the record keeps it.
+    assert f"a text of {len(ask['arguments']['text']):,} characters" in line and real_go_shown.model_shown(ask) == line
     # Without the piece, the built Episode's intake fails at its first go, as it would in the root's run.
     assert "failed" in without and "folder" in without["failed"]
 
 
 # -- the real go wired into the designing Episode, made through the runner ---------------------------------------------
 
+# The real go of a new version has no bound, so the folder designed here must be one its own stop rule ends: SOUND,
+# with credit for each distinct output only, so the same command run again adds nothing and its rule stops it.
+SOUND_THAT_STOPS = {
+    **SOUND,
+    "credit.py": (
+        '"""How many distinct outputs were read."""\n'
+        'MEANING = "How many distinct measuring outputs were read."\n\n\n'
+        "def credit(summary):\n"
+        '    return float(len(set(summary["outputs"])))\n'
+    ),
+}
 # The estimator of SOUND gives no "upper", which a real run refuses; FIXED gives it one, BROKEN takes it back.
 FIXED = {"choice": "patch", "file": "yield_estimator.py", "old": '"upper": None', "new": '"upper": report.yield_expectation'}
 BROKEN = {**FIXED, "old": FIXED["new"], "new": FIXED["old"]}
@@ -553,13 +610,13 @@ def _design(base: Path, name: str, message: dict, choices: list) -> SimpleNamesp
 
 @pytest.fixture(scope="module")
 def designed(tmp_path_factory):
-    """SOUND written with what the root would pass in, its estimator fixed, broken again and fixed again; then a
+    """SOUND_THAT_STOPS written with what the root would pass in, its estimator fixed, broken again and fixed again; then a
     revision of the folder, which only reads."""
 
     base = tmp_path_factory.mktemp("designed")
     (base / "working" / "tok").mkdir(parents=True)
     (base / "working" / "tok" / "errors.txt").write_text("\n".join(ERRORS) + "\n", encoding="utf-8")
-    choices = [_write(file, text) for file, text in SOUND.items()] + [FIXED, BROKEN, FIXED]
+    choices = [_write(file, text) for file, text in SOUND_THAT_STOPS.items()] + [FIXED, BROKEN, FIXED]
     first = _design(base, NAME, _message(base / "designs", **{PASS_IN: PASSED}), choices)
     revising = _message(base / "designs", revise=NAME)
     revising["given"]["name"] = f"{NAME}_two"
@@ -580,10 +637,12 @@ def test_the_go_that_saves_a_new_version_due_a_real_go_makes_it_and_never_a_seco
     later = [go for go in saved if go > made[0] and go not in made]
     assert later and all(not saved[go]["new"] for go in later)
     assert all("already has a real go" in goes[go - 1]["outcome"]["no_real_go"] for go in later)
-    # Each was given the least time, which the runner turns into one go.
+    # Each carried no bound, and ran until the built folder's own stop rule ended it.
     commissions = [event for event in designed.first.events if event["event"] == "commission"]
     assert [event["go"] for event in commissions] == made
-    assert all(entry["seconds"] == real_go_request.REAL_GO_SECONDS for event in commissions for entry in event["commission"])
+    assert all(not {"seconds", "goes"} & set(entry) for event in commissions for entry in event["commission"])
+    reports = [event for event in designed.first.events if event["event"] == "report" and event["episode"] == designed.first.child]
+    assert reports and all(event["ended_by"] == "yield_stop" for event in reports)
 
 
 def test_the_next_go_shows_the_real_go_of_the_version_it_works_from_with_the_command_that_ran_and_what_it_printed(designed):
@@ -597,10 +656,13 @@ def test_the_next_go_shows_the_real_go_of_the_version_it_works_from_with_the_com
     block = shown_section(view, task_real_go.HEAD)
     version = ran["outcome"]["saved"]["version"]
     assert f"of version {version}" in block and commands[-1] in block
-    assert all(line in block for line in printed[-1].splitlines() if line.strip())
-    # The line of the change in what was tried says what its real go came to: the command it ran.
+    last = printed[-1]
+    assert f"a text of {len(last):,} characters" in block or all(line in block for line in last.splitlines() if line.strip())
+    # The line of the change in what was tried says what its real go came to: a run of several goes, which its own
+    # stop rule ended, since a real go has no bound.
     line = next(line for line in view.splitlines() if line.startswith(f"- {ran['outcome']['did']} {ran['outcome']['file']}"))
-    assert commands[-1] in line
+    made = ran["outcome"]["commissioned"][0]["taken"]["goes"]
+    assert made > 1 and f"its real go: {made} goes, ended by its own stop rule" in line
 
 
 def test_the_pieces_the_root_would_pass_are_sent_to_the_real_go_and_the_scripted_goes(designed):
@@ -632,17 +694,16 @@ def _asked(instructions: str, text: str) -> dict:
     return {"library": ASK, "arguments": {"instructions": instructions, "text": text}, "returned": {"command": "x"}}
 
 
-def test_what_a_model_was_shown_is_said_as_its_own_text_its_length_true_and_a_cut_marked():
+def test_what_a_model_was_shown_is_said_by_the_size_of_each_piece_and_none_of_its_content_is_cut_off_by_position():
     # A need named "errors" and a file named errors.txt: words looked for in a text once said the need was shown.
     short = "Count the rows of tok/errors.txt."
-    long = "row holds a number. " * 100
+    long = "row holds a number.\n" * 100
     said_short, said_long = real_go_shown.model_shown(_asked("Answer.", short)), real_go_shown.model_shown(_asked("Answer.", long))
 
-    assert f"({len('Answer.') + len(short):,} characters" in said_short and said_short.endswith(f": {short}")
-    assert "cut" not in said_short.split(": ", 1)[1]
-    flat = " ".join(long.split())
-    assert f"({len('Answer.') + len(long):,} characters" in said_long
-    assert flat[: real_go_shown.BEGINNING_SHOWN] in said_long and flat not in said_long and "(cut;" in said_long
+    assert f"a text of {len('Answer.')} characters" in said_short and f"a text of {len(short)} characters" in said_short
+    assert f"a text of {len(long):,} characters in 100 lines" in said_long
+    assert "cut" not in said_long and "row holds" not in said_long
+    assert "kept whole as go 4 call 0" in real_go_shown.model_shown(_asked("Answer.", long) | {"call": 0}, {"go": 4}, "the record")
 
 
 def _go(number: int, shown: str, command: str) -> dict:

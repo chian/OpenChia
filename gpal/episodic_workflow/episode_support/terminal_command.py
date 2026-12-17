@@ -28,7 +28,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Iterator
 
-from method_loop.episode_folder_run import supplied
+from episode_runtime.episode_folder_run import supplied
 
 # The terminal tool's own home for one command. Approvals are off: no person can
 # answer one. Language servers are off: they would be fetched and installed
@@ -116,7 +116,7 @@ def _end_started(task_id: str) -> None:
     of that writes into the working folder after the command has returned.
     """
     import psutil
-    from gateway.status import get_process_start_time
+    from hermes_platform.host.processes import get_process_start_time
     from tools.process_registry import process_registry
 
     # The registry's tree kill asks the outer shell to stop and waits before it

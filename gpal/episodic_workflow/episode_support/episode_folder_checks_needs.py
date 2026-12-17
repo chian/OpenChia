@@ -36,8 +36,8 @@ from typing import Any, Mapping, Sequence
 from gpal.episodic_workflow.episode_support.episode_folder_checks import _plain, _result, _said
 from gpal.episodic_workflow.episode_support.episode_folder_checks_work import _asks_beyond, _commands_form, _given, _on, _trial_go
 from gpal.episodic_workflow.episode_support.report_reading import asked_of, code_given, needs_answered, needs_words
-from method_loop.episode_folder import EpisodeFolder
-from method_loop.episode_folder_messages import message_problems, report_problems
+from episode_runtime.episode_folder import EpisodeFolder
+from episode_runtime.episode_folder_messages import message_problems, report_problems
 
 __all__ = ["credit_rises_with_needs", "needs_come_back", "run_message"]
 

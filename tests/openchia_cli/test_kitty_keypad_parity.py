@@ -56,29 +56,3 @@ def test_modified_keypad_mirrors_its_non_keypad_twin():
     assert aliases["\x1b[57414;3u"] == installed["\x1b[13;3u"]
 
 
-@pytest.mark.parametrize("prefix", ["alpha", "alpha  ", "alpha!?.,", "[Pasted text #1: 15 lines]"])
-def test_keypad_alt_enter_inserts_newlines_at_the_cursor(prefix):
-    """Extended Enter must reach the newline handler, never self-insert raw CSI text."""
-    from prompt_toolkit import Application
-    from prompt_toolkit.buffer import Buffer
-    from prompt_toolkit.document import Document
-    from prompt_toolkit.input import create_pipe_input
-    from prompt_toolkit.key_binding import KeyBindings
-    from prompt_toolkit.layout import BufferControl, Layout, Window
-    from prompt_toolkit.output import DummyOutput
-
-    from openchia_cli.cli_tui_mixin import CLITuiMixin
-
-    async def probe(sequence):
-        buf = Buffer(document=Document(prefix + "suffix", len(prefix)))
-        kb = KeyBindings()
-        kb.add("escape", "enter")(CLITuiMixin()._tui_insert_newline)
-        kb.add("c-q")(lambda event: event.app.exit(result=buf.text))
-        with create_pipe_input() as inp:
-            app = Application(layout=Layout(Window(BufferControl(buf))), key_bindings=kb,
-                              input=inp, output=DummyOutput())
-            return await asyncio.wait_for(app.run_async(
-                pre_run=lambda: inp.send_text(sequence * 2 + "\x11")), timeout=5)
-
-    for sequence in ("\x1b[57414;3u", "\x1b[57414;131u", "\x1b[13;3u", "\x1b\r"):
-        assert asyncio.run(probe(sequence)) == prefix + "\n\nsuffix"

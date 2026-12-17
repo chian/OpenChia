@@ -57,6 +57,8 @@ ALLOWLIST = {
 EXCLUDED_DIR_PARTS = {
     "tests", ".venv", ".git", ".worktrees", "node_modules", "website",
     "docs", "scripts", "examples", "apps",
+    # Run records are untracked and hold whole benchmark environments; the bundled interpreter is not source.
+    "runs", "venv", ".dev-runtime",
     # Compiled bytecode is not source. Sibling test processes also create
     # and delete these directories while this scan walks the tree.
     "__pycache__",

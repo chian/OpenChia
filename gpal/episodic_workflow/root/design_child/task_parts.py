@@ -27,9 +27,11 @@ valid, what work would be done twice, or how a result can be used. So:
   against it with their quotes and why (those answered its way only counted),
   every test's sentences about its files as the tests say them, and the example
   Episode's file like it when one was read or brought by a lookup (the other example files stand
-  in a section of their own, and so do the folder's other files written); with the stop rule, the library's
-  own entry about its ready stop rules while the folder has no stop rule or one
-  of its own (``library_entries.relevant_to_design``). The folder as a whole is a part too:
+  in a section of their own, and so do the folder's other files written); what the library holds for the
+  part, read from the library when the part is shown (``library_for``: each example Episode's file like it with
+  its card's words, each file kept by a type that serves it with what the file says of itself); with the stop
+  rule, what the library's own files say is worth showing while the folder has no stop rule or one of its own
+  (``_entries_of_the_library``). The folder as a whole is a part too:
   its checks with what they saw, what was measured, the latest real run, the
   tests not made, the scoring sheet and the made-up inputs of the latest check.
 - The words are split the same way. Each section of them goes always, with the
@@ -47,16 +49,21 @@ no name, and the next view says so in one line.
 from __future__ import annotations
 
 import ast
+import importlib
 import json
+import re
 import textwrap
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from gpal.episodic_workflow.episode_support.episode_graders import ELEMENTS
 from gpal.episodic_workflow.episode_support.episode_graders_questions import PRINCIPLE, QUESTIONS
 from gpal.episodic_workflow.episode_support.folder_tests import CHILD_RUNS, TESTS
-from gpal.episodic_workflow.episode_support.library_entries import relevant_to_design
-from method_loop.episode_folder import PARTS, PARTS_FOR_CHILDREN
+from gpal.episodic_workflow.episode_support import example_lookup, lesson_lookup, library_search
+from gpal.episodic_workflow.episode_support.library_copies import EPISODES, SUPPORT, shared_modules, support_copy, target_of, unchanged_copy
+from gpal.episodic_workflow.episode_support.library_copies import LIBRARY as LIBRARY_PLACE
+from episode_runtime.episode_folder import PARTS, PARTS_FOR_CHILDREN
 
 from .credit import checks_of
 from .messages.internal_summary import BROUGHT_BY, ENDED, LEFT_OUT_GOES, REFUSED_GOES, THIS_GO
@@ -131,7 +138,7 @@ SECTIONS: dict[str, tuple[tuple[str, ...], tuple[tuple[str, tuple[str, ...]], ..
             ("Credit is how the Episode, and its parent, tell", ("credit",)),
             ("Credit that rises with the work reads", ("credit",)),
             ("A parent's credit reads what its children's reports brought", ("credit", "children")),
-            ("The stop rule ends the Episode by its own evidence,", ("stop_rule",)),
+            ("The stop rule ends the Episode by its own evidence.", ("stop_rule",)),
             ("Whatever the rule, it ends an Episode that never earns anything", ("stop_rule",)),
             ("A child Episode knows its goal and what its message gives it", ("from_parent",)),
             ('Its message\'s "settle" and "for" say', ("from_parent", "task")),
@@ -145,7 +152,7 @@ SECTIONS: dict[str, tuple[tuple[str, ...], tuple[tuple[str, tuple[str, ...]], ..
             ("A message to an Episode is {", ("from_parent", "children")),
             ("A report from an Episode is {", ("report", "children")),
             ("A record entry, one for each go", ("stop_rule",)),
-            ("Tools are library functions, bound by name", ("task", "tools")),
+            ("Tools are the Episode's own copies of library functions", ("task", "tools")),
             ("Every Episode acts in the run's working folder, so no Episode", (ALWAYS,)),
             ("The folder's files are loaded as that Episode's own private package", (ALWAYS,)),
         ),
@@ -248,7 +255,9 @@ def _files_of(summary: Mapping[str, Any], part: str) -> list[str]:
     held = summary["files"]
     if part == WHOLE:
         return [file for file in held if part_of(file) == WHOLE]
-    return [file for file in FOLDER_PARTS[part] if file in held or file in PARTS]
+    own = [file for file in FOLDER_PARTS[part] if file in held or file in PARTS]
+    # The folder's own copies of the library in support/ belong to the tools.
+    return own + sorted(file for file in held if part_of(file) == part and file not in own)
 
 
 def _held(seen: Mapping[str, Any] | None) -> bool:
@@ -601,6 +610,11 @@ def _file_whole(name: str, file: str, seen: Mapping[str, Any] | None) -> str:
     if NOT_SHOWN in seen:
         return f"----- {name}/{file} ({loads}) -----\n({seen[NOT_SHOWN]})"
     text = seen["text"]
+    # A copy of the library as the copy step put it is the library's file, which THE LIBRARY TOOLS describes: one
+    # line, and a read shows it; once changed it is the folder's own and stands whole.
+    source = unchanged_copy(file, text)
+    if source is not None:
+        return f"----- {name}/{file}: the library's {source} as copied, unchanged, {len(text.splitlines())} lines; a read shows it -----"
     return f"----- {name}/{file} ({loads}), {len(text.splitlines())} lines -----\n{numbered(text)}"
 
 
@@ -633,6 +647,33 @@ def _tests_said(summary: Mapping[str, Any], files: Sequence[str]) -> str:
     if not lines:
         return "WHAT THE TESTS SAY OF IT\n  " + ("No test has been made yet." if summary["tests"] is None and real is None else "Nothing against it.")
     return "WHAT THE TESTS SAY OF IT, each sentence as the test says it\n" + "\n".join(lines)
+
+
+def library_hints(said: str, files: Sequence[str]) -> str:
+    """What the library holds that may bear on what tests said of ``files``: the lessons that bear on those files
+    and rank highest for the words of the tests' own sentences (``library_search.ranked``; those within
+    LESSONS_WHOLE of the best), a line each by path. A hint, found by code alone with no model asked, for the lookup
+    the designer may make next: it is offered, and nothing follows from leaving it. Nothing when the tests said
+    nothing or no lesson holds a word of what they said."""
+
+    if not said.strip():
+        return ""
+    bearing = [lesson for lesson in lesson_lookup.lessons() if set(lesson["files"]) & set(files)]
+    ranked = library_search.ranked(said, bearing, tuple(files))
+    if not ranked:
+        return ""
+    leading = [lesson for lesson in ranked if lesson["rank"] >= LESSONS_WHOLE * ranked[0]["rank"]]
+    lines = [f"  - {lesson['path']}: on {lesson['about']} of {lesson['of']}. {lesson['topic']}." for lesson in leading]
+    return (
+        "WHAT THE LIBRARY HOLDS THAT MAY BEAR ON WHAT THE TESTS SAY, a hint found by the words of their sentences: "
+        "a lookup that states what has to be put right reads these and the others like them for fit, and brings whole "
+        "the ones that do.\n" + "\n".join(lines)
+    )
+
+
+def _hints_from_tests(summary: Mapping[str, Any], files: Sequence[str]) -> str:
+    said = " ".join(sentence if isinstance(sentence, str) else json.dumps(sentence, ensure_ascii=False) for _, _, _, sentence, _ in _test_sentences(summary, files))
+    return library_hints(said, files)
 
 
 def _quoted(each: Mapping[str, Any]) -> str:
@@ -811,21 +852,166 @@ def _made_up_said(made_up: Any) -> str:
 SEEN_SHOWN = 4000
 
 
+def _entries_of_the_library(facts: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """What the library says is worth showing a designer for ``facts``: the answer of every file of its shared
+    functions that offers ``relevant_to_design``, read from the library when asked, so the entries, their words and
+    their conditions are the library's own and none is kept here."""
+
+    entries: list[dict[str, Any]] = []
+    # Only a file that offers it is imported: the library is large, and most of it has nothing to say here.
+    for path in library_search.offering("relevant_to_design"):
+        module = importlib.import_module(f"{LIBRARY_PLACE.name}.{path.removesuffix('.py').replace('/', '.')}")
+        entries += module.relevant_to_design(facts)
+    return entries
+
+
+def _as_a_copy(text: str) -> str:
+    """Lines of code the library shows, with each import of the library written as one of a folder's own support,
+    as a copy step writes it in the folder's files."""
+
+    return re.sub(rf"\bfrom {re.escape(LIBRARY_PLACE.name)}(?:\.\w+)*\.(\w+) import ", rf"from .{SUPPORT}.\1 import ", text)
+
+
 def _library_said(summary: Mapping[str, Any], part: str) -> str:
-    """What the library says of its ready stop rules (``library_entries.relevant_to_design``), with the stop rule's
-    part, while the entry's own condition holds of the folder's yield_estimator.py; nothing while that file's text is
-    not shown, since the condition reads it."""
+    """What the library says of what it holds ready for the stop rule (``_entries_of_the_library``), with the stop
+    rule's part, while each entry's own condition holds of the folder's yield_estimator.py; nothing while that file's
+    text is not shown, since the condition reads it."""
 
     seen = summary["files"].get(STOP_RULE_FILE)
     if part != STOP_RULE or (seen is not None and NOT_SHOWN in seen):
         return ""
-    entries = relevant_to_design({"stop_rule_file": seen.get("text") if seen is not None else None})
+    entries = _entries_of_the_library({"stop_rule_file": seen.get("text") if seen is not None else None})
     return "\n\n".join(
         f"FROM THE LIBRARY: {entry['name']}, shown because {entry['shown_because']}\nFor {entry['for']}.\n"
-        f"Which: {entry['fits_when']}\nThe whole file:\n{textwrap.indent(entry['how'], '    ')}\n"
+        f"Which: {entry['fits_when']}\nThe whole file, once a copy step has brought what it imports into the folder's "
+        f"support:\n{textwrap.indent(_as_a_copy(entry['how']), '    ')}\n"
         f"An example of each rule's numbers: {json.dumps(entry['example'], ensure_ascii=False)}"
         for entry in entries
     )
+
+
+def _says_of_itself(file: Path) -> str:
+    """The first paragraph of what a library file says at its top, on one line; nothing when it says nothing."""
+
+    try:
+        said = ast.get_docstring(ast.parse(file.read_text(encoding="utf-8"))) or ""
+    except (OSError, SyntaxError):
+        return ""
+    return " ".join(said.split("\n\n")[0].split())
+
+
+# The types the library keeps files by whose files serve a part though a copy step puts them in support. A type is how
+# the library is laid out, and names no file of it: a file added to a type is listed with that part.
+TYPES_OF_PART = {STOP_RULE: ("yield_estimators",)}
+
+
+def library_for(part: str) -> str:
+    """What the library holds for a part, read from the library as it stands when the part is shown: each file of a
+    registered example Episode that is like the part, with what the example's card says it is, and each file the
+    library keeps by type that a copy step makes a file of the part, with what the file says of itself. One line a
+    file, by its path in the library as a copy step takes it; nothing when the library holds none for the part.
+    Nothing here names an entry: an entry added to the library, changed or taken out of it changes these lines and
+    nothing else."""
+
+    lines = []
+    for card in example_lookup.registered():
+        folder = example_lookup.folder_of(card, example_lookup.EXAMPLES)
+        for file in example_lookup.own_files(folder, example_lookup.EXAMPLES):
+            if example_part(file) == part:
+                lines.append(f"- {EPISODES}/{file}, of the example {card['name']} ({card['title']}): {card['description']}")
+    for file in sorted(LIBRARY_PLACE.glob("*/*.py")):
+        source = file.relative_to(LIBRARY_PLACE).as_posix()
+        kind = file.parent.name
+        if file.name == "__init__.py" or kind == EPISODES or kind.startswith(("_", ".")):
+            continue
+        target = target_of(source)
+        if (support_copy(target) is None and part_of(target) == part) or kind in TYPES_OF_PART.get(part, ()):
+            lines.append(f"- {source}, which a copy step makes {target}: {_says_of_itself(file)}".rstrip(": "))
+    if not lines:
+        return ""
+    return (
+        "IN THE LIBRARY FOR THIS PART, as the library holds it now. A copy step brings one into the folder "
+        '({"choice": "copy", "file": the path as it stands here}), and a read with "where": "examples" shows an '
+        f"example's file whole (its path without {EPISODES}/).\n" + "\n".join(lines)
+    )
+
+
+# The cases a lesson of the library may say it holds in ("when"), each worked out from what this Episode was given.
+def _cases(summary: Mapping[str, Any]) -> set[str]:
+    return {"parent_counts_measures"} if "measures" in summary["given"] else set()
+
+
+def lesson_said(lesson: Mapping[str, Any], why: str) -> str:
+    """A lesson whole, as the library's own file says it, with the thing it is a lesson of and why it is shown; the
+    lines it shows are written as a copy in the folder would have them."""
+
+    shows = f"\n{textwrap.indent(_as_a_copy(lesson['shows']).rstrip(), '    ')}" if lesson.get("shows") else ""
+    covers = f" (with {', '.join(lesson['with'])})" if lesson.get("with") else ""
+    # The files that are part of the lesson, as the lesson maps them: each with what to look at there. A pattern
+    # stands for every file of a piece built many times, said with how many it finds.
+    named = [
+        f"  - {entry['named']}" + (f" ({entry['files']} files)" if entry["files"] != 1 else "") + (f": {entry['look_at']}" if entry["look_at"] else "")
+        for entry in lesson.get("seen_named") or ()
+    ]
+    told = {file for entry in lesson.get("seen_named") or () for file in [entry["named"]]}
+    same = [entry["file"] for entry in lesson.get("seen_in") or () if entry["look_at"] == "the same code" and entry["file"] not in told]
+    # Where the lesson leads next, as the lesson itself says: each lesson with why one goes there from here.
+    onward = [f"  - {path}: {reason}" for path, reason in lesson.get("leads_to") or ()]
+    leads = "\nFrom here a lookup of these lessons leads on:\n" + "\n".join(onward) if onward else ""
+    also = ("\nThe files that are part of this lesson:\n" + "\n".join(named) if named else "") + (f"\nThe same code also stands in: {', '.join(same)}." if same else "")
+    return f"LESSON {lesson['path']}, on {lesson['about']}{covers} of {lesson['of']}, {why}. {lesson['topic']}.\n{lesson['says']}{shows}{also}{leads}"
+
+
+def _asked_for(summary: Mapping[str, Any]) -> str:
+    """What the Episode being designed is to settle and bring back, in the words of the request."""
+
+    given = summary["given"]
+    return " ".join(json.dumps(given[piece], ensure_ascii=False, default=str) for piece in ("settle", "needs") if piece in given)
+
+
+# The lessons shown whole with a part are those whose rank is at least this share of the best rank for what the
+# Episode being designed is to settle. A tuned setting: lower shows more lessons whole each time the part is opened.
+LESSONS_WHOLE = 0.6
+
+
+def lessons_for(part: str, summary: Mapping[str, Any]) -> str:
+    """What the library teaches for a part, read from the library's lessons when the part is shown
+    (``lesson_lookup``): the lessons that bear on a file of the part and hold in the cases that apply. Those
+    most pertinent to the task at hand stand whole: the lessons that rank highest for what the Episode being designed
+    is to settle (``library_search.ranked``; those within LESSONS_WHOLE of the best), and a lesson of a function
+    whose file the folder holds a copy of. Those that rank next are a line each, by path with what they are about,
+    and the rest are counted: a lookup brings the ones that fit a need.
+    The teaching is the library's own: none of it is written here, so a lesson added, changed or taken out changes
+    what is shown and nothing else."""
+
+    cases = _cases(summary)
+    bearing = [
+        lesson
+        for lesson in lesson_lookup.lessons()
+        if any(part_of(file) == part for file in lesson["files"]) and lesson.get("when", None) in (None, *cases)
+    ]
+    if not bearing:
+        return ""
+    held = {Path(file).name for file in summary["files"] if support_copy(file) is not None}
+    ranked = library_search.ranked(_asked_for(summary), bearing)
+    best = ranked[0]["rank"] if ranked else 0.0
+    whole = {lesson["path"]: f"shown because {lesson['why']}" for lesson in ranked if lesson["rank"] >= LESSONS_WHOLE * best}
+    near = {lesson["path"] for lesson in ranked if lesson["rank"] >= library_search.READ_SHARE * best}
+    for lesson in bearing:
+        if lesson["kind"] == "function" and Path(lesson["of"]).name in held:
+            whole.setdefault(lesson["path"], f"shown because the folder holds a copy of {lesson['of']}")
+    said = [lesson_said(lesson, whole[lesson["path"]]) for lesson in bearing if lesson["path"] in whole]
+    lines = [f"- {lesson['path']}: on {lesson['about']} of {lesson['of']}. {lesson['topic']}." for lesson in bearing if lesson["path"] in near and lesson["path"] not in whole]
+    rest = len(bearing) - len(said) - len(lines)
+    blocks = ["WHAT THE LIBRARY TEACHES FOR THIS PART, each lesson as the library's own file says it."]
+    blocks += said
+    if lines:
+        blocks.append(
+            "Lessons for this part that rank next, a line each; a lookup whose words are those of a lesson brings it whole:\n" + "\n".join(lines)
+        )
+    if rest:
+        blocks.append(f"The library holds {rest} more lesson{'s' * (rest != 1)} that bear{'s' * (rest == 1)} on this part; a lookup brings the ones that fit a need you state.")
+    return "\n\n".join(blocks)
 
 
 def part_shown(summary: Mapping[str, Any], part: str) -> str:
@@ -846,8 +1032,10 @@ def part_shown(summary: Mapping[str, Any], part: str) -> str:
             _made_up_said(summary["made_up"]),
         ]
     if files or part != WHOLE:
-        blocks += [_tests_said(summary, files), _graded(summary, files, part)]
+        blocks += [_tests_said(summary, files), _hints_from_tests(summary, files), _graded(summary, files, part)]
     blocks += [_example_read(path, summary[EXAMPLES_READ][path]) for path in _examples_of(summary, part)]
+    blocks.append(library_for(part))
+    blocks.append(lessons_for(part, summary))
     blocks.append(_library_said(summary, part))
     return "\n\n".join(block for block in blocks if block)
 

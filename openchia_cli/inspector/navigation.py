@@ -1,4 +1,4 @@
-"""Selection and expansion survive refresh independently of domain readers."""
+"""Which node is selected and which are unfolded, kept across each new reading of the record."""
 
 from .model import Snapshot
 
@@ -44,7 +44,7 @@ class Navigation:
     def visible(self):
         nodes = self.by_id
         if self.active_only:
-            included = {n.identity for n in nodes.values() if n.status in {'active', 'waiting', 'ready', 'needs_parent_decision'}}
+            included = {n.identity for n in nodes.values() if n.status == 'active'}
             if not self.follow and self.selected in nodes:
                 included.add(self.selected)
             pending = list(included)

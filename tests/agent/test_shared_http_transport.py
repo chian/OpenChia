@@ -15,7 +15,6 @@ import httpx
 import pytest
 
 from agent import process_bootstrap
-from agent.agent_runtime_helpers import _iter_pool_sockets, force_close_tcp_sockets
 from agent.process_bootstrap import build_keepalive_http_client
 
 
@@ -132,32 +131,6 @@ def test_different_verify_or_proxy_get_different_transports(no_proxy_env, monkey
         type(t).__name__ != "_SharedTransport" for t in proxied._mounts.values() if t
     )
     proxied.close()
-
-
-
-
-def test_force_close_only_touches_owning_clients_inflight_sockets(no_proxy_env, local_server):
-    """A stranger-thread abort on client A must not shut down client B's
-    idle/in-flight connections that live on the same shared pool."""
-    a = build_keepalive_http_client(local_server)
-    b = build_keepalive_http_client(local_server)
-    b.get(local_server + "/warm")  # idle keepalive connection on the shared pool
-    pool = _inner(a, "http://")._pool
-    assert pool.connections
-    # A has nothing in flight: nothing of A's may be touched.
-    assert list(_iter_pool_sockets(a)) == []
-    assert force_close_tcp_sockets(a) == 0
-    # B's idle connection is still healthy.
-    assert b.get(local_server + "/again").status_code == 200
-
-    # Now hold a B stream open and confirm A's abort still sees zero sockets
-    # while B's abort sees exactly its own.
-    with b.stream("GET", local_server + "/stream") as resp:
-        assert resp.status_code == 200
-        assert list(_iter_pool_sockets(a)) == []
-        assert len(list(_iter_pool_sockets(b))) == 1
-    a.close()
-    b.close()
 
 
 def test_shared_transport_cache_is_bounded(no_proxy_env, monkeypatch):

@@ -1,0 +1,25 @@
+LESSON = {'topic': 'Building the information row of one operation: its description, the rules of its kind of resource, and '
+          'the instruction sections that bear on it',
+ 'use_when': 'an operation with a contract (name, description, input schema) is to be offered with instructions that '
+             'tell an Episode how to use it on its kind of resource, without the instructions turning into a new '
+             'ability',
+ 'files': ('task.py',),
+ 'says': 'make_tool_info(contract, resource) gives {name, description, resources, instructions}. A contract without '
+         'a non-empty description raises scientific_tool_description_required. The instructions are put together in '
+         'this order: the operation name and its description; the text for the resource (RESOURCE_INSTRUCTIONS for '
+         'api, local or hpc); a closing statement that the separately supplied input schema is the only source of '
+         'required operands and allowed values and that no other callable, resource or environment is to be inferred '
+         'from the entry; then the documents that bear on this operation name; then any instructions the contract '
+         'itself carries. The documents are read from the index.json of two folders of the library, '
+         'knowledge/sequence_homology_evidence and instructions/launch/sequence_homology_evidence: an entry counts '
+         'when it lists the operation name (and, if it lists resource kinds, this one), and for several entries only '
+         'some sections are taken by operation name (for example the monitor section for homology.sample, the '
+         'results section for homology.extract, coverage and errors, the search section for the literature search); '
+         'a section path that leaves the folder raises scientific_tool_instruction_path_invalid, and a repeated '
+         'section is given once. The texts say that the information describes an operation and enables nothing: an '
+         'operation exists for a receiver only through its actual binding. For the hpc resource it says the '
+         'implemented operations are the practical PBS and SSH ones and that configured access is not proof of '
+         'present authentication; the Aurora entries give general command meaning and do not lay out scheduler '
+         'steps. Use it when a catalog of operations is assembled and every operation needs its row; the section '
+         'choice by name belongs to this family of operations and is where a new family adds its own. No fixed '
+         'numbers.'}

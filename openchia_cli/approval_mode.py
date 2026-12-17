@@ -1,9 +1,9 @@
-"""Shared persistent approval-mode command logic.
+"""The interface's ``/approvals [manual|smart|off]``: show or set ``approvals.mode``.
 
-Approval mode is profile-scoped configuration, not conversation state. Changing it affects
-subsequent terminal guard checks immediately because approval.py loads config on each check; it must
-not rebuild a live agent or mutate its system prompt/tool schema, preserving the prompt-cache
-prefix.
+The mode is the human's setting in the config, not part of a conversation. A run
+reads the interface's settings from its approval folder at every check, so after
+a change the setting is published again to every run the interface follows
+(``followed``, their approval folders) and their next command is checked under it.
 """
 
 from __future__ import annotations
@@ -11,7 +11,8 @@ from __future__ import annotations
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from io import StringIO
-from typing import Optional
+from pathlib import Path
+from typing import Iterable, Optional
 
 VALID_APPROVAL_MODES = ("manual", "smart", "off")
 
@@ -25,25 +26,23 @@ class ApprovalModeResult:
 
 
 def _effective_mode() -> str:
-    """Return the exact mode enforced by the terminal approval guard."""
+    """The mode the interface's config gives the runs it follows."""
     from tools.approval_context import _get_approval_mode
     return _get_approval_mode()
 
 
-def run_approval_mode_command(requested_mode: Optional[str]) -> ApprovalModeResult:
-    """Inspect or persist ``approvals.mode`` through canonical config APIs."""
+def run_approval_mode_command(requested_mode: Optional[str], followed: Iterable[Path] = ()) -> ApprovalModeResult:
+    """Show or persist ``approvals.mode`` through the config's own writer, then publish it to ``followed``."""
     current = _effective_mode()
     requested = (requested_mode or "").strip().lower()
 
     if not requested:
-        return ApprovalModeResult(True, current, False, f"Approval mode: {current} (persistent profile setting).")
+        return ApprovalModeResult(True, current, False, f"Approval mode: {current}.")
     if requested not in VALID_APPROVAL_MODES:
         return ApprovalModeResult(False, current, False, "Usage: /approvals [manual|smart|off]")
 
-    # set_config_value is the canonical managed-scope/write-safety chokepoint. It reports managed
-    # policy through stderr + SystemExit, and the fail-closed write guard raises RuntimeError on an
-    # unparseable config.yaml; capture both for slash-command output instead of terminating the
-    # interactive worker.
+    # set_config_value reports a managed setting through stderr + SystemExit, and its guard raises
+    # RuntimeError on an unparseable config.yaml; both become the command's message.
     from openchia_cli.config import set_config_value
     output = StringIO()
     try:
@@ -61,6 +60,9 @@ def run_approval_mode_command(requested_mode: Optional[str]) -> ApprovalModeResu
             False, effective, False,
             f"Approval mode remains {effective}; the requested value did not become effective.",
         )
-    return ApprovalModeResult(
-        True, effective, effective != current, f"Approval mode: {effective} (persistent profile setting).",
-    )
+    from tools.approval import publish_interface_settings
+    folders = list(followed)
+    for folder in folders:
+        publish_interface_settings(folder)
+    reach = f" Runs followed now: {len(folders)}." if folders else ""
+    return ApprovalModeResult(True, effective, effective != current, f"Approval mode: {effective}.{reach}")

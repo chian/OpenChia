@@ -1,6 +1,9 @@
 """The tools the Episode that designs one child Episode folder uses, bound by name.
 
-The file tools read, write, change and search the files of the folder, one step a go, and look_up_examples finds
+The file tools read, write, change and search the files of the folder, one step a go; copy_from_library copies a
+file of the library into the folder, a shared function's module into the folder's own support and an example
+Episode's file to the same file of the folder, so the Episode built holds its own copy of all it uses and imports
+nothing of the library or of GPAL; and look_up_examples finds
 the registered example Episodes like the one being designed, bringing the files of the most alike whole, whose
 files a read or search takes; the model
 chooses each go;
@@ -15,7 +18,7 @@ is read when each go begins and when its step has finished, so the times its
 yield estimator fits against are recorded readings that a go made again after a
 cut sees as they were; save_version and attach_evidence keep each change as a version of the folder, beside it, with
 what was learned of it, and tie_real_runs ties the folder's real runs a record holds to the versions they ran. Every
-tool is the library's, imported from
+tool is GPAL's own, imported from GPAL's private support,
 ``gpal.episodic_workflow.episode_support``; nothing is defined here and nothing
 is imported from another Episode.
 """
@@ -46,6 +49,7 @@ from gpal.episodic_workflow.episode_support.episode_graders import grade_all
 from gpal.episodic_workflow.episode_support.example_lookup import look_up_examples
 from gpal.episodic_workflow.episode_support.file_tools import patch_file, read_file, search_files, write_file
 from gpal.episodic_workflow.episode_support.folder_tests import tests_after_change
+from gpal.episodic_workflow.episode_support.library_copies import copy_from_library
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
 from gpal.episodic_workflow.episode_support.version_tree import attach_evidence, save_version, tie_real_runs
 
@@ -55,6 +59,7 @@ TOOLS = {
     "write_file": write_file,
     "patch_file": patch_file,
     "search_files": search_files,
+    "copy_from_library": copy_from_library,
     "look_up_examples": look_up_examples,
     "folder_loads": folder_loads,
     "binds_library_tools": binds_library_tools,

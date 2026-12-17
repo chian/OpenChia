@@ -1,8 +1,4 @@
-"""Unified selection-time guard registry for model switching surfaces.
-
-Guard modules (``model_cost_guard``, ``model_data_policy_guard``) keep their public APIs — existing
-tests and mock patch points remain valid; this module only aggregates them.
-"""
+"""Unified selection-time guard registry for model switching surfaces."""
 
 from __future__ import annotations
 
@@ -16,7 +12,7 @@ from agent.models_dev import ModelInfo
 class SelectionWarning:
     """A selection-time warning a surface must confirm before applying."""
 
-    kind: str  # "cost" | "data_policy" | "context_cache" | future guard kinds
+    kind: str  # "context_cache" | future guard kinds
     title: str
     model: str
     provider: str
@@ -25,9 +21,8 @@ class SelectionWarning:
 
 @dataclass(frozen=True)
 class SelectionContext:
-    """Live-session facts a surface threads into the registry. Model-only guards (cost, data-policy)
-    ignore it; guards about the *switch itself* (context-cache) need the size of the conversation at
-    stake and the model it is currently on. Surfaces without a live agent omit it and those guards
+    """Live-session facts a surface threads into the registry. Guards about the *switch itself*
+    (context-cache) need the size of the conversation at stake and the model it is currently on. Surfaces without a live agent omit it and those guards
     stay silent."""
 
     context_tokens: Optional[int] = None
@@ -50,35 +45,6 @@ def selection_context_for_agent(agent: object) -> Optional[SelectionContext]:
     if tokens <= 0:
         return None
     return SelectionContext(context_tokens=tokens, current_model=getattr(agent, "model", "") or None)
-
-
-def _wrap(kind: str, title: str, warning, model_name: str, provider: Optional[str]):
-    """Lift a raw guard payload into a :class:`SelectionWarning` (None passes through). Duck-typed:
-    payloads may carry only ``.message``."""
-    if warning is None:
-        return None
-    return SelectionWarning(
-        kind=kind, title=title, model=getattr(warning, "model", model_name),
-        provider=getattr(warning, "provider", provider or ""), message=warning.message)
-
-
-def _cost_guard(
-    model_name: str, provider: Optional[str], base_url: Optional[str], api_key: Optional[str],
-    model_info: Optional[ModelInfo], ctx: Optional[SelectionContext] = None) -> Optional[SelectionWarning]:
-    from openchia_cli.model_cost_guard import expensive_model_warning
-
-    warning = expensive_model_warning(
-        model_name, provider=provider, base_url=base_url, api_key=api_key, model_info=model_info)
-    return _wrap("cost", "Expensive Model Warning", warning, model_name, provider)
-
-
-def _data_policy_guard(
-    model_name: str, provider: Optional[str], base_url: Optional[str], api_key: Optional[str],
-    model_info: Optional[ModelInfo], ctx: Optional[SelectionContext] = None) -> Optional[SelectionWarning]:
-    from openchia_cli.model_data_policy_guard import data_training_warning
-
-    warning = data_training_warning(model_name, provider=provider, base_url=base_url)
-    return _wrap("data_policy", "Data-Training Tier Warning", warning, model_name, provider)
 
 
 # Context-token threshold above which a mid-session switch asks for confirmation: providers key
@@ -132,7 +98,7 @@ def _context_cache_guard(
 
 # Registry, evaluated in order. Add new guard classes here — never at the
 # individual surfaces.
-_GUARDS = (_cost_guard, _data_policy_guard, _context_cache_guard)
+_GUARDS = (_context_cache_guard,)
 
 
 def selection_warnings(

@@ -137,7 +137,8 @@ def needs_words(needs: Sequence[Mapping[str, Any]]) -> str:
 
 def needs_answered(needs: Sequence[Mapping[str, Any]], found: Any) -> list[str]:
     """The names of the needs a report's "found" answers: each whose name is in it, and for a need of a measure, whose
-    piece holds a row form or a sheet row for that measure. No command is looked at."""
+    piece holds a row form or a sheet row for that measure that stands shown by the command that printed it, as
+    ``read_report`` takes a row (``shown_problem``): a parent counts no other, so no other answers such a need."""
 
     if not isinstance(found, Mapping):
         return []
@@ -147,8 +148,8 @@ def needs_answered(needs: Sequence[Mapping[str, Any]], found: Any) -> list[str]:
             continue
         if need.get("measure") is not None:
             value = found[need["name"]]
-            rows = [form for form in row_forms(value) if form["measure"] == need["measure"]]
-            rows += [row for row in _sheet_forms(value) if row.get("measure") == need["measure"]]
+            rows = [form for form in row_forms(value) if form["measure"] == need["measure"] and shown_problem(value_at(value, form["at"]), [form["value"]]) is None]
+            rows += [row for row in _sheet_forms(value) if row.get("measure") == need["measure"] and shown_problem(row, sheet_numbers(row)) is None]
             if not rows:
                 continue
         answered.append(need["name"])
@@ -249,6 +250,50 @@ def _shown(reported: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str]:
     if not isinstance(command, str) or not command.strip() or not isinstance(lines, list) or not lines or not all(isinstance(each, str) for each in lines):
         return None, SHOWN_MALFORMED
     return {"command": command, "exit_code": None, "output": "\n".join(lines)}, ""
+
+
+def shown_problem(reported: Any, numbers: Sequence[Any]) -> str | None:
+    """Why a reported row, or a sheet row, does not stand shown by the command that printed it, as ``read_report``
+    reads one; None when it does: its "shown_by" can be read and its lines hold each of ``numbers`` worked out by that
+    command, not written in the command's own text. The same functions ``read_report`` uses decide it, so a check of a
+    folder and the parent reading its report cannot differ on it."""
+
+    if not isinstance(reported, Mapping):
+        return NOT_SHOWN
+    shown, why = _shown(reported)
+    if shown is None:
+        return why
+    for number in numbers:
+        printed = printed_in(number, shown, SHOWN_CALLED, SHOWN_COUNTS)
+        if not printed["printed"]:
+            return printed["why"]
+    return None
+
+
+def value_at(value: Any, at: Sequence[Any]) -> Any:
+    """What stands in ``value`` at the keys and list positions ``at`` (as ``row_forms`` gives them); None when nothing
+    does."""
+
+    for step in at:
+        try:
+            value = value[step]
+        except (KeyError, IndexError, TypeError):
+            return None
+    return value
+
+
+def sheet_numbers(row: Mapping[str, Any]) -> list[Any]:
+    """The measurements a sheet row's sheet was filled from: a library test's by its measurement names, an Episode's
+    own grader's every number under "measured"."""
+
+    sheet = row.get("sheet")
+    if not isinstance(sheet, Mapping):
+        return []
+    if isinstance(sheet.get("test"), str) and sheet["test"] in TESTS:
+        measured = _library_measurements(sheet)
+        if measured is not None:
+            return [number for _, number in measured]
+    return [number for _, number in numbers_in(sheet.get("measured") or {})]
 
 
 def _is_count(value: Any) -> bool:

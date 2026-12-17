@@ -1,4 +1,4 @@
-from gpal.episodic_workflow.episode_support.model_asking import Rejection
+from .support.model_asking import Rejection
 
 PROMPT = (
     "Does the file {file}, in the working folder, hold the word {word!r}? Give one command that looks, and whose "

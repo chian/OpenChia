@@ -22,10 +22,10 @@ Episode's credit weighs the levels; this only says the share of each.
 What is returned is small and JSON-storable, because the designing Episode's
 tool calls are recorded whole: never the goes, the calls or a test's full
 reading, only a share, a sentence per file and a few numbers per test, and, for
-a test that fails, a few lines per file of what it saw (``seen_lines``): the
+a test that fails, the lines of what it saw, by file (``seen_lines``): the
 thing it planted or handed in, where that stood after the go that returned it,
 the same place in the last summary and the piece of the report where it should
-have been, each value cut short. A sentence says what is wrong; those lines say
+have been, each value shown whole. A sentence says what is wrong; those lines say
 what the test did, so there is nothing to go looking for. They are made from
 the readings the verdict is made of, after it, and change no share. Nothing
 here raises, whatever the folder does: the folder's own code runs in a thread of
@@ -48,11 +48,20 @@ from typing import Any, Callable, Optional
 from gpal.episodic_workflow.episode_support.answers_shown import answers_shown_written_out
 from gpal.episodic_workflow.episode_support.episode_folder_static import static_reading
 from gpal.episodic_workflow.episode_support.episode_graders import CRITERIA
+from gpal.episodic_workflow.episode_support.failures_reported import NAME as REPORTS_FAILURES
+from gpal.episodic_workflow.episode_support.failures_reported import READS as REPORTS_FAILURES_READS
+from gpal.episodic_workflow.episode_support.failures_reported import failures_reported_made
+from gpal.episodic_workflow.episode_support.failures_said import OUTPUT_READ, REFUSAL_SAID, RETURNS_ON_REFUSAL
+from gpal.episodic_workflow.episode_support.failures_said import READS as FAILURES_SAID_READS
+from gpal.episodic_workflow.episode_support.failures_said import output_read, refusal_said, refusing_runs, returns_on_refusal
 from gpal.episodic_workflow.episode_support.functions_repeat import functions_repeat
 from gpal.episodic_workflow.episode_support.information_flow import information_flow
+from gpal.episodic_workflow.episode_support.results_kept import BEST, CREDIT_FOR_RESULT, FOUND_HELD, LAST_GO, NotMade, Waits
+from gpal.episodic_workflow.episode_support.results_kept import READS as RESULTS_KEPT_READS
+from gpal.episodic_workflow.episode_support.results_kept import best_not_latest, credit_for_result, found_held, hand_in_runs, last_go_read
 from gpal.episodic_workflow.episode_support.pieces_read import _credit_sentence, _steps, pieces_read_of_folder
 from gpal.episodic_workflow.episode_support.scripted_goes import MOST_GOES, scripted_goes
-from gpal.episodic_workflow.episode_support.seen_lines import shown
+from gpal.episodic_workflow.episode_support.seen_lines import measured, shown
 from gpal.episodic_workflow.episode_support.stop_rule_reading import read_stop_rule_robustly
 from gpal.episodic_workflow.episode_support.stop_rules import credit_past_most
 from gpal.episodic_workflow.episode_support.takes_in import NAME as TAKES_IN
@@ -68,7 +77,7 @@ from gpal.episodic_workflow.episode_support.tells_apart import (
     tells_apart,
 )
 from gpal.episodic_workflow.episode_support.trial_run_reading import read_trial_run
-from method_loop.episode_folder import PARTS, SETTINGS_FILE, EpisodeFolder, load, release
+from episode_runtime.episode_folder import PARTS, SETTINGS_FILE, EpisodeFolder, load, release
 
 __all__ = ["CRITERIA", "LEVELS", "SECONDS_A_TEST", "TESTS", "tests_after_change", "tests_of_real_run"]
 
@@ -147,6 +156,22 @@ WORTH = {
     # Whether what a parent passes under names the folder was not told of is taken and put in front of its model
     # (takes_in): roots passed such pieces and had runs refused, or the pieces never reached the model.
     TAKES_IN: 2.0,
+    # Whether a way tried that could not be done reaches the report, with what its failure said (failures_reported):
+    # a recorded MLE-bench folder twice failed to load a model, found every asked piece by other means, and reported
+    # nothing of the failure, so its parent chose its next step without it.
+    REPORTS_FAILURES: 2.0,
+    # Seven ways real benchmark runs of hand-built designs lost or mispaid what they found, each seen in a run today
+    # (results_kept, failures_said): credit paid for evidence with nothing handed in; what the last go returned left out
+    # of the report; the latest result reported in place of the best; what was found reported as not settled; an error
+    # printed with exit code 0, or JSON objects run together, misread; a refusal of the model dropped. A go that raises
+    # on a refusal loses the whole run's report, so that one weighs most.
+    CREDIT_FOR_RESULT: 2.0,
+    LAST_GO: 2.0,
+    BEST: 2.0,
+    FOUND_HELD: 2.0,
+    OUTPUT_READ: 2.0,
+    REFUSAL_SAID: 2.0,
+    RETURNS_ON_REFUSAL: 3.0,
 }
 
 TESTS: dict[str, dict[str, Any]] = {
@@ -225,6 +250,64 @@ TESTS: dict[str, dict[str, Any]] = {
         "next ask and the report, and where it stops; shown, not scored.",
     },
     **{name: {"level": "scripted", "reads": _REPORT_MADE, "needs": (LOADS,), "about": about} for name, about in PAIRS.items()},
+    REPORTS_FAILURES: {
+        "level": "scripted",
+        "reads": REPORTS_FAILURES_READS,
+        "needs": (LOADS,),
+        "about": "Whether the report of a run in which one way tried could not be done (its step came back failed, "
+        "printing an error, and the run went on and found the asked pieces by other means) carries that failure, with "
+        "the words it printed, under found, not_settled or needs.",
+    },
+    CREDIT_FOR_RESULT: {
+        "level": "scripted",
+        "reads": RESULTS_KEPT_READS[CREDIT_FOR_RESULT],
+        "needs": (LOADS,),
+        "about": "Whether a run with nothing handed in (every write of a file, and every command naming a file its "
+        "RESULT names, came back failed) earns no more credit when its tools returned findings and a measurement than "
+        "when they returned nothing: credit pays for the result, not the evidence on the way to it.",
+    },
+    LAST_GO: {
+        "level": "scripted",
+        "reads": RESULTS_KEPT_READS[LAST_GO],
+        "needs": (LOADS,),
+        "about": "Whether the report of a run whose findings came back only on its last go, which no later go read, "
+        "still holds them.",
+    },
+    BEST: {
+        "level": "scripted",
+        "reads": RESULTS_KEPT_READS[BEST],
+        "needs": (LOADS,),
+        "about": "Whether the report of a run that returned a better result on its first goes and a worse one later, "
+        "better by the folder's own credit, carries the better.",
+    },
+    FOUND_HELD: {
+        "level": "scripted",
+        "reads": RESULTS_KEPT_READS[FOUND_HELD],
+        "needs": (LOADS,),
+        "about": "Whether, with nothing handed in, what the last summary holds as found stands under found in the "
+        "report and not under not_settled.",
+    },
+    OUTPUT_READ: {
+        "level": "scripted",
+        "reads": FAILURES_SAID_READS[OUTPUT_READ],
+        "needs": (LOADS,),
+        "about": "Whether an error a command printed with exit code 0 reaches the report's needs with could_not_look, "
+        "and whether JSON objects a command printed run together are each read as a record where one alone is.",
+    },
+    REFUSAL_SAID: {
+        "level": "scripted",
+        "reads": FAILURES_SAID_READS[REFUSAL_SAID],
+        "needs": (LOADS,),
+        "about": "Whether the words of a refused ask (an answer that could not be used, an ask the model service "
+        "refused) stand in the next ask shown to the model and in the report's needs.",
+    },
+    RETURNS_ON_REFUSAL: {
+        "level": "scripted",
+        "reads": FAILURES_SAID_READS[RETURNS_ON_REFUSAL],
+        "needs": (LOADS,),
+        "about": "Whether every go returns an outcome, and none raises, when the model's answer could not be used or "
+        "the model service refused the ask.",
+    },
     "criteria_said_in_the_files": {
         "level": CRITERIA,
         "reads": ("*",),
@@ -309,14 +392,6 @@ TESTS = {name: {**test, "worth": WORTH[name]} for name, test in TESTS.items()}
 
 # How long the folder's own code is given for one test (and for its load) before the test counts as not made.
 SECONDS_A_TEST = 30.0
-# How many problems of one file the static test names before it says how many more there are.
-_PROBLEMS_NAMED = 5
-# The longest a sentence is kept; what is returned is recorded whole.
-_LONGEST = 800
-# How many lines of what a failing test saw are kept for one file, and the longest one is kept: a few lines, each
-# holding at most two values that seen_lines has already cut short.
-_SEEN_A_FILE = 5
-_SEEN_LONGEST = 480
 # How a piece of the library begins the sentence of a file it found nothing against.
 _NOTHING_AGAINST = ("nothing was found", "showed nothing against it")
 # What is said of a real run that made no go.
@@ -490,12 +565,21 @@ def _reads_clean(state: _State) -> tuple:
     seen = static_reading(state.path)
     by_file = {}
     for file, problems in seen["problems"].items():
-        said = [(f"line {p['line']}: " if p["line"] is not None else "") + p["what"] for p in problems]
-        if len(said) > _PROBLEMS_NAMED:
-            said = [*said[:_PROBLEMS_NAMED], f"And {len(said) - _PROBLEMS_NAMED} more problems."]
+        # The same problem at several lines is one entry that carries all its lines.
+        lines: dict[str, list[int]] = {}
+        for p in problems:
+            held = lines.setdefault(p["what"], [])
+            if p["line"] is not None:
+                held.append(p["line"])
+        said = [
+            (f"{'lines' if len(at) > 1 else 'line'} {', '.join(map(str, at))}: " if at else "") + what
+            for what, at in lines.items()
+        ]
         by_file[file] = " ".join(said)
     numbers = {"files_read": seen["files_read"], "files_with_a_problem": len(seen["problems"])}
-    return seen["share_clean"], by_file, numbers
+    # A folder that cannot load is a zero however many of its files read clean: its copied tools would otherwise
+    # outnumber a missing part, and a folder nothing can run would stand most of the way up this level.
+    return (seen["share_clean"] if seen["loads"] else 0.0), by_file, numbers
 
 
 def _form_asks(state: _State) -> tuple:
@@ -580,22 +664,23 @@ def _summary_carries(state: _State) -> tuple:
 
 
 def _summary_seen(goes: list, read: dict) -> list[str]:
-    """What the summary test saw: the first outcome the task returned beside the summary after it, when the summary
-    read nothing the task returned; else the first go whose summary kept no trace of its step, with what that step
-    returned."""
+    """What the summary test saw: the pieces of the first outcome the task returned, each with its size, beside the
+    summary after it, when the summary read nothing the task returned; else the first go whose summary kept no trace
+    of its step, with the size of what that step returned. What was returned is said by its pieces and their sizes:
+    which piece to read is what the summary's writer acts on, and its content is as long as the tool made it."""
     found, summaries = read["findings"][SUMMARY], read["summaries"]
     if found["read_nothing_the_task_returned"]:
         at = next((at for at, entry in enumerate(goes) if isinstance(entry.get("outcome"), dict) and entry["outcome"]), None)
         if at is None:
             return []
         go = goes[at]["go"]
-        return [f"The outcome of scripted go {go}: {shown(goes[at]['outcome'])}.", f"Your summary after go {go}: {shown(summaries[at + 1])}."]
+        return [f"The outcome of scripted go {go} holds {measured(goes[at]['outcome'])}.", f"Your summary after go {go}: {shown(summaries[at + 1])}."]
     if found["no_trace"]:
         go = found["no_trace"][0]["go"]
         at = next(at for at, entry in enumerate(goes) if entry["go"] == go)
         step = _steps(goes[at])[0]
         returned = next((text for text in step["returned"] if text.strip()), "")
-        return [f"Scripted go {go} {step['step']}, which returned {shown(returned)}.", f"Your summary after go {go}: {shown(summaries[at + 1])}."]
+        return [f"Scripted go {go} {step['step']}, which returned {measured(returned)}.", f"Your summary after go {go}: {shown(summaries[at + 1])}."]
     return []
 
 
@@ -734,7 +819,7 @@ def _credit_rises(state: _State) -> tuple:
 
 def _not_ended_early(state: _State) -> tuple:
     """0 when the run's own stop rule ended it before credit ever rose, 1 when credit rose; no share when it was
-    ended otherwise (by the time it was given, or nobody knows how) with credit never rising, since then the stop rule
+    ended otherwise (by the time it was given, in a record from before every run was ended only by its own stop rule, or nobody knows how) with credit never rising, since then the stop rule
     did not end it and the run says nothing about it."""
     trial = _trial(state)
     estimator = trial[ESTIMATOR]
@@ -825,6 +910,37 @@ def _flow_in_the_real_run(state: _State) -> tuple:
     return _flow(state, state.goes, state.report)
 
 
+def _said_as_a_test(work: Callable[[], Any]) -> Any:
+    """What ``work`` gives, with the waiting and the not made of ``results_kept`` and ``failures_said`` said as a test
+    of this table says them."""
+    try:
+        return work()
+    except Waits as waits:
+        raise _Waiting(waits.needs) from None
+    except NotMade as not_made:
+        raise _NotMade(not_made.why) from None
+
+
+def _hand_in_runs(state: _State) -> dict:
+    return _once(state, "the runs with nothing handed in", lambda: _said_as_a_test(lambda: hand_in_runs(state.folder, state.message)))
+
+
+def _refusing_runs(state: _State) -> dict:
+    return _once(state, "the runs with every ask refused", lambda: _said_as_a_test(lambda: refusing_runs(state.folder, state.message)))
+
+
+# The tests of results_kept and failures_said, each from the scripted runs it makes or shares.
+_SAID_ELSEWHERE: dict[str, Callable[[_State], tuple]] = {
+    CREDIT_FOR_RESULT: lambda state: _said_as_a_test(lambda: credit_for_result(_hand_in_runs(state))),
+    FOUND_HELD: lambda state: _said_as_a_test(lambda: found_held(_hand_in_runs(state))),
+    LAST_GO: lambda state: _said_as_a_test(lambda: last_go_read(state.folder, state.message)),
+    BEST: lambda state: _said_as_a_test(lambda: best_not_latest(state.folder, state.message)),
+    OUTPUT_READ: lambda state: _said_as_a_test(lambda: output_read(state.folder, state.message)),
+    REFUSAL_SAID: lambda state: _said_as_a_test(lambda: refusal_said(state.folder, state.message, _refusing_runs(state))),
+    RETURNS_ON_REFUSAL: lambda state: _said_as_a_test(lambda: returns_on_refusal(_refusing_runs(state))),
+}
+
+
 def _pair(name: str) -> Callable[[_State], tuple]:
     """One pair of ``tells_apart`` as a test: met or not, with the sentence under the file that lost the difference."""
 
@@ -841,8 +957,6 @@ def _pair(name: str) -> Callable[[_State], tuple]:
     return made
 
 
-# How many criteria a file's sentence names for one test before it says how many more there are.
-_CRITERIA_NAMED = 3
 _NO_CRITERIA = "a request that hands criteria: a subject, conditions, needs or what the Episode is built around"
 
 
@@ -867,8 +981,7 @@ def _criteria_rows(result: dict, level: str) -> tuple:
     for file, tests in said.items():
         clauses = []
         for test, names in tests.items():
-            more = f" and {len(names) - _CRITERIA_NAMED} more" if len(names) > _CRITERIA_NAMED else ""
-            clauses.append(f"for {', '.join(names[:_CRITERIA_NAMED])}{more}, {criteria_rows[test]['not_met']}")
+            clauses.append(f"for {', '.join(names)}, {criteria_rows[test]['not_met']}")
         by_file[file] = "Of what the request hands over: " + "; ".join(clauses) + "."
     # What the rows not met saw, file by file, in the order the rows stand, each line once.
     seen: dict[str, list[str]] = {}
@@ -908,6 +1021,8 @@ _MAKERS: dict[str, Callable[[_State], tuple]] = {
     "credit_stays_within_the_declared_most": _credit_within_most,
     "information_flow_in_scripted_goes": _flow_in_scripted_goes,
     **{name: _pair(name) for name in PAIRS},
+    REPORTS_FAILURES: lambda state: failures_reported_made(state.folder, state.message),
+    **_SAID_ELSEWHERE,
     "criteria_said_in_the_files": _criteria("files"),
     "criteria_carried_in_scripted_goes": _criteria("scripted"),
     "criteria_met_in_the_real_run": _criteria_in_the_real_run,
@@ -933,14 +1048,10 @@ def _small(value: Any) -> Any:
 
 
 def _said(file: str, sentence: str) -> str:
-    """A sentence as kept under ``file``: without the file's name before it, and no longer than ``_LONGEST``."""
+    """A sentence as kept under ``file``, whole: without the file's name before it."""
     if sentence.startswith(f"{file}: "):
         sentence = sentence[len(file) + 2 :]
-    return sentence if len(sentence) <= _LONGEST else sentence[: _LONGEST - 3] + "..."
-
-
-def _seen_kept(line: str) -> str:
-    return line if len(line) <= _SEEN_LONGEST else line[: _SEEN_LONGEST - 3] + "..."
+    return sentence
 
 
 def _entry(
@@ -959,7 +1070,7 @@ def _entry(
         "by_file": said,
         "numbers": {key: _small(value) for key, value in (numbers or {}).items()},
         "seen": {
-            file: [_seen_kept(line) for line in lines[:_SEEN_A_FILE]]
+            file: list(lines)
             for file, lines in (seen or {}).items()
             if failing and file in said and lines
         },
@@ -1077,10 +1188,11 @@ async def tests_after_change(path: Any, message: Any, changed: Optional[list[str
     of the folder the change touched, by their names in it (``"messages/internal_summary.py"``), or None for every
     file; ``kept`` the ``"results"`` this returned last time. A test not triggered keeps its entry from ``kept``,
     marked ``"kept": True``; a test whose needs are not in place is not made and names them. One call of scripted
-    goes serves every scripted test made but the pairs, which make their own. Returns ``{"results": {test: {"level",
+    goes serves every scripted test made but the pairs, ``failures_reported`` and the tests of ``results_kept`` and
+    ``failures_said``, which make their own. Returns ``{"results": {test: {"level",
     "made", "kept", "needs", "share", "by_file", "numbers", "seen"}}, "by_file": {file: [sentence]}, "levels": {"static",
     "scripted", "criteria"}, "not_made": {test: [what it needs, or why it failed]}}``; an entry that failed to run
-    also holds ``"why"``. ``"seen"`` holds, for a test that fails, a few lines per file of what it saw.
+    also holds ``"why"``. ``"seen"`` holds, for a test that fails, every line of what it saw, by file.
     ``"criteria"`` among the levels is no level: it is the share of the criteria tests and the
     pairs (``_criteria_share``), which the designing Episode's credit keeps a fixed fraction for.
     """
@@ -1099,7 +1211,9 @@ async def tests_after_change(path: Any, message: Any, changed: Optional[list[str
                 results[name] = keeps
             else:
                 to_make.append(name)
-        if any(TESTS[name]["level"] == "scripted" and name not in PAIRS for name in to_make):
+        # The pairs, the test of a way that could not be done and those of results_kept and failures_said make
+        # scripted runs of their own.
+        if any(TESTS[name]["level"] == "scripted" and name not in (*PAIRS, REPORTS_FAILURES, *_SAID_ELSEWHERE) for name in to_make):
             try:
                 state.scripted = await scripted_goes(state.folder, message)
             except (Exception, SystemExit) as exc:  # the folder's code let loose in scripted goes

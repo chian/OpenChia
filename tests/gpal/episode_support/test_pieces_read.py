@@ -18,7 +18,7 @@ from gpal.episodic_workflow.episode_support.pieces_read import (
     pieces_read_of_folder,
 )
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
-from method_loop.episode_folder import loaded
+from episode_runtime.episode_folder import loaded
 
 FOLDER = Path(__file__).parent / "episode_folders" / "lines_in_files_with_word"
 

@@ -72,7 +72,8 @@ def _summaries():
     sheet = {"test": "count_out_of", "value": 0.5}
     base = {"from_parent": {}, "word": "needle", "measure": "share_held", "share": None, "counted": None, "lines_per_file": None}
     counted = {**base, "counted": "1 of the 2 files hold the word"}
-    both = {**counted, "share": {"sheet": sheet, "value": 0.5, "go": 1}}
+    shown = {"command": "python3 count.py", "line": ["files holding the word: 1 of 2", "share: 0.5"]}
+    both = {**counted, "share": {"sheet": sheet, "value": 0.5, "go": 1, "shown_by": shown}}
     return base, counted, both
 
 

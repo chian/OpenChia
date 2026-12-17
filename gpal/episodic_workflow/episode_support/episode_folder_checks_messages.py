@@ -65,8 +65,8 @@ from gpal.episodic_workflow.episode_support.episode_folder_checks_needs import r
 from gpal.episodic_workflow.episode_support.episode_folder_checks_work import _commands_form, _given, _trial_go
 from gpal.episodic_workflow.episode_support.episode_graders import offset_share
 from gpal.episodic_workflow.episode_support.report_reading import needs_answered
-from method_loop.episode_folder import EpisodeFolder, EpisodeFolderError, loaded
-from method_loop.episode_folder_messages import message_problems, report_problems
+from episode_runtime.episode_folder import EpisodeFolder, EpisodeFolderError, loaded
+from episode_runtime.episode_folder_messages import message_problems, report_problems
 
 __all__ = ["COLUMN", "HAND_OFFS", "passes_on_what_matters"]
 

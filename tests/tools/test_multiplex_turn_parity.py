@@ -14,8 +14,6 @@ from pathlib import Path
 import pytest
 import hermes_yaml as yaml
 
-from hermes_constants import reset_hermes_home_override, set_hermes_home_override
-
 
 @pytest.fixture
 def two_homes(tmp_path, monkeypatch):
@@ -36,14 +34,6 @@ def two_homes(tmp_path, monkeypatch):
             "lsp": {"enabled": name == "b"},
         }), encoding="utf-8")
     return a, b
-
-
-def _under(home: Path, fn):
-    token = set_hermes_home_override(str(home))
-    try:
-        return fn()
-    finally:
-        reset_hermes_home_override(token)
 
 
 def test_routed_local_profile_cwd_matches_standalone_gateway(tmp_path, two_homes):
@@ -82,86 +72,3 @@ def test_launch_artifact_context_cwd_follows_routed_profile(two_homes, tmp_path)
                 assert resolve_context_cwd(include_session_override=False) == expected
     finally:
         reset_session_cwd(token)
-
-
-def test_terminal_backend_consumers_read_the_routed_scope(two_homes):
-    """Every ``TERMINAL_ENV`` reader that shapes a turn (image-source locality, credential-file path
-    translation, image-gen cache base, skill readiness) resolves the ROUTED profile's backend."""
-    from gateway.run import _profile_runtime_scope
-    from tools import credential_files, image_generation_tool, image_source
-
-    a, b = two_homes
-
-    def observe():
-        return (
-            image_source._is_local_terminal_backend(),
-            image_generation_tool._agent_cache_base_for_env(None),
-            credential_files.to_agent_visible_cache_path("/host/.hermes/x.png", "/root/.hermes"),
-            sorted(Path(m["host_path"]).name for m in credential_files.get_credential_file_mounts()),
-        )
-
-    with _profile_runtime_scope(a):
-        assert observe() == (True, None, "/host/.hermes/x.png", ["cred_a.txt"])
-    with _profile_runtime_scope(b):
-        local, cache_base, translated, mounts = observe()
-    assert local is False
-    assert cache_base == "/root/.hermes"
-    assert translated != "/host/.hermes/x.png" or mounts == ["cred_b.txt"]
-    assert mounts == ["cred_b.txt"]
-
-
-def test_permanent_allowlist_is_per_profile(two_homes):
-    """Profile A's ``command_allowlist`` must not pre-approve commands for routed profile B, and
-    B's own 'always' approvals must not be folded into A's set."""
-    from tools import approval
-
-    a, b = two_homes
-    approval.load_permanent_allowlist()  # launch-profile startup load (A)
-    assert approval.is_approved("s", "a-only-cmd *")
-    assert _under(b, lambda: approval.is_approved("s", "a-only-cmd *")) is False
-    assert _under(b, lambda: approval.is_approved("s", "b-only-cmd *")) is True
-    _under(b, lambda: approval.approve_permanent("b-always *"))
-    assert not approval.is_approved("s", "b-always *")
-    assert _under(a, lambda: approval.is_approved("s", "a-only-cmd *"))
-
-
-def test_profile_scoped_process_caches_follow_routed_home(two_homes, monkeypatch):
-    """Config-derived singletons (redaction switch, aux unhealthy marks, LSP service, browser
-    engine/headed flags, MCP stderr log path) are keyed by the routed profile home."""
-    from agent import auxiliary_client, lsp, redact
-    from tools import browser_tool_cloud, mcp_tool_config
-    from tools.browser_tool_lifecycle import cleanup_all_browsers
-
-    a, b = two_homes
-    monkeypatch.setattr(redact, "_REDACT_ENABLED", False)  # launch profile opted out
-    redact._REDACT_ENABLED_BY_HOME.clear()
-    token = "sk-abcdefghijklmnopqrstuvwxyz0123456789"
-    assert redact.redact_sensitive_text(token) == token
-    assert _under(b, lambda: redact.redact_sensitive_text(token)) != token
-
-    auxiliary_client._reset_aux_unhealthy_cache()
-    _under(a, lambda: auxiliary_client._mark_provider_unhealthy("openrouter"))
-    assert _under(a, lambda: auxiliary_client._is_provider_unhealthy("openrouter")) is True
-    assert _under(b, lambda: auxiliary_client._is_provider_unhealthy("openrouter")) is False
-
-    lsp.shutdown_service()
-    try:
-        assert _under(a, lsp.get_service) is None
-        assert _under(b, lsp.get_service) is not None
-    finally:
-        lsp.shutdown_service()
-
-    cleanup_all_browsers()
-    assert _under(a, browser_tool_cloud._get_browser_engine) == "chrome"
-    assert _under(b, browser_tool_cloud._get_browser_engine) == "lightpanda"
-    assert _under(a, browser_tool_cloud._is_headed_mode) is False
-    assert _under(b, browser_tool_cloud._is_headed_mode) is True
-
-    mcp_tool_config._mcp_stderr_log_fh.clear()
-    try:
-        assert Path(_under(a, mcp_tool_config._get_mcp_stderr_log).name).parent == a / "logs"
-        assert Path(_under(b, mcp_tool_config._get_mcp_stderr_log).name).parent == b / "logs"
-    finally:
-        for fh in mcp_tool_config._mcp_stderr_log_fh.values():
-            fh.close()
-        mcp_tool_config._mcp_stderr_log_fh.clear()

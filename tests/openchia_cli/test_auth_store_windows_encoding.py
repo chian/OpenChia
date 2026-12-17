@@ -70,8 +70,6 @@ def windows_default_encoding(monkeypatch):
     monkeypatch.setattr(Path, "read_text", _windows_read_text)
 
 
-
-
 # --- the bug: a non-ASCII label must survive save → load -------------------
 
 class TestAuthStoreEncodingRoundTrip:
@@ -134,10 +132,6 @@ class TestAuthStoreEncodingRoundTrip:
         assert loaded["providers"]["x"]["label"] == "café"
 
 
-# --- the fix: readers pass an explicit encoding ---------------------------
-
-
-
 # --- sibling readers of the same ~/.hermes/auth.json in other modules -------
 #
 # _load_auth_store lives in openchia_cli/auth.py, but several other modules read
@@ -145,61 +139,7 @@ class TestAuthStoreEncodingRoundTrip:
 # asymmetry on Windows — these tests pin the sibling reads too.
 
 class TestAuthJsonSiblingReaders:
-    def test_has_xai_credentials_reads_non_ascii_store(self, hermes_home, windows_default_encoding, monkeypatch):
-        """tools/xai_http.has_xai_credentials must read a non-ASCII auth.json.
 
-        Pre-fix, a UTF-8 store with a non-ASCII label raised UnicodeDecodeError
-        here (cp1252 default on Windows), the broad except swallowed it, and
-        xAI OAuth silently looked absent.
-        """
-        # No XAI_API_KEY env → force the auth.json code path.
-        monkeypatch.delenv("XAI_API_KEY", raising=False)
-        store = {
-            "version": auth.AUTH_STORE_VERSION,
-            "providers": {
-                "xai-oauth": {
-                    # CJK label → UTF-8 bytes (e.g. 0xE5..) that cp1252 cannot
-                    # decode, so a no-encoding read raises UnicodeDecodeError.
-                    "label": "工作账号",
-                    "tokens": {"access_token": "tok"},
-                }
-            },
-        }
-        _write_utf8(hermes_home / "auth.json", store)
-
-        from tools.xai_http import has_xai_credentials
-
-        assert has_xai_credentials() is True
-
-    def test_auxiliary_nous_provider_reads_non_ascii_store(self, hermes_home, windows_default_encoding, monkeypatch):
-        """agent/auxiliary_client's Nous-provider lookup reads the same store.
-
-        The lookup returns None on any read failure, silently disabling Nous as
-        the auxiliary (vision/summarization) provider. A non-ASCII label must
-        not trigger that path.
-        """
-        store = {
-            "version": auth.AUTH_STORE_VERSION,
-            "active_provider": "nous",
-            "providers": {"nous": {"agent_key": "k", "label": "工作账号"}},
-        }
-        _write_utf8(hermes_home / "auth.json", store)
-
-        import agent.auxiliary_client as aux
-
-        # _AUTH_JSON_PATH is resolved at module import time, so the
-        # HERMES_HOME env from the fixture doesn't reach it — point it at
-        # the tmp store explicitly.
-        monkeypatch.setattr(aux, "_AUTH_JSON_PATH", hermes_home / "auth.json")
-
-        # _read_nous_auth consults the credential pool FIRST and returns early
-        # when a pool entry exists, never reaching the auth.json read. Force the
-        # pool-absent path so the auth.json code under test actually runs.
-        monkeypatch.setattr(aux, "_select_pool_entry", lambda _provider: (False, None))
-
-        provider = aux._read_nous_auth()
-        assert provider is not None
-        assert provider.get("agent_key") == "k"
 
     def test_read_shared_nous_state_reads_non_ascii_store(
         self, tmp_path, monkeypatch, windows_default_encoding
@@ -231,81 +171,3 @@ class TestAuthJsonSiblingReaders:
         assert provider["refresh_token"] == "rt"
         # The non-ASCII field round-trips intact.
         assert provider["display_name"] == "Réne — Noël"
-
-    def test_has_any_provider_configured_reads_non_ascii_auth_store(
-        self, hermes_home, monkeypatch, windows_default_encoding
-    ):
-        """openchia_cli.main._has_any_provider_configured reads auth.json.
-
-        When the active provider's auth.json store contains a non-ASCII
-        label, the read must not raise under the Windows-default-encoding
-        fixture (which would be swallowed and make a configured provider
-        look absent, wrongly re-triggering the setup wizard).
-        """
-        store = {
-            "version": auth.AUTH_STORE_VERSION,
-            "active_provider": "openai-codex",
-            "providers": {
-                "openai-codex": {
-                    "auth_mode": "chatgpt",
-                    "label": "工作账号",  # non-ASCII CJK
-                    "tokens": {"access_token": "a", "refresh_token": "r"},
-                }
-            },
-        }
-        _write_utf8(hermes_home / "auth.json", store)
-
-        import openchia_cli.auth as auth_mod
-        import openchia_cli.main as main_mod
-
-        # No provider env vars, no .env, and PROVIDER_REGISTRY lookups report
-        # not-logged-in — so the function reaches the auth.json branch and the
-        # result is driven by reading the (non-ASCII) store + the active
-        # provider's status. The active provider IS logged in, so the UTF-8
-        # read must succeed and surface True.
-        def fake_status(provider_id=None):
-            if provider_id == "openai-codex":
-                return {"logged_in": True}
-            return {"logged_in": False}
-
-        monkeypatch.setattr(auth_mod, "get_auth_status", fake_status)
-        # _has_any_provider_configured imports get_auth_status lazily from
-        # openchia_cli.auth; patch it on the source module so the local import
-        # sees the fake.
-        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-        monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-
-        assert main_mod._has_any_provider_configured() is True
-
-    def test_managed_tool_gateway_reads_non_ascii_nous_state(
-        self, hermes_home, windows_default_encoding
-    ):
-        """tools.managed_tool_gateway._read_nous_provider_state reads auth.json.
-
-        The Nous provider entry can carry a non-ASCII label. Under the
-        Windows-default-encoding fixture a no-encoding read raises and the
-        broad except swallows it, returning None — so the gateway treats
-        Nous as unconfigured.
-        """
-        store = {
-            "version": auth.AUTH_STORE_VERSION,
-            "providers": {
-                "nous": {
-                    "agent_key": "k",
-                    # Non-ASCII label → UTF-8 bytes cp1252 cannot decode.
-                    "label": "工作账号",
-                }
-            },
-        }
-        _write_utf8(hermes_home / "auth.json", store)
-
-        from tools.managed_tool_gateway import _read_nous_provider_state
-
-        nous = _read_nous_provider_state()
-        assert nous is not None
-        assert nous.get("agent_key") == "k"
-        # The non-ASCII label round-trips intact.
-        assert nous.get("label") == "工作账号"
-

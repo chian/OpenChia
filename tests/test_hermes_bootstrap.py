@@ -179,78 +179,10 @@ class TestStdioReconfigureErrorHandling:
 
 
 
-@pytest.mark.parametrize("path", [
-    "openchia_cli/main.py", "run_agent.py", "acp_adapter/entry.py",
-    "gateway/run.py", "cli.py",
-])
-def test_entrypoint_executes_bootstrap_before_application_imports(tmp_path, path):
-    import subprocess
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[1]
-    entry = tmp_path / "startup.py"
-    entry.write_bytes((root / path).read_bytes())
-    # Stop at the first application import, after executing the REAL bootstrap.
-    # pm repair is the supported stdlib-only startup, so no update/service runs.
-    program = r"""
-import builtins, os, runpy, sys
-root, entry = sys.argv[1:]
-sys.path.insert(0, root)
-sys.argv = [entry, 'pm', 'repair']
-real_import = builtins.__import__
-class Boundary(BaseException): pass
-seen = []
-def guarded(name, globals=None, locals=None, fromlist=(), level=0):
-    if globals and globals.get('__file__') == entry:
-        if name == '__future__':
-            return real_import(name, globals, locals, fromlist, level)
-        if not seen:
-            assert name == 'hermes_bootstrap', name
-            module = real_import(name, globals, locals, fromlist, level)
-            assert module._pm_repair is True
-            assert module._bootstrap_applied is (sys.platform == 'win32')
-            seen.append(name)
-            return module
-        raise Boundary()
-    return real_import(name, globals, locals, fromlist, level)
-builtins.__import__ = guarded
-try:
-    runpy.run_path(entry, run_name='__main__')
-except Boundary:
-    assert seen == ['hermes_bootstrap']
-    print('bootstrap-before-app')
-else:
-    raise AssertionError('entrypoint never reached the application import boundary')
-"""
-    result = subprocess.run([sys.executable, "-I", "-S", "-c", program, str(root), str(entry)],
-                            cwd=tmp_path, env={**os.environ, "HERMES_HOME": str(tmp_path / "home")},
-                            capture_output=True, text=True, timeout=30)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "bootstrap-before-app"
 
 
 # "any": the OS lanes select only platforms-marked tests, and Windows is where openchia_cli's
 # stdio repair fires on a cp1252 pipe.
-@pytest.mark.platforms("any")
-def test_library_imports_of_dual_use_entry_modules_stay_side_effect_free(tmp_path):
-    # The codex hermes-tools MCP server and the compute host are ``python -m`` entry points
-    # that agent/gateway code and tests also import; there the bootstrap exported TMPDIR and
-    # HERMES_SCRATCH_DIR into every importer (gateway.relay's read-only routing included).
-    code = textwrap.dedent("""
-        import json, os, sys
-        before = dict(os.environ)
-        import agent.auxiliary_client, gateway.relay, tui_gateway.compute_host  # noqa: F401
-        changed = sorted(k for k in before.keys() | os.environ.keys() if before.get(k) != os.environ.get(k))
-        print(json.dumps({"bootstrapped": "hermes_bootstrap" in sys.modules, "changed": changed}))
-    """)
-    repo = Path(__file__).resolve().parents[1]
-    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "WINDIR") if k in os.environ}
-    env.update({"HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "PYTHONPATH": str(repo),
-                "HERMES_HOME": str(tmp_path / "home"), "PYTHONDONTWRITEBYTECODE": "1"})
-    child = subprocess.run([sys.executable, "-c", code], cwd=str(tmp_path), env=env,
-                           capture_output=True, text=True, timeout=120)
-    assert child.returncode == 0, child.stderr
-    assert child.stdout.splitlines()[-1] == '{"bootstrapped": false, "changed": []}'
 
 
 def test_pre_pm_editable_venv_reaches_pm_through_the_bootstrap(tmp_path):
@@ -289,49 +221,6 @@ print('reached-pm')
     assert result.stdout.strip() == "reached-pm"
 
 
-@pytest.mark.parametrize("path", [
-    "openchia_cli/main.py", "run_agent.py", "acp_adapter/entry.py",
-    "gateway/run.py", "cli.py",
-])
-@pytest.mark.parametrize("bootstrap,expected", [
-    (None, "proceeded"),
-    ("import hermes_missing_dependency_probe\n", "raised hermes_missing_dependency_probe"),
-])
-def test_entrypoint_tolerates_only_an_absent_bootstrap(tmp_path, path, bootstrap, expected):
-    """The entry-point guard covers a bootstrap a partial update left unregistered.
-
-    A bootstrap that exists but cannot import its own dependencies must surface:
-    swallowing that skipped PM activation silently and the tree ran on stale deps.
-    """
-    root = Path(__file__).resolve().parents[1]
-    entry = tmp_path / "startup.py"
-    entry.write_bytes((root / path).read_bytes())
-    fake_root = tmp_path / "root"
-    fake_root.mkdir()
-    if bootstrap is not None:
-        (fake_root / "hermes_bootstrap.py").write_text(bootstrap)
-    program = r"""
-import builtins, runpy, sys
-fake_root, entry = sys.argv[1:]
-sys.path.insert(0, fake_root)
-real_import = builtins.__import__
-class Boundary(BaseException): pass
-def guarded(name, globals=None, locals=None, fromlist=(), level=0):
-    if globals and globals.get('__file__') == entry and name not in ('__future__', 'hermes_bootstrap'):
-        raise Boundary()
-    return real_import(name, globals, locals, fromlist, level)
-builtins.__import__ = guarded
-try:
-    runpy.run_path(entry, run_name='__main__')
-except Boundary:
-    print('proceeded')
-except ModuleNotFoundError as exc:
-    print('raised', exc.name)
-"""
-    result = subprocess.run([sys.executable, "-I", "-S", "-c", program, str(fake_root), str(entry)],
-                            cwd=tmp_path, capture_output=True, text=True, timeout=30)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == expected
 
 
 class TestHardenImportPath:

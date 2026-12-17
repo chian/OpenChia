@@ -1,16 +1,12 @@
 """Tests for Google AI Studio (Gemini) provider integration."""
 
 import pytest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 from openchia_cli.auth import resolve_provider, resolve_api_key_provider_credentials
 from openchia_cli.models import normalize_provider
 from openchia_cli.model_normalize import normalize_model_for_provider, detect_vendor
 from agent.models_dev import list_agentic_models
-
-
-# ── Provider Registry ──
-
 
 
 # ── Provider Aliases ──
@@ -31,7 +27,6 @@ def _clean_provider_env(monkeypatch):
 class TestGeminiAliases:
     def test_explicit_gemini(self):
         assert resolve_provider("gemini") == "gemini"
-
 
 
     def test_normalize_provider(self):
@@ -82,10 +77,6 @@ class TestGeminiCredentials:
         assert result["base_url"] == "https://generativelanguage.googleapis.com/v1beta"
 
 
-# ── Model Catalog ──
-
-
-
 # ── Model Normalization ──
 
 class TestGeminiModelNormalization:
@@ -100,48 +91,9 @@ class TestGeminiModelNormalization:
         assert result == "google/gemma-4-31b-it"
 
 
-# ── Context Length ──
-
-
-
-# ── Agent Init (no SyntaxError) ──
-
-class TestGeminiAgentInit:
-
-    def test_gemini_agent_uses_chat_completions(self, monkeypatch):
-        """Gemini still reports chat_completions even though the transport is native."""
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
-        with patch("agent.gemini_native_adapter.GeminiNativeClient") as mock_client:
-            mock_client.return_value = MagicMock()
-            from run_agent import AIAgent
-            agent = AIAgent(
-                model="gemini-2.5-flash",
-                provider="gemini",
-                api_key="test-key",
-                base_url="https://generativelanguage.googleapis.com/v1beta",
-            )
-            assert agent.api_mode == "chat_completions"
-            assert agent.provider == "gemini"
-
-
-
-    def test_gemini_resolve_provider_client_uses_native_client(self, monkeypatch):
-        """resolve_provider_client('gemini') should build GeminiNativeClient."""
-        monkeypatch.setenv("GEMINI_API_KEY", "AIzaSy_TEST_KEY")
-        with patch("agent.gemini_native_adapter.GeminiNativeClient") as mock_client, \
-             patch("agent.auxiliary_client.OpenAI") as mock_openai:
-            mock_client.return_value = MagicMock()
-            from agent.auxiliary_client import resolve_provider_client
-            resolve_provider_client("gemini")
-        assert mock_client.called
-        mock_openai.assert_not_called()
-
-
 # ── models.dev Integration ──
 
 class TestGeminiModelsDev:
-
-
 
 
     def test_list_agentic_models_with_mock_data(self):
@@ -169,4 +121,3 @@ class TestGeminiModelsDev:
         assert "gemini-2.5-flash-preview-tts" not in result  # no tool_call
         assert "gemini-live-2.5-flash" not in result     # noise: live-
         assert "gemini-2.5-flash-preview-04-17" not in result  # noise: dated preview
-

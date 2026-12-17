@@ -35,6 +35,9 @@ async def go(summary, tools, children):
     except Rejection as rejection:
         return {"nothing_done": True, "rejected": {"gave": rejection.rejected, "why": rejection.detail}}
     ran = await tools["run_command"](chosen["command"])
+    if ran["exit_code"] != 0:
+        # A command that could not be done is kept with what it printed, so the report carries it.
+        return {"command": chosen["command"], "failed": ran["output"].strip() or f"exit code {ran['exit_code']}", "nothing_done": True}
     # The whole output is kept in a file; the outcome keeps where it is and what was read from it.
     kept = f"share_with_needs_go_{summary['go']}.txt"
     await tools["write_file"](kept, ran["output"])
@@ -46,6 +49,9 @@ async def go(summary, tools, children):
         outcome["counted"] = f"{held} of the {looked} files hold the word {summary['word']}"
     if share is not None:
         outcome["share"] = float(share.group(1))
+    if counted is not None:
+        # What shows the share: the command and the lines it printed holding the count and the share.
+        outcome["shown_by"] = {"command": ran["command"], "line": [match.group(0) for match in (counted, share) if match is not None]}
     lines = {file: int(count) for file, count in LINES.findall(ran["output"])}
     if lines:
         outcome["lines_per_file"] = lines

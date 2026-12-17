@@ -68,14 +68,11 @@ def service():
 
 def _ask(transport: ResponsesTransport, answer_schema: dict | None = None) -> str:
     request = ModelTransportRequest(
-        task="test",
         model_type="reasoning",
         messages=({"role": "system", "content": "the instructions"}, {"role": "user", "content": "the question"}),
         temperature=None,
         max_tokens=None,
         timeout=None,
-        reasoning_config=None,
-        main_runtime=None,
         answer_schema=answer_schema,
     )
     return asyncio.run(transport(request)).text

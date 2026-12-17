@@ -36,9 +36,9 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Optional, Sequence
 
 from gpal.episodic_workflow.episode_support.pieces_read import CREDIT_FILE, REPORT_FILE, SUMMARY_FILE
-from method_loop.episode_folder import EpisodeFolder, EpisodeFolderError
-from method_loop.episode_folder_messages import message_problems, report_problems
-from method_loop.episode_folder_run import _json, _number, check_fit
+from episode_runtime.episode_folder import EpisodeFolder, EpisodeFolderError
+from episode_runtime.episode_folder_messages import message_problems, report_problems
+from episode_runtime.episode_folder_run import _json, _number, check_fit
 
 __all__ = ["FILES", "FUNCTIONS", "functions_repeat"]
 

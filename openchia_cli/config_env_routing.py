@@ -25,12 +25,10 @@ from typing import Optional
 _ENV_SHAPE_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 def is_registered_env_name(name: str) -> bool:
-    """True when Hermes itself enumerates ``name``: ``OPTIONAL_ENV_VARS`` / ``_EXTRA_ENV_KEYS``, or a
-    self-configuring platform suffix so plugin adapters nobody listed (``IRC_HOME_CHANNEL``) count."""
+    """True when Hermes itself enumerates ``name``: ``OPTIONAL_ENV_VARS`` / ``_EXTRA_ENV_KEYS``."""
     from openchia_cli.config import _EXTRA_ENV_KEYS, OPTIONAL_ENV_VARS
-    from openchia_cli.setup_hidden_env import is_setup_hidden_env
 
-    return name in OPTIONAL_ENV_VARS or name in _EXTRA_ENV_KEYS or is_setup_hidden_env(name)
+    return name in OPTIONAL_ENV_VARS or name in _EXTRA_ENV_KEYS
 
 
 def is_env_setting_key(key: str) -> bool:

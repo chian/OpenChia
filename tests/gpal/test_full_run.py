@@ -100,7 +100,6 @@ from gpal.episodic_workflow.root import task_words as root_words
 from gpal.episodic_workflow.root import yield_estimator
 from gpal.episodic_workflow.root.design_child import task as design_task
 from gpal.episodic_workflow.root.design_child.credit import checks_of
-from gpal.episodic_workflow.root.design_child.real_go_request import REAL_GO_SECONDS
 from gpal.episodic_workflow.root.design_child.versions import BEST, ON_VERSION, VERSIONS_AT_START, WORKING_AT_START
 from gpal.episodic_workflow.root.messages.final_to_parent import OFFERS
 from gpal.episodic_workflow.root.messages.internal_summary import internal_summary
@@ -111,8 +110,8 @@ from gpal.episodic_workflow.root.task_admit import ADMIT
 from gpal.episodic_workflow.root.yield_estimator import FIRST_USE_OF
 from gpal.run import ROOT_FOLDER, run_task
 from llm_call_library import ModelTransportResponse
-from method_loop import episode_folder_run
-from method_loop.episode_folder import loaded
+from episode_runtime import episode_folder_run
+from episode_runtime.episode_folder import loaded
 from tests.gpal.episode_support.test_episode_folder_checks import RECORDS
 from tests.gpal.test_root_planner import ENTRIES, MEASURE, NAMED, PRINTS, PRINTS_SCORES, SCORER, TASK, TIME, _standing
 
@@ -126,7 +125,7 @@ NAME = FIXED.name  # the folder the root has built
 START = 1000.0
 # A step that prints nothing: the last goes, which only let time pass.
 NOTHING_PRINTED = {"choice": "carry_out", "command": "true"}
-LOOK_GO, NOTE_GO, NOTED_AGAIN, FIRST_USE, DESIGN_GO, RUN_GO, TRUTH_STEP, READ_AGAIN = 3, 4, 5, 6, 7, 8, 11, 13
+LOOK_GO, NOTE_GO, NOTED_AGAIN, FIRST_USE, DESIGN_GO, RUN_GO, TRUTH_STEP, READ_AGAIN, CONNECT_GO = 3, 4, 5, 6, 7, 8, 11, 13, 14
 # Two things the task provides: one quoted from the statement, one seen in what the listing of go 3 printed.
 COUNTER = {
     "name": "line_counter",
@@ -171,6 +170,8 @@ RUN = {
     "choice": "run",
     "runs": [{"episode": NAME, "settle": "what share of the files hold the word", "for": "weighing", "given": {}}],
 }
+# The root connects the Episode it built to its measure after its run: the share that run brought counts from then on.
+CONNECT = {"choice": "connect", "episode": NAME, "measures": [MEASURE["name"]]}
 
 
 def _root_goes(saved: Path) -> list:
@@ -192,7 +193,7 @@ def _root_goes(saved: Path) -> list:
         ({"choice": "enter", "from_go": 11, "entries": [{"measure": MEASURE["name"], "value": 0.23}]}, 110.0),
         # 13: the listing of go 3 is no longer shown; its saved output is read again by a command.
         ({"choice": "carry_out", "command": f"grep -n 'txt' {saved / f'go_{LOOK_GO}_output.txt'}"}, 120.0),
-        (NOTHING_PRINTED, 130.0),  # 14
+        (CONNECT, 130.0),  # 14: the share the run of go 8 brought counts from here
         (NOTHING_PRINTED, TIME["amount"] + 100.0),  # 15: the seconds the task allows are spent, so the stop rule ends the root
     ]
 
@@ -234,50 +235,6 @@ MADE_UP_COMMANDS = [
 UNFIXED_READ = (FIXED / "messages" / "read_from_parent.py").read_text(encoding="utf-8").replace(
     "REQUIRED = ()", 'REQUIRED = ("settle", "for")'
 ).replace('ACCEPTS = {', 'ACCEPTS = {\n    "settle": "what to settle",\n    "for": "what the parent does with it",')
-# The folder the root has built reports each task score with what shows it, the command and the printed line that
-# holds the number: the example's task keeps those lines, its summary carries them, and its report gives them.
-SHOWN_BY = {
-    "task.py": [
-        (
-            """        outcome["counted"] = f"{held} of the {looked} files hold the word {summary['word']}"\n""",
-            """        outcome["counted"] = f"{held} of the {looked} files hold the word {summary['word']}"\n        outcome["counted_line"] = counted.group(0)\n""",
-        ),
-        (
-            """        outcome["share"] = float(share.group(1))\n""",
-            """        outcome["share"] = float(share.group(1))\n        outcome["share_line"] = share.group(0)\n""",
-        ),
-    ],
-    "messages/internal_summary.py": [
-        (
-            """            share = {"sheet": outcome["sheet"], "value": outcome.get("share"), "go": go}\n""",
-            """            share = {"sheet": outcome["sheet"], "value": outcome.get("share"), "go": go}\n"""
-            """            share.update({part: outcome.get(part) for part in ("command", "counted_line", "share_line")})\n""",
-        ),
-    ],
-    "messages/final_to_parent.py": [
-        (
-            """                {"measure": measure, "sheet": share["sheet"], "go": share["go"]},\n""",
-            """                {"measure": measure, "sheet": share["sheet"], "go": share["go"], "shown_by": {"command": share.get("command"), "line": share.get("counted_line")}},\n""",
-        ),
-        (
-            """                {"measure": measure, "value": share["value"], "go": share["go"]},\n""",
-            """                {"measure": measure, "value": share["value"], "go": share["go"], "shown_by": {"command": share.get("command"), "line": share.get("share_line")}},\n""",
-        ),
-    ],
-}
-
-
-def _reporting_what_shows_it(files: dict[str, str]) -> dict[str, str]:
-    """The example's files with each task score of its report given with what shows it."""
-
-    files = dict(files)
-    for file, changes in SHOWN_BY.items():
-        for old, new in changes:
-            assert files[file].count(old) == 1, (file, old)
-            files[file] = files[file].replace(old, new)
-    return files
-
-
 # What a grader says of a principle about the goal: it answers no, and says what is wrong.
 WRONG = "goal.py names no command whose output settles it"
 
@@ -288,7 +245,8 @@ TEXT_CHARS = settings_from({})["shown_text_chars"]
 
 def _check():
     message = {"settle": "s", "for": "f", "asked": [need["name"] for need in NEEDS], "given": {"needs": NEEDS}}
-    made_up = [{"sheet": SHARE, "share": 0.5, "counted": "1 of the 2 files hold the word", "lines_per_file": {"a.txt": MADE_UP}}]
+    shown = {"command": "python3 count.py", "line": ["files holding the word: 1 of 2", "share: 0.5"]}
+    made_up = [{"sheet": SHARE, "share": 0.5, "shown_by": shown, "counted": "1 of the 2 files hold the word", "lines_per_file": {"a.txt": MADE_UP}}]
     with loaded(FIXED) as folder:
         given = folder.parts["read_from_parent"].read_from_parent(copy.deepcopy(message))
         summary = folder.parts["internal_summary"].internal_summary
@@ -313,7 +271,8 @@ def _design_goes() -> list[dict]:
     """design_child's goes: a write for each file of the folder, read_from_parent with the fault; a check go; a write
     of read_from_parent as it is, whose version code gives one real go; then reads to its stop."""
 
-    files = _reporting_what_shows_it({path.relative_to(FIXED).as_posix(): path.read_text(encoding="utf-8") for path in sorted(FIXED.rglob("*.py"))})
+    # The example reports each task score with what shows it: the command and the lines it printed.
+    files = {path.relative_to(FIXED).as_posix(): path.read_text(encoding="utf-8") for path in sorted(FIXED.rglob("*.py"))}
     files["messages/read_from_parent.py"] = UNFIXED_READ
     writes = [{"choice": "write", "why": f"{file} is to be written", "file": file, "text": text} for file, text in files.items()]
     fixed = (FIXED / "messages" / "read_from_parent.py").read_text(encoding="utf-8")
@@ -715,23 +674,25 @@ def test_the_version_the_fix_saved_gets_one_real_go_of_its_own_whose_reading_rai
     every_go = whole.events("go", DESIGN_PATH)
     credits = {event["go"]: event for event in whole.events("credit", DESIGN_PATH)}
     # Only the version the fix saved is whole and can make a scripted go, and the go whose write saved it made its
-    # real go, given the least time, which the runner turns into exactly one go.
+    # real go, a run with no bound that its own stop rule ended.
     [tried] = [go for go in every_go if "commissioned" in go["outcome"]]
     assert tried["outcome"]["did"] == "write" and tried["outcome"]["file"] == "messages/read_from_parent.py"
     [commission] = [event for event in whole.events("commission", DESIGN_PATH) if event["go"] == tried["go"]]
-    assert commission["commission"][0]["seconds"] == REAL_GO_SECONDS
+    assert not {"seconds", "goes"} & set(commission["commission"][0])
     [entry] = tried["outcome"]["commissioned"]
     tried_path = f"{DESIGN_PATH}/{NAME}"
-    assert len(whole.events("go", tried_path)) == 1 and entry["ended_by"] == "time_given"
+    stops = whole.events("stop", tried_path)
+    assert "ended_by" not in entry and entry["taken"]["ended_by"] == "yield_stop" and stops[-1]["stop"]
+    assert len(whole.events("go", tried_path)) == len(stops) == entry["taken"]["goes"]
     # It was sent what the root's own code gives a run of it: the same pieces under "given", every need asked.
     sent, real = (whole.events("message", path)[0]["message"] for path in (tried_path, CHILD_PATH))
     assert sent["given"] == real["given"] and sent["asked"] == real["asked"]
     # What was kept of it is the tests' reading and the go as its designer is shown it, which holds the command it
     # really ran, never the record of its goes; its share is a column of the design's credit.
     taken = entry["taken"]
-    [ran] = [event["arguments"]["command"] for event in whole.events("tool_call", tried_path) if event["tool"] == "run_command"]
-    assert taken["goes"] == 1 and taken["levels"]["real"] is not None and '"calls"' not in json.dumps(taken)
-    assert ran[:60] in taken["shown"]
+    ran = [event["arguments"]["command"] for event in whole.events("tool_call", tried_path) if event["tool"] == "run_command"]
+    assert ran and taken["levels"]["real"] is not None and '"calls"' not in json.dumps(taken)
+    assert ran[-1][:60] in taken["shown"]
     assert credits[tried["go"]]["credit_after"] > credits[tried["go"]]["credit_before"]
     found = whole.events("report", DESIGN_PATH)[0]["report"]["found"]
     assert found["levels"]["real"] == taken["levels"]["real"]
@@ -797,9 +758,16 @@ def test_the_summary_puts_each_entry_in_its_ways_column_and_the_gap_once_both_ex
             asked_truth = outcomes[outcome["from_go"] - 1].get("truth") is not None
             assert outcome["way"] == (root_words.OBSERVED if asked_truth else root_words.CALCULATED)
             assert gained == {way: len(outcome["rows"]) if way == outcome["way"] else 0 for way in gained}
-        elif outcome.get("choice") == "run":
-            # A run brings the rows its report gave, each in the way the reader took it by.
-            taken = Counter(row["way"] for entry in outcome["commissioned"] for row in entry["taken"]["rows"])
+        elif outcome.get("choice") == "connect":
+            # Connecting brings the rows the Episode's runs gave for those measures, each in the way the reader took it by.
+            taken = Counter(
+                row["way"]
+                for earlier in outcomes[: go - 1]
+                for entry in earlier.get("commissioned", ())
+                if entry["child"] == outcome["episode"]
+                for row in entry["taken"]["rows"]
+                if row["measure"] in outcome["measures"]
+            )
             assert gained == {way: taken[way] for way in gained} and sum(gained.values()) == 1
         else:
             assert set(gained.values()) == {0}, go
@@ -880,10 +848,13 @@ def test_the_childs_sheet_row_reaches_the_roots_sheet_with_its_tests_certainty_a
     assert row["sheet"] == SHARE and row["test"] == "count_out_of" and row["value"] == SHARE["value"]
     assert {part: row[part] for part in stated} == stated and "graded_by" not in row
     assert row["way"] == root_words.CALCULATED and row["episode"] == NAME and row["truth"] is None
-    # It stands on the root's sheet as the latest calculated piece, with that certainty.
-    column = whole.summary(RUN_GO)["sheets"][MEASURE["name"]]["columns"][root_words.CALCULATED]
-    assert column["pieces"] == 1 and column["latest"]["test"] == "count_out_of"
-    assert column["latest"]["certainty"] == stated["certainty"]
+    # Until the root connects the Episode it is kept apart and moves no credit; from the connect on it stands among
+    # the rows, with that certainty.
+    assert whole.summary(RUN_GO)["not_connected"] == [row] and row not in whole.summary(RUN_GO)["rows"]
+    assert whole.summary(RUN_GO)["sheets"][MEASURE["name"]]["columns"][root_words.CALCULATED]["pieces"] == 0
+    [counted] = [each for each in whole.summary(CONNECT_GO)["rows"] if each["episode"] == NAME]
+    assert counted == row and counted["certainty"] == stated["certainty"]
+    assert whole.summary(CONNECT_GO)["not_connected"] == []
     # Read again from the record, the report gives the same row; with its sheet altered by hand it gives none.
     report = whole.events("report", CHILD_PATH)[0]["report"]
     goes = next(run for run in folder_runner.recorded_runs(whole.out / folder_runner.RECORD) if run.path == CHILD_PATH).goes

@@ -100,71 +100,6 @@ def _model_flow_ai_gateway(config, current_model=""):
                   base_url=AI_GATEWAY_BASE_URL, api_mode="chat_completions", clear_creds=False)
 
 
-def _model_flow_moa(config, current_model=""):
-    """Mixture of Agents virtual provider: pick a preset (list always shown, even with one entry),
-    persist it, print the breakdown. No credential step — presets reference configured providers."""
-    from openchia_cli.auth import _save_model_choice
-    from openchia_cli.moa_config import normalize_moa_config
-    moa = normalize_moa_config(config.get("moa") if isinstance(config, dict) else {})
-    presets = moa.get("presets") or {}
-    if not presets:
-        print("No MoA presets configured. Run `hermes moa configure <name>` first.")
-        return
-
-    names = list(presets.keys())
-    default_name = moa.get("default_preset") or names[0]
-    # Rows show the aggregator as the acting/billed model so the picker is informative before drilling in.
-    rows = []
-    for n in names:
-        agg = presets[n].get("aggregator") or {}
-        agg_label = f"{agg.get('provider')}:{agg.get('model')}" if agg else ""
-        ref_count = len(presets[n].get("reference_models") or [])
-        suffix = "  ← default" if n == default_name else ""
-        rows.append(f"{n}  (acting: {agg_label}, {ref_count} refs){suffix}")
-    default_idx = names.index(default_name) if default_name in names else 0
-
-    title = "Select a Mixture of Agents preset:"
-    idx = _curses_choice(title, rows, default_idx)
-    if idx is None:
-        _print_numbered(title, rows, default_idx)
-        raw = _ask(f"  Choice [1-{len(rows)}]: ", raw=True, cancel_msg="No change.")
-        if raw is None:
-            return
-        try:
-            idx = default_idx if not raw else max(0, min(len(rows) - 1, int(raw) - 1))
-        except ValueError:
-            print("No change.")
-            return
-    if idx < 0:
-        print("No change.")
-        return
-
-    selected_name = names[idx]
-    cfg, model = _load_config_model_section()
-    model["default"] = selected_name
-    model["provider"] = "moa"
-    # Virtual local provider: drop stale endpoint credentials AND base_url (which
-    # clear_model_endpoint_credentials intentionally leaves alone).
-    clear_model_endpoint_credentials(model, clear_api_mode=True)
-    model.pop("base_url", None)
-    _commit_model_config(cfg)
-    _save_model_choice(selected_name)
-
-    preset = presets[selected_name]
-    _say(
-        "",
-        f"Default model set to: {selected_name} (via Mixture of Agents)",
-        f"  Preset: {selected_name}",
-        "  Reference models (advise once per user turn):",
-    )
-    for i, slot in enumerate(preset.get("reference_models") or [], start=1):
-        print(f"    {i}. {slot.get('provider')}:{slot.get('model')}")
-    agg = preset.get("aggregator") or {}
-    print(
-        f"  Aggregator:  {agg.get('provider')}:{agg.get('model')}  (acting model — runs every step and carries almost all of the cost)"
-    )
-
-
 def _nous_login_args(args) -> argparse.Namespace:
     return argparse.Namespace(
         portal_url=getattr(args, "portal_url", None), inference_url=getattr(args, "inference_url", None),
@@ -191,12 +126,6 @@ def _nous_model_catalog(free_tier: bool, portal_url: str, model_ids: list, prici
     unavailable_message = ""
     _policy_allowed = nous_policy_allowed_ids()
     if free_tier:
-        try:
-            from openchia_cli.nous_account import format_nous_portal_entitlement_message, get_nous_portal_account_info
-            _account_info = get_nous_portal_account_info(force_fresh=True)
-            unavailable_message = format_nous_portal_entitlement_message(_account_info, capability="paid Nous models") or ""
-        except Exception:
-            unavailable_message = ""
         model_ids, pricing = union_with_portal_free_recommendations(model_ids, pricing, portal_url)
     else:
         model_ids, pricing = union_with_portal_paid_recommendations(model_ids, pricing, portal_url)
@@ -276,41 +205,18 @@ def _nous_persist_selection(selected: str, creds: dict) -> dict:
 def _model_flow_nous(config, current_model="", args=None):
     """Nous Portal provider: ensure logged in, then pick model."""
     from openchia_cli.auth import get_provider_auth_state, _prompt_model_selection, _login_nous, PROVIDER_REGISTRY
-    from openchia_cli.config import load_config
-    from openchia_cli.nous_subscription import prompt_enable_tool_gateway
     state = get_provider_auth_state("nous")
     if not state or not state.get("access_token"):
         _say("Not logged into Nous Portal. Starting login...", "")
 
-        def _login_then_offer_gateway(login_args, pconfig):
-            _login_nous(login_args, pconfig)
-            # Offer Tool Gateway enablement for paid subscribers
-            with contextlib.suppress(Exception):
-                prompt_enable_tool_gateway(load_config() or {})
-
         # login_nous already handles model selection + config update
-        _run_login(_login_then_offer_gateway, _nous_login_args(args), PROVIDER_REGISTRY["nous"])
+        _run_login(_login_nous, _nous_login_args(args), PROVIDER_REGISTRY["nous"])
         return
 
     # Already logged in — the curated list (agentic models users know from OpenRouter)
     # instead of the hundreds returned by the live /models endpoint.
     from openchia_cli.models import check_nous_free_tier, get_curated_nous_model_ids
     from openchia_cli.models_pricing import get_pricing_for_provider
-    from openchia_cli.model_switch_providers import _free_tier_nous_row
-    tier_row = _free_tier_nous_row({"name": "Nous Portal", "models": []})
-    if tier_row is None:
-        print("The Nous free tier is off for this install; sign in with `hermes auth upgrade` to use Nous models.")
-        return
-    if tier_row["models"]:
-        # Free-tier identity: the welcome host serves the single pinned model; no Portal catalog,
-        # pricing, or account lookups apply.
-        creds = _nous_verified_credentials()
-        if creds is None:
-            return
-        selected = tier_row["models"][0]
-        _nous_persist_selection(selected, creds)
-        print(f"Default model set to: {selected} (via {tier_row['name']})")
-        return
     model_ids = get_curated_nous_model_ids()
     if not model_ids:
         print("No curated models available for Nous Portal.")
@@ -342,10 +248,6 @@ def _model_flow_nous(config, current_model="", args=None):
         return
     model_ids, pricing, unavailable_models, unavailable_message, _policy_narrowed = catalog
 
-    from openchia_cli.nous_account import nous_policy_notice
-    _policy_notice = nous_policy_notice(removed=_policy_narrowed)
-    if _policy_notice:
-        print(_policy_notice)
     print(f'Showing {len(model_ids)} curated models — use "Enter custom model name" for others.')
 
     selected = _prompt_model_selection(
@@ -355,10 +257,8 @@ def _model_flow_nous(config, current_model="", args=None):
     if not selected:
         print("No change.")
         return
-    config = _nous_persist_selection(selected, creds)
+    _nous_persist_selection(selected, creds)
     print(f"Default model set to: {selected} (via Nous Portal)")
-    # Offer Tool Gateway enablement for paid subscribers
-    prompt_enable_tool_gateway(config)
 
 
 def _model_flow_openai_codex(config, current_model=""):

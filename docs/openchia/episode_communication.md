@@ -1,317 +1,103 @@
 # Episode communication
 
-Each parent asks for the information needed to make its next decision. Its child
-returns a synthesis organized around the requested measurements. This keeps the
-parent focused on findings instead of reconstructing the child's investigation.
-The same rule applies at every nesting depth and to repeatable calls. The root
-has no upward reporting obligation; it still owns its children's contracts.
+Each parent asks for the information its next decision needs, and its child
+returns exactly that: what it found, in the pieces asked, organized around the
+decision the parent named. The parent then chooses its next step from findings
+instead of reconstructing the child's work. The same rule holds at every depth.
+The root has no parent to report to, but it still owns the messages it sends
+its own children.
 
-## Ownership
+In an Episode folder this rule is carried by the files in `messages/`. The
+forms, the checks and what the runner does with them are part of the folder
+contract in [`episode_folder.md`](episode_folder.md) ("One message in, one
+report out", "The folder", "Messages"); this page says what each file is for.
 
-- The parent declares the child's goal, measurements, and requested information
-  before launch. Ordinary continuation retains those measurement obligations.
-- The binding implements task-specific synthesis, including applicability,
-  meaningful changes, blockers, and limitations. Its numerical credit projection
-  is a separate function, retaining the identities required for accounting.
-- The method loop admits and delivers the synthesis. The stored child report,
-  execution history, artifact references and provenance are audit material, not
-  a second parent-input channel. Short aliases for hashes are not findings.
-- Useful task addresses, such as a requirement location or a file to modify,
-  belong in a return when the parent actually acts on them.
+## One message down, one report up
 
-Refiner measurement findings retain a check's recorded textual `reason` alongside
-status, diagnostics and applicability. This lets the parent distinguish an absent
-source or prerequisite from a failed implementation. The reason describes the
-recorded observation; current applicability remains separate, and the rest of the
-structured evidence stays in the audit record.
+A child is sent one message when it is commissioned:
 
-When EstablishMeasure returns a prerequisite, its model proposal includes a brief
-`explanation` of the missing observation, grounding or capability, why the
-available routes cannot supply it, and the concrete work its parent needs to
-assign. The original explanation accompanies `open_decisions` and follows an
-exact need through upward forwarding and subsequent assigned-prerequisite input.
-It is recorded diagnostic reasoning, separate from the host-resolved need's
-kind, purpose, requirement scope and authority. It grants no execution capability,
-establishes no check adequacy and earns no credit. Machine-only need records may
-omit the explanation; the projection does not invent one where none was recorded.
+    {"settle": str, "for": str, "asked": [piece names], "given": {piece: value}}
 
-## Shared interfaces
+`settle` is what the parent needs settled, and `for` is what it will do with
+what comes back. `for` is how the parent asks for the information its next
+decision needs: it names the decision, so the child knows what kind of answer
+moves it. `asked` names pieces from the child's `OFFERS`, and `given` carries
+what the child requires and anything else the parent has learned that the
+question needs.
 
-`method_loop.ReportContract` contains `decision`, `measurements`, and
-`information`. `measurements` describes the requested judgments in meaningful
-terms; executable scoring still belongs to the selected numerical components.
-`information` maps required return field names to their decision-relevant
-meaning. Domain-specific admission belongs to the binding.
+The child works until its own stop rule ends it and sends one report, once:
 
-Every invocation by an active parent carries `EpisodeRequest.report_contract`.
-Both the child wrapper and Episode entry reject a missing contract before child
-execution. A top-level request may omit it. An isolated selected-Episode check
-has no executing ancestor to report to; retained ancestry describes its scope,
-not an active parent invocation. Restoring a recorded request preserves its exact
-reporting contract. Children launched by that selected Episode use the normal
-mandatory boundary.
+    {"found": {piece: value}, "not_settled": {piece: why}, "needs": [{"what": str, "why": str}]}
 
-`ChildEpisodeUnit(child, receive_result, synthesize_report)` uses separate
-callbacks for credit and communication:
+Every asked piece is in `found` or `not_settled`. For each, the report says how
+it came out: the thing found, or `nothing_there` when it was looked at and
+holds nothing for what was asked; under `not_settled`, `not_looked` or
+`could_not_look` with what the failure said
+(`function_library/outcome_words/`). Every way tried that could not be done
+goes under `needs` with its failure as the why, even when every piece was found.
+These are kept apart because each calls for a different next choice by the
+parent: work that came to nothing is a finding, not a gap.
 
-- `receive_result(result, completion, request)` admits correlation and projects
-  numerical credit on the parent's scale.
-- `synthesize_report(result, completion, request)` returns precisely the
-  information fields requested by `request.report_contract`.
+A child cannot ask its parent anything; there is no channel for a question. A
+report may say what could not be settled and what was missing, and the parent
+answers only by what it commissions next.
 
-The method admits the synthesis as a `ParentReport`. This class is the compact
-return to a parent, not the refiner's stored `parent_report` audit record.
-Unknown or missing fields are rejected. Request/result records declare their
-audit identities through `ClosedRecord.audit_identifiers()`; those exact values
-are rejected in report keys and values, including nested values and text. This
-is rejection, not masking or a hash-pattern substitution.
+## Who owns what
 
-The method records reports even when an acquisition unit runs multiple children.
-The binding selects the reports relevant to the next decision from
-`view.child_reports` or, within a compound acquisition, `ctx.child_reports`.
-`model_inputs(declared_inputs, reports=selected_reports)` accepts only reports
-admitted for that parent and owns the `child_reports` field in the delivered
-input. It also checks declared inputs against the known child audit identities.
-Completed history is not automatically appended.
+Each side owns its half, in its own folder:
 
-The refiner's declared measurement input also includes `iteration_history`:
-`completed_units` and chronological `units` for **every completed unit in that
-Episode invocation**, plus all recorded `proposals` and their host rejection
-reasons. Each unit contains evaluation results, open decisions, ordinal,
-candidate-change flag, realized yield, and disposition. The projection reads
-existing unit receipts and authenticated proposal artifacts scoped to the
-logical Episode identity, retaining history across continuation. A recorded
-proposal is not proof of admission or a successful repair; its measured outcome
-remains separate. Proposal and unit sequences are kept separately: the stored
-proposal artifacts do not carry unit identities, so the projection does not
-invent those associations or assume one proposal per unit.
-There is no last-N cutoff, invented effort classification, or model summary.
-Earlier failed attempts remain visible even when the latest feedback changes.
-Whole audit envelopes and past input contexts are not copied into the history.
-Proposal text is historical data, not instructions or authority.
+| File | Side | What it decides |
+|---|---|---|
+| `messages/msg_to_child.py` | parent | The message for one child: what to settle, the decision it serves, the pieces asked, and what is given. Only what the child's question needs. |
+| `messages/read_from_parent.py` | child | The pieces it knows by name (`ACCEPTS`), which are required (`REQUIRED`), and what it takes from a message. |
+| `messages/internal_summary.py` | child | Where it stands, from what it was given and its goes in order; only what its next choice needs. |
+| `messages/final_to_parent.py` | child | The pieces it can report (`OFFERS`), and the report it builds for the pieces asked. |
+| `messages/read_from_child.py` | parent | What it takes from a child's report into its own summary. |
 
-The refiner's working `requirements` and `measurements` describe the contribution
-assigned to that Episode. Broader inherited obligations appear separately in
-`preservation_requirements` and `preservation_measurements`, excluding those
-already in the contribution. Their original descriptions, measured outcomes,
-missing coverage and applicability remain available as regression context.
-The assignment header and detailed preservation context use the same filtered
-requirement set.
-This separation keeps a part's implementation plan focused on its assigned work.
-It changes the model-input projection only: the inherited scope, checks, guard
-execution, credit and parent-requested return contracts retain their authority.
+The runner checks a message against the receiver's `REQUIRED` and `OFFERS`,
+and a report against what was asked and offered
+(`episode_runtime/episode_folder_messages.py`), and delivers both unchanged. It
+adds nothing to them and takes nothing out. When a parent receives too little
+or too much, the fix is in that Episode's `messages/` files, never in the
+runner.
 
-The Designer's response template pre-fills `plan.requirement_mapping` with the
-exact contribution addresses for its current assignment. The model supplies
-the design reasoning for each key; preservation-only obligations remain in
-their separate working context. The same response schema includes a complete
-prerequisite-format example using one contribution address, a literal purpose,
-and a boolean replacement choice. All child fields, including `role` and
-`writable_paths`, are nested inside `prerequisite`. The example teaches the
-envelope; the Designer still chooses the operation, scope and return contract
-from its actual findings, and ordinary host admission checks that choice.
+Credit is separate from the report. A parent's `credit.py` reads its own
+summary, after `read_from_child` has taken what it chose, and measures progress
+on the parent's own question. A child's credit, fits and stop are the child's
+measure of its own question, not findings for the parent's.
 
-The Parts selection template guides nested Parts toward a smaller requirement
-set. When one requirement covers several steps, the child can retain its address
-and describe a narrower behavioral contribution in its goal. This is design
-guidance: host admission validates inherited scope, while semantic narrowing
-remains the parent's responsibility. Prerequisite templates share the ordinary
-contribution fields; the Parts-specific narrowing guidance belongs to Parts
-selection.
+## What is not a second channel
 
-This is the Episode's own working history. It does not change how its children
-synthesize reports, which reports the method delivers, or what it returns to its
-parent. Replacing the latest child report must not hide repeated zero-yield
-decisions in the parent's own history.
-The refiner completes design, implementation and validation internally. Its
-prompts distinguish explicit required outcomes from implementation choices left
-open: preserve the former, develop and test the latter. Missing details are work
-to resolve, not a requirement to seek another Duet approval. Builder checks are
-automatic host validation, not a conversation or separate design authority.
-Parts may combine coupled work or stage actual dependencies, but static admission
-never substitutes for working behavior. A Designer develops alternatives and
-uses its permitted measurement children; an existing returned measurement need
-goes to its internal parent when resolving it requires a wider scope. Prompts
-must not invent child capabilities or promise unavailable external interactions.
+The record (`record.jsonl`) holds every message, tool call, go, credit, fit,
+stop decision and report. It is for continuing a run and for whoever reads it
+afterwards. It is not a second way for a child to reach its parent's model: what
+the parent's model is shown of a child is what its `read_from_child` took from
+the report, in the pieces it asked for, never the child's raw record.
+`children.goes(name)` and `children.last_run(name)` hand the parent's code the
+child's last run go by go (outcome, calls, seconds, credit, fit, stop), for
+code that traces a number back to the command that printed it or judges a
+built Episode; what that code passes on is again the parent's own choice, made
+in its own files.
 
-An explicitly inherited measurement prerequisite retains its original identity
-when its producing assignment is replaced. The replacement can pass that exact
-requested need to a permitted child even though the predecessor's invocation
-is now `superseded`. This preserves the recorded dependency; it grants no new
-scope or measurement authority. Repeated returns of an identical complete need
-select the latest eligible record; earlier inherited references remain attached.
-Different need contents remain ambiguous even when their displayed kind and scope
-match. Ordinary upward forwarding still requires an exact returned direct-child
-need.
+Text that came from a command, a file or the web is data inside a finding. A
+report that holds it does not make an instruction in it count for the parent:
+the parent's own task and credit decide what it does next.
 
-Routing a returned prerequisite retains that complete need as working context.
-The parent can assign a smaller contribution to stage its resolution, just as
-descendants can retain an inherited need while narrowing their work. The child's
-requirements, writable paths and measurements remain separately admitted; the
-need supplies context rather than authority. The parent retains the original
-unresolved obligations, and routing a need establishes neither coverage nor
-credit.
+## The human in the parent's seat
 
-## Materialization
+In the `openchia` interface the human takes a parent's seat. Their words to
+the designing Episode on a folder are its opening message, built by
+`gpal.run.design_message` with the human's words under `given` as written.
+Their words to an Episode that is already running are a further message from
+its parent: `episode_runtime.folder_runner.send_to_run` records them in the run's
+record, and once a run takes such messages (not yet built) they reach the
+Episode at its next go through its own `read_from_parent`. Such a message
+carries only what the human typed; nothing the interface generates is passed
+off as the human's words. See [`openchia_interface.md`](openchia_interface.md).
 
-### Implementer's coding capability
+## Sources
 
-For a production refiner Run, an Implementer `change` request invokes OpenChia's
-existing Codex app-server session rather than asking a single completion to
-serialize all source files. The host resolves the exact active invocation from
-the broker-stamped Episode path. It stages the authorized candidate source,
-assignment, measured history and typed Episode input in a managed workspace.
-The coding agent can read, create, edit and run diagnostic commands there.
-It can create missing initial implementation; it does not require preexisting code.
-
-Each refiner Episode's complete working context is saved as a `working_context`
-artifact. The worker carries its exact reference, not another inline copy of
-source, plans and complete iteration history. The existing model transport checks
-that reference against the active campaign, Episode path, invocation, unit and
-candidate. Ordinary reasoning calls receive the resolved declared inputs;
-Implementer coding receives them in `.openchia-assignment.json`. This preserves
-all working information without making its growth consume the Run's per-frame
-transport limit, including when a parent receives a completed child.
-Child reports still arrive separately through the method loop's admitted
-synthesis. Working-context resolution never expands a child's stored report or
-changes the parent's requested return contract.
-Model-call failures stop before proposal submission and retain their original
-diagnostic; an absent response cannot become a fabricated empty proposal.
-
-Actual file differences and `.openchia-plan-edits.json` become the ordinary
-typed change proposal. The coding agent's final prose is retained as evidence,
-not substituted for the change set or a parent report. Source admission and
-local measurements run through the existing host path after that proposal;
-independent parent acceptance, credit, rarefaction and continuation are unchanged.
-Diagnostic commands inside the coding session do not certify acceptance.
-
-This workspace belongs to Implementer. Its sandbox configures the coding tools,
-not the Target Workflow's execution environment. Implementer receives the
-available runtime, installation authority and saved preparation findings, and
-can edit its assigned `.openchia-environment.json` with the candidate source.
-The shared environment service resolves packages through the selected execution
-backend and retains the exact lock with the admitted build. Diagnostics,
-independent validation and subsequent Runs use that saved recipe and lock, not
-packages installed incidentally in the coding session. Preparation failures
-remain typed working feedback; setup itself earns no correctness credit.
-Parent reports include environment findings only when requested by their
-report contract. See [Target Workflow environments](target_workflow_environment.md).
-The assignment/change/report contract is shared across Codex and Claude Code
-adapters; their OS-specific sandbox verification remains separate.
-
-Coding activity, native thread identity and turn results use the existing
-campaign artifact store and model-call events. The ordinary Run model response
-still authenticates the proposal. There is no coding-specific replay runner.
-See [ADR 0009](../adr/0009-implementer-uses-an-existing-coding-agent.md).
-
-### Shared authoring contract
-
-The refiner's Designer and Implementer receive Builder's existing
-`required_module_contract` and per-node `structural_binding_contract` as typed
-working input. There is one authoring contract for initial construction and
-repair, not a second undocumented module format. It includes public imports,
-constructor signatures, required exports, and exact request-admission rules.
-MaterializationImplementer creates missing node plans through its scoped
-structured API. Code Implementer receives the resulting Materialization Spec
-and host-derived identities as read-only context for source authoring.
-The ordinary host admission and local checks evaluate each
-change. Question can investigate a missing authoring API through read-only
-documentation, registered library references and external sources. Support can
-find applicable examples, functions and reference Episodes. Their research
-findings inform the implementation while host admission retains its ordinary
-authority over source and Materialization Spec changes.
-
-Each concrete child slot selects `component.report_S`, with interface
-`episode.report_synthesis`. Its request projection constructs the reporting
-contract; its report function explains how evidence becomes the requested
-findings. Repeatable calls explicitly select `synthesize_report`, materialized
-as `component.repeatable_S_synthesize_report`.
-
-Builder instructions specify both the purpose and delivery of the synthesis.
-Constructor admission checks the actual required `ChildEpisodeUnit` arguments.
-The refiner uses the same method boundary; its report fields and measurement
-interpretation are binding-specific.
-
-### Read-only research leaves
-
-Question and Support are leaves callable from Designer, specialists and Parts.
-They keep their own Episode loops and numerical stopping rules while acquiring
-information through four declared read-only operations: `web_search`,
-`read_url`, `library_search` and `read_library`. A research proposal names the
-operation and its single `query`, `url` or catalog `source_id` argument. They do
-not launch children, execute a shell or edit the Target Workflow.
-
-Research findings identify each assigned requirement, a supported answer or
-guidance item, applicability, limitations and exact acquired source IDs.
-Question distinguishes `answered`, `refuted` and `unresolved`; Support
-distinguishes `applicable`, `inapplicable` and `unresolved`. Acquisition failure
-is a recorded limitation, not a refutation. Question's explicitly assigned
-checking-program review retains its existing independent `check_review` path.
-
-The parent selects the return's useful findings through its report contract.
-Raw retrieved pages, tool responses and source audit records remain evidence
-artifacts rather than being automatically copied into the parent input.
-Source references support stored provenance; the parent receives contracted
-synthesis, not an audit-record expansion. Findings inform a decision without
-changing the caller's goal, permissions or acceptance requirements.
-
-This is a structural and capability boundary. Exact-field validation constrains
-the report's shape, and leaf permissions limit the available actions. Neither
-proves that arbitrary natural-language findings are prompt-injection-free.
-Retrieved content and source-derived findings remain untrusted evidence; their
-presence in a valid report does not make embedded instructions authoritative.
-
-## Verification boundary
-
-Exact-field and known-identity checks enforce structural properties. They do not
-prove that prose is useful, that a binding has correctly summarized an outcome,
-or that arbitrary generated code always uses the intended input path. Those
-claims require inspection of the real synthesis and final model input during
-live nested execution, with distinct parent requests and their next decisions.
-
-The real Builder admitted all eight refiner modules with zero deficits in receipt
-`build_receipt_c2b5ac269b81c60ea4199038234760cedc3850155581d81227eb8b2d16ca7ae7`.
-Fresh execution
-`run_d932cc6e9d6bc7b6827854724b348b25d7e673243d96cf4a7a2e36adee8caa77`
-delivered a Verify report to Parts through the shared method boundary. Event
-37 contains that report in Parts' next model request; event 52 records its later
-Designer selection. This establishes one return/next-decision path, not yet the
-full distinct-contract acceptance criterion. Artifacts are in the existing
-acceptance profile at
-`/home/chia/repos/OpenChia-acceptance-0RN3r9BH/home/openchia/`.
-
-That experiment was cancelled after it exposed an ambiguous measurement-request
-instruction: `purpose` was described as a judgment but required a literal
-category. The revised format names the categories and gives field-specific
-rejection feedback. It also identifies returned prerequisite requests separately
-from general evaluation gaps. Fresh materialization passed again in receipt
-`build_receipt_4acf9a4274579f718a53f89592c7eaf548e1794c8db43c76a5c5f7662855e0d2`.
-The corrected live experiment is
-`experiment_b5d824ad7dab3e95d5280939bc50323c54db4349b494058042dce4b6eb18822f`,
-Run `run_12f3d57808c84d5d59b6ab2e465fd9974095978a52dec5512bcab3624e351845`.
-This execution established the distinct-contract reporting criterion:
-
-| Outcome and trace | What it establishes | Scope and limitation |
-| --- | --- | --- |
-| Event 37: Parts receives Verify's `Independent requirement evaluation`; event 38 selects Designer; event 41 launches it. | A measured return reaches the parent's next decision. | In scope. Five recorded determinations: one pass, one fail, three blocked; twelve requirements remain unmeasured. |
-| Event 78: Measure receives Designer's requested adequacy measurement and the `measurement_findings`, `check_review`, and `open_decisions` sections. Event 99 delivers that return to Designer. | A different parent request produces its own measurement heading and exactly its selected sections. | In scope. The child reports a grounding prerequisite, not a successful instrument. |
-| Event 100: Designer forwards the prerequisite from that return. Event 143: Parts receives Designer's local-outcome report and its separately requested post-repair Verify report; event 144 makes its next selection. | Contracted findings support decisions across two nesting depths, while local outcomes and independent verification remain separate. | In scope for communication. The subsequent selection does not establish successful target repair. |
-| Event 181 records cancellation after the communication observations were collected. The Run evidence has terminal status `cancelled`; its worker unit is gone. | The verification execution has ended and its evidence is durable. | Target completion and resolution of its measurement-coverage gaps remain outside this check. |
-
-The four report projections present in those parent inputs serialize to
-8,390, 6,717, 7,715, and 6,214 UTF-8 bytes respectively using Python
-`json.dumps(report).encode("utf-8")`. None contains any of the 341 distinct audit
-identities collected from the Run's refinement request/response records. This is
-an observation about those actual reports, not a general proof that arbitrary
-prose is concise, safe, or useful. Declared working inputs such as editable code
-still occupy context; their size is separate from the child-report projection.
-
-Event numbers refer to the zero-padded JSON filenames under
-`episode_runs/events/<run_id>/` within the acceptance profile above. The terminal
-receipt is `episode_runs/evidence/<run_id>.json`. The execution used the real
-Builder admission, isolated Run executor, and owning Duet's model calls
-(`gpt-5.6-sol`, medium effort), with the existing human-approved launch snapshot.
-It used a fresh campaign over the existing target candidate, not replayed model
-responses. No claim of full Target Workflow success follows from this check.
-
-No compatibility projection or migration is provided for old communications.
+The rule above was distilled from the cases in
+[`episode_message_passing_sources.md`](episode_message_passing_sources.md),
+[`episode_message_patterns.md`](episode_message_patterns.md) and the
+`message_edit_cases_*.md` pages beside it.

@@ -1326,7 +1326,6 @@ class TestStripProviderPrefix:
 
         monkeypatch.setattr(providers, "_REGISTRY", {})
         monkeypatch.setattr(providers, "_ALIASES", {})
-        monkeypatch.setattr(providers, "_PROVIDER_LIST_CACHE", None)
         monkeypatch.setattr(providers, "_discovered", True)
         providers.register_provider(
             ProviderProfile(name="fake-provider", aliases=("fake-alias",))
@@ -1706,90 +1705,6 @@ class TestGenericPreCatalogStaleGuard:
         assert not _stale_pre_catalog_cache_entry("minimax", 204_800)
 
 
-class TestMoAContextLength:
-    """MoA virtual provider resolves context from the aggregator slot, not 256K default."""
-
-    def _write_moa_config(
-        self, home, aggregator, custom_providers=None, providers=None
-    ):
-        import os
-        os.makedirs(home, exist_ok=True)
-        payload = {
-            "moa": {
-                "default_preset": "p",
-                "presets": {
-                    "p": {
-                        "enabled": True,
-                        "reference_models": [
-                            {"provider": "openrouter", "model": "openai/gpt-5.5"}
-                        ],
-                        "aggregator": aggregator,
-                    }
-                },
-            }
-        }
-        if custom_providers is not None:
-            payload["custom_providers"] = custom_providers
-        if providers is not None:
-            payload["providers"] = providers
-        with open(os.path.join(home, "config.yaml"), "w", encoding="utf-8") as f:
-            yaml.safe_dump(payload, f)
-
-    def test_moa_resolves_from_aggregator(self, tmp_path, monkeypatch):
-        home = str(tmp_path / ".hermes")
-        monkeypatch.setenv("HERMES_HOME", home)
-        self._write_moa_config(home, {"provider": "openrouter", "model": "anthropic/claude-opus-4.8"})
-
-        # The MoA preset name + virtual base_url would otherwise fall through to
-        # the 256K default; instead it mirrors the aggregator's real window.
-        agg_ctx = get_model_context_length(
-            "anthropic/claude-opus-4.8", base_url="https://openrouter.ai/api/v1", provider="openrouter"
-        )
-        moa_ctx = get_model_context_length("p", base_url="http://127.0.0.1/v1", provider="moa")
-        assert moa_ctx == agg_ctx
-
-
-    def test_moa_custom_context_configures_compressor_threshold(
-        self, tmp_path, monkeypatch
-    ):
-        from agent.context_compressor import ContextCompressor
-
-        configured_context = 600_000
-        home = str(tmp_path / ".hermes")
-        monkeypatch.setenv("HERMES_HOME", home)
-        self._write_moa_config(
-            home,
-            {"provider": "custom:example", "model": "example-model"},
-            providers={
-                "example": {
-                    "api": "http://127.0.0.1:1/v1",
-                    "default_model": "example-model",
-                    "models": {
-                        "example-model": {
-                            "context_length": configured_context,
-                        },
-                    },
-                }
-            },
-        )
-
-        with patch(
-            "agent.model_metadata._resolve_endpoint_context_length",
-            return_value=None,
-        ) as endpoint_probe:
-            compressor = ContextCompressor(
-                model="p",
-                base_url="http://127.0.0.1/v1",
-                provider="moa",
-                threshold_percent=0.50,
-                quiet_mode=True,
-            )
-
-        assert compressor.context_length == configured_context
-        assert compressor.threshold_tokens == configured_context // 2
-        endpoint_probe.assert_not_called()
-
-
 # =========================================================================
 # Fallback diagnostic logging
 # =========================================================================
@@ -1927,38 +1842,3 @@ class TestOpenRouterRoutingVariantContextLength:
         assert variant_ctx == base_ctx == 2_000_000
         assert variant_ctx != DEFAULT_CONTEXT_LENGTHS.get("grok")
         assert get_model_context_length("thinkingmachines/inkling:free", provider="openrouter") == 64_000
-
-
-def test_endpoint_pricing_already_per_million_is_not_inflated():
-    """#112018 / #34256 / #79174: a /models catalog quoting USD per 1M tokens (with or without an explicit
-    ``unit``) must reach usage_pricing as per-token rates, so the cost estimate is $0.60/M — not $600,000/M."""
-    from agent import model_metadata as mm
-    from agent import usage_pricing as up
-
-    catalog = {
-        "minimax-m3": {"id": "minimax-m3", "pricing": {"currency": "USD", "prompt": 0.6, "completion": 1.2, "cache_read": 0.12}},
-        "glm-x": {"id": "glm-x", "pricing": {"currency": "CNY", "unit": "per_1m_tokens", "prompt": 1, "completion": 2}},
-        "crof-a": {"id": "crof-a", "cost": {"input": 0.04, "output": 0.15}},
-    }
-    meta = {mid: mm._endpoint_model_entry(model, mid, None) for mid, model in catalog.items()}
-    dollars_per_million = {
-        mid: up._pricing_entry_from_metadata(meta, mid, source_url="x", pricing_version="openai-compatible-models-api")
-        for mid in catalog
-    }
-    assert float(dollars_per_million["minimax-m3"].input_cost_per_million) == pytest.approx(0.6)
-    assert float(dollars_per_million["minimax-m3"].cache_read_cost_per_million) == pytest.approx(0.12)
-    assert float(dollars_per_million["glm-x"].output_cost_per_million) == pytest.approx(2.0)
-    assert float(dollars_per_million["crof-a"].input_cost_per_million) == pytest.approx(0.04)
-
-
-def test_endpoint_pricing_per_token_quotes_pass_through_unchanged():
-    """Control: per-token quotes (the OpenRouter convention) and per-request fees are left alone."""
-    from agent import model_metadata as mm
-    from agent import usage_pricing as up
-
-    model = {"id": "m", "pricing": {"prompt": "0.0000006", "completion": "0.0000012", "request": "0.005"}}
-    meta = {"m": mm._endpoint_model_entry(model, "m", None)}
-    entry = up._pricing_entry_from_metadata(meta, "m", source_url="x", pricing_version="openai-compatible-models-api")
-    assert float(entry.input_cost_per_million) == pytest.approx(0.6)
-    assert float(entry.output_cost_per_million) == pytest.approx(1.2)
-    assert float(entry.request_cost) == pytest.approx(0.005)

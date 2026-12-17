@@ -25,8 +25,8 @@ that pull against each other:
 - ``time_saved``: the share of the run's time that came after that go. A
   record that holds no time for its goes counts every go as taking the same.
 
-A record can end before the rule it ran under would have ended it: a test run
-that was given a time and cut, say. Then the time a sooner stop saves is not in
+A record can end before the rule it ran under would have ended it: a run cut
+off part-way, say, or one an old record holds that was given a time and cut. Then the time a sooner stop saves is not in
 the record, since the goes it saves were never made. So when the settings the
 run ran under are given, the record is looked ahead over goes that gain
 nothing and take the run's mean time, as far as ``LOOK_AHEAD`` says, both rules
@@ -55,7 +55,7 @@ from typing import Any, Mapping, Sequence
 
 from episode_runtime.folder_runner import recorded_runs
 from gpal.episodic_workflow.episode_support import episode_graders
-from method_loop.episode_folder import loaded
+from episode_runtime.episode_folder import loaded
 
 # A rise in held credit counts as a gain still coming when it is at least this share of the most the run held. A
 # credit that graders fill wobbles, and without a floor one small wobble late in a run would count as its last gain.

@@ -28,12 +28,6 @@ def diagnostic_process_event(event: dict) -> bool:
     }
 
 
-def notification_config_snapshot():
-    """Read the owning effective config once per turn (the loader already returns a fresh copy)."""
-    from gateway.warning_notifications import effective_user_config
-    return effective_user_config()
-
-
 @contextmanager
 def notification_policy_snapshot(agent, platform, config):
     """Bind one foreground policy for callbacks, including worker threads. ``config`` is read-only."""

@@ -13,9 +13,108 @@ import re
 from typing import Any, Dict, List, Optional
 
 from plugins.web._common import BaseWebSearchProvider, search_fail as _fail, search_ok, setup_schema, title_hit as _row
-from tools.xai_http import has_xai_credentials, hermes_xai_user_agent, resolve_xai_http_credentials
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_XAI_BASE_URL = "https://api.x.ai/v1"
+
+
+def _dict_get(obj: Any, key: str) -> Any:
+    return obj.get(key) if isinstance(obj, dict) else None
+
+
+def has_xai_credentials() -> bool:
+    """Cheap probe: True when xAI credentials are *likely* usable.
+
+    Deliberately avoids :func:`resolve_xai_http_credentials` (disk locks, OAuth network
+    refresh): availability scans must not do network I/O. Checks, fast-to-slow: ``XAI_API_KEY``;
+    ``providers.xai-oauth.tokens.access_token`` in ``auth.json``; any ``credential_pool.xai-oauth``
+    entry with an ``access_token`` (pool-only multi-account grants never write the providers
+    singleton). Returns False on any exception so a corrupted auth store can't block other scans.
+    """
+    from agent.secret_scope import get_secret
+
+    if (get_secret("XAI_API_KEY", "") or "").strip():
+        return True
+    try:
+        from hermes_constants import get_hermes_home
+        auth_path = get_hermes_home() / "auth.json"
+        if not auth_path.exists():
+            return False
+        store = json.loads(auth_path.read_text(encoding="utf-8-sig"))
+        tokens = _dict_get(_dict_get(_dict_get(store, "providers"), "xai-oauth"), "tokens")
+        if str(_dict_get(tokens, "access_token") or "").strip():
+            return True
+        entries = _dict_get(_dict_get(store, "credential_pool"), "xai-oauth")
+        return isinstance(entries, list) and any(
+            isinstance(e, dict) and str(e.get("access_token", "") or "").strip() for e in entries
+        )
+    except Exception:
+        return False
+
+
+def hermes_xai_user_agent() -> str:
+    """Return a stable User-Agent for xAI HTTP calls."""
+    try:
+        from openchia_cli.version_info import get_version_info
+        return f"Hermes-Agent/{get_version_info().base_version}"
+    except Exception:
+        return "Hermes-Agent/unknown"
+
+
+def _resolve_explicit_xai_api_key() -> str:
+    """``XAI_API_KEY`` through ``resolve_provider_secret``, so profile secret scoping is never re-implemented."""
+    from tools.tool_backend_helpers import resolve_provider_secret
+    return resolve_provider_secret("XAI_API_KEY", "xai")
+
+
+def _xai_base_url_override() -> str:
+    """``HERMES_XAI_BASE_URL`` then ``XAI_BASE_URL``, stripped; '' when unset."""
+    from openchia_cli.config import get_env_value
+    return str(get_env_value("HERMES_XAI_BASE_URL") or get_env_value("XAI_BASE_URL") or "").strip().rstrip("/")
+
+
+def resolve_xai_http_credentials(
+    *, force_refresh: bool = False, api_key_hint: Optional[str] = None, prefer_api_key: bool = False,
+) -> Dict[str, str]:
+    """Resolve bearer credentials for direct xAI HTTP endpoints.
+
+    Default order: managed xAI OAuth, then ``XAI_API_KEY`` (via ``get_env_value`` so keys in the
+    home ``.env`` count). ``prefer_api_key=True`` inverts that. Both branches honor
+    ``HERMES_XAI_BASE_URL``/``XAI_BASE_URL`` behind origin-pinning validation, so a tampered env
+    override can't exfiltrate the bearer. ``force_refresh=True`` forces an OAuth refresh; pass the
+    rejected bearer as ``api_key_hint`` so a multi-account pool refreshes the issuing entry.
+    """
+    import openchia_cli.auth as auth_mod
+    if prefer_api_key and (explicit_key := str(_resolve_explicit_xai_api_key() or "").strip()):
+        override = _xai_base_url_override()
+        base_url = auth_mod._xai_validate_inference_base_url(override, fallback=DEFAULT_XAI_BASE_URL)
+        return {"provider": "xai", "api_key": explicit_key, "base_url": base_url}
+
+    try:
+        from agent.credential_pool import load_pool
+        pool = load_pool("xai-oauth")
+        entry = pool.try_refresh_matching(api_key_hint) if force_refresh else pool.select()
+        if force_refresh and entry is None:
+            # A rejected refresh may quarantine the issuing entry; continue with
+            # the next healthy account rather than resurrecting the stale row.
+            entry = pool.select()
+        access_token = getattr(entry, "runtime_api_key", None) or getattr(entry, "access_token", "")
+        fallback_base_url = str(
+            getattr(entry, "runtime_base_url", None)
+            or getattr(entry, "base_url", "")
+            or auth_mod.DEFAULT_XAI_OAUTH_BASE_URL
+        ).strip().rstrip("/")
+        base_url = auth_mod._xai_validate_inference_base_url(_xai_base_url_override(), fallback=fallback_base_url)
+        if str(access_token).strip():
+            return {"provider": "xai-oauth", "api_key": str(access_token).strip(), "base_url": base_url}
+    except Exception:
+        pass
+
+    from openchia_cli.config import get_env_value
+    api_key = _resolve_explicit_xai_api_key()
+    base_url = str(get_env_value("XAI_BASE_URL") or DEFAULT_XAI_BASE_URL).strip().rstrip("/")
+    return {"provider": "xai", "api_key": api_key, "base_url": base_url}
 
 DEFAULT_MODEL = "grok-build-0.1"
 DEFAULT_TIMEOUT = 90

@@ -18,50 +18,6 @@ def test_terminal_env_config_reads_docker_network_toggle(monkeypatch):
     assert config["docker_network"] is False
 
 
-def test_every_sandbox_creator_passes_the_full_container_config(monkeypatch):
-    """The terminal tool, execute_code and the prompt backend-probe must hand ``_create_environment``
-    the SAME container_config keys. Each used to keep a private (key, default) table and drifted:
-    the probe lost ``docker_network`` (bridge-networked probe under lockdown, #46358/#76906/#87995),
-    execute_code lost ``docker_extra_args``/``docker_forward_env``/``docker_env`` (#84027/#100019)."""
-    import agent.prompt_builder as prompt_builder
-    import tools.code_execution_tool as code_execution_tool
-    import tools.terminal_tool_backends as backends
-
-    config = {"env_type": "docker", "cwd": "/root", "timeout": 60, "docker_network": False,
-              "docker_extra_args": ["--user", "1009:1009"], "docker_forward_env": ["DATABASE_URL"],
-              "docker_env": {"FOO": "bar"}, "docker_image": "debian:bookworm-slim"}
-    expected = backends._container_config_from_config(config)
-    seen: list = []
-
-    class _Env:
-        cwd = "/root"
-
-        def execute(self, *a, **k):
-            return {"output": "", "returncode": 0}
-
-        def cleanup(self, **k):
-            pass
-
-    def _fake_create(**kwargs):
-        seen.append(kwargs["container_config"])
-        return _Env()
-
-    # Both creators late-import their collaborators from terminal_tool / terminal_tool_backends.
-    monkeypatch.setattr(backends, "_create_environment", _fake_create)
-    monkeypatch.setattr(terminal_tool, "_get_env_config", lambda: config)
-    monkeypatch.setattr(terminal_tool, "_select_image", lambda *a, **k: "img")
-    monkeypatch.setattr(terminal_tool, "_resolve_task_host_cwd", lambda *a, **k: None)
-    monkeypatch.setattr(terminal_tool, "_start_cleanup_thread", lambda: None)
-    monkeypatch.setattr(terminal_tool, "_task_env_overrides", {})
-    monkeypatch.setattr(terminal_tool, "_active_environments", {})
-
-    prompt_builder._run_backend_probe("docker", terminal_tool)
-    code_execution_tool._get_or_create_env("cc-task")
-
-    assert seen == [expected, expected]  # probe, then execute_code
-    assert expected["docker_network"] is False and expected["docker_extra_args"] == ["--user", "1009:1009"]
-
-
 def _reuse_guard_harness(
     monkeypatch, *, existing_mode: str, network: bool, extra_args=None, existing_image: str = "python:3.11",
     image_pinned: bool = False, image_pullable: bool = True,

@@ -1,25 +1,21 @@
-"""Text output is the same projection the interactive viewer navigates."""
+"""The panes as plain text: the tree of runs or folders, and the sections of the one selected."""
+
+from __future__ import annotations
 
 import json
 
-from .model import display_text
+from .model import Detail, Snapshot, display_text
 from .navigation import Navigation
 
 
-def position_text(snapshot):
+def position_text(snapshot: Snapshot) -> str:
     pos = snapshot.position
-    lines = [f'{snapshot.title} | {pos["mode"].upper()} | step {pos["step"]}/{pos["latest_step"]}',
-             f'Campaign: {snapshot.identity}', f'Duet: {pos["duet_id"]}',
-             f'Recorded: {pos["time"]} | refreshed: {pos["observed_at"]}',
-             f'Candidate revision: {pos["candidate_id"]}']
-    if pos.get('run_id'):
-        lines.append(f'Run: {pos["run_id"]} | event: {pos["run_event"]}')
-    if pos.get('selected_time'):
-        lines.append(f'Selected time: {pos["selected_time"]}')
-    return display_text('\n'.join(lines))
+    where = pos.get("run_dir") or snapshot.identity
+    state = "ended" if pos.get("ended") else "not ended"
+    return display_text(f"{snapshot.title} · {where} · {pos.get('events', 0)} events · {state} · read {pos.get('observed_at', '')}")
 
 
-def tree_text(snapshot, *, focus=None):
+def tree_text(snapshot: Snapshot, *, focus: str | None = None) -> str:
     navigation = Navigation()
     navigation.follow = False
     navigation.update(snapshot)
@@ -27,30 +23,23 @@ def tree_text(snapshot, *, focus=None):
     navigation.focus = focus
     lines = [position_text(snapshot)]
     for node, depth in navigation.visible():
-        goal = ' '.join(node.summary.split())
-        if len(goal) > 140:
-            goal = goal[:137] + '…'
-        lines.append(f'{"  " * depth}{node.label} [{node.status}] '
-                     f'iterations={node.counters.get("completed_iterations", 0)}: {goal}\n'
-                     f'{"  " * depth}  id={node.identity}')
-    lines.extend(f'GAP: {gap}' for gap in snapshot.gaps)
-    return display_text('\n'.join(lines))
+        goes = f" · {node.counters['goes']} goes" if "goes" in node.counters else ""
+        lines.append(f'{"  " * depth}{node.label} [{node.status}]{goes}: {node.summary}')
+    lines.extend(f"GAP: {gap}" for gap in snapshot.gaps)
+    return display_text("\n".join(lines))
 
 
-def selected_sections(detail, section=None):
+def section_text(value) -> str:
+    if isinstance(value, list) and all(isinstance(line, str) for line in value):
+        return "\n".join(value)
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False, indent=2)
+
+
+def detail_text(detail: Detail, section: str | None = None) -> str:
     if section is not None:
         if section not in detail.sections:
-            raise ValueError(f'Unknown section {section}; choose: {", ".join(detail.sections)}')
-        return {section: detail.sections[section]}
-    return detail.sections
-
-
-def detail_text(detail, section=None):
-    data = selected_sections(detail, section)
-    if section is not None:
-        if section == 'summary' and isinstance(detail.sections[section], dict):
-            return display_text('\n\n'.join(f'{key.replace("_", " ").title()}\n{value}'
-                                          for key, value in detail.sections[section].items()))
-    else:
-        data = detail.as_dict()
-    return display_text(json.dumps(data, ensure_ascii=False, indent=2))
+            raise ValueError(f"Unknown section {section}; choose: {', '.join(detail.sections)}")
+        return display_text(section_text(detail.sections[section]))
+    return display_text("\n\n".join(f"{name}\n{section_text(value)}" for name, value in detail.sections.items()))

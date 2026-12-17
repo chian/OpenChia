@@ -13,16 +13,6 @@ import pytest
 import pm.receipt as receipt
 
 
-@pytest.fixture(autouse=True)
-def _isolated_receipt_context():
-    import openchia_cli.update_receipt as update_receipt
-    variables = (receipt._current, receipt._completed_by_update, update_receipt._current)
-    tokens = [variable.set(None) for variable in variables]
-    yield
-    for variable, token in zip(variables, tokens):
-        variable.reset(token)
-
-
 @pytest.fixture
 def homed(tmp_path, monkeypatch):
     """Receipt dir inside a temp hermes home."""
@@ -258,28 +248,3 @@ def test_nested_begin_with_token_restores_outer():
     path = receipt.finalize("ok", token=outer)
     assert path is not None and path.is_file()
     assert receipt.snapshot() is None
-
-
-def test_sync_begin_after_update_finalized_has_no_update_id(homed, monkeypatch):
-    """The correlation id comes from the OPEN update receipt: after its
-    finalize pops it, a sync begun is standalone."""
-    import openchia_cli.update_receipt as ur
-
-    monkeypatch.setattr(ur, "_receipt_dir", lambda: homed / "logs" / "update_receipts")
-    ur.begin_update_receipt()
-    ur.finalize_update_receipt("success")
-    assert ur.current_correlation_id() is None
-    receipt.begin("sync")
-    assert receipt.snapshot()["update_id"] is None
-
-
-def test_last_for_update_returns_a_copy(homed):
-    import openchia_cli.update_receipt as ur
-
-    ur.begin_update_receipt()
-    my_id = ur.current_correlation_id()
-    receipt.begin("sync")
-    receipt.finalize("ok")
-    snap = receipt.last_for_update(my_id)
-    snap["outcome"] = "tampered"
-    assert receipt.last_for_update(my_id)["outcome"] == "ok"

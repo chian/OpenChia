@@ -91,9 +91,5 @@ class ParentReport:
 
         inspect(self.values if inputs is None else inputs)
 
-    def validate_model_inputs(self, inputs: Mapping[str, Any]) -> None:
-        """Apply the same identity boundary to the final declared model inputs."""
-        self.exclude_audit_identifiers(self._audit_identifiers, inputs=inputs)
-
     def as_record(self) -> dict[str, Any]:
         return _thaw_json(self.values)

@@ -32,21 +32,6 @@ def _client_backends(client):
     ]
 
 
-def test_codex_sync_client_uses_happy_eyeballs_backend(no_proxy_env):
-    from run_agent import AIAgent
-
-    client = AIAgent._build_keepalive_http_client(
-        "https://chatgpt.com/backend-api/codex"
-    )
-    try:
-        assert any(
-            isinstance(backend, process_bootstrap._HappyEyeballsSyncBackend)
-            for backend in _client_backends(client)
-        )
-    finally:
-        client.close()
-
-
 def test_other_sync_clients_keep_httpcore_default_backend(no_proxy_env):
     client = process_bootstrap.build_keepalive_http_client(
         "https://api.openai.com/v1"

@@ -131,6 +131,10 @@ def _looked(at):
     return {"choice": "read_task", "found": [], "at": at}
 
 
+def _connected(at, measures=("accuracy",)):
+    return {"choice": "connect", "episode": "built", "measures": list(measures), "at": at}
+
+
 def _summary(outcomes):
     return root_summary.internal_summary({"task": TASK}, outcomes)
 
@@ -305,8 +309,9 @@ def test_a_childs_rows_are_calculated_unless_they_say_simulated_and_never_observ
     ways = {row["value"]: row["way"] for row in read["rows"]}
     assert ways == {0.81: "calculated", 0.82: "simulated", 0.83: "calculated", 0.84: "calculated"}
     assert all((row["test"], row["truth"], "sheet" in row) == ("single_measurement", None, False) for row in read["rows"])
-    # Taken into the summary, a child's rows stand in their own columns and never in the observed one.
-    after = _summary([_named(), _designed(at=1.0), _ran(read["rows"], at=2.0)])
+    # Taken into the summary of a root that connected the Episode, a child's rows stand in their own columns and never
+    # in the observed one.
+    after = _summary([_named(), _designed(at=1.0), _ran(read["rows"], at=2.0), _connected(at=3.0)])
     columns = after["sheets"]["accuracy"]["columns"]
     assert columns["observed"]["pieces"] == 0
     assert (columns["calculated"]["pieces"], columns["simulated"]["pieces"]) == (3, 1)

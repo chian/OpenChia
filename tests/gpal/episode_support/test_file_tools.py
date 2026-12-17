@@ -37,6 +37,16 @@ def test_a_read_gives_the_lines_asked_for_with_their_numbers_and_how_long_the_fi
     assert part["lines_in_file"] == whole["lines_in_file"]
 
 
+def test_a_long_file_comes_back_whole_with_nothing_cut(working_folder):
+    written = "".join(f"row {number}: {'x' * 90}\n" for number in range(6000))
+    (working_folder / "answer.txt").write_text(written)
+
+    whole = do(read_text("answer.txt"))
+
+    assert len(written) > 500_000
+    assert whole["found"] and whole["text"] == written
+
+
 def test_the_whole_text_comes_back_as_written_where_a_read_by_lines_shortens_a_long_line(working_folder):
     # A table handed in as one line of JSON: the judge of it has to see all of it, and the read by lines shows a part.
     written = '{"cells": [' + ", ".join(f'"value {number}"' for number in range(1, 900)) + "]}"
@@ -45,7 +55,7 @@ def test_the_whole_text_comes_back_as_written_where_a_read_by_lines_shortens_a_l
     whole = do(read_text("answer.txt"))
     by_lines = do(read_file("answer.txt"))
 
-    assert whole["found"] and whole["text"] == written and not whole["cut"] and whole["error"] is None
+    assert whole["found"] and whole["text"] == written and whole["error"] is None
     assert len(by_lines["text"]) < len(written)
 
 
@@ -127,6 +137,15 @@ def test_a_search_finding_more_lines_than_it_brings_back_says_how_many_hold_the_
     assert [match["text"] for match in found["matches"]] == [f"error {number}" for number in range(5)]
 
 
+def test_a_search_counts_every_line_that_holds_the_pattern_however_many(working_folder):
+    # The count is the real count: more lines than any count the wrapped tool would stop at on its own.
+    (working_folder / "errors.txt").write_text("".join(f"error {number}\n" for number in range(3000)))
+
+    found = do(search_files("error", most=5))
+
+    assert len(found["matches"]) == 5 and found["count"] == 3000
+
+
 def test_a_write_that_fails_says_why_and_reports_nothing_written(working_folder):
     (working_folder / "taken").write_text("a file, not a folder\n")
 
@@ -153,7 +172,7 @@ def test_a_python_file_written_with_a_syntax_error_is_written_and_comes_back_nam
     assert answered["error"] is None and answered["written"] == len(text) and answered["path"] == "train.py"
     assert (working_folder / "train.py").read_text() == text
     tested = answered["tested"]
-    assert tested["clean"] is False and tested["more"] == 0
+    assert tested["clean"] is False
     [problem] = tested["problems"]
     assert problem["line"] == 2 and "compile" in problem["what"]
 
@@ -162,7 +181,7 @@ def test_a_clean_python_file_written_comes_back_clean(working_folder):
     answered = do(write_file("made/here/train.py", "def train(rows):\n    return sum(rows)\n"))
 
     assert answered["error"] is None
-    assert answered["tested"] == {"clean": True, "problems": [], "more": 0, "cannot_read": [], "more_not_read": 0}
+    assert answered["tested"] == {"clean": True, "problems": [], "cannot_read": []}
 
 
 def test_a_python_file_importing_a_module_gpal_s_python_does_not_find_comes_back_clean_with_that_said(working_folder):
@@ -174,13 +193,14 @@ def test_a_python_file_importing_a_module_gpal_s_python_does_not_find_comes_back
     assert "a_module_nobody_wrote" in note and "not known" in note
 
 
-def test_what_could_not_be_read_is_named_for_the_first_few_with_how_many_more(working_folder):
+def test_everything_that_could_not_be_read_is_named(working_folder):
     modules = [f"nobody_wrote_{number}" for number in range(12)]
 
     tested = do(write_file("many_imports.py", "".join(f"import {module}\n" for module in modules)))["tested"]
 
     assert tested["clean"] is True
-    assert tested["cannot_read"] and len(tested["cannot_read"]) + tested["more_not_read"] == len(modules)
+    assert "more_not_read" not in tested
+    assert all(any(module in note for note in tested["cannot_read"]) for module in modules)
 
 
 def test_a_patch_that_uses_a_name_nothing_defines_comes_back_with_that_name_and_its_line(working_folder):
@@ -193,14 +213,14 @@ def test_a_patch_that_uses_a_name_nothing_defines_comes_back_with_that_name_and_
     assert problem["line"] == 2 and "bonus" in problem["what"] and problem["text"] == "return 0.0 + bonus"
 
 
-def test_a_python_file_with_many_problems_names_the_first_few_and_says_how_many_more(working_folder):
+def test_a_python_file_with_many_problems_names_every_one(working_folder):
     names = [f"missing_{number}" for number in range(12)]
     text = "".join(f"value_{number} = {name}\n" for number, name in enumerate(names))
 
     tested = do(write_file("many.py", text))["tested"]
 
-    assert tested["problems"] and len(tested["problems"]) + tested["more"] == len(names)
-    assert [problem["line"] for problem in tested["problems"]] == list(range(1, len(tested["problems"]) + 1))
+    assert "more" not in tested
+    assert [problem["line"] for problem in tested["problems"]] == list(range(1, len(names) + 1))
 
 
 def test_an_edit_that_is_not_of_python_or_was_refused_comes_back_untested(working_folder):
@@ -224,3 +244,35 @@ def test_a_named_line_is_quoted_without_its_indent_and_a_line_that_is_not_there_
 
     assert file_tools.line_said(file, 2) == " (that line reads: said.append(', '.join(items)))"
     assert file_tools.line_said(file, 3) == "" and file_tools.line_said(file, 9) == "" and file_tools.line_said(tmp_path / "none.py", 1) == ""
+
+
+def _wrapped_search_says(monkeypatch, said):
+    async def stand_in(tool, **arguments):
+        return said
+
+    monkeypatch.setattr(file_tools, "_call", stand_in)
+
+
+def test_a_search_the_wrapped_tool_stopped_early_says_so_with_the_tools_own_words(monkeypatch):
+    said = {
+        "total_count": 3,
+        "matches": [{"path": "/w/a.py", "line": 1, "content": "error"}],
+        "truncated": True,
+        "total_count_is_lower_bound": True,
+        "limit_reason": "search_timeout",
+        "_hint": "Results truncated.",
+    }
+    _wrapped_search_says(monkeypatch, said)
+
+    found = do(search_files("error"))
+
+    assert found["unfinished"] == {piece: said[piece] for piece in ("truncated", "limit_reason", "total_count_is_lower_bound", "_hint")}
+    assert found["count"] >= len(found["matches"]) and len(found["matches"]) == 1
+
+
+def test_a_search_the_wrapped_tool_finished_says_nothing_of_stopping_early(monkeypatch):
+    _wrapped_search_says(monkeypatch, {"total_count": 1, "matches": [{"path": "/w/a.py", "line": 1, "content": "error"}]})
+
+    found = do(search_files("error"))
+
+    assert found["unfinished"] is None and found["count"] == 1 and found["error"] is None

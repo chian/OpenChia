@@ -1,9 +1,9 @@
 """What the designing Episode is shown of each library tool agrees with what the tool does.
 
-The designing Episode cannot open the library's files: an Episode it builds calls
-each tool the way the shown words say. So each tool is called for real here and
-what it returns is held against the words ``_module_block`` renders for it, the
-words a designer reads.
+An Episode the designing Episode builds calls its own copy of each library tool
+the way the shown words say. So each tool of the library, the file a copy is
+made from, is called for real here and what it returns is held against the
+words ``_module_block`` renders for it, the words a designer reads.
 """
 
 import ast
@@ -13,9 +13,13 @@ import re
 
 import pytest
 
-from gpal.episodic_workflow.episode_support import file_tools, model_asking, printed_numbers, statistical_tests, terminal_command
+from function_library.commands import terminal_command
+from function_library.file_tools import file_tools
+from function_library.model_asking import model_asking
+from function_library.printed_numbers import printed_numbers
+from function_library.statistical_tests import statistical_tests
 from gpal.episodic_workflow.episode_support.outcome_words import OUTCOME_WORDS
-from gpal.episodic_workflow.root.design_child.task import LIBRARY, _module_block
+from gpal.episodic_workflow.root.design_child.task import _module_block, public_names
 from llm_call_library import ModelTransportResponse
 
 JSON_VALUES = {"string": "some text", "number": 1.5, "integer": 2, "boolean": True, "array": [], "object": {}}
@@ -27,7 +31,7 @@ def shown(module, name):
 
 def shown_with_its_module(module):
     """The words of a whole module of the library as the designer reads them, every tool of it together."""
-    return _module_block(module, LIBRARY[module.__name__])
+    return _module_block(module, public_names(module))
 
 
 def keys_in(value):
@@ -73,7 +77,7 @@ def test_every_key_a_terminal_or_file_tool_returns_is_named_in_its_shown_words(w
     module_of = {"run_command": terminal_command}
     for name, answers in returned.items():
         module = module_of.get(name, file_tools)
-        assert name in LIBRARY[module.__name__]
+        assert name in public_names(module)
         # patch_file's "tested" is said to be as write_file gives it, so the module's words are read whole.
         words = shown_with_its_module(module)
         for answer in answers:

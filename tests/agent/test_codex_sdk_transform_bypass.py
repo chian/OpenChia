@@ -12,7 +12,6 @@ into the JSON body *after* the transform.
 import sys
 import types
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 sys.modules.setdefault("fire", types.SimpleNamespace(Fire=lambda *a, **k: None))
 sys.modules.setdefault("firecrawl", types.SimpleNamespace(Firecrawl=object))
@@ -108,46 +107,3 @@ class TestBypassSdkRequestTransform:
         kwargs = _wire_kwargs()
 
         assert _bypass_sdk_request_transform(kwargs) is kwargs
-
-
-class TestRunCodexStreamRoutesPayloadViaExtraBody:
-    def _make_agent(self):
-        from run_agent import AIAgent
-
-        agent = AIAgent(
-            api_key="test-key",
-            base_url="https://chatgpt.com/backend-api/codex",
-            model="gpt-5.6-sol",
-            quiet_mode=True,
-            skip_context_files=True,
-            skip_memory=True,
-        )
-        agent._interrupt_requested = False
-        return agent
-
-    def test_create_receives_input_via_extra_body(self):
-        from agent.codex_runtime import run_codex_stream
-
-        agent = self._make_agent()
-        events = [
-            SimpleNamespace(
-                type="response.completed",
-                response=SimpleNamespace(
-                    id="r1",
-                    status="completed",
-                    output=[],
-                    usage=None,
-                ),
-            )
-        ]
-        mock_client = MagicMock()
-        mock_client.responses.create.return_value = iter(events)
-
-        run_codex_stream(agent, _wire_kwargs(), client=mock_client)
-
-        create_kwargs = mock_client.responses.create.call_args.kwargs
-        assert "input" not in create_kwargs
-        assert "tools" not in create_kwargs
-        assert create_kwargs["stream"] is True
-        assert create_kwargs["extra_body"]["input"][0]["role"] == "user"
-        assert create_kwargs["extra_body"]["tools"][0]["name"] == "terminal"

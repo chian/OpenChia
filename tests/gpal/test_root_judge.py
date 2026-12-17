@@ -6,11 +6,14 @@ code finds in the statement or refuses the naming for, as it does a measure's; s
 found. A measure marked held by the judge is a share from 0 to 1 of what the judge would count: an enter for it is
 refused, saying why. At the end of each go the root's code reads the judge's file through the library's file tool, and
 when it holds content the stand-in judge was not last asked about, that judge reads it (``episode_support.judging``):
-its reading is a row on each measure held by the judge, between the share of the file's statements backed by words
-a command of the run printed and the share backed or said by an answer written blind. A yes whose quoted words no
-command printed backs nothing; a backing passage printed later raises the low end once the file is judged again; an
-ask that cannot be used leaves the go as it was, and the same content is not asked about again. A root that holds no
-measure held by the judge reads no file and asks no judge.
+once a run it writes, from the statement and the judge alone, versions of what that judge would check as yes-or-no
+questions, and each reading has them answered of the file; its row on each measure held by the judge is the mean of
+the versions' shares of yes. A file that answers more of them stands higher, one that answers fewer lower; the same
+content saved with other spacing is judged again and stands where it stood; an ask that cannot be used leaves the go
+as it was, and the same content is not asked about again. The root is shown the value, the lowest and highest
+version and questions answered no, and nothing else of the versions. A root that holds no measure held by the judge
+reads no file and asks no judge. The first step's examples, held as data, include one whose statement says nothing of
+how the work is scored, its measure of content quoting what is asked for and held by the judge read from it.
 
 Each case runs the real root through the real runner and real commands, as in test_root_planner.py, with a model
 that answers the root's asks from a script and the stand-in judge's asks by their role.
@@ -29,7 +32,10 @@ from episode_runtime.folder_runner import run_tree
 from gpal.config import settings_from, terminal_from
 from gpal.episodic_workflow.episode_support import judging
 from gpal.episodic_workflow.root import credit as root_credit
+from gpal.episodic_workflow.root import task_admit as root_admit
+from gpal.episodic_workflow.root import task_words as root_words
 from gpal.episodic_workflow.root.messages.internal_summary import internal_summary
+from gpal.episodic_workflow.root.task_view import _GoContext
 from gpal.run import ROOT_FOLDER, root_message, supplies_for
 from llm_call_library.transport import ModelTransportResponse
 from tests.gpal.test_root_planner import Cut, _carry_out, _enter
@@ -76,19 +82,28 @@ def _writes(birds):
     return f"python3 -c 'import json; json.dump({json.dumps(birds)}, open(\"birds.json\", \"w\"))'"
 
 
-FIRST = {"Mill": "heron", "Reed": "coot", "Long": "swan"}
-PIECES = ["Mill pond: heron", "Reed pond: coot", "Long pond: swan"]
-# A file the task provides: what reading it prints, the root never typed.
-NOTES = "Mill pond survey: heron seen twice in May\n"
+def _q(species, pond):
+    return f"Does birds.json give {species} for {pond} pond?"
+
+
+# What the stand-in judge writes the judge would check: three versions, each a list of questions.
+VERSIONS = [
+    [_q("heron", "Mill"), _q("coot", "Reed"), _q("swan", "Long")],
+    [_q("heron", "Mill"), _q("grebe", "Reed"), _q("swan", "Long")],
+    [_q("heron", "Mill"), _q("coot", "Reed"), _q("swan", "Long"), _q("wren", "Ash")],
+]
+FIRST = {"Mill": "heron", "Reed": "coot"}
+BETTER = {"Mill": "heron", "Reed": "coot", "Long": "swan"}
+WORSE = {"Mill": "duck"}
 
 
 class Judge:
-    """Answers the stand-in judge's asks by their role: the blind answers, the statements of the file, whether a blind
-    answer says each, and whether a passage backs each, quoting ``backs[piece]`` words of its first passage. ``fails``
-    says, by role, how many of its first asks are answered with what cannot be used."""
+    """Answers the stand-in judge's asks by their role: VERSIONS when asked what the judge would check, and a question
+    yes when the species it names stands in the file's content. ``fails`` says, by role, how many of its first asks
+    are answered with what cannot be used."""
 
-    def __init__(self, said=("Reed pond: coot",), backs=None, fails=None):
-        self.said, self.backs, self.fails = set(said), dict(backs or {}), dict(fails or {})
+    def __init__(self, fails=None):
+        self.fails = dict(fails or {})
         self.asked: list[str] = []
         self.shown: list[str] = []
 
@@ -98,18 +113,11 @@ class Judge:
         if self.fails.get(role):
             self.fails[role] -= 1
             return {"nothing": True}
-        if role == judging.BLIND_ROLE:
-            return {"answers": [json.dumps(FIRST), json.dumps({"Mill": "duck"}), json.dumps({"Reed": "coot"})]}
-        if role == judging.PIECES_ROLE:
-            return {"pieces": list(PIECES)}
-        numbered = dict((int(number), piece) for number, piece in re.findall(r"^(\d+)\. (.+)$", text, re.MULTILINE))
-        if role == judging.SAID_ROLE:
-            return {"answers": [{"piece": number, "answer": "yes" if piece in self.said else "no"} for number, piece in numbered.items()]}
-        answers = []
-        for number, piece in numbered.items():
-            words = self.backs.get(piece)
-            answers.append({"piece": number, "answer": "yes", "passage": 1, "words": words} if words else {"piece": number, "answer": "no"})
-        return {"answers": answers}
+        if role == judging.QUESTIONS_ROLE:
+            return {"versions": [{"questions": list(questions)} for questions in VERSIONS]}
+        content, listed = text.split("\n\nTHE QUESTIONS\n\n", 1)
+        numbered = re.findall(r"^(\d+)\. Does birds.json give (\w+) for", listed, re.MULTILINE)
+        return {"answers": [{"question": int(number), "answer": "yes" if species in content else "no"} for number, species in numbered]}
 
 
 class Routed:
@@ -214,60 +222,58 @@ def test_an_enter_on_a_measure_held_by_the_judge_is_refused_saying_why_and_one_o
 # -- the stand-in judge's reading ------------------------------------------------------------------------------------------
 
 
-def test_the_file_is_judged_after_a_go_that_changed_it_and_not_again_for_the_same_content(root):
+def _value(outcome):
+    [reading] = outcome[root_credit.JUDGED]
+    return reading["rows"][0]["value"]
+
+
+def test_the_file_is_judged_after_a_go_that_changed_it_and_what_the_judge_checks_is_written_once_a_run(root):
     judge = Judge()
-    root.run([_naming(), _carry_out(_writes(FIRST)), _carry_out("ls"), _carry_out(_writes(FIRST))], judge)
+    root.run([_naming(), _carry_out(_writes(FIRST)), _carry_out("ls"), _carry_out(_writes(FIRST)), _carry_out(_writes(BETTER))], judge)
     outcomes = root.outcomes()
 
     # No file at the naming: nothing to judge. The go that wrote it is judged; the go that left it as it was, and the
-    # one that wrote the same content again, ask nothing.
-    assert [root_credit.JUDGED in outcome for outcome in outcomes] == [False, True, False, False]
-    [reading] = outcomes[1][root_credit.JUDGED]
-    assert reading["file"] == "birds.json" and "sheet" in reading and reading["blind"]
-    assert judge.asked.count(judging.BLIND_ROLE) == 1 and judge.asked.count(judging.PIECES_ROLE) == 1
-    # Its row stands on the measure held by the judge, between its low and high ends; the form measure has none.
-    [row] = reading["rows"]
-    assert row["measure"] == COUNTED["name"] and row["lower"] <= row["value"] <= row["upper"]
+    # one that wrote the same content again, ask nothing; the go that wrote other content is judged again.
+    assert [root_credit.JUDGED in outcome for outcome in outcomes] == [False, True, False, False, True]
+    first, again = outcomes[1][root_credit.JUDGED][0], outcomes[4][root_credit.JUDGED][0]
+    assert first["file"] == "birds.json" and [version["questions"] for version in first["versions"]] == VERSIONS
+    # What the judge would check is written once in the run, and the later content is read by the same questions.
+    assert judge.asked.count(judging.QUESTIONS_ROLE) == 1 and "versions" not in again
+    assert [[each["question"] for each in answers] for answers in again["sheet"]["answered"]] == VERSIONS
+    # Its row stands on the measure held by the judge; the form measure has none.
+    [row] = again["rows"]
+    assert row["measure"] == COUNTED["name"] and row["test"] == judging.TEST
     summary = _summary(outcomes)
     assert [each["measure"] for each in summary["rows"]] == [COUNTED["name"]]
-    assert summary["sheets"][COUNTED["name"]]["established"]["value"] > 0.0
     # The file read through the library's file tool, at the end of every go once the judge was named.
     reads = [event for event in root.events("tool_call") if event["tool"] == "read_text"]
-    assert {event["go"] for event in reads} == {1, 2, 3, 4}
+    assert {event["go"] for event in reads} == {1, 2, 3, 4, 5}
 
 
-def test_a_yes_whose_words_no_command_printed_backs_nothing_and_a_passage_printed_later_raises_the_low_end(root):
-    (root.working / "notes.txt").write_text(NOTES, encoding="utf-8")
-    # The judge says the heron is backed, quoting words that stand in the notes; and the coot backed by words that
-    # stand nowhere a command printed.
-    judge = Judge(backs={"Mill pond: heron": "heron seen twice", "Reed pond: coot": "coot nesting"})
-    root.run(
-        [
-            _naming(),
-            _carry_out(_writes(FIRST)),
-            _carry_out("cat notes.txt"),
-            _carry_out(_writes({**FIRST, "Long": "mute swan"})),
-        ],
-        judge,
-    )
+def test_a_file_that_answers_more_of_the_questions_stands_higher_and_one_that_answers_fewer_lower(root):
+    root.run([_naming(), _carry_out(_writes(FIRST)), _carry_out(_writes(BETTER)), _carry_out(_writes(WORSE))], Judge())
     outcomes = root.outcomes()
-    before = outcomes[1][root_credit.JUDGED][0]["sheet"]
-    after = outcomes[3][root_credit.JUDGED][0]["sheet"]
 
-    # Before the notes were printed no passage shares a word with any statement, so none is backed.
-    assert before["measured"]["backed"] == 0 and before["lower"] == 0.0
-    # After, the heron is backed by the words the notes printed; the coot's words were printed by no command.
-    backed = {piece["piece"]: piece for piece in after["pieces"]}
-    assert backed["Mill pond: heron"]["backed_by"]["words"] == "heron seen twice"
-    assert "backed_by" not in backed["Reed pond: coot"]
-    assert after["measured"]["backed"] == 1 and after["lower"] > before["lower"]
-    assert _established(outcomes, 4) > _established(outcomes, 2)
+    first, better, worse = (_value(outcomes[go]) for go in (1, 2, 3))
+    assert worse < first < better
+    assert _established(outcomes, 3) > _established(outcomes, 2) > _established(outcomes, 4)
     # Only the latest reading's row stands: the file is judged as it is now.
     assert [row["go"] for row in _summary(outcomes)["rows"]] == [4]
 
 
-def test_the_root_is_shown_where_the_measure_stands_and_the_statements_neither_backs(root):
-    judge = Judge(said=())
+def test_the_same_content_saved_with_other_spacing_is_judged_again_and_stands_where_it_stood(root):
+    spaced = f"python3 -c 'import json; json.dump({json.dumps(FIRST)}, open(\"birds.json\", \"w\"), indent=4)'"
+    root.run([_naming(), _carry_out(_writes(FIRST)), _carry_out(spaced)], Judge())
+    outcomes = root.outcomes()
+
+    before, after = outcomes[1][root_credit.JUDGED][0], outcomes[2][root_credit.JUDGED][0]
+    assert before["hash"] != after["hash"]
+    assert _value(outcomes[2]) == _value(outcomes[1])
+    assert _established(outcomes, 3) == _established(outcomes, 2)
+
+
+def test_the_root_is_shown_the_value_its_versions_ends_and_the_questions_answered_no_and_nothing_else_of_them(root):
+    judge = Judge()
     shown = []
 
     class Watching(Routed):
@@ -287,30 +293,36 @@ def test_the_root_is_shown_where_the_measure_stands_and_the_statements_neither_b
 
     standing = json.loads(shown[2].split("WHERE YOU STAND\n", 1)[1].split("\n\nTHE EPISODES YOU HAVE BUILT", 1)[0])
     judged = standing["sheets"][COUNTED["name"]][root_credit.JUDGED]
-    assert judged["read_at_go"] == 2 and judged["low_end"] == judged["high_end"] == 0.0
-    assert judged["neither_backed_nor_said_blind"] == PIECES
+    assert judged["read_at_go"] == 2 and judged["lowest_version"] <= judged["value"] <= judged["highest_version"]
+    # The questions answered no, the one every version asks first; the question every version answered yes is shown
+    # nowhere, and nothing else of the versions is.
+    assert judged["answered_no"][0] == {"question": _q("swan", "Long"), "asked_by_versions": 3}
+    assert {each["question"] for each in judged["answered_no"]} == {_q("swan", "Long"), _q("grebe", "Reed"), _q("wren", "Ash")}
+    assert _q("heron", "Mill") not in shown[2] and "versions" not in judged
     assert root_credit.JUDGED not in standing["sheets"][GIVEN["name"]]
-    # What the judge asks is shown nothing of what the root reasons: the blind answers see the statement and the judge.
-    blind_text = judge.shown[judge.asked.index(judging.BLIND_ROLE)]
-    assert TASK in blind_text and "WHERE YOU STAND" not in blind_text
+    # What the judge asks is shown nothing of what the root reasons: the questions see the statement and the judge,
+    # the answers the file and the questions.
+    asked = dict(zip(judge.asked, judge.shown))
+    assert TASK in asked[judging.QUESTIONS_ROLE] and "WHERE YOU STAND" not in asked[judging.QUESTIONS_ROLE]
+    assert TASK not in asked[judging.ANSWERS_ROLE] and "WHERE YOU STAND" not in asked[judging.ANSWERS_ROLE]
 
 
 def test_an_ask_that_cannot_be_used_leaves_the_go_whole_and_the_content_is_judged_when_it_next_changes(root):
-    judge = Judge(fails={judging.PIECES_ROLE: 1})
-    root.run([_naming(), _carry_out(_writes(FIRST)), _carry_out("ls"), _carry_out(_writes({**FIRST, "Reed": "grebe"}))], judge)
+    judge = Judge(fails={judging.QUESTIONS_ROLE: 1})
+    root.run([_naming(), _carry_out(_writes(FIRST)), _carry_out("ls"), _carry_out(_writes(BETTER))], judge)
     outcomes = root.outcomes()
 
     # The go is the carried-out command it chose, whole, with the reading that could not be made beside it.
     assert outcomes[1]["choice"] == "carry_out" and outcomes[1]["exit_code"] == 0 and "nothing_done" not in outcomes[1]
     [reading] = outcomes[1][root_credit.JUDGED]
-    assert "failed" in reading and "rows" not in reading and reading["blind"]
-    # The same content is not asked about again; no row stands.
+    assert "could not be used" in reading["failed"] and "rows" not in reading and "versions" not in reading
+    # The same content is not asked about again; no row stands, and the root is told why.
     assert root_credit.JUDGED not in outcomes[2]
     assert _summary(outcomes[:3])["rows"] == []
     assert _summary(outcomes[:3])["judging"]["latest_failed"]["go"] == 2
-    # Once the file holds other content it is judged again, with the answers written blind kept from before.
+    # Once the file holds other content it is judged again, what the judge would check written then.
     [again] = outcomes[3][root_credit.JUDGED]
-    assert "sheet" in again and "blind" not in again and judge.asked.count(judging.BLIND_ROLE) == 1
+    assert "sheet" in again and len(again["versions"]) == 3 and judge.asked.count(judging.QUESTIONS_ROLE) == 2
     assert _summary(outcomes)["judging"]["latest_failed"] is None
 
 
@@ -323,3 +335,28 @@ def test_a_root_with_no_measure_held_by_the_judge_reads_no_file_and_asks_no_judg
     assert all(root_credit.JUDGED not in outcome for outcome in outcomes)
     assert not [event for event in root.events("tool_call") if event["tool"] == "read_text"]
     assert "judging" in _summary(outcomes) and _summary(outcomes)["judging"] is None
+
+
+# -- the first step's examples -----------------------------------------------------------------------------------------
+
+
+def test_the_first_steps_examples_include_one_whose_measure_quotes_what_is_asked_and_not_how_it_is_scored():
+    examples = root_words.NAMING_EXAMPLES
+    for example in examples:
+        # Code takes each example's naming from its own statement as written, as it takes a naming of the root's.
+        naming = {"measures": example["measures"], **({"judge": example["judge"]} if "judge" in example else {})}
+        context = _GoContext(internal_summary({"task": example["statement"]}, []), {}, None, {}, 0.0)
+        taken = root_admit._admit_name_measures(naming, context)
+        assert taken["measures"] == example["measures"] and taken.get("judge") == example.get("judge")
+        assert all(json.dumps(measure, ensure_ascii=False) in root_words.INSTRUCTIONS for measure in example["measures"])
+
+    # One example's statement says nothing of how the work is scored (its judge is read from it): a measure of content
+    # held by that judge quotes the words that ask for it, beside a measure of the form that is not held.
+    inferred = [example for example in examples if example.get("judge", {}).get("said") == root_words.JUDGE_SAID[1]]
+    assert any(
+        any(root_credit.held_by_judge(measure) for measure in example["measures"])
+        and any(not root_credit.held_by_judge(measure) for measure in example["measures"])
+        for example in inferred
+    )
+    # And one whose statement says how the work is judged, its measures held by no judge.
+    assert any(example not in inferred and not any(map(root_credit.held_by_judge, example["measures"])) for example in examples)

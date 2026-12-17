@@ -19,9 +19,9 @@ class TestProcessSchemaDiet(unittest.TestCase):
     def test_enum_is_the_verb_source(self):
         from tools.process_registry import _SESSION_ACTIONS
         props = PROCESS_SCHEMA["parameters"]["properties"]
-        # The enum is the single list of verbs: every session-scoped handler is offered, plus the two
-        # non-session verbs dispatched by name in _handle_process.
-        self.assertEqual(set(props["action"]["enum"]), set(_SESSION_ACTIONS) | {"list", "handoff"})
+        # The enum is the single list of verbs: every session-scoped handler is offered, plus ``list``,
+        # the non-session verb dispatched by name in _handle_process.
+        self.assertEqual(set(props["action"]["enum"]), set(_SESSION_ACTIONS) | {"list"})
 
 
 if __name__ == "__main__":

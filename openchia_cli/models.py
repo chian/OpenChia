@@ -278,11 +278,6 @@ def union_with_portal_paid_recommendations(
         force_refresh=force_refresh, synthesize_free_pricing=False)
 
 
-# Free-tier detection cache, per profile — short so an account upgrade shows within minutes.
-_FREE_TIER_CACHE_TTL: int = 180  # seconds
-_free_tier_cache: dict[str, tuple[bool, float]] = {}  # profile key -> (result, timestamp)
-
-
 def _pricing_profile_key() -> str:
     """Stable profile identity for process-local pricing caches."""
     from hermes_constants import hermes_home_key
@@ -290,34 +285,10 @@ def _pricing_profile_key() -> str:
     return hermes_home_key()
 
 
-def get_cached_nous_free_tier() -> Optional[bool]:
-    """This profile's live cached entitlement, or ``None`` if unknown/expired."""
-    cached = _free_tier_cache.get(_pricing_profile_key())
-    if cached is None or time.monotonic() - cached[1] >= _FREE_TIER_CACHE_TTL:
-        return None
-    return cached[0]
-
-
 def check_nous_free_tier(*, force_fresh: bool = False, cached_only: bool = False) -> bool:
-    """True only when the Nous Portal user is KNOWN to be free-tier (unknown/error → False so this
-    never blocks users). Cached ``_FREE_TIER_CACHE_TTL`` seconds so an upgrade shows within minutes.
-    ``cached_only`` returns the live cached answer or the fail-open ``False`` without contacting Portal."""
-    now = time.monotonic()
-    profile_key = _pricing_profile_key()
-    if not force_fresh:
-        cached_result = get_cached_nous_free_tier()
-        if cached_result is not None:
-            return cached_result
-    if cached_only:
-        return False
-    try:
-        from openchia_cli.nous_account import get_nous_portal_account_info
-
-        result = get_nous_portal_account_info(force_fresh=force_fresh).is_free_tier
-    except Exception:
-        result = False  # default to paid on error — don't block users
-    _free_tier_cache[profile_key] = (result, now)
-    return result
+    """True only when the Nous Portal user is KNOWN to be free-tier. OpenChia reads no Portal
+    account, so the tier is never known and the answer is the fail-open ``False``: it never blocks users."""
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -1611,7 +1582,7 @@ def _drop_delisted_opencode_models(normalized: str, rows: Optional[list[str]]) -
 
 def _chat_catalog_rows(models):
     """Drop generation ids from a chat-catalog list, keeping its list subclass."""
-    from openchia_cli.chat_catalog import without_generation_models
+    from openchia_cli.models_chat_catalog import without_generation_models
     return without_generation_models(models)
 
 
@@ -2607,7 +2578,7 @@ def probe_api_models(
             continue
         if _neg_key is not None:
             _probe_neg_cache.pop(_neg_key, None)
-        from openchia_cli.chat_catalog import note_catalog_item
+        from openchia_cli.models_chat_catalog import note_catalog_item
 
         probed = []
         for item in data.get("data", []):

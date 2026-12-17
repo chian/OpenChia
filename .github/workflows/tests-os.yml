@@ -28,19 +28,6 @@ name: OS-specific tests
 
 on:
   workflow_call:
-    inputs:
-      desktop_updater:
-        description: >-
-          Run the Windows desktop-update hand-off integration tests
-          (tests/scripts/desktop_update/test_desktop_update_windows_*.py). These spawn the real
-          scripts/desktop-update/windows.ps1 and poll its loopback server, so
-          they carry process-timing noise a shared runner amplifies; the
-          caller gates them on the classifier's desktop_updater lane so a PR
-          that never touched that surface cannot be failed by it. Push /
-          dispatch runs fail open (classifier sets every lane true).
-        type: boolean
-        required: false
-        default: true
 
 permissions:
   contents: read
@@ -84,7 +71,7 @@ jobs:
           # the verified Git pin once, before per-file parallelism; otherwise
           # each isolated PowerShell stage races to download/extract the archive.
           packages: ${{ matrix.marker == 'windows' && 'git,ripgrep' || 'ripgrep' }}
-          extras: '["all", "telegram", "anthropic", "mistral", "fal", "modal", "daytona", "parallel-web"]'
+          extras: '["all", "anthropic", "modal", "daytona", "parallel-web"]'
           test-environment: 'true'
           prune-python-cache: true
 
@@ -131,19 +118,6 @@ jobs:
           echo "selected file(s) for ${{ matrix.marker }}:"
           cat "$LIST"
 
-          # Desktop-update hand-off integration tests spawn the real
-          # windows.ps1; deselect them unless the PR touched that surface
-          # (see the workflow_call input). ``--ignore-glob`` keeps the file
-          # list above intact, so a renamed test file still trips the
-          # zero-tests guard rather than silently vanishing.
-          # (bash 3.2 on the macOS runner: an empty array under ``set -u`` is
-          # an unbound-variable error, hence the ``${arr[@]+...}`` idiom.)
-          EXTRA_ARGS=()
-          if [ "${{ inputs.desktop_updater }}" != "true" ]; then
-            echo "desktop_updater lane off: skipping tests/scripts/desktop_update/test_desktop_update_windows_*.py"
-            EXTRA_ARGS+=(--ignore-glob='*test_desktop_update_windows_*.py')
-          fi
-
           # ``tr -d '\r'``: on Windows the helper's redirected stdout gains
           # CRLF line endings; a stray \r would corrupt the path. The list
           # uses the native path-list separator consumed by --files.
@@ -154,7 +128,6 @@ jobs:
           SEPARATOR="$(python -c 'import os, sys; sys.stdout.write(os.pathsep)')"
           FILES="$(tr -d '\r' < "$LIST" | paste -sd "$SEPARATOR" -)"
           scripts/run_tests.sh --files "$FILES" -- \
-            ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
             -m "platforms and not integration" \
             -v --tb=short
         env:
@@ -167,74 +140,3 @@ jobs:
           OPENAI_API_KEY: ''
           NOUS_API_KEY: ''
 
-  install-update-e2e:
-    # The real scripts/install.ps1 -> `hermes update` HEAD -> NEXT journey on a real Windows
-    # host (tests/e2e/core/windows_update): fresh install, gateway across the update,
-    # interpreter selection, non-ASCII profile paths and tool ACLs, partial-clone fetch and
-    # venv holders. Its own workflow so wine2e-install/** pushes can run it alone.
-    name: Windows install + update E2E
-    uses: ./.github/workflows/windows-install-update-e2e.yml
-
-  e2e-windows:
-    # Real Hermes processes on a real Windows host (tests/e2e/core/windows): hermes.exe,
-    # `hermes serve`, `hermes gateway run/stop`, the tui_gateway stdio process, cron script
-    # jobs, the terminal tool's Git Bash / PowerShell / cmd children and a ConPTY console,
-    # all against the loopback fake provider (tests/fakes/fake_llm_provider.py). Separate
-    # from os-tests above: those are unit-level Windows tests, these spawn process
-    # trees per test. Every file there is also marked `integration`, so os-tests'
-    # `-m "platforms and not integration"` never runs them a second time.
-    #
-    # One pytest process per FILE, in parallel (same model as the Linux `e2e` job): the
-    # files spawn their own trees and must not share interpreter state. No retries: a
-    # Windows race that passes on retry is still a race. Tracked Windows bugs are strict
-    # xfails (per-file KNOWN tables), so a fix turns this job red until the entry goes.
-    name: Windows E2E (real processes)
-    # 32-core like os-tests' Windows row: seven files run in parallel and each spawns
-    # process trees; on the 4-vCPU image the suite step took 153-171 s (job 4.7-5.6 min),
-    # here 124 s (job 3.1 min), with headroom against scheduling-starved timeouts.
-    runs-on: windows-latest-32-core
-    timeout-minutes: 25
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      - name: Set up locked Python and test dependencies
-        uses: ./.github/actions/setup-pm
-        with:
-          packages: git,ripgrep
-          extras: '["all", "telegram", "anthropic", "mistral", "fal", "modal", "daytona", "parallel-web"]'
-          test-environment: 'true'
-          prune-python-cache: true
-
-      - name: Run Windows E2E suite
-        shell: bash
-        run: |
-          scripts/run_tests.sh tests/e2e/core/windows/ -- \
-            -m "platforms and integration" -v --tb=short -rA
-        env:
-          HERMES_TEST_WORKERS: '6'
-          HERMES_TEST_FILE_TIMEOUT: '900'
-          HERMES_TEST_FILE_RETRIES: '0'
-          OPENROUTER_API_KEY: ''
-          OPENAI_API_KEY: ''
-          NOUS_API_KEY: ''
-
-      - name: No leftover Python / Hermes processes
-        # Backstop for the per-test ownership checks: a file killed by its 900 s timeout,
-        # or a detached grandchild some test's cleanup missed, leaves an interpreter behind
-        # (Windows never re-parents, so nothing reaps it). The runner itself runs no
-        # python.exe / hermes.exe once the suite is done.
-        if: always()
-        shell: pwsh
-        run: |
-          $names = 'python.exe', 'pythonw.exe', 'hermes.exe'
-          $deadline = (Get-Date).AddSeconds(20)
-          do {
-            $left = @(Get-CimInstance Win32_Process | Where-Object { $names -contains $_.Name.ToLower() })
-            if ($left.Count -eq 0) { 'no leftover python/hermes processes'; exit 0 }
-            Start-Sleep -Milliseconds 500
-          } while ((Get-Date) -lt $deadline)
-          foreach ($p in $left) {
-            "::error::leftover pid=$($p.ProcessId) ppid=$($p.ParentProcessId): $($p.CommandLine)"
-          }
-          exit 1

@@ -3,7 +3,7 @@
 Designing a folder is a job with a finite target, not an open search: the
 folder is done when every column of its scoring sheet is full. So the estimator
 is the library's completion estimator
-(``numeric_control_library.completion``), whose forecast of the next gain is
+(``gpal.episodic_workflow.episode_support.completion``), whose forecast of the next gain is
 limited by the distance left to the target and is exactly zero at it. An
 estimator for an open search, which expects of the next go the average gain per
 go so far, ends a design whose every go is one step at a fixed count of goes
@@ -19,14 +19,14 @@ own part: 15 of 511 is log 16 / log 512 = 0.44. "most" is what the library's
 it and not written here. Progress runs from 0 to 1, and 1 is the target.
 
 An action is a go that did something: a write, a patch, a check, a read, a
-search, a lookup of examples, a try (a longer real run of the folder) or a replay of its stop rule over the
+search, a lookup of examples, a try (a real run of the folder) or a replay of its stop rule over the
 recorded runs. Each is observed with the signed rise of progress it made and the real
 time it ended, so a quick read weighs as the short time it took and a long
 stretch of goes that add nothing wears the forecast down. A go that did nothing
 (an answer from the model that could not be used, an ask refused in front of the
-model service) could have changed nothing; it is left out of everything, so the
-fit is exactly what it would be without it, and a record with no action is not
-fitted and never stopped.
+model service) added nothing: it is observed as a zero with its time, like every
+other go that added nothing, so a design whose answers keep coming to nothing
+is fitted and stopped by its estimator like any other.
 
 A credit that falls (a grader whose answer could not be used leaves its column
 out, a regraded folder may be judged lower) is observed as the fall it is: it
@@ -53,7 +53,7 @@ from fractions import Fraction
 from typing import Any
 
 from gpal.episodic_workflow.episode_support.episode_graders import ELEMENTS, MEASURED_COLUMNS, scoring_sheet
-from numeric_control_library.completion import (
+from gpal.episodic_workflow.episode_support.completion import (
     MEAN_SPAN,
     PROGRESS_TIME_VERSION,
     STATUS_NORMAL,
@@ -65,11 +65,11 @@ FORMULA = (
     "progress p = log(1 + credit) / log(1 + most), where most is the scoring sheet's most with every column there "
     "and full; p runs from 0 (nothing met, no check passed) to 1 (every column full), each column adding its own part, "
     "and 1 is the target. The fit is the library's completion estimator "
-    "(numeric_control_library.completion.CompletionYieldEstimator) with the progress before the record's first go as "
+    "(gpal.episodic_workflow.episode_support.completion.CompletionYieldEstimator) with the progress before the record's first go as "
     "its initial credit and 1 as its target. Each action (a write, a patch, a check, a read, a search, a lookup, a try or a replay, in order) is "
     "observed with the signed rise of progress it made, p after it minus p before it, a fall included, and with the "
     "seconds from the start of the record's first go to the end of the action as its real time; a go that did "
-    "nothing is left out of everything. The estimator fits a declining rate of gain against real time to the whole "
+    "nothing is observed as a go that added nothing, with its time. The estimator fits a declining rate of gain against real time to the whole "
     "history and forecasts the gain of the next action as a band (expected_next_gain, lower, upper) at the "
     "certainty uncertainty_alpha sets, limited by the progress left, remaining = 1 - p, and exactly zero at the "
     "target. Stop when the band is known and its upper bound is at or below continuation_cost; a band that is not "
@@ -112,10 +112,11 @@ def progress(credit: float, top: float) -> float:
 
 
 def actions(record: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The goes of the record that did something: its writes, patches, checks, reads, searches, lookups, tries and
-    replays, in order."""
+    """The goes of the record, in order: every go is observed. A go that did nothing (an answer that could not be
+    used, an ask refused) is a go that added nothing, counted as a zero with its time: however a go comes to
+    nothing, it is a zero."""
 
-    return [entry for entry in record if entry["outcome"].get("did") in ACTIONS]
+    return list(record)
 
 
 def _marks(initial: float, done: list[dict[str, Any]], top: float) -> list[float]:

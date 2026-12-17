@@ -49,32 +49,5 @@ def test_linux_falls_through_backends_until_success():
 
 
 
-class TestOsc52MultiplexerWrapping:
-    """CLI _write_osc52_clipboard must wrap for tmux/screen passthrough
-    (mirrors ui-tui/src/lib/osc52.ts wrapForMultiplexer)."""
-
-    def _capture_seq(self, env):
-        import io
-        from unittest.mock import patch as _patch
-        from cli import OpenChiaCLIBase
-
-        cli_obj = OpenChiaCLIBase.__new__(OpenChiaCLIBase)
-        cli_obj._app = None
-        buf = io.StringIO()
-        with _patch.dict(clip.os.environ, env, clear=False), \
-             _patch("cli.sys.stdout", buf):
-            for var in ("TMUX", "STY"):
-                if var not in env:
-                    clip.os.environ.pop(var, None)
-            cli_obj._write_osc52_clipboard("hello")
-        return buf.getvalue()
-
-    def test_tmux_wraps_in_dcs_passthrough(self, monkeypatch):
-        monkeypatch.setenv("TMUX", "/tmp/tmux-123/default,1,0")
-        monkeypatch.delenv("STY", raising=False)
-        seq = self._capture_seq({"TMUX": "/tmp/tmux-123/default,1,0"})
-        assert seq.startswith("\x1bPtmux;")
-        assert "]52;c;" in seq
-        assert seq.endswith("\x1b\\")
 
 

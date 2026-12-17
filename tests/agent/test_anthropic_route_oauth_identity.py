@@ -8,9 +8,6 @@ request carried a bare Bearer without the Claude Code identity and Anthropic ans
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
-import pytest
 
 from agent.anthropic_credentials import anthropic_route_is_oauth
 
@@ -36,36 +33,3 @@ def test_route_identity_requires_native_host_and_oauth_shape():
     assert anthropic_route_is_oauth("https://notapi.anthropic.com.evil.example", key_cmd) is False
     assert anthropic_route_is_oauth("https://api.anthropic.com", lambda: (_ for _ in ()).throw(RuntimeError("no token"))) is False
     assert len(calls) == 1  # the third-party route never materialised the callable
-
-
-def test_key_cmd_oauth_route_builds_claude_code_identity_on_main_and_aux_clients(monkeypatch):
-    pytest.importorskip("anthropic")
-    from agent.agent_init import _init_anthropic_client
-    from agent.anthropic_adapter import _OAUTH_ONLY_BETAS, build_anthropic_client
-    from agent.auxiliary_client import AnthropicAuxiliaryClient
-
-    def key_cmd():
-        return OAUTH
-
-    # Main runtime: named custom provider -> api.anthropic.com with a callable token source.
-    agent = SimpleNamespace(provider="enterprise-anthropic", model="claude-opus-5", quiet_mode=True)
-    _init_anthropic_client(agent, key_cmd, "https://api.anthropic.com", None)
-    assert agent._is_anthropic_oauth is True
-    headers = agent._anthropic_client._custom_headers
-    assert headers["user-agent"].startswith("claude-code/") and headers["x-app"] == "cli"
-    assert all(beta in headers["anthropic-beta"] for beta in _OAUTH_ONLY_BETAS)
-
-    # Same token source at a third-party Anthropic-protocol host: no identity, no OAuth betas.
-    third_party = build_anthropic_client(key_cmd, "https://api.minimax.io/anthropic")
-    tp_headers = third_party._custom_headers
-    assert "user-agent" not in tp_headers and not any(beta in tp_headers.get("anthropic-beta", "") for beta in _OAUTH_ONLY_BETAS)
-
-    # Aux: the custom anthropic_messages route (production entry) carries the flag from the same rule.
-    import agent.auxiliary_client as aux
-    monkeypatch.setattr(aux, "_resolve_custom_runtime", lambda: ("https://api.anthropic.com", key_cmd, "anthropic_messages"))
-    monkeypatch.setattr(aux, "_read_main_model_for_aux", lambda: "claude-opus-5")
-    native_aux, _model = aux._try_custom_endpoint()
-    assert isinstance(native_aux, AnthropicAuxiliaryClient) and native_aux.chat.completions._is_oauth is True
-    monkeypatch.setattr(aux, "_resolve_custom_runtime", lambda: ("https://api.minimax.io/anthropic", key_cmd, "anthropic_messages"))
-    third_party_aux, _model = aux._try_custom_endpoint()
-    assert isinstance(third_party_aux, AnthropicAuxiliaryClient) and third_party_aux.chat.completions._is_oauth is False

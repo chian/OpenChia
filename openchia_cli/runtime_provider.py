@@ -1,7 +1,7 @@
-"""Shared runtime provider resolution for CLI, gateway, cron, and helpers: the resolution ORDER
+"""Shared runtime provider resolution for the interface and a run's model transport: the resolution ORDER
 (:func:`resolve_runtime_provider`), api_mode / base_url helpers and the pool / OAuth / explicit paths.
 Custom-provider lookup lives in :mod:`openchia_cli.runtime_provider_custom`; Azure Foundry,
-OpenRouter/bare-custom, Bedrock and external-process builders in
+OpenRouter/bare-custom and Bedrock builders in
 :mod:`openchia_cli.runtime_provider_backends` — both re-exported here so
 ``openchia_cli.runtime_provider.<name>`` imports and test patches keep working."""
 
@@ -20,12 +20,11 @@ from agent.credential_pool import (  # custom_provider_pool_key_candidates is re
     load_pool,
 )
 from agent.secret_scope import get_secret_str
-from openchia_cli.auth import (  # resolve_external_process_provider_credentials is read via origin by runtime_provider_backends
+from openchia_cli.auth import (
     ACTUAL_LOCAL_NOAUTH_PLACEHOLDER, AuthError, DEFAULT_CODEX_BASE_URL, DEFAULT_QWEN_BASE_URL, DEFAULT_XAI_OAUTH_BASE_URL,
     PROVIDER_REGISTRY, _agent_key_is_usable, _nous_inference_env_override, format_auth_error, resolve_provider,
     resolve_nous_runtime_credentials, resolve_codex_runtime_credentials, resolve_xai_oauth_runtime_credentials,
     resolve_qwen_runtime_credentials, resolve_api_key_provider_credentials,
-    resolve_external_process_provider_credentials,  # noqa: F401
     has_usable_secret, is_actual_local_base_url, looks_like_openrouter_key, normalize_actual_base_url,
 )
 from openchia_cli import config as _config_mod
@@ -91,9 +90,9 @@ _HOST_MANDATED_API_MODES = {
     "api.router.com": "codex_responses", "api.anthropic.com": "anthropic_messages",
 }
 
-# codex_app_server is opt-in: hand the whole turn to a `codex app-server` subprocess (Codex's own
-# tool runtime), gated on `model.openai_runtime == "codex_app_server"` AND provider in {openai, openai-codex}.
-_VALID_API_MODES = {"chat_completions", "codex_responses", "anthropic_messages", "bedrock_converse", "codex_app_server"}
+# The wire formats a resolved runtime may name; each is a transport in llm_call_library.provider_transport.
+# (No mode hands the model's turn to another program's agent: an Episode's go is its own.)
+_VALID_API_MODES = {"chat_completions", "codex_responses", "anthropic_messages", "bedrock_converse"}
 
 
 def _detect_api_mode_for_url(base_url: str) -> Optional[str]:
@@ -272,21 +271,6 @@ def _api_key_provider_api_mode(provider: str, model_cfg: Dict[str, Any], api_key
         # lockstep. Exact hostname per #32243.
         return "codex_responses"
     return _configured_or_fallback_api_mode(provider, model_cfg, base_url, effective_model, opencode_by_model=opencode_by_model)
-
-
-def _maybe_apply_codex_app_server_runtime(*, provider: str, api_mode: str, model_cfg: Optional[Dict[str, Any]],
-                                          requested_provider: str = "") -> str:
-    """Opt-in rewrite to "codex_app_server" via ``model.openai_runtime``. Eligible: ``openai`` /
-    ``openai-codex``, and a configured named custom provider (``providers.<name>``) whose id codex
-    looks up in its own ``[model_providers.<name>]`` table (#75186). Anonymous ``custom`` has no
-    stable id and stays ineligible. No-op when unset, "auto", or empty. Applied once, on the
-    runtime ``resolve_runtime_provider`` picked — never inside an individual ladder rung."""
-    if not model_cfg or str(model_cfg.get("openai_runtime") or "").strip().lower() != "codex_app_server":
-        return api_mode
-    if provider in {"openai", "openai-codex"} or requested_provider in {"openai", "openai-codex"} \
-            or (provider == "custom" and codex_model_provider_id(requested_provider)):
-        return "codex_app_server"
-    return api_mode
 
 
 # ── base_url / credential helpers ──────────────────────────────────────────────────────────
@@ -493,13 +477,12 @@ from openchia_cli.runtime_provider_custom import (  # noqa: E402,F401
     _LLAMACPP_ALIASES, _apply_custom_provider_extras, _custom_provider_request_overrides, _filter_capabilities, _find_custom_identity,
     _get_named_custom_provider, _lift_common_custom_fields, _lift_extra_headers,
     _lift_model_capabilities, _normalize_base_url_for_match, _normalize_custom_provider_name, _resolve_named_custom_runtime,
-    _try_resolve_from_custom_pool, canonical_custom_identity, codex_model_provider_id, expand_direct_api_alias,
+    _try_resolve_from_custom_pool, canonical_custom_identity, expand_direct_api_alias,
     find_custom_provider_identity,
     find_custom_provider_identity_by_model, has_named_custom_provider, is_routable_provider,
 )
 from openchia_cli.runtime_provider_backends import (  # noqa: E402,F401
-    _is_external_process_provider, _resolve_azure_foundry_runtime, _resolve_bedrock_runtime,
-    _resolve_external_process_runtime, _resolve_openrouter_runtime,
+    _resolve_azure_foundry_runtime, _resolve_bedrock_runtime, _resolve_openrouter_runtime,
 )
 
 
@@ -921,9 +904,6 @@ def _resolve_vertex_runtime(requested_provider: str) -> Dict[str, Any]:
 
 def _resolve_requested_shortcuts(requested_provider, explicit_api_key, explicit_base_url, target_model) -> Optional[Dict[str, Any]]:
     """Providers decided on the REQUESTED name alone, before custom / pool / generic paths."""
-    if requested_provider == "moa":
-        return _runtime("moa", "chat_completions", "moa://local", "moa-virtual-provider", source="moa-virtual-provider",
-                        requested_provider=requested_provider)
     # Azure Anthropic short-circuit: an explicit Azure endpoint with provider="anthropic" must
     # bypass _resolve_named_custom_runtime (which would yield custom/chat_completions/no key).
     eff_base = (explicit_base_url or "").strip()
@@ -963,14 +943,11 @@ def _tag(runtime: Optional[Dict[str, Any]], requested_provider: str) -> Optional
 
 
 def _named_custom_rung(requested_provider, explicit_api_key, explicit_base_url, target_model) -> Optional[Dict[str, Any]]:
-    """Rung 3: a configured named custom provider. Honours the ``model.openai_runtime`` opt-in like the
-    pool path does for openai/openai-codex (codex resolves the provider from its own config by id)."""
+    """Rung 3: a configured named custom provider."""
     runtime = _tag(_resolve_named_custom_runtime(requested_provider=requested_provider, explicit_api_key=explicit_api_key,
                                                 explicit_base_url=explicit_base_url, target_model=target_model), requested_provider)
     if runtime and runtime.get("provider") == "custom":
-        runtime["api_mode"] = _maybe_apply_codex_app_server_runtime(
-            provider="custom", api_mode=runtime.get("api_mode") or "chat_completions", model_cfg=_get_model_config(),
-            requested_provider=requested_provider)
+        runtime["api_mode"] = runtime.get("api_mode") or "chat_completions"
     return runtime
 
 
@@ -981,43 +958,28 @@ def _openrouter_fallback(requested_provider, explicit_api_key, explicit_base_url
 
 def resolve_runtime_provider(*, requested: Optional[str] = None, explicit_api_key: Optional[str] = None,
                              explicit_base_url: Optional[str] = None, target_model: Optional[str] = None) -> Dict[str, Any]:
-    """Resolve runtime provider credentials for agent execution. Ladder (order is behavior — each
-    rung returns or raises, else falls to the next):
+    """Resolve the endpoint, credential and wire format a model is reached through; what it returns
+    becomes the run's ``ModelTransport`` (``openchia_cli.runtime_provider_transport``). Ladder (order
+    is behavior — each rung returns or raises, else falls to the next):
       1. disabled-provider guard (``providers.<name>.enabled: false``)
-      2. requested-name shortcuts: moa, anthropic@azure, azure-foundry, vertex
+      2. requested-name shortcuts: anthropic@azure, azure-foundry, vertex
       3. named custom provider / llamacpp alias / bare-custom direct alias
       4. local-endpoint bypass (no explicit creds, config base_url at a non-cloud host)
       5. ``auth.resolve_provider`` → explicit --api-key/--base-url path
       6. credential pool (OpenRouter pool only without custom endpoint/override)
       7. OAuth specs (nous/codex/xai/qwen; "auto" swallows AuthError, logs, and stamps it on a
          keyless fallback as ``auth_error``) → minimax-oauth
-         → external-process → anthropic env → bedrock → registry api_key providers
+         → anthropic env → bedrock → registry api_key providers
       8. OpenRouter / bare-custom fallback
-      9. ``model.openai_runtime`` overlay (openai/openai-codex, named custom providers): rewrites the picked rung's
-         api_mode to ``codex_app_server``; the rung's credential/endpoint is then not used
     target_model overrides model_cfg["default"] when computing provider-specific api_mode (e.g.
     OpenCode Zen/Go where different models route through different API surfaces)."""
     requested_provider = resolve_requested_provider(requested)
     _raise_if_provider_disabled(requested_provider)
-    # Same alias expansion the auxiliary client applies, so ``provider: openai`` means one thing on
-    # every path (background review, curator, MoA slots, delegation) instead of "Unknown provider".
-    # The pre-expansion name is what the codex_app_server overlay judges: ``openai`` is eligible,
-    # the anonymous ``custom`` it expands to is not.
-    requested_alias = requested_provider
+    # ``provider: openai`` and the other direct-API names expand to one route on every path.
     requested_provider, explicit_base_url = expand_direct_api_alias(requested_provider, explicit_base_url)
     _raise_if_local_alias_missing_endpoint(requested_provider, explicit_base_url)
     runtime = next(r for r in _ladder_rungs(requested_provider, explicit_api_key, explicit_base_url, target_model) if r)
     _raise_for_credentialless_bare_custom(requested_provider, runtime)
-    # model.openai_runtime is applied ONCE, after the ladder: every rung (pool, OAuth store,
-    # explicit --api-key/--base-url, env key) hardcodes the wire api_mode for openai/openai-codex,
-    # so applying the opt-in inside one rung left the others on codex_responses (#115169).
-    api_mode = _maybe_apply_codex_app_server_runtime(
-        provider=runtime.get("provider", ""), api_mode=runtime.get("api_mode", ""), model_cfg=_get_model_config(),
-        requested_provider=requested_alias)
-    if api_mode != runtime.get("api_mode"):
-        logger.info("model.openai_runtime=codex_app_server overrides the %s runtime (source=%s); its credential/endpoint "
-                    "is not used — the app-server authenticates with its own login", runtime.get("provider"), runtime.get("source"))
-    runtime["api_mode"] = api_mode
     return runtime
 
 
@@ -1071,8 +1033,6 @@ def _ladder_rungs(requested_provider, explicit_api_key, explicit_base_url, targe
             swallowed_auth_error = exc
     if provider == "minimax-oauth":
         yield _minimax_oauth_runtime(provider, requested_provider)
-    if _is_external_process_provider(provider):
-        yield _resolve_external_process_runtime(provider, requested_provider)
     if provider == "anthropic":
         yield _anthropic_env_runtime(requested_provider, model_cfg, target_model)
     if provider == "bedrock":
@@ -1089,51 +1049,3 @@ def _ladder_rungs(requested_provider, explicit_api_key, explicit_base_url, targe
 def format_runtime_provider_error(error: Exception) -> str:
     return format_auth_error(error) if isinstance(error, AuthError) else str(error)
 
-
-def resolve_runtime_with_fallback(config: Optional[Dict[str, Any]], *, requested: Optional[str] = None,
-                                  target_model: Optional[str] = None, explicit_base_url: Optional[str] = None,
-                                  explicit_api_key: Optional[str] = None,
-                                  ) -> tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
-    """``resolve_runtime_provider`` plus resolution-time fallback: ``(runtime, fallback_entry_or_None)``.
-
-    Only an ``AuthError`` from the primary (missing/expired credentials, exhausted quota, cooled-down pool)
-    walks ``get_fallback_chain(config)`` in order and returns the first entry that resolves — the single
-    resolution-time walker shared by the gateway and oneshot. ``ValueError``/other errors are genuine
-    misconfiguration (unknown ``--provider`` ...) and propagate unchanged, so a typo is never silently
-    rerouted onto a provider the operator did not ask for. When every entry fails, the *primary* error is
-    re-raised: a fallback entry's failure is not what the operator configured first (#81209). The entry's
-    ``model`` is the model the caller must send.
-    """
-    from openchia_cli.auth import AuthError, primary_failure_wording
-    try:
-        return resolve_runtime_provider(requested=requested, target_model=target_model,
-                                        explicit_base_url=explicit_base_url, explicit_api_key=explicit_api_key), None
-    except AuthError as primary_exc:
-        from openchia_cli.fallback_config import effective_runtime_provider, get_fallback_chain, resolve_entry_api_key
-        for entry in get_fallback_chain(config):
-            provider = (entry.get("provider") or "").strip().lower()
-            model = (entry.get("model") or "").strip()
-            if not provider or not model:
-                continue
-            kwargs: Dict[str, Any] = {"requested": provider, "target_model": model}
-            if entry.get("base_url"):
-                kwargs["explicit_base_url"] = entry["base_url"]
-            if entry_key := resolve_entry_api_key(entry):
-                kwargs["explicit_api_key"] = entry_key
-            try:
-                runtime = resolve_runtime_provider(**kwargs)
-            except AuthError as fb_exc:
-                logger.debug("Fallback entry %s/%s failed: %s", provider, model, fb_exc)
-                continue
-            except Exception as fb_exc:
-                # Not a credential problem: a mistyped provider/base_url must be visible, not silently skipped.
-                logger.warning("Fallback entry %s/%s is misconfigured and was skipped: %s", provider, model, fb_exc)
-                continue
-            # Named custom entries resolve to the bare "custom" class; persist the configured identity (#98739).
-            runtime["provider"] = effective_runtime_provider(entry, runtime)
-            # A rate-limit/quota cap is transient (credentials are fine, re-auth cannot help); the log must not
-            # mislabel it as an auth failure (#32790).
-            logger.warning("Primary provider %s (%s). Falling back to %s/%s",
-                           primary_failure_wording(primary_exc)[0], primary_exc, provider, model)
-            return runtime, entry
-        raise primary_exc

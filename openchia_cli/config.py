@@ -25,7 +25,6 @@ import tempfile
 import threading
 import time
 import unicodedata
-from contextlib import suppress
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -36,7 +35,6 @@ import hermes_yaml as yaml
 from openchia_cli.cli_output import line_input
 from openchia_cli.colors import Colors, color
 from openchia_cli import managed_scope
-from openchia_cli.default_soul import DEFAULT_SOUL_MD, is_legacy_template_soul
 from openchia_cli.secret_prompt import masked_secret_prompt
 # Managed-mode, container and HERMES_UID/GID policy live in hermes_constants (import-safe);
 # re-exported here so existing callers/patch targets keep working.
@@ -529,37 +527,8 @@ def seed_config_file(config_path: Path, template: Optional[Path] = None) -> bool
 
 
 def _ensure_default_soul_md(home: Path) -> None:
-    """Seed DEFAULT_SOUL_MD on first run; upgrade a legacy comment-only scaffold in place.
-    A SOUL.md the user actually customized is never touched."""
-    soul_path = home / "SOUL.md"
-    if soul_path.exists():
-        try:
-            existing = soul_path.read_text(encoding="utf-8-sig")
-        except (OSError, UnicodeDecodeError):
-            return
-        if not is_legacy_template_soul(existing):
-            return
-    try:
-        soul_path.write_text(DEFAULT_SOUL_MD, encoding="utf-8")
-    except OSError:
-        if not soul_path.is_symlink():
-            raise
-        # A symlink the seed cannot write through — cyclic (``SOUL.md -> SOUL.md``, ELOOP) or
-        # dangling into a missing directory (ENOENT) — can never hold an identity file, and the
-        # OSError became HomeInitializationError on EVERY boot (launchd exit-75 relaunch storm,
-        # #114592). Seed the default IN PLACE OF the link, never through it; mkstemp + replace
-        # keeps concurrent gateway boots off one shared path. A working link is never reached
-        # here: the write above succeeds through it.
-        fd, tmp_name = tempfile.mkstemp(prefix=".SOUL.md.", suffix=".seed", dir=str(home))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(DEFAULT_SOUL_MD)
-            os.replace(tmp_name, soul_path)
-        except OSError:
-            with suppress(OSError):
-                os.unlink(tmp_name)
-            raise
-    _secure_file(soul_path)
+    """OpenChia seeds no agent identity file (``SOUL.md`` belonged to the Hermes agent turn)."""
+    return None
 
 
 # Home paths whose directory skeleton was created this process. Only successful passes are
@@ -602,12 +571,6 @@ from openchia_cli.config_providers import (  # noqa: E402,F401  (re-exported; ca
     get_custom_provider_session_affinity_header,
     get_custom_provider_tls_settings, is_provider_enabled, normalize_extra_headers,
     providers_dict_to_custom_providers, stringify_provider_map)
-# Back-compat re-exports — :mod:`openchia_cli.personality` owns personality/overlay semantics.
-from openchia_cli.personality import (  # noqa: E402,F401
-    NEUTRAL_PERSONALITY_NAMES as _NEUTRAL_PERSONALITY_NAMES,
-    prompt_text as _prompt_text,
-    render_personality_prompt,
-    resolve_ephemeral_system_prompt as resolve_ephemeral_system_prompt_from_config)
 
 # ---- Config Migration System ----
 
@@ -1376,9 +1339,6 @@ def migrate_config(interactive: bool = True, quiet: bool = False) -> Dict[str, A
     else:
         run_migrations(current_ver, results, quiet, unversioned=not has_explicit_version)
 
-    _disable_suspicious_mcp_servers(results, quiet)
-    _warn_invalid_platform_toolsets(results, quiet)
-
     if current_ver < latest_ver and not quiet and not floor_refused:
         print(f"Config version: {current_ver} → {latest_ver}")
 
@@ -1413,53 +1373,6 @@ def migrate_config(interactive: bool = True, quiet: bool = False) -> Dict[str, A
         _offer_skill_config_vars(missing_skill_config, results)
 
     return results
-
-
-def _disable_suspicious_mcp_servers(results: Dict[str, Any], quiet: bool) -> None:
-    """Post-migration: disable exfiltration-shaped MCP stdio entries (hand-edited or from older
-    installs). The stanza is preserved for auditability but marked disabled."""
-    config = read_raw_config()
-    # Preserve the stanza for auditability but mark it disabled so the next startup will not spawn it.
-    # (#45620)
-    raw_mcp_servers = config.get("mcp_servers")
-    if not isinstance(raw_mcp_servers, dict):
-        return
-    try:
-        from openchia_cli.mcp_security import validate_mcp_server_entry
-    except Exception:
-        return
-    mcp_touched = False
-    for server_name, entry in raw_mcp_servers.items():
-        issues = validate_mcp_server_entry(server_name, entry) if isinstance(entry, dict) else None
-        if not issues:
-            continue
-        entry["enabled"] = False
-        mcp_touched = True
-        results["warnings"].append(f"Disabled suspicious MCP server '{server_name}'")
-        if not quiet:
-            for issue in issues:
-                print(f"  ⚠ {issue}")
-            print(f"  ⚠ Disabled MCP server '{server_name}' pending review")
-    if mcp_touched:
-        config["mcp_servers"] = raw_mcp_servers
-        _persist_migration(config)
-
-
-def _warn_invalid_platform_toolsets(results: Dict[str, Any], quiet: bool) -> None:
-    """Surface invalid toolset names in platform_toolsets: ``resolve_toolset()`` returns [] for an
-    unknown name, silently disabling the affected tools. Best-effort; never blocks migration."""
-    try:
-        from toolsets import validate_toolset
-        from openchia_cli.toolset_validation import validate_platform_toolsets
-        from openchia_cli.toolset_scope import toolset_allowed_for_platform
-
-        for w in validate_platform_toolsets(
-                read_raw_config().get("platform_toolsets"), validate_toolset, toolset_allowed_for_platform):
-            results["warnings"].append(w)
-            if not quiet:
-                print(f"  ⚠ {w}")
-    except Exception as _ts_val_err:
-        logger.debug("platform_toolsets validation skipped: %s", _ts_val_err)
 
 
 def _offer_list(heading: str, items: List[str], question: str) -> bool:
@@ -2952,13 +2865,7 @@ def _show_model_section(config: Dict[str, Any]) -> None:
 def _show_display_section(config: Dict[str, Any]) -> None:
     _section("Display")
     display = config.get('display', {})
-    try:
-        from openchia_cli.personality import active_personality_name
-        active_personality = active_personality_name(config) or 'none'
-    except Exception:
-        active_personality = display.get('personality') or 'none'
     on_off = lambda flag: 'on' if flag else 'off'  # noqa: E731
-    print(f"  Personality:  {active_personality}")
     print(f"  Reasoning:    {on_off(display.get('show_reasoning', True))}")
     print(
         f"  Bell:         complete={on_off(display.get('bell_on_complete', False))}, "
@@ -3424,16 +3331,7 @@ def _redirect_platform_display_key(key: str) -> tuple[str, Optional[str]]:
         segs = segs[1:]
         key = ".".join(segs)
         note = f"  (note: the top-level platforms.{segs[1]} block outranks gateway.platforms — saved as {key})"
-    if len(segs) != 3 or segs[0] != "platforms":
-        return key, note
-    try:
-        from gateway.display_config import OVERRIDEABLE_KEYS as _display_keys
-    except Exception:
-        return key, note
-    if segs[2] not in _display_keys:
-        return key, note
-    canonical = f"display.platforms.{segs[1]}.{segs[2]}"
-    return canonical, f"  (note: per-platform display setting — saved as {canonical})"
+    return key, note
 
 
 def _legacy_gateway_platforms_key(requested_key: str) -> Optional[str]:
@@ -3952,94 +3850,3 @@ def config_command(args):
     print()
     print(_CONFIG_USAGE)
     sys.exit(1)
-
-
-# ---- OPTIONAL_ENV_VARS injection from provider profiles and platform plugins (once, at import) ----
-
-def _inject_profile_env_vars() -> None:
-    """Expose env_vars of every ``auth_type="api_key"`` provider in providers/ via OPTIONAL_ENV_VARS
-    without editing this file."""
-    try:
-        from providers import list_providers
-        for _pp in list_providers():
-            if _pp.auth_type != "api_key":
-                continue
-            for _var in _pp.env_vars:
-                if _var in OPTIONAL_ENV_VARS:
-                    continue
-                _is_key = not _var.endswith(("_BASE_URL", "_URL"))
-                _label = _pp.display_name or _pp.name
-                OPTIONAL_ENV_VARS[_var] = {
-                    "description": f"{_label} {'API key' if _is_key else 'base URL override'}",
-                    "prompt": f"{_label} {'API key' if _is_key else 'base URL (leave empty for default)'}",
-                    "url": _pp.signup_url or None,
-                    "password": _is_key,
-                    "category": "provider",
-                    "advanced": True}
-    except Exception:
-        pass
-
-
-_inject_profile_env_vars()
-
-
-def _platform_plugin_manifests():
-    """Yield ``(dir_name, manifest_dict)`` for every platform plugin manifest: bundled
-    ``plugins/platforms/*``, the user's ``<HERMES_HOME>/plugins/platforms/*`` category dir, and flat
-    user installs ``<HERMES_HOME>/plugins/*`` that declare ``kind: platform`` (#46600)."""
-    user_plugins = get_hermes_home() / "plugins"
-    roots = (
-        (get_project_root() / "plugins" / "platforms", False),
-        (user_plugins / "platforms", False),
-        (user_plugins, True),  # flat layout: only manifests that say they are platforms
-    )
-    for root, require_kind in roots:
-        if not root.is_dir():
-            continue
-        for child in root.iterdir():
-            manifest_path = next(
-                (p for p in (child / "plugin.yaml", child / "plugin.yml") if child.is_dir() and p.exists()), None)
-            if manifest_path is None:
-                continue
-            try:
-                with open(manifest_path, "r", encoding="utf-8-sig") as f:
-                    manifest = fast_safe_load(f) or {}
-            except Exception:
-                continue
-            if not isinstance(manifest, dict) or (require_kind and manifest.get("kind") != "platform"):
-                continue
-            yield child.name, manifest
-
-
-def _inject_platform_plugin_env_vars() -> None:
-    """Populate OPTIONAL_ENV_VARS from platform plugin manifests (bundled AND user-installed) so
-    Teams / IRC / Google Chat and third-party platforms are configurable in the ``hermes config`` /
-    Desktop Gateway form without the core knowing they exist.
-
-    ``requires_env`` / ``optional_env`` entries are a bare name or a dict with ``name`` plus
-    optional ``description``/``url``/``password``/``prompt``/``category``. Failures are swallowed
-    so a malformed plugin.yaml can't break CLI import.
-    """
-    try:
-        for dir_name, manifest in _platform_plugin_manifests():
-            label = manifest.get("label") or manifest.get("name") or dir_name
-            for entry in [*(manifest.get("requires_env") or []), *(manifest.get("optional_env") or [])]:
-                meta = {"name": entry} if isinstance(entry, str) else entry if isinstance(entry, dict) else {}
-                name = meta.get("name")
-                if not name or name in OPTIONAL_ENV_VARS:
-                    continue  # hardcoded entry wins (back-compat)
-                # *TOKEN / *SECRET / *KEY / *PASSWORD / *JSON are password fields unless overridden.
-                is_secret = bool(meta.get("password") or meta.get("secret"))
-                if not is_secret and not meta.get("password") is False:
-                    is_secret = name.upper().endswith(("_TOKEN", "_SECRET", "_KEY", "_PASSWORD", "_JSON"))
-                OPTIONAL_ENV_VARS[name] = {
-                    "description": meta.get("description") or f"{label} configuration",
-                    "prompt": meta.get("prompt") or name,
-                    "url": meta.get("url") or None,
-                    "password": is_secret,
-                    "category": meta.get("category") or "messaging"}
-    except Exception:
-        pass
-
-
-_inject_platform_plugin_env_vars()

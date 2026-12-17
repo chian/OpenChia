@@ -1,0 +1,36 @@
+{
+  "source_repository": "/home/chia/repos/episodic_workflow",
+  "source_revision": "7576c096c39bc6af4225d2df6e10be81b189fc60",
+  "files": [
+    {
+      "path": "__init__.py",
+      "sha256": "15329d32cc2ae6160c2d292d6dd7f9f727b2a3a382e05eef51b45b7ccc3599a9"
+    },
+    {
+      "path": "binding.py",
+      "sha256": "b647c2304c4bae8c5dade5713fe04ea00bd2743f524e1de336c4c846320ca93e"
+    },
+    {
+      "path": "communication.py",
+      "sha256": "357d4ee021d55b645318f296d1c86fab8c3100d7adf8a3f0f64eb5208c288005"
+    },
+    {
+      "path": "episode.py",
+      "sha256": "1b5d37613b9e76530d5b6d207e4a7f0424a5cf60484bb3a7a8cef63fb8fd336d"
+    },
+    {
+      "path": "identities.py",
+      "sha256": "85dbd9747ea95d8c44814ca5614b0d9b0e019d1d01f1a9c4985433f80c2b04e7"
+    },
+    {
+      "path": "runtime.py",
+      "sha256": "634b0ee8b9cfe552d7ccd50b7b1757706ca3b78b5dae6416bf7c7014cca95a74"
+    },
+    {
+      "path": "LICENSE",
+      "sha256": "e76d815cd0c0da9d13ab946ab7c07fb914b791f026822ded5e3477ed3d959cd9"
+    }
+  ],
+  "scope": "generic method_loop only; no biological application, no application Store, no episode files or numerical policy (the Episode type is episode_runtime/episode_type.py); upstream archive.py is not vendored (see LOCAL_PATCHES.json deleted_files)",
+  "local_patch_manifest": "LOCAL_PATCHES.json"
+}

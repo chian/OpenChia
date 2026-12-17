@@ -28,6 +28,13 @@ Episode. A root whose folder has changed is not continued at all.
 
 Each attempt at a go numbers its calls from 1. Attempts are told apart by the
 ``continued`` event each later process writes for a run before its first go.
+
+A run that is going on can be sent a further message from its parent, a human
+in the parent's seat among them (``send_to_run``). It is written to the same
+record at once, as a ``message`` event that holds ``"said"``, the words as they
+were written, where a run's opening message holds ``"message"``; the run takes
+it at its next go (``ParentMessages``). Whoever follows a run reads the record
+as it grows with ``RecordTail``, which hands each event once.
 """
 
 from __future__ import annotations
@@ -37,14 +44,17 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional, Sequence
+from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
-from method_loop.episode_folder import EpisodeFolder, EpisodeFolderError, content_hash, loaded
-from method_loop.episode_folder_run import RecordedRun, run_episode
+from episode_runtime.episode_folder import EpisodeFolder, EpisodeFolderError, content_hash, loaded
+from episode_runtime.episode_folder_run import _SUPPLIES, RecordedRun, run_episode
 
 RECORD = "record.jsonl"
 LOG = "log.txt"
 WORK = "work"
+# What a further message from the parent holds: the words as they were written, who wrote them, and how many goes
+# the run had made when they were written.
+SAID, BY, AFTER_GO = "said", "by", "after_go"
 
 _RESULT = ("report", "credit", "goes", "ended_by")
 _LOGGED = 400
@@ -111,8 +121,8 @@ _LINES: dict[str, Callable[[Mapping[str, Any]], str]] = {
 }
 
 
-def _log_line(event: Mapping[str, Any]) -> str:
-    """One readable line for ``event``, starting with the Episode it belongs to."""
+def event_line(event: Mapping[str, Any]) -> str:
+    """One readable line for ``event``, starting with the Episode it belongs to: the line ``log.txt`` holds for it."""
     kind, episode = event["event"], event["episode"]
     if kind in _LINES:
         return f"{episode} {_LINES[kind](event)}"
@@ -130,7 +140,7 @@ class _Recorder:
     def __call__(self, event: dict[str, Any]) -> None:
         self._record.write(json.dumps(event, allow_nan=False) + "\n")
         self._record.flush()
-        self._log.write(_log_line(event) + "\n")
+        self._log.write(event_line(event) + "\n")
         self._log.flush()
 
     def close(self) -> None:
@@ -226,6 +236,119 @@ def recorded_runs(record: str | os.PathLike[str]) -> list[RecordedRun]:
     return _read_back(events)
 
 
+def send_to_run(record_dir: str | os.PathLike[str], episode: str, said: str, *, by: str) -> dict[str, Any]:
+    """Record ``said`` as a further message from the parent of the run of ``episode`` going on in the tree recorded
+    in ``record_dir``, and return the event written.
+
+    ``episode`` is the Episode's path in the tree (``"root/design_child"``);
+    the run it goes to is the latest run of that path that has neither
+    reported nor failed, which is the one a process is making goes of, or the
+    one continuing will resume. ``said`` is written as it was given: nothing
+    is added to it, so words that are a human's stay only theirs. The event is
+    written beside the running process's own, one whole line at once, so it is
+    in the record before that run's next go. It raises LookupError when no run
+    of ``episode`` is going on, ValueError when ``said`` holds no words, and
+    BlockingIOError when the record's last line is still being written.
+    """
+    if not said.strip():
+        raise ValueError("the message holds no words")
+    record_dir = Path(record_dir)
+    record = record_dir / RECORD
+    going = [run for run in recorded_runs(record) if run.path == episode and run.reported is None and run.failed is None]
+    if not going:
+        raise LookupError(f"No run of {episode} is going on in {record}: it has ended, or it was never started there.")
+    with record.open("rb") as written:
+        written.seek(0, os.SEEK_END)
+        if written.tell():
+            written.seek(-1, os.SEEK_END)
+            if written.read(1) != b"\n":
+                raise BlockingIOError(f"The last line of {record} is still being written; send the message again.")
+    run = going[-1]
+    event = {"event": "message", "episode": episode, "run": run.run, SAID: said, BY: by, AFTER_GO: len(run.goes)}
+    recorder = _Recorder(record_dir)
+    try:
+        recorder(event)
+    finally:
+        recorder.close()
+    return event
+
+
+class RecordTail:
+    """Reads a record as it grows: each ``read`` hands the events written since the last one, each event once.
+
+    Only whole lines are handed; a line still being written is handed at a
+    later read, once its line end is there. A record a process left with a
+    line cut short is made whole again by continuing, which takes away only
+    that line, so what was handed stays handed.
+    """
+
+    def __init__(self, record: str | os.PathLike[str]) -> None:
+        self.record = Path(record)
+        self._read_to = 0
+
+    def read(self) -> list[dict[str, Any]]:
+        """The events written since the last read, in the order written; none when there is no record yet.
+
+        A line before the last whole one that holds no event is refused with
+        EpisodeFolderError, as continuing refuses it, and so is a record that
+        is now shorter than what was already read: it is another record.
+        """
+        if not self.record.is_file():
+            return []
+        with self.record.open("rb") as written:
+            written.seek(0, os.SEEK_END)
+            if written.tell() < self._read_to:
+                raise EpisodeFolderError(
+                    [f"{self.record} is shorter than what was already read of it: it is another record. Follow it anew."]
+                )
+            written.seek(self._read_to)
+            data = written.read()
+        whole = data.rfind(b"\n") + 1
+        events = []
+        for line in data[:whole].split(b"\n")[:-1]:
+            event = _event(line)
+            if event is None:
+                raise EpisodeFolderError([f"{self.record} holds a line that is not a JSON event: the record is damaged."])
+            events.append(event)
+        self._read_to += whole
+        return events
+
+
+class ParentMessages:
+    """The further messages from the parent the record holds for each run, read as the record grows.
+
+    This is how a run takes what its parent sent while it was going on: the
+    messages to it so far, each ``{"said", "by", "after_go"}``, in the order
+    written. They are read from the record itself, so a run continued in
+    another process takes the same ones.
+    """
+
+    def __init__(self, record: str | os.PathLike[str]) -> None:
+        self._tail = RecordTail(record)
+        self._to: dict[str, list[dict[str, Any]]] = {}
+
+    def to(self, run: str) -> list[dict[str, Any]]:
+        for event in self._tail.read():
+            if event.get("event") == "message" and SAID in event:
+                self._to.setdefault(event["run"], []).append({key: event[key] for key in (SAID, BY, AFTER_GO)})
+        return [dict(message) for message in self._to.get(run, ())]
+
+
+@contextlib.contextmanager
+def supplying(supplies: Mapping[str, Any]) -> Iterator[None]:
+    """Supply ``supplies`` for a block outside any run, as a run supplies them to its Episodes' tools.
+
+    A tool of the library reads what it is supplied with ``supplied``; the
+    checks, tests and graders of a folder that a human asks for between runs
+    are those same tools, so they are supplied the same things.
+    """
+    token = _SUPPLIES.set(dict(supplies))
+    try:
+        yield
+    finally:
+        _SUPPLIES.reset(token)
+
+
 def _event(line: bytes) -> Optional[dict[str, Any]]:
     """The event a line of the record holds; None when it holds none."""
     try:
@@ -283,6 +406,8 @@ def _ready_for_more(record: Path) -> None:
 
 
 def _read_message(found: dict[str, Any], event: Mapping[str, Any], index: int) -> None:
+    if SAID in event:
+        return  # a further message from the parent: the run takes it at its next go through ParentMessages
     found.update(
         path=event["episode"],
         parent_run=event.get("parent_run"),

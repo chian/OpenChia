@@ -1,5 +1,6 @@
 """Provider-specific runtime builders for :mod:`openchia_cli.runtime_provider`: Azure Foundry, the
-OpenRouter / bare-custom fallback resolver, Bedrock, and external-process providers. Origin-internal
+OpenRouter / bare-custom fallback resolver, and Bedrock. (No provider is an agent CLI driven over stdio:
+the run's model is a transport, and no agent of anyone else's runs inside an Episode.) Origin-internal
 collaborators are resolved on the origin module at call time via :func:`_rp` so test patches on
 ``openchia_cli.runtime_provider.*`` (``_get_model_config``, ``load_config``, ``has_usable_secret``,
 ``_try_resolve_from_custom_pool``, …) still apply."""
@@ -235,35 +236,3 @@ def _resolve_bedrock_runtime(requested_provider: str, model_cfg: Dict[str, Any],
     if guardrail_config:
         runtime["guardrail_config"] = guardrail_config
     return runtime
-
-
-# ── External-process (agent CLI over stdio, e.g. ACP) ──────────────────────────────────────
-
-
-def _is_external_process_provider(provider: str) -> bool:
-    """Keyed on the registered provider's auth_type (CLI registry first, then the profile registry
-    so the check works before the CLI registry has been extended)."""
-    name = (provider or "").strip().lower()
-    if not name:
-        return False
-    try:
-        pconfig = _rp().PROVIDER_REGISTRY.get(name)
-        if pconfig is not None:
-            return pconfig.auth_type == "external_process"
-    except Exception:
-        pass
-    try:
-        from providers import get_provider_profile
-
-        profile = get_provider_profile(name)
-    except Exception:
-        return False
-    return profile is not None and getattr(profile, "auth_type", "") == "external_process"
-
-
-def _resolve_external_process_runtime(provider: str, requested_provider: str) -> Dict[str, Any]:
-    rp = _rp()
-    creds = rp.resolve_external_process_provider_credentials(provider)
-    return rp._runtime(provider, "chat_completions", creds.get("base_url", "").rstrip("/"), creds.get("api_key", ""),
-                       command=creds.get("command", ""), args=list(creds.get("args") or []),
-                       source=creds.get("source", "process"), requested_provider=requested_provider)

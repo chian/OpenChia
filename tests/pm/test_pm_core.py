@@ -106,8 +106,6 @@ def _pin(lockfile_path: Path, name: str, version: str, digest: str) -> None:
     lockfile.save()
 
 
-
-
 def test_bad_hash_rejected(pm_env):
     from pm.install import ensure
 
@@ -115,7 +113,6 @@ def test_bad_hash_rejected(pm_env):
     _pin(lockfile_path, "faketool", "1.0", "0" * 64)
     with pytest.raises(InstallError, match="install failed"):
         ensure("faketool", base_env={})
-
 
 
 def test_multi_archive_merges_into_one_entry(pm_env, capsys):
@@ -165,9 +162,6 @@ def test_multi_archive_merges_into_one_entry(pm_env, capsys):
     assert (entry / "bin/multitool").read_bytes() == b"#!a"
     assert (entry / "lib/extra.so").read_bytes() == b"y"
     assert not list(runtime.glob("multitool-2.0*"))
-
-
-
 
 
 def test_deps_compose_dependents_win(pm_env):
@@ -374,7 +368,6 @@ def test_corrupt_facts_degrades_to_empty(pm_env):
     assert (runtime / "facts.corrupt").is_file()
 
 
-
 def test_concurrent_installs_do_not_clobber(pm_env):
     from pm.install import ensure, is_installed
 
@@ -502,11 +495,9 @@ def test_env_for_never_installs(pm_env):
     assert not any(p.name.startswith("faketool-") for p in installed)
 
 
-
 def test_compose_env_dependents_win_non_path_too():
     env = compose_env([{"X": "dep"}, {"X": "dependent"}], base={})
     assert env["X"] == "dependent"
-
 
 
 # ── bundle payload pieces ─────────────────────────────────────────────
@@ -554,19 +545,6 @@ def test_python_package_stably_signs_macos_runtime(tmp_path):
     identity = subprocess.run(["codesign", "-d", "-r-", str(binary)],
                               check=True, capture_output=True, text=True, timeout=30)
     assert 'designated => identifier "com.nousresearch.hermes.managed-python"' in identity.stdout + identity.stderr
-
-
-@pytest.mark.platforms("not macos")
-def test_python_package_does_not_sign_non_macos_runtime(monkeypatch, tmp_path):
-    import openchia_cli.macos_signing as signing
-
-    monkeypatch.setattr(
-        signing.subprocess,
-        "run",
-        lambda *args, **kwargs: pytest.fail("codesign must not run outside macOS"),
-    )
-
-    assert signing.sign_managed_python(tmp_path / "python") is False
 
 
 def test_machine_matches_binary_pe_headers(tmp_path):
@@ -657,34 +635,6 @@ def test_arch_guard_allows_emulated_x64_on_win32_arm64(monkeypatch, tmp_path):
 
     problems = cli._arch_guard(store)
     assert problems == []
-
-
-def test_python_stage_drops_unloadable_x64_vc_runtime_on_arm64(monkeypatch, tmp_path):
-    from pm.registry import get_package
-
-    staged = tmp_path / "staged"
-    staged.mkdir()
-    (staged / "vcruntime140_1.dll").write_bytes(b"x64")
-    (staged / "vcruntime140.dll").write_bytes(b"arm64")
-
-    monkeypatch.setattr("openchia_cli.macos_signing.sign_managed_python", lambda p: False)
-    get_package("python").stage(None, staged, "3.14.7", "win32-arm64")
-
-    assert not (staged / "vcruntime140_1.dll").exists()
-    assert (staged / "vcruntime140.dll").is_file()
-
-
-def test_python_stage_keeps_vc_runtimes_on_other_targets(monkeypatch, tmp_path):
-    from pm.registry import get_package
-
-    staged = tmp_path / "staged"
-    staged.mkdir()
-    (staged / "vcruntime140_1.dll").write_bytes(b"x64")
-
-    monkeypatch.setattr("openchia_cli.macos_signing.sign_managed_python", lambda p: False)
-    get_package("python").stage(None, staged, "3.14.7", "win32-x64")
-
-    assert (staged / "vcruntime140_1.dll").is_file()
 
 
 def test_verify_missing_binary_reports_path_and_listing(tmp_path):
@@ -778,7 +728,6 @@ def test_install_verify_failure_reports_reason(pm_env):
     assert "failed verification" in msg
     assert "bin/faketool" in msg
     assert "missing" in msg
-
 
 
 def test_store_path_dirs_include_node_npm_when_installed(tmp_path, monkeypatch):

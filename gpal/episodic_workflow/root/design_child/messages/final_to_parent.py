@@ -15,7 +15,9 @@ at most PARTS_SAID of them, each the test's own sentence with its file: what a
 revision would have to be told. A folder no real go was made of, or one changed
 after its last real go, says so with the word for it, since nothing can be said
 of how it runs where nobody looked; and a design that wrote no file says that,
-which is another thing again.
+which is another thing again. A folder whose last load check (``folder_loads``)
+did not pass says so, in that check's words, since no go of it can be made at
+all; read as "no real go of it was made", it is run and refused.
 
 Every check's result, every grader's sheet and the scoring sheet stay with this
 Episode. They are what its own credit and its own next go read, and no choice
@@ -40,7 +42,7 @@ OFFERS = {
         "when a real go of the folder as it stands was made and no heavy test fails at any level made; not settled, "
         "with at most three parts that fail and how, heaviest first, each as its file and the test's own sentence, "
         'or with "not_looked" when no real go of the folder as it stands was made and "could_not_look" when its '
-        "real run failed"
+        "real run failed or its last check found the folder does not load, with the check's words for why"
     ),
     "levels": (
         "the share of each level of the prebuilt tests, as numbers from 0 to 1 (null for one never made): static, "
@@ -76,6 +78,11 @@ def _not_looked(summary: dict[str, Any]) -> str | None:
     if not any(file["text"] is not None for file in summary["files"].values()):
         # Nothing to run is another thing than a folder nobody tried: the parent has it designed again, or not.
         return f"{NOTHING_THERE}: no file of the folder was written"
+    loads = (summary.get("checks") or {}).get("folder_loads")
+    if loads is not None and loads.get("passed") is not True:
+        # A folder that does not load cannot be run at all, which a parent must not take for one nobody has tried.
+        problems = " ".join((loads.get("seen") or {}).get("load_problems") or [])
+        return f"{COULD_NOT_LOOK}: the folder does not load as it stands, so no real go of it can be made: {problems}".rstrip(": ")
     if real is None:
         return f"{NOT_LOOKED}: no real go of it was made"
     if "failed" in real:

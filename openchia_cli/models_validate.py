@@ -107,19 +107,6 @@ class _Request:
 
 # ── Provider branches (None = not decided here) ─────────────────────────
 
-def _validate_moa(req: _Request) -> dict[str, Any]:
-    try:
-        from openchia_cli.config import load_config
-        from openchia_cli.moa_config import normalize_moa_config
-
-        cfg = normalize_moa_config(load_config().get("moa") or {})
-        if req.requested in cfg["presets"]:
-            return _accept()
-        return _reject(f"MoA preset `{req.requested}` was not found. Run `hermes moa list`.")
-    except Exception as exc:
-        return _reject(f"Could not read MoA presets: {exc}")
-
-
 def _reject_whitespace(req: _Request) -> Optional[dict[str, Any]]:
     # Cloud catalogs never contain spaces. Self-hosted servers and a user-configured
     # base_url do (VLLM "My Custom Model", a local router's "Go reasoning"). The
@@ -569,26 +556,6 @@ def _nous_portal_recommended_names() -> set[str]:
         return set()
 
 
-def _validate_managed_local(req: _Request) -> Optional[dict[str, Any]]:
-    """The managed llama.cpp runtime: the staged library on disk is the source of truth, not the
-    live listing. The router's model list is spawn-only (a GGUF landed after its start is
-    invisible to GET /models until a bounce), so validating a freshly downloaded model against
-    the live listing rejects the very file the user just staged — the Local Models "Use" flow
-    and the composer picker could never succeed for a non-catalog model. A staged id accepts
-    (case-insensitive: typing matches the file name, the router registers the preset id);
-    anything else falls through to the live listing, which stays authoritative for ids that
-    were never downloaded here."""
-    from openchia_cli.local_runtime.bootstrap import staged_model_ids
-
-    staged = {sid.lower() for sid in staged_model_ids()}
-    if req.lookup.strip().lower() in staged:
-        return _accept_with_note(
-            f"Note: `{req.requested}` was not found in the live /v1/models listing "
-            "but is downloaded in the managed local-models library — accepted."
-        )
-    return None
-
-
 def _profile_catalog(normalized: str, base_url: Optional[str] = None) -> tuple[list[str], bool]:
     """``(catalog, authoritative)`` for a profile whose catalog is not the generic
     ``{base_url}/models`` listing — it overrides ``fetch_models`` or points ``models_url``
@@ -753,12 +720,11 @@ def _for(*providers: str) -> Callable[[_Request], bool]:
 
 
 # (gate, branch): the branch runs when the gate passes; the first non-None verdict wins. ORDER IS
-# BEHAVIOR: moa → whitespace (skipped only for self-hosted providers and a user-configured
+# BEHAVIOR: whitespace (skipped only for self-hosted providers and a user-configured
 # base_url) → OpenRouter preset parse → LM Studio → Ollama native → custom →
-# codex/xai static → MiniMax → managed local (staged library) → Anthropic native →
+# codex/xai static → MiniMax → Anthropic native →
 # Anthropic Messages → external process → live listing → Bedrock → curated-catalog fallback (always decides).
 _LADDER: tuple[tuple[Callable[[_Request], bool], Callable[[_Request], Optional[dict[str, Any]]]], ...] = (
-    (_for("moa"), _validate_moa),
     (lambda req: True, _reject_whitespace),
     (_for("openrouter"), _parse_openrouter_preset),
     (_for("lmstudio"), _validate_lmstudio),
@@ -766,7 +732,6 @@ _LADDER: tuple[tuple[Callable[[_Request], bool], Callable[[_Request], Optional[d
     (_is_custom, _validate_custom),
     (_for("openai-codex", "xai-oauth"), _validate_static_catalog),
     (_for("minimax", "minimax-cn"), _validate_minimax),
-    (_for("llamacpp", "llama.cpp", "llama-cpp"), _validate_managed_local),
     (_for("anthropic"), _validate_anthropic),
     (lambda req: req.api_mode == "anthropic_messages", _validate_anthropic_messages),
     (lambda req: True, _validate_external_process),

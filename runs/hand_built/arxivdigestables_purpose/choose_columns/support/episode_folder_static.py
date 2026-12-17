@@ -16,7 +16,7 @@ Code can pass this reading and still not work, so what it shows is worth
 little as evidence that a folder works; its worth is that it is cheap, gives
 the same answer every time, and says exactly where a folder is broken.
 
-The contract read is the runner's own (``method_loop.episode_folder``): the
+The contract read is the runner's own (``episode_runtime.episode_folder``): the
 part files and the names each must define (``PARTS``), the parts needed only
 by an Episode with children (``PARTS_FOR_CHILDREN``), and the arguments each
 function part is called with (``_CALLS``, private there and held nowhere else).
@@ -47,7 +47,7 @@ from importlib.machinery import PathFinder
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from method_loop.episode_folder import _CALLS, PARTS, PARTS_FOR_CHILDREN, folder_paths_in
+from episode_runtime.episode_folder import _CALLS, PARTS, PARTS_FOR_CHILDREN, folder_paths_in
 
 __all__ = ["folder_reads_clean", "static_reading", "static_reading_of_file"]
 

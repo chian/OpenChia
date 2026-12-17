@@ -64,38 +64,6 @@ def test_gateway_turn_timeout_reap_skips_persisted_sessions(registry):
     assert persisted.exited is False
 
 
-def test_agent_close_owned_loop_skips_persisted_sessions(registry, monkeypatch):
-    """_close_task_resources' owned-process loop (source=agent_close) walks
-    list_sessions() directly, bypassing kill_all's filter: a persisted session
-    must be skipped there too (#41225)."""
-    from types import SimpleNamespace
-
-    from agent.client_lifecycle import ClientLifecycleMixin
-    import tools.process_registry as registry_module
-
-    persisted = _make_session(sid="proc_persisted", task_id="turn-1", persist=True)
-    volatile = _make_session(sid="proc_volatile", task_id="turn-1")
-    registry._running[persisted.id] = persisted
-    registry._running[volatile.id] = volatile
-    calls = _fake_kill_collector(registry)
-
-    agent = SimpleNamespace(_process_owner_task_ids=("turn-1",))
-    monkeypatch.setattr(registry_module, "process_registry", registry)
-    # _close_task_resources also runs cleanup_vm/cleanup_browser/release_computer_use;
-    # stub them so the loop under test is the only thing that runs.
-    import run_agent as ra
-    monkeypatch.setattr(ra, "cleanup_vm", lambda *a, **k: None)
-    monkeypatch.setattr(ra, "cleanup_browser", lambda *a, **k: None)
-    import tools.computer_use.tool as cu
-    monkeypatch.setattr(cu, "release_computer_use_session", lambda *a, **k: None)
-
-    ClientLifecycleMixin._close_task_resources(agent, "turn-1")
-
-    assert [c[0] for c in calls] == ["proc_volatile"]
-    assert all(c[1]["source"] == "agent_close" for c in calls)
-    assert persisted.exited is False
-
-
 def test_explicit_operator_stop_still_reaches_persisted_sessions(registry):
     """persist_on_release is an agent-lifecycle opt-out, never a protection
     against being stopped on purpose: a caller-driven source still kills."""

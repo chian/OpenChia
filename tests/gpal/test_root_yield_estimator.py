@@ -233,14 +233,20 @@ def test_a_forecast_that_is_not_known_is_never_a_stop():
 
 
 @pytest.mark.parametrize("position", [1, 2, 3, 5])
-def test_a_go_on_which_nothing_could_happen_changes_nothing_however_long_it_took(position):
+def test_a_go_on_which_nothing_could_happen_is_a_zero_and_moves_no_way(position):
     base = [_named(LOSS), CARRY, _enter(LOSS, 0.6, 2), CARRY, RUN, CARRY]
     with_nothing = base[:position] + [NOTHING, NOTHING] + base[position:]
     seconds = [SECONDS] * position + [5000.0, 7.0] + [SECONDS] * (len(base) - position)
     without, with_it = _fit(base), _fit(with_nothing, seconds)
-    assert with_it["measures"] == without["measures"]
 
-    # Its time passes, as the clock says; what each way and work by hand earned and is expected to add does not move.
+    # Each is a go that added nothing: it is counted, and a zero can only lower what the next go is expected to add.
+    assert with_it["observed_goes"] == without["observed_goes"] + 2
+    assert all(
+        line["expected_next_gain"] is None or with_it["measures"][name]["expected_next_gain"] <= line["expected_next_gain"]
+        for name, line in without["measures"].items()
+    )
+
+    # It names no way, so what each way and work by hand earned and is expected to add does not move.
     def earned(fitted):
         lines = {**fitted["ways"], root_estimator.BY_HAND: fitted[root_estimator.BY_HAND]}
         return {way: (line["uses"], line["credit_added"], line["expected_gain"]) for way, line in lines.items()}

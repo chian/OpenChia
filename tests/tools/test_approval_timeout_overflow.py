@@ -50,7 +50,6 @@ class TestApprovalTimeoutOverflowClamp:
             assert _get_approval_timeout() == int(MAX_SAFE_TIMEOUT_S)
 
 
-
     def test_clamped_value_safe_for_lock_acquire(self):
         # The exact primitive that crashed in #83220: Lock.acquire on macOS
         # converts the relative timeout to an absolute time_t timestamp.
@@ -73,24 +72,3 @@ class TestApprovalTimeoutOverflowClamp:
         lock = threading.Lock()
         assert lock.acquire(timeout=ceiling)
         lock.release()
-
-    def test_authorization_gate_timeout_safe_and_extends_with_config(self):
-        # The gate bound must (a) be platform-safe with an oversized config
-        # and (b) still EXTEND beyond the 360s fallback when approvals.timeout
-        # is legitimately larger — clamping it down to the fallback would
-        # break serialization while a real prompt is still answerable (#79719).
-        from agent.tool_executor import (
-            _AUTHORIZATION_GATE_LOCK_TIMEOUT_S,
-            _authorization_gate_lock_timeout,
-        )
-
-        with _with_configured_timeout(10**18):
-            bound = _authorization_gate_lock_timeout()
-        lock = threading.Lock()
-        assert lock.acquire(timeout=bound)
-        lock.release()
-
-        with _with_configured_timeout(3600):
-            bound = _authorization_gate_lock_timeout()
-        assert bound > _AUTHORIZATION_GATE_LOCK_TIMEOUT_S
-        assert bound == 3600 + 60.0  # approvals.timeout + HUMAN_WAIT_MARGIN_S

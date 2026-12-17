@@ -5,18 +5,16 @@ auth, endpoints, client quirks, request-time quirks. The transport reads this
 instead of receiving 20+ boolean flags.
 
 Provider profiles are DECLARATIVE — they describe the provider's behavior.
-They do NOT own client construction, credential rotation, or streaming.
-Those stay on AIAgent.
+They do NOT own client construction or credential rotation: what the provider
+stack resolves from a profile is made into the run's ``ModelTransport`` by
+``llm_call_library.provider_transport``.
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Callable
-
-if TYPE_CHECKING:
-    from agent.account_usage import AccountUsageSnapshot
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -144,18 +142,6 @@ class ProviderProfile:
     model_capabilities: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     # ── Hooks (override in subclass for complex providers) ───
-
-    def fetch_account_usage(
-        self, *, base_url: str | None = None, api_key: str | None = None
-    ) -> AccountUsageSnapshot | None:
-        """Return an account-usage snapshot for this provider, if available.
-
-        The ``/usage`` command invokes this only when no built-in account
-        usage fetcher owns the provider. Implementations may make their
-        provider-specific request and must return an ``AccountUsageSnapshot``
-        or ``None``; exceptions fail open at the dispatch boundary.
-        """
-        return None
 
     def resolve_aux_model(self, *, vision: bool = False) -> str:
         """Return a LIVE cheap-model id for auxiliary tasks, or "".
@@ -324,9 +310,9 @@ class ProviderProfile:
         through to its existing construction path.
 
         This is the hook that lets a provider ship *outside* this tree: with it,
-        a profile registered from ``~/.hermes/plugins/model-providers/`` or a
-        pip entry point can supply its own transport without any core edit. See
-        ``plugins/model-providers/copilot-acp/`` for the in-tree example.
+        a profile in the user's ``plugins/model-providers/`` folder can supply
+        its own client without any core edit. A client must answer one request
+        with text; a program that runs its own agent loop is never one.
         """
         return None
 
@@ -409,7 +395,7 @@ class ProviderProfile:
             with open_credentialed_url(req, timeout=timeout) as resp:
                 data = json.loads(resp.read().decode())
             items = data if isinstance(data, list) else data.get("data", [])
-            from openchia_cli.chat_catalog import chat_catalog_ids
+            from openchia_cli.models_chat_catalog import chat_catalog_ids
 
             return chat_catalog_ids(items)
         except Exception as exc:

@@ -17,7 +17,6 @@ same logic — these tests guard against that regression.
 
 from unittest.mock import patch
 
-import pytest
 
 from openchia_cli.model_switch import switch_model
 
@@ -112,66 +111,6 @@ class TestOpenCodeZenV1Strip:
         assert result.base_url == "https://opencode.ai/zen/v1"
 
 
-class TestAgentSwitchModelDefenseInDepth:
-    """run_agent.AIAgent.switch_model() also strips /v1 as defense-in-depth."""
-
-    def test_agent_switch_model_strips_v1_for_anthropic_messages(self):
-        """Even if a caller hands in a /v1 URL, the agent strips it."""
-        from run_agent import AIAgent
-
-        # Build a bare agent instance without running __init__; we only want
-        # to exercise switch_model's base_url normalization logic.
-        agent = AIAgent.__new__(AIAgent)
-        agent.model = "glm-5"
-        agent.provider = "opencode-go"
-        agent.base_url = "https://opencode.ai/zen/go/v1"
-        agent.api_key = "sk-opencode-fake"
-        agent.api_mode = "chat_completions"
-        agent._client_kwargs = {}
-
-        # Intercept the expensive client rebuild — we only need to verify
-        # that base_url was normalized before it reached the Anthropic
-        # client factory.
-        captured = {}
-
-        def _fake_build_anthropic_client(api_key, base_url, **kwargs):
-            captured["api_key"] = api_key
-            captured["base_url"] = base_url
-            return object()  # placeholder client — no real calls expected
-
-        # The downstream cache/plumbing touches a bunch of private state
-        # that wasn't initialized above; we don't want to rebuild the full
-        # runtime for this single assertion, so short-circuit after the
-        # strip by raising inside the stubbed factory.
-        class _Sentinel(Exception):
-            pass
-
-        def _raise_after_capture(api_key, base_url, **kwargs):
-            captured["api_key"] = api_key
-            captured["base_url"] = base_url
-            raise _Sentinel("strip verified")
-
-        with patch(
-            "agent.anthropic_adapter.build_anthropic_client",
-            side_effect=_raise_after_capture,
-        ), patch("agent.anthropic_credentials.resolve_anthropic_token", return_value=""), patch(
-            "agent.anthropic_credentials._is_oauth_token", return_value=False
-        ):
-            with pytest.raises(_Sentinel):
-                agent.switch_model(
-                    new_model="minimax-m2.7",
-                    new_provider="opencode-go",
-                    api_key="sk-opencode-fake",
-                    base_url="https://opencode.ai/zen/go/v1",
-                    api_mode="anthropic_messages",
-                )
-
-        assert captured.get("base_url") == "https://opencode.ai/zen/go", (
-            f"agent.switch_model did not strip /v1; passed {captured.get('base_url')} "
-            "to build_anthropic_client"
-        )
-
-
 class TestStaleConfigDefaultDoesNotWedgeResolver:
     """Regression for the real bug Quentin hit.
 
@@ -224,5 +163,3 @@ class TestStaleConfigDefaultDoesNotWedgeResolver:
             "and chat_completions override never re-added it."
         )
         assert result.api_mode == "chat_completions"
-
-

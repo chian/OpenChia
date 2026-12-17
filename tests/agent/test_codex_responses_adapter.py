@@ -21,49 +21,6 @@ _HARMONY_SOURCE_SNIPPET = (
 )
 
 
-def _strict_tool(name, strict_marker=None):
-    fn = {"name": name, "parameters": {"type": "object", "properties": {}}}
-    if strict_marker is not None:
-        fn["strict"] = strict_marker
-    return {"type": "function", "function": fn}
-
-
-_STRICTNESS_TOOLS = [
-    _strict_tool("default"),
-    _strict_tool("strict", True),
-    _strict_tool("non_strict", False),
-    _strict_tool("invalid", "true"),
-]
-_EXPECTED_STRICTNESS = [("default", False), ("strict", True), ("non_strict", False), ("invalid", False)]
-
-
-def _main_transport_wire_tools():
-    from agent.transports.codex import ResponsesApiTransport
-
-    return ResponsesApiTransport().build_kwargs(
-        "gpt-5.5", [{"role": "user", "content": "hi"}], _STRICTNESS_TOOLS
-    )["tools"]
-
-
-def _auxiliary_adapter_wire_tools():
-    from agent.auxiliary_client import _CodexCompletionsAdapter
-
-    adapter = _CodexCompletionsAdapter(SimpleNamespace(base_url="https://example.com/v1"), "gpt-5.5")
-    resp_kwargs, _, _ = adapter._build_responses_kwargs(
-        {"model": "gpt-5.5", "messages": [{"role": "user", "content": "hi"}], "tools": _STRICTNESS_TOOLS}
-    )
-    return resp_kwargs["tools"]
-
-
-@pytest.mark.parametrize(
-    "wire_tools", [_main_transport_wire_tools, _auxiliary_adapter_wire_tools], ids=["main_transport", "auxiliary"]
-)
-def test_responses_wire_tools_preserve_explicit_boolean_strictness(wire_tools):
-    # Drives the production entry points (main-loop build_kwargs and the auxiliary adapter), not the
-    # helper: an explicit ``strict: True`` must reach kwargs["tools"] on both routes (#105401 parity).
-    assert [(item["name"], item["strict"]) for item in wire_tools()] == _EXPECTED_STRICTNESS
-
-
 def test_chat_content_drops_images_from_assistant_role():
     content = [
         {"type": "text", "text": "generated image"},
@@ -89,75 +46,6 @@ def test_chat_content_keeps_images_on_user_role():
         "image_url": "https://example.invalid/p.png",
         "detail": "high",
     }]
-
-
-_SVG_DATA_URL = "data:image/svg+xml;base64,PHN2Zy8+"
-_PNG_DATA_URL = "data:image/png;base64,iVBORw0KGgo="
-
-
-def _no_rasterizer(monkeypatch):
-    import tools.vision_tools_image_prep as prep
-    monkeypatch.setattr(prep, "_rasterize_svg_to_png", lambda svg_path, out_path: False)
-
-
-def test_unsupported_inline_image_downgrades_to_text_in_message_and_tool_output(monkeypatch):
-    """#29711: a data:image/svg+xml part 400s the whole Codex request ('does not represent a valid
-    image') on every replay. Both carriers — user message content and the persisted vision_analyze
-    function_call_output — must send a text placeholder while the valid PNG still goes as input_image."""
-    _no_rasterizer(monkeypatch)
-    messages = [
-        {"role": "user", "content": [
-            {"type": "image_url", "image_url": {"url": _PNG_DATA_URL, "detail": "high"}},
-            {"type": "image_url", "image_url": {"url": _SVG_DATA_URL}},
-        ]},
-        {"role": "assistant", "content": None, "tool_calls": [
-            {"id": "call_v1", "type": "function", "function": {"name": "vision_analyze", "arguments": "{}"}}]},
-        {"role": "tool", "tool_call_id": "call_v1", "content": [
-            {"type": "text", "text": "rendered"}, {"type": "image_url", "image_url": {"url": _SVG_DATA_URL}}]},
-    ]
-    items = _chat_messages_to_responses_input(messages)
-    user, tool_output = items[0], items[-1]
-    assert user["content"] == [
-        {"type": "input_image", "image_url": _PNG_DATA_URL, "detail": "high"},
-        {"type": "input_text", "text": "[image omitted: image/svg+xml is not a supported image format]"},
-    ]
-    assert tool_output["type"] == "function_call_output"
-    assert [p["type"] for p in tool_output["output"]] == ["input_text", "input_text"]
-    assert "image/svg+xml" in tool_output["output"][1]["text"]
-    # ``image/jpg`` is the JPEG alias every other image site accepts — it must still go as input_image.
-    jpg = _chat_content_to_responses_parts([{"type": "image_url", "image_url": "data:image/jpg;base64,/9j/4AAQ"}])
-    assert jpg == [{"type": "input_image", "image_url": "data:image/jpg;base64,/9j/4AAQ"}]
-
-
-def test_inline_svg_is_rasterized_to_png_when_a_rasterizer_exists(monkeypatch):
-    """#29711 follow-up: with a rasterizer installed the model still sees the drawing — the SVG part
-    goes out as a PNG input_image instead of the text placeholder; the SVG itself is never sent."""
-    import tools.vision_tools_image_prep as prep
-
-    def fake_rasterize(svg_path, out_path):
-        assert svg_path.read_bytes() == b"<svg/>"
-        out_path.write_bytes(b"\x89PNG\r\n\x1a\n")
-        return True
-    monkeypatch.setattr(prep, "_rasterize_svg_to_png", fake_rasterize)
-    parts = _chat_content_to_responses_parts(
-        [{"type": "image_url", "image_url": {"url": _SVG_DATA_URL, "detail": "high"}}], role="user")
-    assert parts == [{"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo=", "detail": "high"}]
-
-
-def test_preflight_downgrades_unsupported_inline_image_but_keeps_remote_urls(monkeypatch):
-    """The preflight validator is the last seam before the wire: an svg data URL in already
-    Responses-shaped input becomes text; https URLs are the provider's to validate and pass through."""
-    _no_rasterizer(monkeypatch)
-    items = _preflight_codex_input_items([
-        {"role": "user", "content": [
-            {"type": "input_image", "image_url": _SVG_DATA_URL},
-            {"type": "input_image", "image_url": "https://example.invalid/p.svg"},
-        ]},
-        {"type": "function_call_output", "call_id": "call_1", "output": [{"type": "input_image", "image_url": _SVG_DATA_URL}]},
-    ])
-    assert [p["type"] for p in items[0]["content"]] == ["input_text", "input_image"]
-    assert items[0]["content"][1]["image_url"] == "https://example.invalid/p.svg"
-    assert items[1]["output"] == [{"type": "input_text", "text": "[image omitted: image/svg+xml is not a supported image format]"}]
 
 
 @pytest.mark.parametrize("part_type", ["video_url", "video", "input_video"])
@@ -394,20 +282,6 @@ def test_normalize_codex_response_treats_summary_only_reasoning_as_incomplete():
     assert assistant_message.content == ""
     assert assistant_message.reasoning == "still thinking"
     assert assistant_message.codex_reasoning_items is None
-
-
-# ---------------------------------------------------------------------------
-# Server-side built-in tool calls (xAI native web_search, code interpreter,
-# etc.) come back as discrete ``*_call`` output items that xAI's
-# /v1/responses surface routinely leaves at ``status="in_progress"`` even
-# when the overall ``response.status == "completed"``.  These must NOT mark
-# the turn incomplete — otherwise grok-composer-2.5-fast research queries
-# (which invoke server-side web_search) get misclassified as
-# ``finish_reason="incomplete"`` and burn 3 fruitless continuation retries
-# before failing with "Codex response remained incomplete after 3
-# continuation attempts".  Observed live against grok-composer-2.5-fast on
-# SuperGrok OAuth (2026-06).
-# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
@@ -884,8 +758,6 @@ def test_preflight_passes_native_web_search_tool_through():
 # so consumers can tell rate limits apart from context-length failures and
 # both apart from generic stream drops.
 # ---------------------------------------------------------------------------
-
-
 
 
 def _final_text_response(text):

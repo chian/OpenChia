@@ -41,10 +41,9 @@ from gpal.episodic_workflow.root.design_child.task_replay import (
     same_code,
 )
 from gpal.episodic_workflow.root.design_child.versions import standing
-from method_loop.episode_folder import SETTINGS_FILE
+from episode_runtime.episode_folder import SETTINGS_FILE
 from tests.gpal.test_design_child import DESIGN_CHILD_FOLDER, NAME, _message, _write
-from tests.gpal.test_design_child_real_go import ERRORS, FIXED, PASSED, DesignService
-from tests.gpal.test_design_child_tries import SOUND
+from tests.gpal.test_design_child_real_go import ERRORS, FIXED, PASSED, SOUND_THAT_STOPS, DesignService
 
 OWN = {"hoped": 1.5, "stop_below": 0.35}
 
@@ -333,13 +332,13 @@ REPLAY = {"choice": "replay", "settings": {"score_resolution": 5.0}}
 
 @pytest.fixture(scope="module")
 def replayed(tmp_path_factory):
-    """SOUND written and its estimator fixed (code makes a real go of it), then a replay, then reads; run with
+    """SOUND_THAT_STOPS written and its estimator fixed (code makes a real go of it), then a replay, then reads; run with
     run_tree, so the run's record is written as it goes and the replay finds the real go in it."""
 
     base = tmp_path_factory.mktemp("replayed")
     (base / "working" / "tok").mkdir(parents=True)
     (base / "working" / "tok" / "errors.txt").write_text("\n".join(ERRORS) + "\n", encoding="utf-8")
-    choices = [_write(file, text) for file, text in SOUND.items()] + [FIXED, REPLAY]
+    choices = [_write(file, text) for file, text in SOUND_THAT_STOPS.items()] + [FIXED, REPLAY]
     service = DesignService(base / "designs" / NAME, choices)
     record_dir = base / "record"
     supplies = {"model_transport": service, "settings": {}, "terminal": {"backend": "local", "cwd": str(base / "working")}, "state_dir": str(record_dir / "state")}

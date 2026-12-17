@@ -14,7 +14,6 @@ import os
 import sys
 from pathlib import Path
 import pytest
-from tools import approval_context
 
 # Ensure repo root is importable
 _repo_root = Path(__file__).resolve().parent.parent.parent
@@ -26,25 +25,6 @@ try:
     _tt_mod = sys.modules["tools.terminal_tool"]
 except ImportError:
     pytest.skip("hermes-agent tools not importable (missing deps)", allow_module_level=True)
-
-
-# =========================================================================
-# Test 1: Tool resolution includes terminal + file tools
-# =========================================================================
-
-class TestToolResolution:
-    """Verify get_tool_definitions returns all expected tools for eval."""
-
-
-    def test_terminal_tool_present(self):
-        """The terminal tool must be present (not silently dropped)."""
-        from model_tools import get_tool_definitions
-        tools = get_tool_definitions(
-            enabled_toolsets=["terminal", "file"],
-            quiet_mode=True,
-        )
-        names = [t["function"]["name"] for t in tools]
-        assert "terminal" in names, f"terminal tool missing! Only got: {names}."
 
 
 # =========================================================================
@@ -182,24 +162,6 @@ class TestCwdHandling:
 
 
 # =========================================================================
-# Test 5: ephemeral_disk version check
-# =========================================================================
-
-
-
-# =========================================================================
-# Test 6: ModalEnvironment defaults
-# =========================================================================
-
-
-
-# =========================================================================
-# Test 7: ensurepip fix in ModalEnvironment
-# =========================================================================
-
-
-
-# =========================================================================
 # Test 8: Host prefix list completeness
 # =========================================================================
 
@@ -331,82 +293,3 @@ class TestDockerHostBindApproval:
             assert A._should_skip_container_guards(broken_provider.name) is False
         finally:
             terminal_env_registry.restore_registration(broken_provider.name, broken_provider, None)
-
-    def test_isolated_docker_keeps_fast_path(self, monkeypatch):
-        """Isolated Docker still bypasses dangerous-command approval."""
-        import tools.approval as A
-        self._isolate_approval_state(monkeypatch)
-        monkeypatch.setenv("HERMES_EXEC_ASK", "1")
-        monkeypatch.setattr(
-            "tools.tirith_security.check_command_security",
-            lambda _c: {"action": "allow", "findings": [], "summary": ""})
-        res = A.check_all_command_guards("rm -rf /workspace", "docker",
-                                         has_host_access=False)
-        assert res["approved"] is True
-
-    @staticmethod
-    def _isolate_approval_state(monkeypatch):
-        """Clear approval state that leaks in from the real user config.
-
-        ``tools.approval`` loads ``command_allowlist`` into module-level
-        ``_permanent_approved`` at import time. This file imports
-        ``tools.terminal_tool`` at module level (collection time — BEFORE the
-        hermetic HERMES_HOME fixture runs), so on a dev machine whose real
-        config permanently allowlists e.g. "delete in root path" the guard
-        under test silently approves and the assertions flip. CI never has
-        such an allowlist, making this a local-only flake.
-
-        Same import-time freeze applies to ``_YOLO_MODE_FROZEN``: it reads
-        HERMES_YOLO_MODE off the environment when the module is imported at
-        collection time, before conftest's per-test env blanking runs. A test
-        run launched from a --yolo Hermes session (or any shell exporting
-        HERMES_YOLO_MODE=1) freezes True and every guard auto-approves.
-        Reset it explicitly so the tests exercise the guard, not the bypass.
-        """
-        import tools.approval as A
-        monkeypatch.setattr(A, "_permanent_approved", set())
-        monkeypatch.setattr(A, "_session_approved", {})
-        monkeypatch.setattr(A, "_YOLO_MODE_FROZEN", False)
-        monkeypatch.setattr(approval_context, "_get_approval_mode", lambda: "manual")
-
-    def test_host_bound_docker_requires_approval(self, monkeypatch):
-        """Host-bound Docker dangerous command escalates instead of bypassing."""
-        import tools.approval as A
-        self._isolate_approval_state(monkeypatch)
-        monkeypatch.setenv("HERMES_EXEC_ASK", "1")
-        monkeypatch.setattr(
-            "tools.tirith_security.check_command_security",
-            lambda _c: {"action": "allow", "findings": [], "summary": ""})
-        res = A.check_all_command_guards("rm -rf /workspace", "docker",
-                                         has_host_access=True)
-        # Must NOT take the silent container fast-path.
-        assert res.get("approved") is not True
-        assert res.get("status") == "pending_approval"
-
-    def test_execute_code_isolated_docker_keeps_fast_path(self, monkeypatch):
-        """Isolated Docker execute_code still bypasses the guard."""
-        import tools.approval as A
-        self._isolate_approval_state(monkeypatch)
-        monkeypatch.setenv("HERMES_EXEC_ASK", "1")
-        res = A.check_execute_code_guard("import os", "docker",
-                                         has_host_access=False)
-        assert res["approved"] is True
-
-    def test_execute_code_host_bound_docker_requires_approval(self, monkeypatch):
-        """Host-bound Docker execute_code does not get the container fast-path."""
-        import tools.approval as A
-        self._isolate_approval_state(monkeypatch)
-        monkeypatch.setenv("HERMES_EXEC_ASK", "1")
-        res = A.check_execute_code_guard(
-            "import os; os.system('rm -rf /workspace')", "docker",
-            has_host_access=True)
-        assert res.get("approved") is not True
-        assert res.get("status") == "pending_approval"
-
-    def test_execute_code_vercel_sandbox_always_skips(self, monkeypatch):
-        """vercel_sandbox has no host-bind concept and stays always-skipped."""
-        import tools.approval as A
-        monkeypatch.setenv("HERMES_EXEC_ASK", "1")
-        res = A.check_execute_code_guard("import os", "vercel_sandbox",
-                                         has_host_access=True)
-        assert res["approved"] is True

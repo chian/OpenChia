@@ -20,9 +20,15 @@ found ("subject[i]", "conditions[i]", "handed_in[i]"), what the task allows of s
 (attempts at the scorer, or seconds), and what the task returns during the run
 that tells about one measure or more, kept as named: a truth's "measure" is one
 name, as every truth recorded before a truth could name several, or a list,
-and the sheets read it only through ``credit.told_about``. The rows are every row that came back, in the order
-they came: those a run of a built Episode showed, and those the root's own
-enter goes traced to what its own carry_out goes printed. Every row says its
+and the sheets read it only through ``credit.told_about``. The rows are every row that came back and counts, in
+the order they came: those a run of a built Episode showed for a measure the
+root connected that Episode to ("connected", by Episode, every connect go of the
+run counting, so connecting counts its earlier runs' rows too), those a
+carry_out go registered for the measures it named, and those the root's own
+enter goes traced to what its own carry_out goes printed; an enter's row for the
+same go and measure as a carry_out's stands in its place, one measurement
+counted once. A built Episode's row for a measure it is not connected to moves
+no credit and is kept under "not_connected". Every row says its
 run and go counted from 1 and the command that printed it (a row of the root's
 own with that command's exit code, a row a built Episode reported with the
 printed line that shows it), its statistical test, and the way it was learned: "observed" when a step
@@ -41,8 +47,9 @@ are worked out on those measures, rows and truths, with the situation's share.
 "judge" is who or what the root named, with its measures, as scoring the work,
 with the file it reads (None when it named none). "judging" is what the stand-in
 judge has read of that file, as the goes' outcomes hold each reading under
-"judged" (``judging``): the answers written blind, kept for the run, the latest
-reading made with its sheet, and the latest asked for when it could not be made.
+"judged" (``judging``): what the judge would check, written once and kept for the
+run, the latest reading made with its sheet, and the latest asked for when it
+could not be made.
 Of its rows only those of the latest reading made are among the rows: the file
 is judged as it is now.
 
@@ -96,11 +103,11 @@ the stop rule those, and the view reads them from the run's record file.
 Each built Episode is shown by what the checks of its design saw, the items it
 was built around ("built_around", by name, as its design request named them),
 the needs it was built for ("needs", as its design request named them), how
-many times it ran, "never_run" while it has not, its last run: the request
+many times it ran, how each run ended ("ends": its own stop,
+or failed with the plain words why), "never_run" while it has not, its last run: the request
 it was commissioned with, the go it was, what it reported, which is where it
 says what it expects to come of the step it prepared, the task scores it
-brought, and where it stopped and how ("ended_by", its own stop or the time
-given). Only a child that is not one of the root's own (design_child) is an
+brought, and where it stopped and how ("ended_by", its own stop). Only a child that is not one of the root's own (design_child) is an
 Episode built during the run. "built" lists each Episode built with what the
 credit reads of it (the line it is on, its design's share and, for each run of it
 that did not fail, the go and the names of the pieces its report held and of those
@@ -190,7 +197,8 @@ PARTS_ADDED = "parts_added"
 READINGS_MADE, READINGS_SHOWN, REQUIREMENTS_HELD = "task_readings", "readings_shown", "requirements_held"
 READ_AT, TAKEN, NAMED_FIRST = "requirements_read_at", "reading_taken", "named_at_first_go"
 
-# How a run ended, in the system's words: by its own stop, or by the time it was given.
+# How a run ended, in the system's words. The root gives the runs it commissions no bound, so each ends by its own
+# stop (or fails); TIME_GIVEN, a run its commission's time ended, is kept so a record that holds one reads as it ended.
 OWN_STOP, TIME_GIVEN = "yield_stop", "time_given"
 # What a row recorded before rows said how they were learned is read as.
 ROW_BEFORE_WAYS = {"way": CALCULATED, "test": "single_measurement", "truth": None}
@@ -201,6 +209,11 @@ REFUSED, LEFT_OUT_GOES = "refused", "left_out_goes"
 REFUSED_GOES = "refused_goes"
 # Where the summary holds what the stand-in judge has read of the judged file (``judging``).
 JUDGING = "judging"
+# Where the summary holds each built Episode the root connected with the measures it connected it to, and the rows
+# built Episodes' runs traced for measures they are not connected to, kept and moving no credit.
+CONNECTED, NOT_CONNECTED = "connected", "not_connected"
+# Where a built Episode holds how each of its runs ended: by its own stop, or failed with why.
+ENDS = "ends"
 
 NOT_WEIGHED = (
     f"the number is larger in size than {sys.float_info.max:.4g}, the largest number your credit can weigh, so it is "
@@ -289,44 +302,66 @@ def _judgings(outcomes: Sequence[Mapping[str, Any]]) -> list[tuple[int, dict[str
     return [(number, entry) for number, outcome in enumerate(outcomes, start=1) for entry in outcome.get(JUDGED, ())]
 
 
-def _brought(outcomes: Sequence[Mapping[str, Any]]) -> list[tuple[int, dict[str, Any]]]:
-    """Every row traced, with the go that brought it (the first go is 1), in the order the goes brought them: from a
-    run's report, from the root's own carried-out output, or, of the stand-in judge's readings, from the latest made,
-    the reading of the file as it is now."""
+def connections(outcomes: Sequence[Mapping[str, Any]]) -> dict[str, list[str]]:
+    """Each built Episode the root connected, by name, with the measures it connected it to, in the order first
+    connected: every connect go of ``outcomes`` counts, whenever it was made."""
+
+    connected: dict[str, list[str]] = {}
+    for outcome in outcomes:
+        if outcome.get("choice") == "connect":
+            names = connected.setdefault(outcome["episode"], [])
+            names.extend(name for name in outcome["measures"] if name not in names)
+    return connected
+
+
+def _brought(outcomes: Sequence[Mapping[str, Any]]) -> tuple[list[tuple[int, dict[str, Any]]], list[tuple[int, dict[str, Any]]]]:
+    """Every row traced that counts, with the go that brought it (the first go is 1), in the order the goes brought
+    them; and every row a built Episode's run traced for a measure it is not connected to, kept apart, with its go.
+
+    A row counts from a run's report when the root connected that Episode to the row's measure at any go of
+    ``outcomes``, so connecting counts its earlier runs' rows too; from the root's own carried-out command, for a
+    measure the carry_out named, unless an enter made a row of the same go and measure, which stands in its place,
+    one measurement counted once; from an enter; or, of the stand-in judge's readings, from the latest made, the
+    reading of the file as it is now."""
 
     made = [(number, entry) for number, entry in _judgings(outcomes) if "sheet" in entry]
     latest = made[-1] if made else None
+    connected = connections(outcomes)
+    entered = {(row["go"], row["measure"]) for outcome in outcomes if outcome.get("choice") == "enter" for row in outcome["rows"]}
     rows: list[tuple[int, dict[str, Any]]] = []
+    waiting: list[tuple[int, dict[str, Any]]] = []
     for number, outcome in enumerate(outcomes, start=1):
         for entry in outcome.get("commissioned", ()):
             if entry["child"] not in OWN_CHILDREN and "taken" in entry:
-                rows.extend((number, row) for row in entry["taken"]["rows"])
+                for row in entry["taken"]["rows"]:
+                    (rows if row["measure"] in connected.get(entry["child"], ()) else waiting).append((number, row))
+        if outcome.get("choice") == "carry_out":
+            rows.extend((number, row) for row in outcome.get("rows", ()) if (row["go"], row["measure"]) not in entered)
         if outcome.get("choice") == "enter":
             rows.extend((number, row) for row in outcome["rows"])
         if latest is not None and latest[0] == number:
             rows.extend((number, row) for row in latest[1].get("rows", ()))
-    return [(number, {**ROW_BEFORE_WAYS, **row}) for number, row in rows]
+    return [(number, {**ROW_BEFORE_WAYS, **row}) for number, row in rows], [(number, {**ROW_BEFORE_WAYS, **row}) for number, row in waiting]
 
 
 def judging(outcomes: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
-    """What the stand-in judge has read of the judged file: the answers written blind (made once a run; None before),
-    the hash of the content last asked about (the next reading is made once the file holds other content), the
-    latest reading made with its go and sheet, the latest asked about when it could not be made with why, how many
-    were made, and every content read; None before any reading was asked for."""
+    """What the stand-in judge has read of the judged file: what the judge would check, its versions (made once a run;
+    None before), the hash of the content last asked about (the next reading is made once the file holds other
+    content), the latest reading made with its go and sheet, the latest asked about when it could not be made with
+    why, and how many were made; None before any reading was asked for."""
 
     asked = _judgings(outcomes)
     if not asked:
         return None
     made = [(number, entry) for number, entry in asked if "sheet" in entry]
-    blind = next((entry["blind"] for _, entry in asked if entry.get("blind")), None)
+    versions = next((entry["versions"] for _, entry in asked if entry.get("versions")), None)
     last_number, last = asked[-1]
     return {
-        "blind": blind,
+        "versions": versions,
         "latest_hash": last["hash"],
         "latest_made": {"go": made[-1][0], "hash": made[-1][1]["hash"], "sheet": made[-1][1]["sheet"]} if made else None,
         "latest_failed": {"go": last_number, "failed": last["failed"]} if "failed" in last else None,
         "made": len(made),
-        "contents": [entry["content"] for _, entry in asked],
     }
 
 
@@ -410,7 +445,8 @@ def _standing(outcomes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     # What the latest taking of a reading left stands in place of what was named with the measures.
     required = readings[REQUIREMENTS_HELD] or naming
     measures = list(naming.get("measures", ()))
-    traced = [(number, _with_certainty(row, measures)) for number, row in _brought(outcomes)]
+    counted, waiting = _brought(outcomes)
+    traced = [(number, _with_certainty(row, measures)) for number, row in counted]
     if readings[TAKEN] is not None:
         names = requirement_names(required)
         traced = [(number, _weighed_against(row, names)) for number, row in traced]
@@ -431,13 +467,15 @@ def _standing(outcomes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "not_weighed": [{**row, "why": NOT_WEIGHED} for _, row in traced if not _kept(row)],
         "rows_brought_by": [number for number, row in traced if _kept(row)],
         "not_weighed_brought_by": [number for number, row in traced if not _kept(row)],
+        NOT_CONNECTED: [row for _, row in waiting],
+        "not_connected_brought_by": [number for number, _ in waiting],
     }
 
 
 def _not_built() -> dict[str, Any]:
     """What is known of an Episode no design go of this run reported, as one recorded before designs were."""
 
-    return {"design": None, BUILT_AROUND: [], NEEDS: [], SCORES_FOR: [], "runs": 0, "last_run": None}
+    return {"design": None, BUILT_AROUND: [], NEEDS: [], SCORES_FOR: [], "runs": 0, ENDS: [], "last_run": None}
 
 
 def _episodes(outcomes: Sequence[Mapping[str, Any]]) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, int]]]:
@@ -466,6 +504,8 @@ def _episodes(outcomes: Sequence[Mapping[str, Any]]) -> tuple[dict[str, dict[str
                 parts = ("found", "not_settled", "needs", STOPPED)
                 came = {part: entry["taken"][part] for part in parts if part in entry["taken"]}
                 came["ended_by"] = entry.get("ended_by", OWN_STOP)
+            ended = {part: came[part] for part in ("failed", "ended_by") if part in came}
+            episode[ENDS].append({"run": episode["runs"], "go": number, **ended})
             episode["last_run"] = {"request": entry["request"], "go": number, **came}
             brought_by.setdefault(entry["child"], {})["last_run"] = number
     for episode in episodes.values():
@@ -643,6 +683,8 @@ def internal_summary(given: Mapping[str, Any], outcomes: Sequence[Mapping[str, A
         "elapsed": elapsed,
         "rows": rows,
         "not_weighed": standing["not_weighed"],
+        CONNECTED: connections(outcomes),
+        NOT_CONNECTED: standing[NOT_CONNECTED],
         "sheets": sheets(measures, rows, truths, situation_sheet["share"], episodes_sheet["share"]),
         "measures_held": held(measures, rows, truths),
         "held": credit(standing),
@@ -661,6 +703,7 @@ def internal_summary(given: Mapping[str, Any], outcomes: Sequence[Mapping[str, A
         "brought_by": {
             "rows": standing["rows_brought_by"],
             "not_weighed": standing["not_weighed_brought_by"],
+            NOT_CONNECTED: standing["not_connected_brought_by"],
             "episodes": episodes_brought_by,
         },
     }

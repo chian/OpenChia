@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import contextlib
-import io
 import sys
 import types
-from argparse import Namespace
 from unittest.mock import patch
 
 import pytest
@@ -21,7 +18,6 @@ from openchia_cli.config import load_config
 from openchia_cli.models import (
     provider_model_ids,
 )
-from agent.auxiliary_client import resolve_provider_client
 from agent.model_metadata import get_model_context_length
 
 
@@ -94,82 +90,6 @@ class TestGmiModelCatalog:
         ]
 
 
-
-
-class TestGmiDoctor:
-
-    def test_run_doctor_checks_gmi_models_endpoint(self, monkeypatch, tmp_path):
-        from openchia_cli import doctor as doctor_mod
-
-        home = tmp_path / ".hermes"
-        home.mkdir(parents=True, exist_ok=True)
-        (home / "config.yaml").write_text("memory: {}\n", encoding="utf-8")
-        (home / ".env").write_text("GMI_API_KEY=***\n", encoding="utf-8")
-        project = tmp_path / "project"
-        project.mkdir(exist_ok=True)
-
-        monkeypatch.setattr(doctor_mod, "HERMES_HOME", home)
-        monkeypatch.setattr(doctor_mod, "PROJECT_ROOT", project)
-        monkeypatch.setattr(doctor_mod, "_DHH", str(home))
-        monkeypatch.setenv("GMI_API_KEY", "gmi-test-key")
-
-        for env_name in (
-            "OPENROUTER_API_KEY",
-            "OPENAI_API_KEY",
-            "ANTHROPIC_API_KEY",
-            "ANTHROPIC_TOKEN",
-            "GLM_API_KEY",
-            "ZAI_API_KEY",
-            "Z_AI_API_KEY",
-            "KIMI_API_KEY",
-            "KIMI_CN_API_KEY",
-            "ARCEEAI_API_KEY",
-            "DEEPSEEK_API_KEY",
-            "HF_TOKEN",
-            "DASHSCOPE_API_KEY",
-            "MINIMAX_API_KEY",
-            "MINIMAX_CN_API_KEY",
-            "AI_GATEWAY_API_KEY",
-            "KILOCODE_API_KEY",
-            "OPENCODE_ZEN_API_KEY",
-            "OPENCODE_GO_API_KEY",
-            "XIAOMI_API_KEY",
-        ):
-            monkeypatch.delenv(env_name, raising=False)
-
-        fake_model_tools = types.SimpleNamespace(
-            check_tool_availability=lambda *a, **kw: ([], []),
-            TOOLSET_REQUIREMENTS={},
-        )
-        monkeypatch.setitem(sys.modules, "model_tools", fake_model_tools)
-
-        try:
-            from openchia_cli import auth as _auth_mod
-
-            monkeypatch.setattr(_auth_mod, "get_nous_auth_status", lambda: {})
-            monkeypatch.setattr(_auth_mod, "get_codex_auth_status", lambda: {})
-        except Exception:
-            pass
-
-        calls = []
-
-        def fake_get(url, headers=None, timeout=None):
-            calls.append((url, headers, timeout))
-            return types.SimpleNamespace(status_code=200)
-
-        import httpx
-
-        monkeypatch.setattr(httpx, "get", fake_get)
-
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            doctor_mod.run_doctor(Namespace(fix=False))
-        out = buf.getvalue()
-
-        assert "GMI Cloud" in out
-        assert any(url == "https://api.gmi-serving.com/v1/models" for url, _, _ in calls)
-
-
 class TestGmiModelMetadata:
 
 
@@ -197,62 +117,8 @@ class TestGmiModelMetadata:
         assert result == 409600
 
 
-class TestGmiAuxiliary:
-    def test_resolve_provider_client_uses_gmi_aux_default(self, monkeypatch):
-        monkeypatch.setenv("GMI_API_KEY", "gmi-test-key")
-
-        with patch("agent.auxiliary_client.OpenAI") as mock_openai:
-            mock_openai.return_value = object()
-            client, model = resolve_provider_client("gmi")
-
-        assert client is not None
-        assert model
-        assert mock_openai.call_args.kwargs["api_key"] == "gmi-test-key"
-        assert mock_openai.call_args.kwargs["base_url"] == "https://api.gmi-serving.com/v1"
-        # GMI profile declares default_headers with a HermesAgent User-Agent
-        # for traffic attribution. The generic profile-fallback branch in
-        # resolve_provider_client should carry it through to the OpenAI client.
-        headers = mock_openai.call_args.kwargs.get("default_headers", {})
-        assert headers.get("User-Agent", "").startswith("HermesAgent/")
-
-
-
 class TestGmiMainFlow:
-    def test_chat_parser_accepts_gmi_provider(self, monkeypatch):
-        recorded: dict[str, str] = {}
 
-        monkeypatch.setattr("openchia_cli.config.get_container_exec_info", lambda: None)
-        monkeypatch.setattr(
-            "openchia_cli.main.cmd_chat",
-            lambda args: recorded.setdefault("provider", args.provider),
-        )
-        monkeypatch.setattr(sys, "argv", ["hermes", "chat", "--provider", "gmi"])
-
-        from openchia_cli.main import main
-
-        main()
-
-        assert recorded["provider"] == "gmi"
-
-    def test_select_provider_and_model_routes_gmi_to_generic_flow(self, monkeypatch):
-        recorded: dict[str, str] = {}
-
-        monkeypatch.setattr("openchia_cli.auth.resolve_provider", lambda *args, **kwargs: None)
-
-        def fake_prompt_provider_choice(choices, default=0):
-            return next(i for i, label in enumerate(choices) if label.startswith("GMI Cloud"))
-
-        def fake_model_flow_api_key_provider(config, provider_id, current_model=""):
-            recorded["provider_id"] = provider_id
-
-        monkeypatch.setattr("openchia_cli.main._prompt_provider_choice", fake_prompt_provider_choice)
-        monkeypatch.setattr("openchia_cli.main._model_flow_api_key_provider", fake_model_flow_api_key_provider)
-
-        from openchia_cli.main import select_provider_and_model
-
-        select_provider_and_model()
-
-        assert recorded["provider_id"] == "gmi"
 
     def test_model_flow_api_key_provider_persists_gmi_selection(self, monkeypatch):
         monkeypatch.setenv("GMI_API_KEY", "gmi-test-key")

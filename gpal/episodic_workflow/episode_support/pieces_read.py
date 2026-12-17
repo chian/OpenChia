@@ -62,10 +62,11 @@ from typing import Any, Callable, Mapping, Sequence
 
 from gpal.episodic_workflow.episode_support.clock import now
 from gpal.episodic_workflow.episode_support.file_tools import patch_file, read_file, search_files, write_file
+from gpal.episodic_workflow.episode_support.library_copies import key_of, tool_key
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
 from gpal.episodic_workflow.episode_support.printed_numbers import commands_of
-from method_loop.episode_folder import EpisodeFolder
-from method_loop.episode_folder_messages import report_problems
+from episode_runtime.episode_folder import EpisodeFolder
+from episode_runtime.episode_folder_messages import report_problems
 
 __all__ = ["FILES", "TRACE_CHARS", "pieces_read", "pieces_read_of_folder"]
 
@@ -87,7 +88,8 @@ _QUOTED = 80
 
 
 def _library(function: Callable[..., Any]) -> str:
-    return f"{function.__module__}.{function.__qualname__}"
+    """The key a library function is known by in a record, wherever the copy a folder binds stands."""
+    return key_of(function)
 
 
 # Library calls that are not a step: asking the model chooses the step, and reading the clock takes none.
@@ -645,7 +647,7 @@ def _steps(entry: Any) -> list[dict]:
     for call in calls if isinstance(calls, list) else []:
         if not isinstance(call, dict) or "returned" not in call:
             continue
-        library = call.get("library")
+        library = tool_key(call.get("library"))
         if not isinstance(library, str) or library in _NOT_A_STEP:
             continue
         arguments = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}

@@ -30,9 +30,18 @@ def _aux(timeout, *, reasoning_effort=True, **extra):
 DEFAULT_CONFIG = {
     "model": "",
     "providers": {},
-    # Exact provider/base_url (optionally model) recovery overrides, frozen at
-    # Episode launch/binding creation. No new prompt or per-iteration dialog.
-    "model_call_recovery": {"sources": []},
+    # What a GPAL run is started with besides the model (openchia_cli/setup_gpal.py turns these into the
+    # GPAL_* variables gpal/config.py reads; a variable already set in the environment wins).
+    # model_token_command: argv printing a bearer token, run before each request to a credential-less
+    # Responses endpoint. working_directory: where a run's commands and file tools act. terminal: the
+    # run's terminal settings without cwd ({} = local). records_directory: where each run's directory
+    # is made, relative to the repository and inside it.
+    "gpal": {
+        "model_token_command": [],
+        "working_directory": "",
+        "terminal": {},
+        "records_directory": "runs",
+    },
     "fallback_providers": [],
     # min_switch_reset_seconds: opt-in (0 = off). When a rate-limited primary declares a reset
     # sooner than this many seconds, stay on it (the retry backoff rides out the window) instead
@@ -2335,11 +2344,6 @@ DEFAULT_CONFIG = {
             # Non-HTTPS refused unless the host is localhost.
             "endpoint": "https://telemetry.nousresearch.com/v1/telemetry",
         },
-    },
-
-    "doctor": {
-        # Per-probe timeout (seconds) for `hermes doctor --live` real-call probes.
-        "live_probe_timeout": 10,
     },
 
     "updates": {

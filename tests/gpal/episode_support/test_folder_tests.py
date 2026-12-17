@@ -16,8 +16,9 @@ from gpal.episodic_workflow.episode_support.folder_tests import CHILD_RUNS, CRIT
 from gpal.episodic_workflow.episode_support.takes_in import NAME as TAKES_IN
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
 from gpal.episodic_workflow.episode_support.scripted_goes import scripted_goes
+from gpal.episodic_workflow.episode_support.seen_lines import measured
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
-from method_loop.episode_folder import PARTS, SETTINGS_FILE, loaded
+from episode_runtime.episode_folder import PARTS, SETTINGS_FILE, loaded
 
 TASK, CREDIT, SUMMARY, ESTIMATOR, REPORT = (
     "task.py",
@@ -28,7 +29,7 @@ TASK, CREDIT, SUMMARY, ESTIMATOR, REPORT = (
 )
 
 TASK_TEXT = """\
-from gpal.episodic_workflow.episode_support.model_asking import Rejection
+from gpal.episodic_workflow.episode_support.model_asking import Rejection, RequestRefused
 
 INSTRUCTIONS = (
     'Answer in JSON, one of: {"choice": "run", "why": "to see the files", "command": "ls"}, '
@@ -57,6 +58,8 @@ async def go(summary, tools, children):
         answer = await tools["ask"]("step", INSTRUCTIONS, f"done so far: {summary['done']}", admit, FORM)
     except Rejection as refused:
         return {"refused": refused.detail}
+    except RequestRefused as refused:
+        return {"refused": str(refused)}
     if answer["choice"] == "run":
         ran = await tools["run"](answer["command"])
         return {"did": "run", "output": ran["output"]}
@@ -171,6 +174,10 @@ STOP_RULE, EACH_CHOICE, PASSES = (
 )
 # Made only of a folder whose stop rule declares the most its credit can be; the sound folder's rule declares none.
 WITHIN = "credit_stays_within_the_declared_most"
+# Made only of a folder whose credit tells two results apart; the sound folder's counts the goes that did something.
+BEST = "report_carries_the_best_not_the_latest"
+# The tests the sound folder has nothing to try for, each waiting and saying for what.
+WAITING = {WITHIN: "declare the most", BEST: "tells two results apart"}
 
 
 def write_folder(tmp_path, changed=None, without=()):
@@ -254,15 +261,16 @@ def test_a_folder_with_a_part_missing_gets_the_static_test_and_no_scripted_one(t
 def test_a_sound_folder_gets_every_static_and_scripted_test_made_with_a_share(tmp_path):
     result = after_change(write_folder(tmp_path))
 
-    # MESSAGE hands no criteria, so the criteria tests have nothing to try and wait; the stop rule declares no most, so
-    # the test of a credit within it waits too, saying for what.
-    assert WITHIN in result["not_made"] and "declare the most" in result["results"][WITHIN]["needs"][0]
+    # MESSAGE hands no criteria, so the criteria tests have nothing to try and wait; the stop rule declares no most and
+    # the credit tells no two results apart, so the tests that need those wait too, saying for what.
+    for name, needs in WAITING.items():
+        assert name in result["not_made"] and needs in result["results"][name]["needs"][0]
     # Whether what a parent passes is taken in reads no criteria, so it is made of any request.
-    assert set(result["not_made"]) - {WITHIN} == set(CRITERIA_TESTS) - {TAKES_IN}
+    assert set(result["not_made"]) - set(WAITING) == set(CRITERIA_TESTS) - {TAKES_IN}
     assert result["results"][TAKES_IN]["made"] and result["results"][TAKES_IN]["share"] is not None
     for name in STATIC_AND_SCRIPTED:
         entry = result["results"][name]
-        if name == WITHIN:
+        if name in WAITING:
             continue
         assert entry["made"] and not entry["kept"] and entry["needs"] == []
         if name == FLOW_SCRIPTED:
@@ -290,8 +298,8 @@ def test_a_change_to_credit_alone_remakes_what_reads_credit_and_keeps_the_rest_f
     for name in STATIC_AND_SCRIPTED:
         entry = second["results"][name]
         reads = TESTS[name]["reads"]
-        if name == WITHIN:
-            # Remade, since it reads credit, and still waiting for a stop rule that declares a most.
+        if name in WAITING:
+            # Remade, since it reads credit, and still waiting for what it needs.
             assert not entry["made"] and not entry["kept"] and entry["needs"] == first["results"][name]["needs"]
         elif CREDIT in reads or "*" in reads:
             assert entry["made"] and not entry["kept"] and "marked" not in entry["numbers"]
@@ -651,7 +659,7 @@ def _completion(stop):
         ESTIMATOR: textwrap.dedent(
             """            from fractions import Fraction
 
-            from numeric_control_library.completion import (
+            from gpal.episodic_workflow.episode_support.completion import (
                 PROGRESS_TIME_VERSION,
                 STATUS_NORMAL,
                 CompletionYieldEstimator,
@@ -910,11 +918,16 @@ STOPS_AT_THE_THIRD_GO = {
 
 
 def test_a_summary_that_reads_nothing_the_task_returns_shows_the_outcome_beside_the_summary_after_it(tmp_path):
-    entry = after_change(write_folder(tmp_path, SUMMARY_READS_NOTHING))["results"]["summary_carries_what_the_task_returns"]
+    path = write_folder(tmp_path, SUMMARY_READS_NOTHING)
+    entry = after_change(path)["results"]["summary_carries_what_the_task_returns"]
+    with loaded(path) as folder:
+        outcome = asyncio.run(scripted_goes(folder, MESSAGE))["goes"][0]["outcome"]
 
     seen = "\n".join(entry["seen"][SUMMARY])
-    # What the task returned on the first go (the stood-in command's own text) and the summary that kept none of it.
-    assert "The outcome of scripted go 1" in seen and "scripted output of" in seen
+    # Every piece the task returned on the first go is named with its size, beside the summary that kept none of it.
+    assert "The outcome of scripted go 1" in seen
+    for piece, held in outcome.items():
+        assert f'"{piece}": {measured(held)}' in seen
     assert 'Your summary after go 1: {"topic": "steps", "done": [1]}' in seen
 
 
@@ -940,3 +953,55 @@ def test_what_a_test_saw_changes_no_share_and_a_test_that_passes_shows_nothing(t
         if entry["share"] is None or entry["share"] >= 1.0:
             assert entry["seen"] == {}
         assert set(entry["seen"]) <= set(entry["by_file"])
+
+
+# --- nothing named is cut away ---------------------------------------------------------------------------------------
+
+
+def test_the_static_test_names_every_problem_of_a_file_and_says_a_repeat_once_with_all_its_lines(tmp_path):
+    uses = "\n".join(f"x{n} = undefined_{n}" for n in range(12))
+    repeat = "\n".join("y = same_missing" for _ in range(3))
+    path = write_folder(tmp_path, {TASK: TASK_TEXT + "\n" + uses + "\n" + repeat + "\n"})
+    problems = folder_tests.static_reading(path)["problems"][TASK]
+
+    _, by_file, _ = folder_tests._reads_clean(folder_tests._State(path=path, message=MESSAGE))
+
+    sentence = by_file[TASK]
+    for p in problems:
+        assert p["what"] in sentence
+    once = [p for p in problems if "same_missing" in p["what"]][0]
+    assert sentence.count(once["what"]) == 1
+    for p in problems:
+        if "same_missing" in p["what"]:
+            assert str(p["line"]) in sentence
+
+
+def test_a_file_missing_many_criteria_for_one_test_is_said_with_every_one_of_them():
+    from gpal.episodic_workflow.episode_support.criteria_tests import TESTS as criteria_rows
+
+    test = next(iter(criteria_rows))
+    rows = [
+        {"level": "static", "met": False, "where": TASK, "test": test, "kind": "condition", "criterion": f"c{n}"}
+        for n in range(9)
+    ]
+    result = {"criteria": [1], "tests": rows, "by_level": {"static": {"share": 0.0, "met": 0, "made": 9}}}
+
+    _, by_file, _, _ = folder_tests._criteria_rows(result, "static")
+
+    for n in range(9):
+        assert f"'c{n}'" in by_file[TASK]
+
+
+def test_a_folder_that_cannot_load_is_a_zero_on_the_static_level_however_many_of_its_files_read_clean(tmp_path):
+    whole = write_folder(tmp_path / "whole", {})
+    clean_files = {f"support/tool_{n}.py": "VALUE = 1\n" for n in range(12)}
+    with_tools = write_folder(tmp_path / "tools", clean_files)
+    missing = write_folder(tmp_path / "missing", clean_files)
+    (missing / TASK).unlink()
+
+    def share(path):
+        return folder_tests._reads_clean(folder_tests._State(path=path, message=MESSAGE))[0]
+
+    # The same clean tools beside it, and the one part the runner cannot load without: the level is a zero.
+    assert share(whole) == share(with_tools) > 0.0
+    assert folder_tests.static_reading(missing)["share_clean"] > 0.5 and share(missing) == 0.0

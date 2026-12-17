@@ -106,11 +106,11 @@ at most ``most``, (learning + scoring) times the sum of the weights.
 
 A measure held by the judge (HELD_BY_JUDGE) is read the same way, through its
 rows; code alone makes them, one each time the stand-in judge reads the file
-the judge reads (``episode_support.judging``), a calculated row whose value lies
-between the share of the file's pieces backed by what a command printed and the
-share backed or said by an answer written blind, with the certainty that range
-gives. Only the rows of the latest reading made stand: they are of the file as
-it is now.
+the judge reads (``episode_support.judging``), a calculated row whose value is
+the mean of the shares of yes the file gets from each version of what the
+stand-in judge would check, with the certainty the range of that mean gives.
+Only the rows of the latest reading made stand: they are of the file as it is
+now.
 
 Established is how far a measure is established toward its target, from 0 to
 1, and it is what the root's stop rule reads: the highest, over the task scores

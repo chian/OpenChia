@@ -3,8 +3,9 @@
 The choices come in no fixed order and none is forced or forbidden: name the
 measures the task is judged on, note what the task provides, read the task
 statement, commission design_child to write a new Episode folder or a
-revision of one under a new name, run built Episodes, carry out one exact
-command, or enter measurements that a carried-out command printed. No choice
+revision of one under a new name, run built Episodes, connect a built Episode
+to measures, carry out one exact command, or enter measurements that a
+carried-out command printed. No choice
 ends the Episode: only the yield estimator and stop rule do. An answer of the
 model that cannot be used as it stands is a go that did nothing too: its outcome holds
 what the model gave and why it could not be used, so the next go shows both.
@@ -72,6 +73,22 @@ carry_out runs that one exact command with ``tools["run_command"]`` in the
 run's working folder and records what it printed, the truth it asked and what
 it spends of a limit of uses, spent only when the command's exit code was 0.
 
+Credit is not a step the root has to remember: task scores register by
+themselves. A carry_out may name "measures", those of the root's measures not
+held by the judge that the command measures; for each, the last line the
+command printed holding a JSON object {"measure": <its name>, "value": <a
+number>} gives a task score on that go, one measurement, through ``entered``,
+the same check an enter's entry goes through (``scores_registered``). A
+measure named and not printed so registers nothing, and the outcome says why
+under NOT_REGISTERED; a line for a measure not named is not read, so printing a
+built Episode's report registers nothing of it. A built Episode's traced task
+scores count only for the measures the root connected it to (connect), at any
+go of the run, so connecting counts the scores its runs brought before; until
+then the summary keeps them apart and the view shows them, with how each run
+ended, for the root to judge whether to trust it. Connecting is the root's own
+judgment: code admits an Episode it built and measures of its own not held by
+the judge, and nothing else.
+
 enter names, for one carried-out step, measurements for the root's measures, each
 through a statistical test of the library, and the way of learning they came
 by. Observed means the task's own truth returned it. What a truth returns is
@@ -106,7 +123,9 @@ work; an enter for it is refused, with why. At the end of every go, whatever was
 chosen, code reads that file through ``tools["read_text"]`` (``judged``), and when
 it holds content the stand-in judge was not last asked about, the library's
 ``judging.judge_file`` reads it, its asks through ``tools["ask_model"]`` so each is
-recorded: the outcome holds the reading under "judged", with a row on each
+recorded: the first reading of the run has it write what the judge would check,
+kept for the run, and every reading has each of those questions answered of the
+content. The outcome holds the reading under "judged", with a row on each
 measure held by the judge, or why it could not be made, which leaves the go as
 it was. What an Episode a go commissions writes is read at the end of the next
 go, since the commission runs after the go's own code has returned.
@@ -218,6 +237,7 @@ task_view.py), so it can be tuned with the root and with nothing else.
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
@@ -225,12 +245,12 @@ from gpal.episodic_workflow.episode_support import judging
 from gpal.episodic_workflow.episode_support.model_asking import Rejection, RefusedByFirewall, RequestRefused
 from gpal.episodic_workflow.episode_support.printed_numbers import printed_in
 from gpal.episodic_workflow.episode_support.statistical_tests import TESTS
-from method_loop.episode_folder_run import supplied
+from episode_runtime.episode_folder_run import supplied
 
-from .credit import CALCULATED, JUDGE, JUDGED, certainty_for, held_by_judge, scale_of
-from .messages.internal_summary import JUDGING, NOT_WEIGHED, weighable
-from .messages.msg_to_child import DESIGN_CHILD, DESIGN_PIECES, OWN_CHILDREN, TIME
-from .task_admit import CHOICE_SCHEMA, MEETS, MEETS_SAID, _admitter, _read, marked, read_again, read_requirements_reply, refused, take_reading
+from .credit import CALCULATED, JUDGE, JUDGED, OBSERVED, certainty_for, held_by_judge, scale_of
+from .messages.internal_summary import JUDGING, NOT_CONNECTED, NOT_WEIGHED, weighable
+from .messages.msg_to_child import DESIGN_CHILD, DESIGN_PIECES, TIME
+from .task_admit import CHOICE_SCHEMA, MEETS, MEETS_SAID, _admitter, _meets, _read, marked, read_again, read_requirements_reply, refused, take_reading
 from .task_view import (
     VIEW_CHARS,
     View,
@@ -240,6 +260,7 @@ from .task_view import (
     _GoContext,
     _refused_as_too_long,
     _refused_in_front,
+    _row_line,
     _view_size,
     too_long,
 )
@@ -247,6 +268,7 @@ from .task_saved import SAVED, go_seconds, save_output, saved_folder
 from .task_words import (
     CLOCK,
     INSTRUCTIONS,
+    ONE_MEASUREMENT,
     READ_REQUIREMENTS_INSTRUCTIONS,
     READ_REQUIREMENTS_ROLE,
     READ_REQUIREMENTS_SCHEMA,
@@ -332,6 +354,78 @@ HELD_BACK = (
 )
 
 
+_JSON = json.JSONDecoder()
+
+
+def measured_lines(output: str) -> dict[str, list[Any]]:
+    """For each measure name a line of ``output`` names, the "value" of every line that holds a JSON object
+    {"measure": <that name>, "value": ...}, whatever else the object or the line holds, in the order printed."""
+
+    found: dict[str, list[Any]] = {}
+    for line in output.splitlines():
+        at = line.find("{")
+        while at != -1:
+            try:
+                value, _ = _JSON.raw_decode(line, at)
+            except ValueError:
+                value = None
+            if isinstance(value, dict) and isinstance(value.get("measure"), str) and "value" in value:
+                found.setdefault(value["measure"], []).append(value["value"])
+            at = line.find("{", at + 1)
+    return found
+
+
+# Why a measure a carry_out named registers nothing on its go, when its command printed no line for it, or one whose
+# value is no number.
+NOT_PRINTED = (
+    'the command printed no line holding {{"measure": "{name}", "value": <a number>}}, so nothing registers for {name} '
+    "on this go; a command that works the number out and prints that line registers it, or enter what it printed from this go"
+)
+# Why a line a command printed for a measure registers nothing when a later line of the same output, for the same
+# measure, was printed after it.
+LATER_LINE = (
+    'a later line of the same output holding {{"measure": "{name}", ...}} stands in its place, so this one registers '
+    "nothing; to count several measurements of {name} from this go, enter them with a test of several measurements"
+)
+NO_NUMBER = (
+    'the last line the command printed holding {{"measure": "{name}", ...}} gives "value" {value}, which is no number, so '
+    "nothing registers for {name} on this go; print the number itself"
+)
+# Where a carry_out's outcome says, of each measure it named that registers nothing, why.
+NOT_REGISTERED = "not_registered"
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def scores_registered(measures: list[str], step: dict[str, Any], run: int, context: _GoContext) -> dict[str, Any]:
+    """The task scores a carried-out command registers for the measures its carry_out named, from the last line it
+    printed holding {"measure", "value"} for each (each earlier line for the same measure listed as registering
+    nothing, with why), each a single measurement on that go through the same check an
+    enter's entry goes through (``entered``): the number worked out and printed by the command, not written in its own
+    text. Observed with its truth when the command asked one, calculated otherwise; each requirement the root named is
+    not_looked, as for an entry that says nothing of it. Each measure that registers nothing is listed under
+    NOT_REGISTERED with why."""
+
+    printed = measured_lines(step["output"])
+    entries, missing = [], []
+    for name in measures:
+        if name not in printed:
+            missing.append({"measure": name, "why": NOT_PRINTED.format(name=name)})
+            continue
+        *earlier, last = printed[name]
+        missing += [{"measure": name, "value": value, "why": LATER_LINE.format(name=name)} for value in earlier]
+        if not _is_number(last):
+            missing.append({"measure": name, "value": last, "why": NO_NUMBER.format(name=name, value=json.dumps(last))})
+        else:
+            entries.append({"measure": name, "test": ONE_MEASUREMENT, "value": last, MEETS: _meets({}, context, {})})
+    way = OBSERVED if step["truth"] is not None else CALCULATED
+    made = entered(entries, step, run, way, step["truth"], context.summary["measures"])
+    written = [{"measure": entry["measure"], "value": entry["value"], "why": entry["why"]} for entry in made["written"]]
+    return {"rows": made["rows"], NOT_REGISTERED: [*missing, *written]}
+
+
 async def _carry_out(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
     if any(entry["command"] == chosen["command"] for entry in _cut_off(context.summary)):
         return {
@@ -340,10 +434,14 @@ async def _carry_out(chosen: dict[str, Any], context: _GoContext) -> dict[str, A
             "nothing_done": True,
             "held_back": HELD_BACK,
         }
+    go = len(context.summary["outcomes"]) + 1
     printed = await context.tools[RUN_COMMAND](chosen["command"])
-    saved = save_output(saved_folder(), len(context.summary["outcomes"]) + 1, printed["output"])
+    saved = save_output(saved_folder(), go, printed["output"])
     spends = chosen["spends"]
     first_use = [item["name"] for item in context.summary["situation"] if not item["tried"] and item["mark"] in printed["command"]]
+    measures = chosen.get("measures") or []
+    step = {"go": go, "command": printed["command"], "exit_code": printed["exit_code"], "output": printed["output"], "truth": chosen["truth"]}
+    scored = {"measures": measures, **scores_registered(measures, step, len(context.summary["carried_out"]) + 1, context)} if measures else {}
     return {
         **({FIRST_USE_OF: first_use} if first_use else {}),
         "choice": "carry_out",
@@ -354,7 +452,20 @@ async def _carry_out(chosen: dict[str, Any], context: _GoContext) -> dict[str, A
         "output": printed["output"],
         SAVED: saved,
         "spent": spends["amount"] if spends is not None and printed["exit_code"] == 0 else 0,
+        **scored,
     }
+
+
+async def _connect(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
+    """The connection made, with the task scores the Episode's earlier runs brought for those measures, which count
+    from this go on."""
+
+    now = [
+        _row_line(row)
+        for row in context.summary[NOT_CONNECTED]
+        if row.get("episode") == chosen["episode"] and row["measure"] in chosen["measures"]
+    ]
+    return {**chosen, **({"registered_now": now} if now else {})}
 
 
 # What would count, at the end of the reason a measurement of an enter does not.
@@ -446,8 +557,9 @@ async def _enter(chosen: dict[str, Any], context: _GoContext) -> dict[str, Any]:
 
 # What a row made from the stand-in judge's reading says graded it.
 GRADED_BY_JUDGE = "the stand-in judge"
-# The parts of the stand-in judge's sheet a row keeps: the pieces and which failed stand once, in the reading.
-_SHEET_IN_ROW_LEFT_OUT = ("pieces", "failed")
+# The parts of the stand-in judge's sheet a row leaves out: every answer, and the questions answered no, stand once, in
+# the reading.
+_SHEET_IN_ROW_LEFT_OUT = ("answered", "answered_no")
 
 
 def _judged_by(summary: dict[str, Any], outcome: dict[str, Any]) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
@@ -460,44 +572,6 @@ def _judged_by(summary: dict[str, Any], outcome: dict[str, Any]) -> tuple[dict[s
         judge, measures = summary.get(JUDGE), summary["measures"]
     held = [measure for measure in measures if held_by_judge(measure)]
     return (judge, held) if judge and held else (None, [])
-
-
-def _shown_lines(value: Any) -> list[tuple[str, str]]:
-    """Every line a report says a command printed, with that command: each line under a "shown_by" {"command",
-    "line"} of the report's found pieces, wherever it stands."""
-
-    found: list[tuple[str, str]] = []
-    if isinstance(value, dict):
-        shown = value.get("shown_by")
-        if isinstance(shown, dict) and isinstance(shown.get("command"), str):
-            lines = shown.get("line")
-            found += [(line, shown["command"]) for line in (lines if isinstance(lines, list) else [lines]) if isinstance(line, str)]
-        for item in value.values():
-            found += _shown_lines(item)
-    elif isinstance(value, list):
-        for item in value:
-            found += _shown_lines(item)
-    return found
-
-
-def printed_and_typed(summary: dict[str, Any], outcome: dict[str, Any]) -> tuple[list[dict[str, str]], list[str]]:
-    """What commands of the run printed, as the stand-in judge reads it, each {"where", "text"}: the whole output of
-    each command the root carried out, this go's among them, and each line a built Episode's report shows its command
-    printed; and the texts the run typed: each of those commands and the task statement."""
-
-    carried = list(summary["carried_out"])
-    if outcome.get("choice") == "carry_out" and "output" in outcome:
-        carried.append({"go": len(summary["outcomes"]) + 1, "command": outcome["command"], "output": outcome["output"]})
-    printed = [{"where": f"the output of the command of go {step['go']}", "text": step["output"]} for step in carried]
-    typed = [*(step["command"] for step in carried), summary["task"]]
-    for number, past in enumerate(summary["outcomes"], start=1):
-        for entry in past.get("commissioned", ()):
-            if entry["child"] in OWN_CHILDREN or "taken" not in entry:
-                continue
-            for line, command in _shown_lines(entry["taken"].get("found")):
-                printed.append({"where": f"a line the report of {entry['child']} (go {number}) shows its command printed", "text": line})
-                typed.append(command)
-    return printed, typed
 
 
 def judged_row(measure: dict[str, Any], sheet: dict[str, Any], go: int, reading: int) -> dict[str, Any]:
@@ -525,7 +599,7 @@ async def judged(summary: dict[str, Any], tools: dict[str, Callable[..., Any]], 
     """The stand-in judge's reading of the file the judge reads, when this go leaves it with content it was not last
     asked about; None when no measure is held by a judge, the file holds nothing, or its content was last asked
     about. The reading holds the file, the content's hash and the content, and the judging's sheet with a row for each
-    measure held by the judge, or "failed" with why; the answers written blind when they were made in it."""
+    measure held by the judge, or "failed" with why; what the judge would check when it was made in it, once a run."""
 
     judge, held = _judged_by(summary, outcome)
     if judge is None:
@@ -538,10 +612,8 @@ async def judged(summary: dict[str, Any], tools: dict[str, Callable[..., Any]], 
     state = summary.get(JUDGING)
     if state is not None and state["latest_hash"] == digest:
         return None
-    printed, typed = printed_and_typed(summary, outcome)
-    drafts = [*(state["contents"] if state else ()), content]
-    blind = state["blind"] if state else None
-    result = await judging.judge_file(summary["task"], judge, content, printed, typed, drafts, blind, read, tools["ask_model"])
+    versions = state["versions"] if state else None
+    result = await judging.judge_file(summary["task"], judge, content, versions, read, tools["ask_model"])
     reading = {"file": judge["file"], "hash": digest, "content": content, **result}
     if "sheet" in result:
         go, count = len(summary["outcomes"]) + 1, (state["made"] if state else 0) + 1
@@ -559,6 +631,7 @@ CARRY: dict[str, Callable[[dict[str, Any], _GoContext], Awaitable[dict[str, Any]
     "run": _run,
     "carry_out": _carry_out,
     "enter": _enter,
+    "connect": _connect,
 }
 
 

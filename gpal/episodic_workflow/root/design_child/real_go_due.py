@@ -9,8 +9,10 @@ no stand-in needs one most). A version that already has a real go of its own is
 never due another, so going back to an earlier version costs nothing. Each
 version keeps its own real reading, so every version is given one, whichever of
 its files changed. It is a test code makes, as it makes the others: it takes no
-choice from the designing Episode, whose ``try`` stays its own choice for a
-longer run.
+choice from the designing Episode, whose ``try`` stays its own choice of a
+run of the version it works from. The real go has no bound and ends only by
+the folder's own stop rule; a try is the same run with a failsafe bound the
+designing Episode sets.
 
 Everything here is read from the designing Episode's summary (its ``"files"``,
 which say of each file its text and whether each part loads, and its
@@ -23,7 +25,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Mapping
 
-from method_loop.episode_folder import PARTS, PARTS_FOR_CHILDREN
+from episode_runtime.episode_folder import PARTS, PARTS_FOR_CHILDREN
 
 __all__ = ["FLOW_TEST", "GOES_MADE", "SCRIPTED_TEST", "due", "not_whole", "ran_already", "scripted_not_through"]
 

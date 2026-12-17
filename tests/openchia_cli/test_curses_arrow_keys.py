@@ -8,7 +8,6 @@ provider/model picker into its numbered "Select [1-N]" fallback the instant a
 user pressed up or down.
 """
 import sys
-from types import SimpleNamespace
 
 import pytest
 
@@ -73,8 +72,6 @@ class ExhaustingStdscr(FakeStdscr):
         if not self.keys:
             raise AssertionError("menu requested another key after enhanced Enter")
         return self.keys.pop(0)
-
-
 
 
 def test_raw_ss3_arrow_keys_decode():
@@ -244,55 +241,6 @@ def test_navigation_handler_programming_error_is_not_hidden_by_fallback(monkeypa
         reset_menu_navigation_handler(token)
 
 
-def test_standalone_model_flow_renders_previous_and_reopens_provider(monkeypatch):
-    from openchia_cli import main as main_mod
-
-    provider_screen = FakeStdscr([13])
-    model_back_screen = FakeStdscr([curses.KEY_LEFT])
-    provider_reselect_screen = FakeStdscr([13])
-    model_select_screen = FakeStdscr([13])
-    screens = [
-        provider_screen,
-        model_back_screen,
-        provider_reselect_screen,
-        model_select_screen,
-    ]
-    resolved = []
-
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr(curses, "wrapper", lambda draw: draw(screens.pop(0)))
-    monkeypatch.setattr(curses, "curs_set", lambda _value: None)
-    monkeypatch.setattr(curses, "has_colors", lambda: False)
-    monkeypatch.setattr("openchia_cli.curses_ui.flush_stdin", lambda: None)
-    monkeypatch.setattr(main_mod, "_require_tty", lambda _command: None)
-
-    def fake_select_provider_and_model(args=None):
-        resolved.append(
-            curses_radiolist("Select provider:", ["OpenAI"], cancel_returns=-1)
-        )
-        resolved.append(
-            curses_radiolist(
-                "Select default model:",
-                ["gpt-5.6-sol"],
-                cancel_returns=-1,
-                searchable=True,
-                search_labels=["gpt-5.6-sol"],
-            )
-        )
-
-    monkeypatch.setattr(
-        main_mod, "select_provider_and_model", fake_select_provider_and_model
-    )
-
-    main_mod.cmd_model(SimpleNamespace(refresh=False))
-
-    assert resolved == [0, 0, 0]
-    assert screens == []
-    assert any(
-        "\u2190 previous" in str(args[2]) for args in model_back_screen.writes
-    )
-
-
 def test_radiolist_dispatches_contextual_back_navigation(monkeypatch):
     class WentBack(BaseException):
         pass
@@ -346,10 +294,6 @@ def test_radiolist_dispatches_contextual_escape_cancellation(monkeypatch):
 
 def test_lone_escape_is_cancel():
     assert read_menu_key(FakeStdscr([27])) == NAV_CANCEL
-
-
-
-
 
 
 def test_enter_variants_select():

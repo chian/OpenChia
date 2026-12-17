@@ -22,9 +22,6 @@ def ollama_cloud_profile():
     honest — if someone replaces the registered class with a plain
     ``ProviderProfile``, every assertion below collapses.
     """
-    # ``model_tools`` triggers plugin discovery on import, which is what
-    # registers the Ollama Cloud profile in the global provider registry.
-    import model_tools  # noqa: F401
     import providers
 
     profile = providers.get_provider_profile("ollama-cloud")

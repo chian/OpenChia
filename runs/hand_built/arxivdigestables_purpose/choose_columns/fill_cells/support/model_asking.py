@@ -28,7 +28,7 @@ from llm_call_library import (
     structured_json_completion,
 )
 from llm_call_library.transport import REFUSED_REQUEST, model_call_scope
-from method_loop.episode_folder_run import supplied
+from episode_runtime.episode_folder_run import supplied
 
 DEFAULT_MODEL_TYPE = "reasoning"
 

@@ -25,8 +25,6 @@ path-keyed, so this is hermetic) — no live server, no hand-set flag.
 from __future__ import annotations
 
 from openchia_cli.runtime_provider import resolve_runtime_provider
-from agent.agent_runtime_helpers import copy_reasoning_content_for_api
-from run_agent import AIAgent
 
 
 def _write_home(tmp_path, monkeypatch, reasoning_echo: bool):
@@ -58,20 +56,6 @@ def _write_home(tmp_path, monkeypatch, reasoning_echo: bool):
         pass
 
 
-def _agent_with_init_flag() -> AIAgent:
-    """Build an agent and materialize the echo flag the way init_agent does."""
-    from openchia_cli.config import load_config_readonly
-    agent = object.__new__(AIAgent)
-    agent._reasoning_echo_flag = bool(
-        (load_config_readonly().get("model") or {}).get("reasoning_echo")
-    )
-    agent.provider = "custom"          # what the resolver returns for a named custom provider
-    agent.base_url = "http://127.0.0.1:8098/v1"
-    agent.model = "kimi-k3"
-    agent.verbose_logging = False
-    return agent
-
-
 class TestReasoningEchoResolverE2E:
     def test_named_custom_provider_resolves_to_custom(self, tmp_path, monkeypatch):
         """The provider config path really does collapse to provider == 'custom'."""
@@ -79,30 +63,3 @@ class TestReasoningEchoResolverE2E:
         rt = resolve_runtime_provider(requested="llamacpp-k3")
         assert rt["provider"] == "custom"
         assert rt["base_url"].rstrip("/") == "http://127.0.0.1:8098/v1"
-
-    def test_flag_materializes_from_real_config_and_echoes(self, tmp_path, monkeypatch):
-        """reasoning_echo: true -> flag True via the real init read -> reasoning kept."""
-        _write_home(tmp_path, monkeypatch, reasoning_echo=True)
-        agent = _agent_with_init_flag()
-        assert agent._reasoning_echo_flag is True
-        assert agent._reasoning_echo_opt_in() is True
-        assert agent._needs_thinking_reasoning_pad() is True
-
-        source = {"role": "assistant", "content": "calling a tool",
-                  "reasoning_content": "the model's chain of thought"}
-        api_msg = dict(source)
-        copy_reasoning_content_for_api(agent, source, api_msg)
-        assert api_msg["reasoning_content"] == "the model's chain of thought"
-
-    def test_flag_absent_strips(self, tmp_path, monkeypatch):
-        """No reasoning_echo -> flag False -> reasoning_content stripped on replay."""
-        _write_home(tmp_path, monkeypatch, reasoning_echo=False)
-        agent = _agent_with_init_flag()
-        assert agent._reasoning_echo_flag is False
-        assert agent._reasoning_echo_opt_in() is False
-
-        source = {"role": "assistant", "content": "calling a tool",
-                  "reasoning_content": "should be stripped"}
-        api_msg = dict(source)
-        copy_reasoning_content_for_api(agent, source, api_msg)
-        assert "reasoning_content" not in api_msg

@@ -1,87 +1,76 @@
 """The stand-in judge: how much of a file a hidden judge would count, read before the judge reads it.
 
 Some tasks are scored by a judge the run never meets: the statement says what to
-hand in and in what form, and nothing of how its content is scored. An Episode
-that scores such work by its own judgement counts its own drafts as right. This
-module stands in for that judge with what code can check, and with the model only
-for basic yes-or-no questions, each tabulated.
+hand in, and nothing of how its content is scored. What that judge will check is
+not something code can know, so code does not decide it: the stand-in judge, a
+model asked by code, decides what to check, and code only asks it and tabulates
+the answers, each a basic yes-or-no question.
 
-``judge_file`` reads one file's content, as the judge would, in four kinds of ask,
+``judge_file`` reads one file's content, as the judge would, in two kinds of ask,
 each made by code with its own role and instructions, none shown anything of the
 asking Episode's reasoning:
 
-  blind answers   once a run: one ask shown only the task statement and the judge
-                  (who or what scores the work, and against what) for three
-                  different complete answers in the form the file must have, made
-                  without any of the run's evidence. The same model asked the same
-                  question again is no second look, so one reply holds three
-                  different answers. They are handed back to be kept for the run.
-  pieces          one ask that lists the separate statements the file makes, each
-                  short and checkable (for a table, one a cell); at most
-                  SETTINGS["most_pieces"], the sheet saying when more were given.
-  said blind      for each piece, yes or no: does at least one blind answer say
-                  the same thing? Several pieces an ask.
-  backed          for each piece, yes or no with the exact words of a passage: is
-                  it supported by something a command of the run printed? Each
-                  piece is shown the few printed passages that share most words
-                  with it (``closest``); code admits a yes only where the quoted
-                  words stand in that passage and in no text the run typed
-                  (``typed_in``: its commands' own text and the task statement).
+  questions   once a run: one ask, shown only the task statement and the judge
+              the root named (who or what scores the work, against what, the
+              file it reads, the words it was read from), acts as that judge and
+              writes down what it would check in the handed-in file: as many
+              different versions as judges of that kind differ in what they
+              check, each as one judge of that kind would write it, each a list
+              of yes-or-no questions answerable from the file alone and each
+              worth the same. How many is the stand-in's judgment, not a number
+              of code's: a task one judge would score alike gets one, a task
+              judges score differently gets several; the certainty, read from
+              how far the versions' scores differ, keeps that honest. The same
+              model asked the same question again is no second look, so one
+              reply holds the versions, made to differ. Every version given and
+              every question in it is kept: nothing of the reply is cut. The versions are handed back to be kept for
+              the whole run and never made again, so readings of different
+              contents of the file are made by the same questions.
+  answers     each time the file has content not judged yet: every question of
+              every version answered yes or no by asks shown the file whole and
+              the questions, and nothing else. The questions are read in
+              windows, as a long source is: the first ask takes them all, and an
+              ask whose reply cannot be used, or that the service refuses, is
+              made again over each half of its window, so the window follows
+              what an ask can take and every question is still asked. When even
+              one question cannot be asked of the whole file, the file is read
+              in windows, in order, as a long source is: each window's ask is
+              shown what the earlier windows showed for each question and
+              answers for the file so far, and a window still too long is split
+              again, so every question is answered of the whole file.
 
-The sheet (``sheet_of``) holds how many pieces, how many backed (the low end, as a
-share), how many backed or said by a blind answer (the high end), the value
-between them, how each count was made, what it assumes, and the pieces that
-failed each question. Its certainty is read by the rule the statistical tests use
-for a range (``certainty_of_judging``): 1 less the range as a share of the scale,
-never below what one measurement states. So agreement among answers written blind
-raises only the high end, and only evidence the run did not write raises the low
-end, and with it how certain the reading is.
+A version's score is its share of yes. The sheet (``sheet_of``) gives the mean of
+the versions' scores and the range that mean is expected to lie in, worked out
+from how far those scores differ by the library's rule for several scores
+(``statistical_tests.scores_over_splits``), how each number was made, what it
+assumes, what is missing, every answer, and the questions answered no, those that
+most versions ask first (``answered_no``). Its certainty is read by the rule the
+statistical tests use for a range (``certainty_of_judging``).
 
-What counts as printed is given by the caller: ``printed``, each output with where
-it came from; ``typed``, the texts the run wrote itself; ``drafts``, every content
-the file has had, since a passage that stands whole in one is the file read back,
-not evidence for it. ``typed_in`` is the one reading of "words the Episode typed,
-not words a command printed": the root's own check of what shows a requirement
-met reads it too.
+``typed_in`` is the one reading of "words the Episode typed, not words a command
+printed", which the root's own check of what shows a requirement met reads.
 
 An ask that fails or answers what cannot be used leaves the judging unmade, with
 why, and raises nothing: whoever judges goes on, and judges again when the file
-next changes. ``read_whole`` reads a file through the library's ``read_text``, so
+next changes. ``read_whole`` reads a file whole through the library's ``read_text``, so
 it works whatever the run's terminal is.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import re
 from typing import Any, Awaitable, Callable, Mapping, Sequence
 
 from gpal.episodic_workflow.episode_support.model_asking import ModelUnavailable, Rejection, RequestRefused, ask_model
-from gpal.episodic_workflow.episode_support.statistical_tests import _no_less_than_one_measurement, _range_share
-
-SETTINGS: dict[str, Any] = {
-    # The most separate statements of a file that are judged; a file that makes more is judged on the first of them.
-    "most_pieces": 60,
-    # The most characters of the file shown to the ask that lists its statements, and of each blind answer shown.
-    "content_chars": 20000,
-    "blind_chars": 8000,
-    # How many pieces one yes-or-no ask takes.
-    "pieces_an_ask": 20,
-    # How many printed passages each piece is shown, and the longest a passage is.
-    "passages_a_piece": 3,
-    "passage_chars": 400,
-    # How many lines one read of the file asks for, and the most lines read in all.
-    # How many of the pieces neither backed nor said blind are named where the Episode is shown where it stands.
-    "weakest_shown": 5,
-}
+from gpal.episodic_workflow.episode_support.statistical_tests import _no_less_than_one_measurement, _range_share, scores_over_splits
 
 # The name of this grader, as its sheet and every row made from it carry it.
 TEST = "stand_in_judge"
-BLIND_ROLE = "stand_in_judge.blind_answers"
-PIECES_ROLE = "stand_in_judge.pieces"
-SAID_ROLE = "stand_in_judge.said_blind"
-BACKED_ROLE = "stand_in_judge.backed"
+QUESTIONS_ROLE = "stand_in_judge.questions"
+ANSWERS_ROLE = "stand_in_judge.answers"
 YES, NO = "yes", "no"
-# The mark the file tool puts at the end of a line it cut for its length.
 
 Ask = Callable[..., Awaitable[Any]]
 
@@ -99,74 +88,14 @@ def typed_in(words: str, typed: Sequence[str]) -> int | None:
     return next((place for place, text in enumerate(typed) if looked in _spaced(text).casefold()), None)
 
 
-# -- reading the file -----------------------------------------------------------------------------------------------
-
-
-
 async def read_whole(read: Ask, path: str) -> dict[str, Any]:
     """The text of the file at ``path`` as the library's ``read_text`` (bound and handed as ``read``) gives it, whole
-    and as written: {"text", "ended": False when the file is longer than that tool answers with}, or
-    {"text": None, "why"} when it cannot be read."""
+    and as written: {"text"}, or {"text": None, "why"} when it cannot be read."""
 
     answered = await read(path)
     if not answered.get("found"):
         return {"text": None, "why": answered.get("error") or f"{path} was not found"}
-    return {"text": answered.get("text") or "", "ended": not answered.get("cut")}
-
-
-# -- the passages a command printed ---------------------------------------------------------------------------------
-
-_WORD = re.compile(r"[^\W_]{3,}")
-
-
-def _words(text: str) -> set[str]:
-    return {word.casefold() for word in _WORD.findall(text)}
-
-
-def _chunks(line: str, longest: int) -> list[str]:
-    """A printed line as passages of at most ``longest`` characters, broken between words."""
-
-    if len(line) <= longest:
-        return [line]
-    chunks, current = [], ""
-    for word in line.split(" "):
-        if current and len(current) + 1 + len(word) > longest:
-            chunks.append(current)
-            current = word
-        else:
-            current = f"{current} {word}" if current else word
-    return [*chunks, current] if current else chunks
-
-
-def passages_from(printed: Sequence[Mapping[str, str]], typed: Sequence[str], drafts: Sequence[str]) -> list[dict[str, str]]:
-    """Each passage of what was printed, in order: every line of each output (``printed``, each {"where", "text"}),
-    a long one in parts, kept when it holds a word, does not stand whole in a text the run typed, and does not stand
-    whole in a content the file has had (``drafts``: the file read back is no evidence for itself). Each
-    {"where", "text"}."""
-
-    kept_drafts = [_spaced(draft) for draft in drafts]
-    seen: set[str] = set()
-    passages = []
-    for source in printed:
-        for line in str(source.get("text") or "").splitlines():
-            for chunk in _chunks(_spaced(line), SETTINGS["passage_chars"]):
-                if not _words(chunk) or chunk in seen:
-                    continue
-                if typed_in(chunk, typed) is not None or any(chunk in draft for draft in kept_drafts):
-                    continue
-                seen.add(chunk)
-                passages.append({"where": str(source.get("where") or ""), "text": chunk})
-    return passages
-
-
-def closest(piece: str, passages: Sequence[Mapping[str, str]], most: int) -> list[int]:
-    """The places of the ``most`` passages that share most words (of three letters or more) with ``piece``, the
-    earlier first on a tie; none that shares no word."""
-
-    wanted = _words(piece)
-    scored = [(len(wanted & _words(passage["text"])), place) for place, passage in enumerate(passages)]
-    ranked = sorted((item for item in scored if item[0] > 0), key=lambda item: (-item[0], item[1]))
-    return [place for _, place in ranked[:most]]
+    return {"text": answered.get("text") or ""}
 
 
 # -- the asks ---------------------------------------------------------------------------------------------------------
@@ -183,228 +112,395 @@ def _judge_said(judge: Mapping[str, Any]) -> str:
     return said
 
 
-BLIND_INSTRUCTIONS = """You are given the statement of a task and who or what will score the work handed in for it. Write three different complete answers to the task, each in the exact form the file handed in must have, as the judge would read it. You have nothing but the statement: no file, tool or search result of the work. Write what you would hand in. The three answers differ from one another wherever you are unsure, so that where they agree you are sure and where they differ you are not.
+QUESTIONS_INSTRUCTIONS = """You stand in for the judge who will score a file handed in for a task. You are given the statement of the task and who or what scores the work, and against what. Write down what that judge would check in the handed-in file, as separate questions, each answered yes or no by reading the file alone, each worth the same, a yes meaning the file has what the judge counts. Say in each question what the judge looks for (the fact, the point, the item), so that someone with the file and nothing else can answer it.
 
-The reply is one JSON object, {"answers": ["<the first answer, whole>", "<the second>", "<the third>"]}."""
-BLIND_FORM = {"type": "object", "properties": {"answers": {"type": "array", "items": _TEXT}}, "required": ["answers"]}
+Judges of this kind differ in what they check, so write as many different versions as such judges differ, each as a different judge of that kind would write it, the one you find most likely first: one version when any judge of that kind would check the same things, more when they would not.
 
-
-def _admit_blind(value: Any) -> list[str]:
-    answers = value.get("answers") if isinstance(value, dict) else None
-    if not isinstance(answers, list) or not answers or not all(isinstance(answer, str) and answer.strip() for answer in answers):
-        raise Rejection("malformed_part", "answers", '"answers" is a list of three answers, each a non-empty text')
-    return answers[:3]
-
-
-PIECES_INSTRUCTIONS = """You are given the content of a file that will be handed in and scored, and who or what scores it. List the separate statements the file makes: each one short, about one thing, and checkable on its own against a source (for a table, one statement for each filled cell, naming its row and its column, as "Row A, column B: value"). Copy the file's own words for each value. Leave out what states nothing (headings alone, empty cells, punctuation of the form). List at most {most}, in the order the file makes them.
-
-The reply is one JSON object, {{"pieces": ["<one statement>", ...]}}."""
-PIECES_FORM = {"type": "object", "properties": {"pieces": {"type": "array", "items": _TEXT}}, "required": ["pieces"]}
-
-
-def _admit_pieces(value: Any) -> list[str]:
-    pieces = value.get("pieces") if isinstance(value, dict) else None
-    if not isinstance(pieces, list) or not pieces or not all(isinstance(piece, str) and piece.strip() for piece in pieces):
-        raise Rejection("malformed_part", "pieces", '"pieces" is a list of at least one statement, each a non-empty text')
-    return [piece.strip() for piece in pieces]
+The reply is one JSON object, {"versions": [{"questions": ["<a yes-or-no question>", ...]}, ...]}, one version for each different judge."""
+# The form of the questions reply: at least one version, each of at least one question, and no ceiling on either; its
+# check (``admit_versions``) admits the same, so whatever the reply holds is kept and nothing is cut from it.
+QUESTIONS_FORM = {
+    "type": "object",
+    "properties": {
+        "versions": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "object", "properties": {"questions": {"type": "array", "minItems": 1, "items": _TEXT}}, "required": ["questions"]},
+        }
+    },
+    "required": ["versions"],
+}
 
 
-SAID_INSTRUCTIONS = """You are given some answers to a task, written without any evidence, and a numbered list of statements. For each statement, answer one question with yes or no: does at least one of the answers say the same thing (the same value for the same thing, in any words)? An answer that says something else, or says nothing about it, is no.
+def admit_versions(value: Any) -> list[dict[str, Any]]:
+    """The questions reply as ``QUESTIONS_FORM`` allows it: every version given, each {"questions": every question it
+    gives}; a reply without a version, or with a version of no question, is refused. A question of no words says
+    nothing and is not one."""
 
-The reply is one JSON object, {"answers": [{"piece": <the statement's number>, "answer": "yes" or "no"}, ...]}, one entry for each statement."""
-BACKED_INSTRUCTIONS = """You are given a numbered list of statements, each with a few numbered passages that commands of a piece of work printed. For each statement, answer one question with yes or no: does one of its passages support it (it says the same thing, about the same thing)? When yes, name the passage by its number and copy, exactly, the words of it that support the statement. A passage that only shares words with the statement, or says something else, does not support it.
+    versions = value.get("versions") if isinstance(value, dict) else None
+    if not isinstance(versions, list) or not versions:
+        raise Rejection("missing_part", "versions", '"versions" is a list of at least one {"questions": [...]}')
+    kept = []
+    for version in versions:
+        listed = version.get("questions") if isinstance(version, dict) else None
+        questions = [_spaced(question) for question in listed if isinstance(question, str) and question.strip()] if isinstance(listed, list) else []
+        if not questions:
+            raise Rejection("malformed_part", "versions", 'each version is {"questions": [<at least one yes-or-no question>]}')
+        kept.append({"questions": questions})
+    return kept
 
-The reply is one JSON object, {"answers": [{"piece": <the statement's number>, "answer": "yes" or "no", "passage": <the passage's number, when yes>, "words": "<the words copied exactly from it, when yes>"}, ...]}, one entry for each statement."""
-_ANSWER = {"piece": {"type": "integer"}, "answer": {"type": "string", "enum": [YES, NO]}}
-SAID_FORM = {
+
+ANSWERS_INSTRUCTIONS = """You are given the content of a file handed in for a task and a numbered list of questions about it. Answer each question with yes or no from the file alone: yes only when the file plainly has what the question asks for; no when it says something else, says nothing of it, or you cannot tell from the file.
+
+The reply is one JSON object, {"answers": [{"question": <the question's number>, "answer": "yes" or "no"}, ...]}, one entry for each question."""
+_ANSWER = {"question": {"type": "integer"}, "answer": {"type": "string", "enum": [YES, NO]}}
+ANSWERS_FORM = {
     "type": "object",
     "properties": {"answers": {"type": "array", "items": {"type": "object", "properties": _ANSWER, "required": list(_ANSWER)}}},
     "required": ["answers"],
 }
-BACKED_FORM = {
-    "type": "object",
-    "properties": {
-        "answers": {
-            "type": "array",
-            "items": {"type": "object", "properties": {**_ANSWER, "passage": {"type": "integer"}, "words": _TEXT}, "required": list(_ANSWER)},
-        }
-    },
-    "required": ["answers"],
-}
 
 
-def _admitter(numbers: Sequence[int]) -> Callable[[Any], dict[int, dict[str, Any]]]:
-    """What admits one yes-or-no reply: every statement numbered in ``numbers`` answered once, yes or no."""
+def _admitter(numbers: Sequence[int]) -> Callable[[Any], dict[int, bool]]:
+    """What admits one yes-or-no reply: every question numbered in ``numbers`` answered once, yes or no; each number
+    with whether it was yes."""
 
-    def admit(value: Any) -> dict[int, dict[str, Any]]:
+    def admit(value: Any) -> dict[int, bool]:
         answers = value.get("answers") if isinstance(value, dict) else None
         if not isinstance(answers, list):
-            raise Rejection("malformed_part", "answers", '"answers" is a list with one entry for each statement')
-        taken: dict[int, dict[str, Any]] = {}
+            raise Rejection("malformed_part", "answers", '"answers" is a list with one entry for each question')
+        taken: dict[int, bool] = {}
         for index, answer in enumerate(answers):
-            number = answer.get("piece") if isinstance(answer, dict) else None
+            number = answer.get("question") if isinstance(answer, dict) else None
             if isinstance(number, float) and number.is_integer():
                 number = int(number)
             if number not in numbers or number in taken or answer.get("answer") not in (YES, NO):
                 raise Rejection(
-                    "malformed_part", f"answers[{index}]", f'each entry is {{"piece": <one of {list(numbers)}, once>, "answer": "yes" or "no"}}'
+                    "malformed_part", f"answers[{index}]", f'each entry is {{"question": <one of {list(numbers)}, once>, "answer": "yes" or "no"}}'
                 )
-            taken[number] = answer
+            taken[number] = answer["answer"] == YES
         missing = [number for number in numbers if number not in taken]
         if missing:
-            raise Rejection("missing_part", "answers", f"statements {missing} have no answer; answer each statement once")
+            raise Rejection("missing_part", "answers", f"questions {missing} have no answer; answer each question once")
         return taken
 
     return admit
 
 
-def _batches(count: int) -> list[range]:
-    size = SETTINGS["pieces_an_ask"]
-    return [range(start, min(start + size, count)) for start in range(0, count, size)]
-
-
-def _numbered(pieces: Sequence[str], places: range) -> str:
-    return "\n".join(f"{place + 1}. {pieces[place]}" for place in places)
-
-
-def _cut(text: str, longest: int) -> str:
-    return text if len(text) <= longest else f"{text[:longest]}\n[... {len(text) - longest} characters not shown]"
-
-
-async def blind_answers(statement: str, judge: Mapping[str, Any], ask: Ask = ask_model) -> list[str]:
-    """Three different complete answers to the task, made from the statement and the judge alone."""
+async def versions_of(statement: str, judge: Mapping[str, Any], ask: Ask = ask_model) -> list[dict[str, Any]]:
+    """What the judge would check, as the stand-in judge writes it from the statement and the judge alone: each
+    version {"questions"}, every question it gave."""
 
     text = f"THE STATEMENT OF THE TASK\n\n{statement}\n\nWHO JUDGES THE WORK\n\n{_judge_said(judge)}"
-    return await ask(BLIND_ROLE, BLIND_INSTRUCTIONS, text, _admit_blind, BLIND_FORM)
+    return await ask(QUESTIONS_ROLE, QUESTIONS_INSTRUCTIONS, text, admit_versions, QUESTIONS_FORM)
 
 
-async def pieces_of(judge: Mapping[str, Any], content: str, ask: Ask = ask_model) -> list[str]:
-    """The separate statements ``content`` makes, as one ask lists them."""
+# -- reading a long file in windows ------------------------------------------------------------------------------
+#
+# A file too long for one ask is read as a long source is: in windows, in order, nothing cut. Three things go wrong at
+# the seams, and each is met here. A seam can cut what a question is about in half (a row, a cell, a sentence), so a
+# window ends only at a natural boundary, the coarsest that keeps it near the middle, and the unit before the seam is
+# given again at the start of the next window, so anything the seam touches stands whole in one of them. That repeated
+# part could be counted twice, so the next window's ask is shown it apart, as read already. And questions combine
+# differently (one mention settles "does it name X", one break settles "is every cell short", a count needs everything),
+# so each window's ask says for each question whether its answer is settled whatever follows or holds only so far: a
+# settled answer rests on words of the window, which code finds there or does not take as settled, and it is final;
+# an answer only so far is carried to the next window with its note, and the last such answer is the file's.
 
-    text = f"WHO JUDGES THE FILE\n\n{_judge_said(judge)}\n\nTHE FILE'S CONTENT\n\n{_cut(content, SETTINGS['content_chars'])}"
-    return await ask(PIECES_ROLE, PIECES_INSTRUCTIONS.format(most=SETTINGS["most_pieces"]), text, _admit_pieces, PIECES_FORM)
-
-
-async def said_blind(pieces: Sequence[str], blind: Sequence[str], ask: Ask = ask_model) -> list[bool]:
-    """For each piece, whether at least one blind answer says the same thing, as the model answers it."""
-
-    answers = "\n\n".join(f"ANSWER {number}\n{_cut(answer, SETTINGS['blind_chars'])}" for number, answer in enumerate(blind, start=1))
-    said = [False] * len(pieces)
-    for places in _batches(len(pieces)):
-        text = f"THE ANSWERS\n\n{answers}\n\nTHE STATEMENTS\n\n{_numbered(pieces, places)}"
-        taken = await ask(SAID_ROLE, SAID_INSTRUCTIONS, text, _admitter([place + 1 for place in places]), SAID_FORM)
-        for place in places:
-            said[place] = taken[place + 1]["answer"] == YES
-    return said
+# The boundaries a window may end at, the coarsest first.
+_SEAMS = ("\n\n", "\n", ". ", "; ", ", ", " ")
 
 
-def _backing(answer: Mapping[str, Any], shown: Sequence[Mapping[str, str]], typed: Sequence[str]) -> dict[str, Any]:
-    """What code reads of one answer of the backing question: {"backed_by": {"where", "words"}} for a yes whose words
-    stand in the passage it names and in no text the run typed; else {"why"}."""
+def _seam(text: str) -> tuple[int, int]:
+    """Where ``text`` is cut in two and where the second window starts: the cut at the natural boundary, of the
+    coarsest kind with one in the text's middle half, nearest its middle; the second window starting at the beginning of
+    the unit before the cut, so that unit is in both, when that unit is shorter than what is new in the second window
+    (a longer one would leave the second window nearly as long as the text, and the splitting would not shrink it). A
+    text with no such boundary is cut at its middle, with nothing repeated."""
 
-    if answer["answer"] != YES:
-        return {"why": "the model answered no: none of the passages shown supports it"}
-    number, words = answer.get("passage"), answer.get("words")
-    if not isinstance(number, int) or not 1 <= number <= len(shown):
-        return {"why": f"the model answered yes and named no passage shown to it (it named {number!r})"}
-    if not isinstance(words, str) or not words.strip():
-        return {"why": "the model answered yes and copied no words of the passage"}
-    passage = shown[number - 1]
-    if _spaced(words) not in passage["text"]:
-        return {"why": f'the model answered yes, and the words it copied do not stand in that passage ({passage["where"]})'}
-    if typed_in(words, typed) is not None:
-        return {"why": "the model answered yes, and the words it copied stand in a text the run typed itself (a command or the task statement)"}
-    return {"backed_by": {"where": passage["where"], "words": words}}
+    middle, quarter = len(text) // 2, len(text) // 4
+    for seam in _SEAMS:
+        cuts = [found.end() for found in re.finditer(re.escape(seam), text) if quarter <= found.end() <= len(text) - quarter]
+        if not cuts:
+            continue
+        cut = min(cuts, key=lambda end: abs(end - middle))
+        before = text.rfind(seam, 0, cut - len(seam))
+        start = before + len(seam) if before >= 0 else cut
+        return (cut, start) if cut - start < len(text) - cut else (cut, cut)
+    return middle, middle
 
 
-async def backed(pieces: Sequence[str], passages: Sequence[Mapping[str, str]], typed: Sequence[str], ask: Ask = ask_model) -> list[dict[str, Any]]:
-    """For each piece, {"backed_by": {"where", "words"}} when it is backed by a passage a command printed, else
-    {"why"}: a piece that shares no word with any passage is not asked about."""
+@dataclass
+class _Window:
+    text: str  # the whole window, the repeated part first
+    repeated: int  # how many of its first characters repeat the end of the window before it
 
-    shown = [[passages[place] for place in closest(piece, passages, SETTINGS["passages_a_piece"])] for piece in pieces]
-    found: list[dict[str, Any]] = [{"why": "no passage a command of the run printed shares a word with it"} for _ in pieces]
-    asked = [place for place in range(len(pieces)) if shown[place]]
-    for start in range(0, len(asked), SETTINGS["pieces_an_ask"]):
-        batch = asked[start : start + SETTINGS["pieces_an_ask"]]
-        text = "\n\n".join(
-            f"{place + 1}. {pieces[place]}\n" + "\n".join(f"  passage {number} ({passage['where']}): {passage['text']}" for number, passage in enumerate(shown[place], start=1))
-            for place in batch
-        )
-        taken = await ask(BACKED_ROLE, BACKED_INSTRUCTIONS, f"THE STATEMENTS AND THEIR PASSAGES\n\n{text}", _admitter([place + 1 for place in batch]), BACKED_FORM)
-        for place in batch:
-            found[place] = _backing(taken[place + 1], shown[place], typed)
-    return found
+
+def _split(window: _Window) -> list[_Window]:
+    """``window`` in two at its seam, the unit before the seam in both. The first keeps what ``window`` repeated."""
+
+    cut, start = _seam(window.text)
+    if start < window.repeated:  # the seam fell in the repeated part: nothing new would be in the first window
+        start = cut
+    return [_Window(window.text[:cut], min(window.repeated, cut)), _Window(window.text[start:], cut - start)]
+
+
+SETTLED_YES, SETTLED_NO, SO_FAR_YES, SO_FAR_NO = "settled yes", "settled no", "so far yes", "so far no"
+ACROSS_INSTRUCTIONS = f"""You are given one part of a file handed in for a task, the parts read in order, and a numbered list of questions about the whole file. When this part begins with words repeated from the end of the part before, they are shown apart: they were read already, so do not count what they hold again. For each question you are also given what the earlier parts showed for it, when there were earlier parts.
+
+Answer each question for the whole file, with one of four answers:
+- "{SETTLED_YES}": the file has what the question asks for, whatever the parts still to come hold;
+- "{SETTLED_NO}": the file does not, whatever the parts still to come hold (as when a question about every item meets one that fails it);
+- "{SO_FAR_YES}" or "{SO_FAR_NO}": the answer for the file as read so far, which a later part could change.
+A settled answer rests on words of this part: give them, copied exactly, as "quote". With every answer give "note": in a few words, what the file so far shows for the question, so the next part can be read with it.
+
+The reply is one JSON object, {{"answers": [{{"question": <the question's number>, "answer": "<one of the four>", "note": "...", "quote": "<words of this part, for a settled answer>"}}, ...]}}, one entry for each question."""
+_ANSWER_ACROSS = {
+    "question": {"type": "integer"},
+    "answer": {"type": "string", "enum": [SETTLED_YES, SETTLED_NO, SO_FAR_YES, SO_FAR_NO]},
+    "note": _TEXT,
+    "quote": _TEXT,
+}
+ACROSS_FORM = {
+    "type": "object",
+    "properties": {"answers": {"type": "array", "items": {"type": "object", "properties": _ANSWER_ACROSS, "required": ["question", "answer", "note"]}}},
+    "required": ["answers"],
+}
+
+
+def _across_admitter(numbers: Sequence[int], window: _Window) -> Callable[[Any], dict[int, dict[str, Any]]]:
+    """What admits one reply about one window: every question in ``numbers`` answered once with one of the four
+    answers; each number with {"answer", "note", "quote"}. A settled answer whose quote code does not find in the
+    window is taken as an answer so far, with "quote_not_found" saying so: settled rests on words the window holds."""
+
+    held = _spaced(window.text).casefold()
+
+    def admit(value: Any) -> dict[int, dict[str, Any]]:
+        answers = value.get("answers") if isinstance(value, dict) else None
+        if not isinstance(answers, list):
+            raise Rejection("malformed_part", "answers", '"answers" is a list with one entry for each question')
+        taken: dict[int, dict[str, Any]] = {}
+        for index, answer in enumerate(answers):
+            number = answer.get("question") if isinstance(answer, dict) else None
+            if isinstance(number, float) and number.is_integer():
+                number = int(number)
+            if number not in numbers or number in taken or answer.get("answer") not in _ANSWER_ACROSS["answer"]["enum"]:
+                raise Rejection(
+                    "malformed_part", f"answers[{index}]", f'each entry is {{"question": <one of {list(numbers)}, once>, "answer": <one of the four>, "note"}}'
+                )
+            entry = {"answer": answer["answer"], "note": str(answer.get("note") or "").strip(), "quote": str(answer.get("quote") or "").strip()}
+            if entry["answer"] in (SETTLED_YES, SETTLED_NO) and not (entry["quote"] and _spaced(entry["quote"]).casefold() in held):
+                entry["quote_not_found"] = entry["answer"]
+                entry["answer"] = SO_FAR_YES if entry["answer"] == SETTLED_YES else SO_FAR_NO
+            taken[number] = entry
+        missing = [number for number in numbers if number not in taken]
+        if missing:
+            raise Rejection("missing_part", "answers", f"questions {missing} have no answer; answer each question once")
+        return taken
+
+    return admit
+
+
+class _FileTooLong(Exception):
+    """One question with the file as shown could still not be asked: the file, not the questions, is too long."""
+
+
+def _shown_window(window: _Window) -> str:
+    if not window.repeated:
+        return f"THE PART OF THE FILE\n\n{window.text}"
+    return (
+        f"REPEATED FROM THE END OF THE PART BEFORE (read already; do not count it again)\n\n{window.text[: window.repeated]}"
+        f"\n\nNEW IN THIS PART\n\n{window.text[window.repeated :]}"
+    )
+
+
+async def _over_questions(ask: Ask, numbers: list[int], listed_as: Callable[[int], str], asks: list[int], content: str | None = None,
+                          window: _Window | None = None, notes: Mapping[int, str] | None = None) -> dict[int, Any]:
+    """Every question in ``numbers`` answered, of the file whole (``content``) or of one window of it (``window``, with
+    the ``notes`` the earlier windows left), the questions read in windows: the first ask takes them all, and an ask
+    whose reply cannot be used, or that the service refuses, is made again over each half of its window. A question
+    asked alone that the service still refuses raises ``_FileTooLong``; one whose reply still cannot be used raises
+    what its ask raised."""
+
+    taken: dict[int, Any] = {}
+    pending = [list(numbers)]
+    while pending:
+        part = pending.pop(0)
+        if window is None:
+            listed = "\n".join(f"{number}. {listed_as(number)}" for number in part)
+            text, instructions, form, admit = f"THE FILE'S CONTENT\n\n{content}\n\nTHE QUESTIONS\n\n{listed}", ANSWERS_INSTRUCTIONS, ANSWERS_FORM, _admitter(part)
+        else:
+            listed = "\n".join(f"{number}. {listed_as(number)}" + (f"\n   The earlier parts showed: {notes[number]}" if notes and notes.get(number) else "") for number in part)
+            text, instructions, form, admit = f"{_shown_window(window)}\n\nTHE QUESTIONS\n\n{listed}", ACROSS_INSTRUCTIONS, ACROSS_FORM, _across_admitter(part, window)
+        asks[0] += 1
+        try:
+            taken.update(await ask(ANSWERS_ROLE, instructions, text, admit, form))
+        except (RequestRefused, Rejection) as refused:
+            if len(part) > 1:
+                pending[:0] = [part[: len(part) // 2], part[len(part) // 2 :]]
+            elif isinstance(refused, RequestRefused):
+                raise _FileTooLong() from None
+            else:
+                raise
+    return taken
+
+
+async def answers_to(content: str, versions: Sequence[Mapping[str, Any]], ask: Ask = ask_model) -> tuple[list[list[bool]], dict[str, Any]]:
+    """For each version, whether each of its questions is answered yes of ``content``, as the model answers it, and how
+    the reading went: {"answer_asks", "file_windows", and, when the file was read in windows, "how": for each question
+    asked, the window that settled it and the words it rests on, or that it was answered so far to the last window}.
+
+    The file is read whole when one ask can take it with at least one question. Otherwise it is read in windows, in
+    order: each window ends at a natural boundary and the next begins with the unit before it, shown as read already;
+    a window still too long is split again. A question settled in a window is final and not asked again; one answered
+    only so far is carried, with its note, and its last answer is the file's."""
+
+    asked = [(place, question) for place, version in enumerate(versions) for question in version["questions"]]
+    numbers = list(range(1, len(asked) + 1))
+    asks = [0]
+
+    def listed_as(number: int) -> str:
+        return asked[number - 1][1]
+
+    how: dict[int, dict[str, Any]] = {}
+    try:
+        taken = await _over_questions(ask, numbers, listed_as, asks, content=content)
+        windows_read = 1
+    except _FileTooLong:
+        state: dict[int, dict[str, Any]] = {}
+        windows, windows_read = _split(_Window(content, 0)), 0
+        while windows:
+            window = windows.pop(0)
+            open_numbers = [number for number in numbers if number not in how]
+            if not open_numbers:
+                break
+            try:
+                read = await _over_questions(ask, open_numbers, listed_as, asks, window=window, notes={n: state[n]["note"] for n in state})
+            except _FileTooLong:
+                if len(window.text) - window.repeated < 2:
+                    raise RequestRefused("one character of the file and one question are still too long for one ask") from None
+                windows[:0] = _split(window)
+                continue
+            windows_read += 1
+            for number, entry in read.items():
+                state[number] = entry
+                if entry["answer"] in (SETTLED_YES, SETTLED_NO):
+                    how[number] = {"settled_in_window": windows_read, "quote": entry["quote"]}
+        for number in numbers:
+            if number not in how:
+                how[number] = {"so_far_to_window": windows_read, **({"quote_not_found": state[number]["quote_not_found"]} if "quote_not_found" in state.get(number, {}) else {})}
+        taken = {number: state[number]["answer"] in (SETTLED_YES, SO_FAR_YES) for number in numbers}
+    by_version: list[list[bool]] = [[] for _ in versions]
+    for number, (place, _) in enumerate(asked, start=1):
+        by_version[place].append(taken[number])
+    reading = {"answer_asks": asks[0], "file_windows": windows_read}
+    if how:
+        reading["how"] = [{"question": listed_as(number), **how[number]} for number in numbers]
+    return by_version, reading
 
 
 # -- the sheet --------------------------------------------------------------------------------------------------------
 
+_WORD = re.compile(r"[^\W_]+")
+
+
+def _same(question: str) -> str:
+    """A question as its words alone, case aside: two versions ask the same question when these are equal."""
+
+    return " ".join(word.casefold() for word in _WORD.findall(question))
+
+
+def answered_no(versions: Sequence[Mapping[str, Any]], answers: Sequence[Sequence[bool]]) -> list[dict[str, Any]]:
+    """The questions answered no, each once, those asked by the most versions first, then in the order the versions
+    give them: each {"question", "versions": how many versions ask it in the same words, case and punctuation aside,
+    and had it answered no}."""
+
+    asked: dict[str, dict[str, Any]] = {}
+    for place, version in enumerate(versions):
+        for question, yes in zip(version["questions"], answers[place]):
+            if not yes:
+                entry = asked.setdefault(_same(question), {"question": question, "places": set()})
+                entry["places"].add(place)
+    listed = [{"question": entry["question"], "versions": len(entry["places"])} for entry in asked.values()]
+    return sorted(listed, key=lambda entry: -entry["versions"])
+
+
 MEASURED_BY = (
-    "pieces: one ask, shown the file's content and the judge, listed the separate statements the file makes; backed: "
-    "for each piece, an ask shown the few passages commands of the run printed that share most words with it answered "
-    "yes with the exact words of one, and code found those words in that passage and in no text the run typed (its "
-    "commands' own text, the task statement); said blind: for each piece, an ask shown the answers written blind "
-    "(from the statement and the judge alone) answered yes, that at least one says the same thing. The low end is the "
-    "share of pieces backed, the high end the share backed or said blind, and the value the mean of the two"
+    "versions: one ask, shown only the task statement and the judge named, wrote what that judge would check in the "
+    "file as several versions of yes-or-no questions, each version as a different judge of that kind would, once for "
+    "the run; answers: each question answered yes or no by an ask shown the file whole and the questions; a "
+    "version's score is its share of yes, and the value is the mean of the versions' scores, its range the one the "
+    "mean is expected to lie in, from how far those scores differ (the standard error of their mean times Student's "
+    "t quantile, as for scores over splits)"
 )
 ASSUMPTIONS = (
-    "the answers written blind come from the same model as the work, asked once without its evidence, so a piece they "
-    "also say is what that model would write anyway: the high end is a ceiling, not an estimate",
-    "a backed piece is true of what a command printed, but need not be one the judge counts, nor stated as the judge "
-    "states it",
-    "code checks that the quoted words were printed and not typed, not that they say what the piece says: that "
-    "judgement is the model's",
-    "a piece no printed passage backs may still be right",
-    "every piece counts the same; the judge may weigh them otherwise",
+    "the versions come from one model, asked once, so they agree with each other more than with the real judge: the "
+    "value runs high and is less certain than its range says",
+    "a question the stand-in judge wrote may not be one the real judge asks, and the real judge may ask what no "
+    "version asks",
+    "every question counts the same; the real judge may weigh them otherwise",
+    "a yes is the model's reading of the file; it is not checked against any source",
+    "the versions' scores are taken as drawn independently from one normal distribution; with few versions the range "
+    "holds the mean less often than its level says",
+)
+SAME_SCORES = (
+    "every version gave the same score, so the range has no size; versions from one model often agree, and then the "
+    "true uncertainty is larger than this range says"
 )
 
 
-def sheet_of(pieces: Sequence[str], said: Sequence[bool], backing: Sequence[Mapping[str, Any]], given: int, read: Mapping[str, Any]) -> dict[str, Any]:
-    """The stand-in judge's sheet for one content: the counts, the low and high ends, the value between them, how each
-    count was made, what it assumes and what is missing, and the pieces that failed each question. ``given`` is how
-    many pieces the ask listed before the cap, ``read`` what ``read_whole`` said of the file."""
+def sheet_of(versions: Sequence[Mapping[str, Any]], answers: Sequence[Sequence[bool]], read: Mapping[str, Any], reading: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The stand-in judge's sheet for one content: each version's questions, yes and share, the mean of the shares
+    with the range it is expected to lie in, how each number was made, what it assumes and what is missing, every
+    answer, and the questions answered no (``answered_no``). ``read`` is what ``read_whole`` said of the file."""
 
-    count = len(pieces)
-    is_backed = ["backed_by" in each for each in backing]
-    backed_count = sum(is_backed)
-    either = sum(1 for one, other in zip(is_backed, said) if one or other)
-    low, high = backed_count / count, either / count
-    assumptions = list(ASSUMPTIONS)
+    shares = [sum(given) / len(given) for given in answers]
+    splits = scores_over_splits(shares)
     missing = []
-    if given > count:
-        missing.append(f"the file was listed as {given} pieces and only the first {count} were judged")
-    if not read.get("ended", True):
-        missing.append("the file is longer than the file tool reads at once, and only its first part was judged")
+    if splits["lower"] is None:
+        missing.append("one version: there is no spread of scores to measure the uncertainty from")
+    measured = {
+        "versions": [
+            {"questions": len(version["questions"]), "yes": sum(given), "share": share}
+            for version, given, share in zip(versions, answers, shares)
+        ],
+        **{part: value for part, value in splits["measured"].items() if part != "scores"},
+        "scores": shares,
+        # How answering went: the asks it took, the windows of the file read (1 is the file whole) and, for a file read
+        # in windows, which window settled each question and on what words, or that it was answered so far to the end.
+        **dict(reading or {}),
+    }
     return {
         "test": TEST,
-        "measured": {"pieces": count, "backed": backed_count, "backed_or_said_blind": either, "pieces_listed": given},
-        "value": (low + high) / 2.0,
-        "lower": low,
-        "upper": high,
-        "level": None,
+        "measured": measured,
+        "value": splits["value"],
+        "lower": splits["lower"],
+        "upper": splits["upper"],
+        "level": splits["level"],
         "measured_by": MEASURED_BY,
         "missing": missing,
-        "parameters": {key: SETTINGS[key] for key in ("most_pieces", "pieces_an_ask", "passages_a_piece", "passage_chars")},
-        "assumptions": assumptions,
-        "pieces": [
-            {"piece": piece, "said_blind": said_it, **dict(backing_of)} for piece, said_it, backing_of in zip(pieces, said, backing)
+        "parameters": splits["parameters"],
+        "assumptions": [*ASSUMPTIONS, *([SAME_SCORES] if len(shares) > 1 and len(set(shares)) == 1 else [])],
+        "answered": [
+            [{"question": question, "answer": YES if yes else NO} for question, yes in zip(version["questions"], given)]
+            for version, given in zip(versions, answers)
         ],
-        "failed": {
-            "not_backed": [piece for piece, one in zip(pieces, is_backed) if not one],
-            "not_said_blind": [piece for piece, said_it in zip(pieces, said) if not said_it],
-            "neither": [piece for piece, one, said_it in zip(pieces, is_backed, said) if not one and not said_it],
-        },
+        "answered_no": answered_no(versions, answers),
     }
 
 
 def certainty_of_judging(sheet: Mapping[str, Any], scale: float) -> dict[str, Any]:
     """How certain the stand-in judge's value is, by the rule the statistical tests read a range by: 1 less the range
-    from its low end to its high end as a share of ``scale``, never below what one measurement states."""
+    its mean is expected to lie in as a share of ``scale``, never below what one measurement states."""
 
+    share = _range_share(dict(sheet), scale)
     return {
-        "certainty": _no_less_than_one_measurement(_range_share(dict(sheet), scale)),
+        "certainty": _no_less_than_one_measurement(share),
         "certainty_how": (
-            "1 less the range from the share of pieces backed by what a command printed to the share backed or said "
-            "by an answer written blind, as a share of the scale, never below what one measurement gives"
+            "1 less the range the mean of the versions' scores is expected to lie in, from how far those scores differ, "
+            "as a share of the scale, never below what one measurement gives"
+            if share is not None
+            else "one version gave no range, so as certain as one measurement"
         ),
     }
 
@@ -421,33 +517,26 @@ async def judge_file(
     statement: str,
     judge: Mapping[str, Any],
     content: str,
-    printed: Sequence[Mapping[str, str]],
-    typed: Sequence[str] = (),
-    drafts: Sequence[str] = (),
-    blind: Sequence[str] | None = None,
+    versions: Sequence[Mapping[str, Any]] | None = None,
     read: Mapping[str, Any] | None = None,
     ask: Ask = ask_model,
 ) -> dict[str, Any]:
     """The stand-in judge's reading of ``content``, the file named by ``judge`` ({"who", "file", "said",
-    "quoted_from_task"}) as it stands: {"blind": the answers written blind (made here when ``blind`` is None, else as
-    given), "sheet": ``sheet_of``}, or, when an ask fails or answers what cannot be used, {"blind" when made,
-    "failed": why}. ``printed`` are the outputs commands of the run printed, each {"where", "text"}; ``typed`` the
-    texts the run typed itself; ``drafts`` every content the file has had, this one among them; ``read`` what
-    ``read_whole`` said of the file; ``ask``, the library's ``ask_model`` or a binding of it that records each ask.
-    Nothing raised by an ask ends the caller's go: a model that cannot be reached is said as a failure here too."""
+    "quoted_from_task"}) as it stands: {"versions": what the judge would check (made here when ``versions`` is None,
+    and then handed back to be kept for the run), "sheet": ``sheet_of``}, or, when an ask fails or answers what cannot
+    be used, {"versions" when made, "failed": why}. ``read`` is what ``read_whole`` said of the file; ``ask``, the
+    library's ``ask_model`` or a binding of it that records each ask. Nothing raised by an ask ends the caller's go: a
+    model that cannot be reached is said as a failure here too."""
 
     made: dict[str, Any] = {}
+    if versions is None:
+        try:
+            versions = await versions_of(statement, judge, ask)
+        except (Rejection, RequestRefused, ModelUnavailable) as error:
+            return {"failed": _failed("what the judge would check", error)}
+        made["versions"] = list(versions)
     try:
-        if blind is None:
-            blind = await blind_answers(statement, judge, ask)
-            made["blind"] = list(blind)
+        answers, reading = await answers_to(content, versions, ask)
     except (Rejection, RequestRefused, ModelUnavailable) as error:
-        return {"failed": _failed("the answers written blind", error)}
-    try:
-        listed = await pieces_of(judge, content, ask)
-        pieces = listed[: SETTINGS["most_pieces"]]
-        said = await said_blind(pieces, blind, ask)
-        backing = await backed(pieces, passages_from(printed, typed, drafts), typed, ask)
-    except (Rejection, RequestRefused, ModelUnavailable) as error:
-        return {**made, "failed": _failed("the pieces of the file and their two questions", error)}
-    return {**made, "sheet": sheet_of(pieces, said, backing, len(listed), read or {})}
+        return {**made, "failed": _failed("the answers to what the judge would check", error)}
+    return {**made, "sheet": sheet_of(versions, answers, read or {}, reading)}

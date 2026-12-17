@@ -4,26 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from agent.auxiliary_client import _normalize_aux_provider
 from openchia_cli import runtime_provider as rp
-from openchia_cli.auth import (
-    ACTUAL_LOCAL_NOAUTH_PLACEHOLDER,
-    DEFAULT_ACTUAL_BASE_URL,
-    DEFAULT_ACTUAL_LOCAL_BASE_URL,
-    get_api_key_provider_status,
-    normalize_actual_base_url,
-    resolve_api_key_provider_credentials,
-    resolve_provider,
-)
-from openchia_cli.models import normalize_provider as normalize_model_provider
+from openchia_cli.auth import ACTUAL_LOCAL_NOAUTH_PLACEHOLDER, DEFAULT_ACTUAL_BASE_URL, DEFAULT_ACTUAL_LOCAL_BASE_URL, get_api_key_provider_status, normalize_actual_base_url, resolve_api_key_provider_credentials
 from openchia_cli.models import provider_model_ids
-from openchia_cli.providers import determine_api_mode
-from openchia_cli.providers import normalize_provider as normalize_overlay_provider
 from providers import get_provider_profile
 
 def _clear_actual_env(monkeypatch):
@@ -43,21 +30,6 @@ def _clear_ca_bundle_env(monkeypatch):
     ):
         monkeypatch.delenv(key, raising=False)
 
-
-def test_actual_aliases_and_profile_metadata():
-    profile = get_provider_profile("actual-computer")
-
-    assert profile is not None
-    assert profile.name == "actual"
-    assert profile.base_url == DEFAULT_ACTUAL_BASE_URL
-    assert profile.api_mode == "chat_completions"
-    assert profile.auth_type == "api_key"
-    assert profile.env_vars == ("ACTUAL_API_KEY",)
-    assert normalize_overlay_provider("aci") == "actual"
-    assert normalize_model_provider("actualcomputer") == "actual"
-    assert resolve_provider("actual-computer") == "actual"
-    assert _normalize_aux_provider("aci") == "actual"
-    assert determine_api_mode("actual", "https://api.actual.inc") == "chat_completions"
 
 def test_actual_base_url_normalization():
     assert (
@@ -427,139 +399,6 @@ def test_actual_hosted_client_uses_scoped_macos_certifi(monkeypatch):
         profile.build_client_kwargs_extras(base_url=DEFAULT_ACTUAL_LOCAL_BASE_URL) == {}
     )
 
-@pytest.mark.platforms("macos")
-def test_actual_client_tls_default_does_not_override_explicit_config(monkeypatch):
-    from agent.agent_runtime_helpers import create_openai_client
-
-    _clear_ca_bundle_env(monkeypatch)
-    captured: list[dict] = []
-
-    def fake_resolve_httpx_verify(**kwargs):
-        captured.append(kwargs)
-        return "resolved-verify"
-
-    class FakeAgent:
-        provider = "actual"
-
-        @staticmethod
-        def _build_keepalive_http_client(base_url, *, verify):
-            assert base_url == DEFAULT_ACTUAL_BASE_URL
-            assert verify == "resolved-verify"
-            return "http-client"
-
-        @staticmethod
-        def _client_log_context():
-            return "test"
-
-    monkeypatch.setattr(
-        "agent.ssl_verify.resolve_httpx_verify", fake_resolve_httpx_verify
-    )
-    monkeypatch.setattr("agent.auxiliary_client._validate_proxy_env_urls", lambda: None)
-    monkeypatch.setattr("agent.auxiliary_client._validate_base_url", lambda _url: None)
-    monkeypatch.setattr("agent.process_bootstrap.OpenAI", lambda **kwargs: kwargs)
-
-    defaults = create_openai_client(
-        FakeAgent(),
-        {"api_key": "test", "base_url": DEFAULT_ACTUAL_BASE_URL},
-        reason="test",
-        shared=False,
-    )
-    explicit = create_openai_client(
-        FakeAgent(),
-        {
-            "api_key": "test",
-            "base_url": DEFAULT_ACTUAL_BASE_URL,
-            "ssl_ca_cert": "/explicit/corporate-ca.pem",
-        },
-        reason="test",
-        shared=False,
-    )
-
-    assert Path(captured[0]["ca_bundle"]).name == "cacert.pem"
-    assert captured[0]["base_url"] == DEFAULT_ACTUAL_BASE_URL
-    assert captured[1]["ca_bundle"] == "/explicit/corporate-ca.pem"
-    assert defaults["http_client"] == "http-client"
-    assert explicit["http_client"] == "http-client"
-
-def test_actual_oneshot_reasoning_override_reaches_agent(monkeypatch):
-    from openchia_cli import oneshot
-
-    captured = {}
-
-    class FakeAgent:
-        def __init__(self, **kwargs):
-            captured.update(kwargs)
-            self._session_messages = []
-
-        def run_conversation(self, _prompt, **_kwargs):
-            return {"final_response": "ok"}
-
-        def shutdown_memory_provider(self, *_args):
-            return None
-
-        def close(self):
-            return None
-
-    monkeypatch.setattr("openchia_cli.config.load_config", lambda: {})
-    monkeypatch.setattr(
-        "openchia_cli.runtime_provider.resolve_runtime_provider",
-        lambda **_kwargs: {
-            "api_key": "actual-test-key",
-            "base_url": DEFAULT_ACTUAL_BASE_URL,
-            "provider": "actual",
-            "requested_provider": "actual",
-            "api_mode": "chat_completions",
-        },
-    )
-    monkeypatch.setattr(
-        "openchia_cli.mcp_startup.ensure_mcp_discovery_before_agent_build",
-        lambda **_kwargs: None,
-    )
-    monkeypatch.setattr(oneshot, "_create_session_db_for_oneshot", lambda: None)
-    monkeypatch.setattr(oneshot, "get_fallback_chain", lambda _cfg: [])
-    monkeypatch.setattr("run_agent.AIAgent", FakeAgent)
-
-    response, _result = oneshot._run_agent(
-        "hello",
-        model="zai-org/GLM-5.3",
-        provider="actual",
-        reasoning="ultra",
-        toolsets=["terminal"],
-        use_config_toolsets=False,
-    )
-
-    assert response == "ok"
-    assert captured["reasoning_config"] == {"enabled": True, "effort": "ultra"}
-
-def test_actual_agent_side_routing_keeps_chat_completions_for_any_model():
-    from run_agent import AIAgent
-
-    for model in ("qwen3.8-27b-Q4_K_M", "zai-org/GLM-5.3", "gpt-5.4"):
-        assert not AIAgent._provider_model_requires_responses_api(
-            model,
-            provider=" Actual ",
-        )
-
-def test_actual_agent_init_repairs_stale_responses_mode():
-    from run_agent import AIAgent
-
-    with (
-        patch("model_tools.get_tool_definitions", return_value=[]),
-        patch("model_tools.check_toolset_requirements", return_value={}),
-        patch("agent.process_bootstrap.OpenAI"),
-    ):
-        agent = AIAgent(
-            api_key="actual-test-key",
-            base_url=DEFAULT_ACTUAL_BASE_URL,
-            provider="actual",
-            api_mode="codex_responses",
-            model="gpt-5.4",
-            quiet_mode=True,
-            skip_context_files=True,
-            skip_memory=True,
-        )
-
-    assert agent.api_mode == "chat_completions"
 
 def test_actual_chat_completions_wire_replays_reasoning_through_tool_turn(
     monkeypatch,

@@ -18,7 +18,7 @@ from gpal.episodic_workflow.episode_support.file_tools import read_file, write_f
 from gpal.episodic_workflow.episode_support.model_asking import ask_model
 from gpal.episodic_workflow.episode_support.scripted_goes import FAILURE_LINE, FILLER_LINES, NOTHING_LINE, scripted_goes
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
-from method_loop.episode_folder import loaded
+from episode_runtime.episode_folder import loaded
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = Path(__file__).resolve().parent / "episode_folders"

@@ -18,7 +18,7 @@ from gpal.episodic_workflow.episode_support.episode_folder_static import (
     static_reading,
     static_reading_of_file,
 )
-from method_loop.episode_folder import problems as load_problems
+from episode_runtime.episode_folder import problems as load_problems
 
 GPAL_ROOT = Path(__file__).parents[3] / "gpal" / "episodic_workflow" / "root"
 
@@ -392,9 +392,9 @@ def test_a_name_the_repository_s_module_does_not_bind_is_said_against_that_modul
     assert "madepkg.measures does not define tally" in problem["what"] and "define measure" not in problem["what"]
 
 
-@pytest.mark.parametrize("module", ["json", "method_loop.episode_folder"])
+@pytest.mark.parametrize("module", ["json", "episode_runtime.episode_folder"])
 def test_a_package_of_the_repository_named_like_one_of_this_python_s_is_the_one_read(tmp_path, module):
-    # This Python's json binds dumps, and this repository's method_loop.episode_folder binds PARTS; the made ones
+    # This Python's json binds dumps, and this repository's episode_runtime.episode_folder binds PARTS; the made ones
     # bind only made_here.
     path = module.replace(".", "/") + ("/__init__.py" if "." not in module else ".py")
     repository = write_repository(tmp_path / "other", {path: "made_here = 1\n"}, "pyproject.toml")
@@ -521,3 +521,21 @@ def test_reading_a_file_runs_nothing_of_it(tmp_path):
 
     assert seen["clean"] is True
     assert not (script.parent / "ran").exists()
+
+
+def test_the_reason_names_every_problem_however_many(tmp_path):
+    names = [f"missing_{i}" for i in range(8)]
+    body = "".join(f"    a{i} = {name}\n" for i, name in enumerate(names))
+    repeat = "    import a_module_nobody_wrote\n    import a_module_nobody_wrote\n"
+    credit = SOUND["credit.py"].replace("    return", body + repeat + "    return", 1)
+    folder = write_folder(tmp_path, credit=credit)
+
+    seen = static_reading(folder)
+    reason = folder_reads_clean(folder)["reason"]
+
+    # Nothing is held back: every problem the reading found stands in the reason, with its line.
+    for problem in seen["problems"]["credit.py"]:
+        assert f"credit.py line {problem['line']}: {problem['what']}" in reason
+    for name in names:
+        assert name in reason
+    assert "more problems" not in reason

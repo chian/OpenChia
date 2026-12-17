@@ -385,9 +385,6 @@ class TestValidateFormatChecks:
         assert "not found" in result["message"]
 
 
-# -- validate — API found ----------------------------------------------------
-
-
 # -- validate — API not found ------------------------------------------------
 
 class TestValidateApiNotFound:
@@ -926,40 +923,3 @@ class TestModelIdWhitespace:
         result = _validate("claude\topus", provider="anthropic")
         assert result["accepted"] is False
         assert result["message"] == "Model names cannot contain spaces."
-
-
-def test_picker_payload_omits_ids_the_validator_rejects_for_whitespace():
-    """Desktop model.options is this payload. A cloud row must not offer a spaced id;
-    a self-hosted row and a user-configured base_url row must keep theirs."""
-    from openchia_cli.inventory import ConfigContext, build_models_payload
-
-    rows = [
-        {
-            "slug": "anthropic", "name": "Anthropic", "is_current": False,
-            "is_user_defined": False, "models": ["claude-opus-4.6", "claude opus"],
-            "total_models": 2, "source": "curated",
-        },
-        {
-            "slug": "omniroute", "name": "OmniRoute", "is_current": False,
-            "is_user_defined": True, "models": ["Go reasoning", "plain-id"],
-            "total_models": 2, "source": "user-config",
-            "api_url": "http://127.0.0.1:20128/v1",
-        },
-        {
-            "slug": "lmstudio", "name": "LM Studio", "is_current": False,
-            "is_user_defined": False, "models": ["Meta Llama 3.1 8B"],
-            "total_models": 1, "source": "local",
-        },
-    ]
-    ctx = ConfigContext(
-        current_provider="anthropic", current_model="claude-opus-4.6",
-        current_base_url="", user_providers={}, custom_providers=[])
-    with patch("openchia_cli.model_switch.list_authenticated_providers", return_value=rows), \
-         patch("openchia_cli.inventory._local_runtime_row", return_value=None), \
-         patch("openchia_cli.inventory._moa_provider_row", return_value=None):
-        payload = build_models_payload(ctx)
-    by_slug = {row["slug"]: row["models"] for row in payload["providers"]}
-    assert "claude opus" not in by_slug["anthropic"]
-    assert "claude-opus-4.6" in by_slug["anthropic"]
-    assert "Go reasoning" in by_slug["omniroute"]
-    assert "Meta Llama 3.1 8B" in by_slug["lmstudio"]

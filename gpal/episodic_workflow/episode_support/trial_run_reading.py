@@ -1,4 +1,4 @@
-"""What a short real run of an Episode folder showed, tied to the file of the folder whose job each thing is.
+"""What a real run of an Episode folder showed, tied to the file of the folder whose job each thing is.
 
 The checks of a designed folder call its functions on made-up inputs with
 stand-ins for its tools, and folders that passed them did nothing in their real
@@ -6,7 +6,7 @@ runs: one wrote the same file five times and never ran it, one looked at the
 same data files on six goes, one had its own answer check refuse its model's
 answer five times in a row, and each stayed at credit 0 until its own stop rule
 ended it. What a folder does in a real go tells far more about how it will do
-than what its files say, so a designer that has made a short real run of the
+than what its files say, so a designer that has made a real run of the
 folder it wrote reads that run here, and is told which file to fix.
 
 Only what is the same for every Episode is read: the recorded calls (by the
@@ -18,8 +18,10 @@ invention, so nothing else of it is read: two runs whose outcomes differ only
 in their keys read the same. The runner's own key is ``"commissioned"``, which
 no task may return: per child named in the go's commission, ``{"child",
 "request"}`` with ``"taken"`` (what the parent's ``read_from_child`` took of the
-child's report, and ``"ended_by": "time_given"`` when the run's time ran out)
-or ``"failed"`` (plain words saying how the child's run failed or was refused).
+child's report, and ``"ended_by": "time_given"`` or ``"goes_given"`` when the
+bound its commission gave it, in seconds or in goes, ended the run) or
+``"failed"`` (plain words saying how the child's run failed or
+was refused).
 
 A step is one library call that came back, other than asking the model, named
 by its library tool and its telling argument (the command text, the path, the
@@ -74,6 +76,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from gpal.episodic_workflow.episode_support.file_tools import patch_file, read_file, search_files, write_file
+from gpal.episodic_workflow.episode_support.library_copies import key_of, tool_key
 from gpal.episodic_workflow.episode_support.model_asking import Rejection, ask_model
 from gpal.episodic_workflow.episode_support.printed_numbers import commands_of
 from gpal.episodic_workflow.episode_support.settings_replay import held_credit, last_gain
@@ -81,7 +84,8 @@ from gpal.episodic_workflow.episode_support.terminal_command import run_command
 
 
 def _library_name(function: Any) -> str:
-    return f"{function.__module__}.{function.__qualname__}"
+    """The key a library function is known by in a record, wherever the copy a folder binds stands."""
+    return key_of(function)
 
 
 _ASK = _library_name(ask_model)
@@ -117,7 +121,8 @@ _LINE_NUMBER = re.compile(r"^\s*\d+\|")
 _QUOTED = 80
 
 TASK, CREDIT, YIELD_ESTIMATOR, REPORT = "task.py", "credit.py", "yield_estimator.py", "messages/final_to_parent.py"
-ENDED_BY = ("yield_stop", "time_given")
+# How a run ended: by its own stop rule, or by the bound its commission gave it, in seconds or in goes.
+ENDED_BY = ("yield_stop", "time_given", "goes_given")
 
 
 def read_trial_run(
@@ -127,7 +132,7 @@ def read_trial_run(
 
     ``goes`` are the run's goes as the runner hands them to a parent, ``report`` the run's report
     (``{"found", "not_settled", "needs"}``) or None, ``asked`` the names of the pieces that were asked, and
-    ``ended_by`` how the run ended: "yield_stop", "time_given" or None. ``child_runs``, when given, are the runs of
+    ``ended_by`` how the run ended: "yield_stop", "time_given", "goes_given" or None. ``child_runs``, when given, are the runs of
     the children this run commissioned that ended, each ``{"go", "child", "goes", "report", "message", "ended_by",
     "child_runs"}``: the go of this run that commissioned it, the child's name, its goes as the runner hands them,
     and, where known, its report (None when it failed), the message it was sent (``asked`` is read from it), how it
@@ -223,9 +228,9 @@ def _returned_lines(calls: list[Mapping[str, Any]], commands: list[dict[str, Any
         returned = call.get("returned")
         if not isinstance(returned, Mapping):
             continue
-        if call.get("library") == _READ and isinstance(returned.get("text"), str):
+        if tool_key(call.get("library")) == _READ and isinstance(returned.get("text"), str):
             texts.append("\n".join(_LINE_NUMBER.sub("", line) for line in returned["text"].splitlines()))
-        elif call.get("library") == _SEARCH and isinstance(returned.get("matches"), list):
+        elif tool_key(call.get("library")) == _SEARCH and isinstance(returned.get("matches"), list):
             texts.extend(
                 f"{match.get('path')}:{match.get('line')}: {match['text']}"
                 for match in returned["matches"]
@@ -284,12 +289,12 @@ def _written_and_run(calls: list[Mapping[str, Any]], commands: list[dict[str, An
     done = []
     for call in calls:
         returned, arguments = call.get("returned"), call.get("arguments")
-        if call.get("library") == _RUN and isinstance(call, dict) and isinstance(returned, dict):
+        if tool_key(call.get("library")) == _RUN and isinstance(call, dict) and isinstance(returned, dict):
             command = next(ran, None)
             if command is not None:
                 done.append(("ran", command["command"]))
         elif (
-            call.get("library") in _WRITES
+            tool_key(call.get("library")) in _WRITES
             and isinstance(returned, Mapping)
             and not returned.get("error")
             and isinstance(arguments, Mapping)
@@ -305,11 +310,11 @@ def _go(entry: Any, place: int) -> dict[str, Any]:
     number = entry.get("go")
     listed = entry.get("calls") if isinstance(entry.get("calls"), list) else []
     calls = [call for call in listed if isinstance(call, Mapping)]
-    asks = [call for call in calls if call.get("library") == _ASK]
+    asks = [call for call in calls if tool_key(call.get("library")) == _ASK]
     # A step is (library, telling argument, what else must be the same for it to be the same step).
     steps = []
     for call in calls:
-        library = call.get("library")
+        library = tool_key(call.get("library"))
         if isinstance(library, str) and library != _ASK and "returned" in call:
             steps.append((library, _telling(library, call.get("arguments")), ""))
     came_back, not_back = _commissioned(entry.get("outcome"))
@@ -691,6 +696,8 @@ def _estimator_sentence(read: list[dict[str, Any]], estimator: dict[str, Any], c
         return f"{YIELD_ESTIMATOR}: showed nothing against it: ended the run at go {stopped}{since}; {hoped}."
     if estimator["ended_by"] == "time_given":
         ended = f"its stop rule did not say stop in the {len(read)} goes made before the time given ran out"
+    elif estimator["ended_by"] == "goes_given":
+        ended = f"its stop rule did not say stop in the {len(read)} goes given"
     else:
         ended = f"its stop rule did not say stop on any of the {len(read)} goes"
     rose = "" if credit["first_rise"] is not None else ", though credit never rose"

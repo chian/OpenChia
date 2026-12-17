@@ -33,8 +33,8 @@ from gpal.episodic_workflow.episode_support.statistical_tests import scores_over
 from gpal.episodic_workflow.episode_support.terminal_command import run_command
 from gpal.episodic_workflow.root.design_child.task import OWN_GRADER_EXAMPLE
 from gpal.episodic_workflow.root.messages.read_from_child import read_from_child
-from method_loop.episode_folder import loaded
-from method_loop.episode_folder_messages import message_problems
+from episode_runtime.episode_folder import loaded
+from episode_runtime.episode_folder_messages import message_problems
 
 FOLDERS = Path(__file__).parent / "episode_folders"
 SOUND = FOLDERS / "error_by_command"
@@ -296,14 +296,27 @@ def test_a_sheet_the_own_grader_check_passes_is_one_the_root_takes_when_a_comman
 # -- a sheet row ---------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("sheet, counts", [(scores_over_splits([0.81, 0.78, 0.84]), True), ({"value": 0.81}, False)])
-def test_a_report_row_holding_the_sheet_a_grader_returned_counts_for_the_measure(tmp_path, sheet, counts):
+# The lines a command printed holding the three scores a sheet row's sheet was filled from.
+SCORES_SHOWN = {"command": "python3 evaluate.py", "line": ["fold 1: 0.81", "fold 2: 0.78", "fold 3: 0.84"]}
+
+
+@pytest.mark.parametrize(
+    "sheet, shown, counts",
+    [
+        (scores_over_splits([0.81, 0.78, 0.84]), SCORES_SHOWN, True),
+        ({"value": 0.81}, SCORES_SHOWN, False),
+        # The grader's sheet with nothing showing the command that printed its scores is only written to the parent.
+        (scores_over_splits([0.81, 0.78, 0.84]), None, False),
+    ],
+)
+def test_a_report_row_holding_the_sheet_a_grader_returned_counts_for_the_measure(tmp_path, sheet, shown, counts):
+    row = {"measure": "error", "sheet": sheet, "go": 2, **({"shown_by": shown} if shown else {})}
     folder = variant(
         tmp_path,
         "messages/final_to_parent.py",
         'OFFERS = {"lowest_error": "the sheet of the scores"}\n\n\n'
         "def final_to_parent(summary, asked):\n"
-        f'    return {{"found": {{"lowest_error": {{"measure": "error", "sheet": {json.dumps(sheet)}, "go": 2}}}}, "not_settled": {{}}, "needs": []}}\n',
+        f'    return {{"found": {{"lowest_error": {json.dumps(row)}}}, "not_settled": {{}}, "needs": []}}\n',
     )
     seen = reports_rows(folder, [{"from_parent": {}, "folder": "model", "best": None}], ["lowest_error"], ["error"])
     assert seen["passed"] is counts

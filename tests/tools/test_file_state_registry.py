@@ -22,7 +22,6 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
 
 from tools import file_state
 from tools.file_tools import (
@@ -185,27 +184,6 @@ class FileStateRegistryUnitTests(unittest.TestCase):
         file_state.note_write("subagent-1-live", p)
         self.assertIn("sibling subagent 'subagent-1-live'", file_state.check_stale("cron:JOB:run2", p))
 
-    def test_agent_close_forgets_every_task_id_it_ran(self):
-        """``AIAgent.close()`` receives the session_id, but file tools key the registry by
-        the per-turn task_id (cron ``cron:<job>:<uuid>``, subagent ``subagent-N-xxxx``).
-        close() must release the file state of every task id the agent ran."""
-        p = self._mk()
-        file_state.record_read("cron:JOB:run1", p)
-        file_state.note_write("cron:JOB:run1", p)
-        with patch("run_agent.AIAgent.__init__", return_value=None):
-            from run_agent import AIAgent
-            agent = AIAgent.__new__(AIAgent)
-            agent.session_id = "cron_JOB_20260918_060000"
-            agent._process_owner_task_ids = {"cron:JOB:run1"}
-            agent._active_children = []
-            agent._active_children_lock = threading.Lock()
-            agent.client = None
-            with patch("run_agent.cleanup_vm"), patch("run_agent.cleanup_browser"), \
-                 patch("tools.computer_use.tool.release_computer_use_session"):
-                agent.close()
-
-        self.assertEqual(file_state.known_reads("cron:JOB:run1"), [])
-        self.assertIsNone(file_state.check_stale("cron:JOB:run2", p))
 
     def test_kill_switch_env_var(self):
         p = self._mk()
@@ -262,8 +240,6 @@ class FileToolsIntegrationTests(unittest.TestCase):
         self.assertIn("sibling", err.lower())
         with open(p) as f:
             self.assertEqual(f.read(), "B wrote\n")
-
-
 
 
 if __name__ == "__main__":

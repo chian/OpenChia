@@ -105,22 +105,13 @@ def drop_stale_model_route(model_cfg: Any, provider: Any, config: Any = None) ->
 
 def should_clear_context_pin(configured_model: Any, active_model: Any, configured_base_url: Any, active_base_url: Any,
                              configured_provider: Any, active_provider: Any) -> bool:
-    """True when a configured ``model.context_length`` pin no longer matches its runtime route.
-    Fail-closed: any error during route comparison returns ``True`` (drop the pin) so a stale window
-    never silently inflates the compression threshold."""
+    """True when a configured ``model.context_length`` pin may not fit the route in use: another model, another
+    base URL, or (with no configured URL) another provider. Fail-closed, so a doubtful pin is dropped."""
     configured_model = str(configured_model or "").strip()
     if configured_model and configured_model != str(active_model or "").strip():
         return True
-    try:
-        from agent.agent_init import _context_route_mismatch
-        return _context_route_mismatch(configured_base_url, active_base_url, configured_provider, active_provider)
-    except Exception:
-        return True
-
-
-async def should_clear_context_pin_async(*args: Any) -> bool:
-    """``should_clear_context_pin`` on a worker thread so async gateway handlers never run it on the
-    event loop — the resolution chain is cache-only (``allow_network=False``) but can still do
-    cold-start disk I/O."""
-    import asyncio
-    return await asyncio.to_thread(should_clear_context_pin, *args)
+    configured_route = normalize_route_base_url(configured_base_url)
+    if configured_route:
+        return configured_route != normalize_route_base_url(active_base_url)
+    configured_provider = str(configured_provider or "").strip().lower()
+    return bool(configured_provider) and configured_provider != str(active_provider or "").strip().lower()

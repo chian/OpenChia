@@ -12,14 +12,17 @@ Resolution order:
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
 
-from openchia_cli.steward import UPDATE_MECHANISMS
-from openchia_cli.update_channel import STABLE_TAG_RE
+# Who applies the next update, as an install stamp names it; every stamp must carry one.
+UPDATE_MECHANISMS = ("self", "app-installer", "electron-updater", "external", "microsoft-store")
+# A stable release tag: ``v<major>.<minor>.<patch>``.
+STABLE_TAG_RE = re.compile(r"^v(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$")
 
 
 @dataclass(frozen=True)

@@ -80,8 +80,12 @@ def test_a_single_further_off_than_its_written_digits_is_no_copy_and_both_stand(
 
 def test_a_need_is_answered_when_its_piece_is_found_and_a_need_of_a_measure_when_its_piece_holds_a_row_for_it():
     needs = [NEED, {"name": "step", "what": "the command", "for": "to carry it out"}]
-    good = {"loss": {"measure": "log_loss", "value": 0.428155, "go": 1}, "step": "python3 submit.py model.pkl"}
+    shown = {"command": "python3 score.py", "line": "log loss: 0.428155"}
+    good = {"loss": {"measure": "log_loss", "value": 0.428155, "go": 1, "shown_by": shown}, "step": "python3 submit.py model.pkl"}
     assert needs_answered(needs, good) == ["loss", "step"]
+    # A row with nothing showing the command that printed it is no task score to the parent, so it answers nothing.
+    unshown = {**good, "loss": {"measure": "log_loss", "value": 0.428155, "go": 1}}
+    assert needs_answered(needs, unshown) == ["step"]
     # A plain number names no measure, so the measure's need is not answered by it; the other need is, by its piece alone.
     assert needs_answered(needs, {"loss": {"log_loss": 0.428155}, "step": ""}) == ["step"]
     assert needs_answered(needs, {}) == []

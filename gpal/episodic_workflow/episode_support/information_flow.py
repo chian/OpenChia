@@ -47,10 +47,11 @@ import re
 from typing import Any, Mapping
 
 from gpal.episodic_workflow.episode_support.file_tools import read_file, search_files
+from gpal.episodic_workflow.episode_support.library_copies import tool_key
 from gpal.episodic_workflow.episode_support.pieces_read import REPORT_FILE, SUMMARY_FILE, _as_in_json, _flat, _stands_in, _text
 from gpal.episodic_workflow.episode_support.printed_numbers import commands_of
 from gpal.episodic_workflow.episode_support.trial_run_reading import _ASK, _LINE_NUMBER, TASK, _library_name, _plain
-from method_loop.episode_folder import EpisodeFolder
+from episode_runtime.episode_folder import EpisodeFolder
 
 __all__ = ["HOPS", "LINE_CHARS", "STOPS", "information_flow", "line_stands"]
 
@@ -99,9 +100,9 @@ def _lines_returned(entry: Any) -> list[str]:
         returned = call.get("returned") if isinstance(call, Mapping) else None
         if not isinstance(returned, Mapping):
             continue
-        if call.get("library") == _READ and isinstance(returned.get("text"), str):
+        if tool_key(call.get("library")) == _READ and isinstance(returned.get("text"), str):
             texts.append("\n".join(_LINE_NUMBER.sub("", line) for line in returned["text"].splitlines()))
-        elif call.get("library") == _SEARCH and isinstance(returned.get("matches"), list):
+        elif tool_key(call.get("library")) == _SEARCH and isinstance(returned.get("matches"), list):
             texts.extend(
                 match["text"] for match in returned["matches"] if isinstance(match, Mapping) and isinstance(match.get("text"), str)
             )
@@ -111,7 +112,7 @@ def _lines_returned(entry: Any) -> list[str]:
 def _ask_texts(entry: Any) -> list[str] | None:
     """The instructions and text of each ``ask_model`` call recorded in a go; None when the go recorded no ask."""
     calls = entry.get("calls") if isinstance(entry, Mapping) and isinstance(entry.get("calls"), list) else []
-    asks = [call for call in calls if isinstance(call, Mapping) and call.get("library") == _ASK]
+    asks = [call for call in calls if isinstance(call, Mapping) and tool_key(call.get("library")) == _ASK]
     if not asks:
         return None
     texts = []

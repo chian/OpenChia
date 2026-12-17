@@ -28,10 +28,10 @@ from gpal.episodic_workflow.episode_support.version_tree import (
     store_of,
     tie_real_runs,
 )
-from method_loop.episode_folder import SETTINGS_FILE, content_hash, problems
+from episode_runtime.episode_folder import SETTINGS_FILE, content_hash, problems
 
 REPO = Path(__file__).resolve().parents[3]
-EXAMPLE_CHILD = REPO / "tests" / "method_loop" / "episode_folder_example" / "parent" / "child"
+EXAMPLE_CHILD = REPO / "tests" / "episode_runtime" / "episode_folder_example" / "parent" / "child"
 
 
 def _folder(tmp_path: Path) -> Path:

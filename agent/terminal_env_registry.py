@@ -1,7 +1,7 @@
 """Terminal Environment Registry.
 
-Central map of registered pluggable terminal backends, populated by plugins via
-:meth:`PluginContext.register_terminal_environment_provider` and consumed by
+Central map of registered pluggable terminal backends (no plugin registers one in OpenChia,
+so it is empty unless code registers a provider directly), consumed by
 :func:`tools.terminal_tool_backends._create_environment` plus the classification helpers across the
 terminal/file/approval/prompt surfaces. Unlike the image/video/web/browser registries there
 is **no active-provider resolution**: the active backend is whatever ``TERMINAL_ENV`` /
@@ -15,8 +15,8 @@ from __future__ import annotations
 import logging
 from typing import List, Optional
 
+from agent.provider_base import ProviderBase
 from agent.provider_registry import ProviderRegistry, lower_key
-from agent.terminal_env_provider import TerminalEnvironmentProvider
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +34,9 @@ def _reject_builtin_collision(name: str) -> None:
                      "and cannot be registered by a plugin")
 
 
-_registry: ProviderRegistry[TerminalEnvironmentProvider] = ProviderRegistry(
+_registry: ProviderRegistry[ProviderBase] = ProviderRegistry(
     label="Terminal environment",
-    provider_cls=TerminalEnvironmentProvider,
+    provider_cls=ProviderBase,
     logger=logger,
     normalize=lower_key,
     builtin_names=BUILTIN_BACKEND_NAMES,

@@ -77,8 +77,10 @@ def _further_keys_said(schema: Any) -> Any:
 class ResponsesTransport:
     """Post ``{model, instructions, input, reasoning: {effort}}`` to ``<url>/responses``.
 
-    It sends no credentials, for use behind a gateway that holds them. The
-    number of attempts and the socket wait are settings of this transport,
+    It sends no credentials of its own, for use behind a gateway that holds
+    them; ``headers`` carries what a provider resolved for it (its
+    authorisation and its own headers), as ``provider_transport`` passes them.
+    The number of attempts and the socket wait are settings of this transport,
     not of any Episode.
 
     A service can reply "completed" with the model's reasoning and no answer
@@ -115,6 +117,7 @@ class ResponsesTransport:
         answer_attempts: int = 8,
         wait_seconds: float = 900.0,
         pause_seconds: float = 5.0,
+        headers: Mapping[str, str] | None = None,
     ) -> None:
         if not url.strip() or not model.strip():
             raise ValueError("a model transport needs a URL and a model name")
@@ -124,9 +127,15 @@ class ResponsesTransport:
         self._model, self._effort = model, effort
         self._attempts, self._answer_attempts = attempts, answer_attempts
         self._wait, self._pause = wait_seconds, pause_seconds
+        self._further_headers = dict(headers or {})
 
     def _headers(self) -> dict[str, str]:
-        return {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "openchia"}
+        return {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "openchia",
+            **self._further_headers,
+        }
 
     def _post_once(self, body: bytes) -> str:
         request = Request(self._url, data=body, method="POST", headers=self._headers())

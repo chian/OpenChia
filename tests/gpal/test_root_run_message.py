@@ -19,8 +19,8 @@ from gpal.episodic_workflow.root.messages.internal_summary import internal_summa
 from gpal.episodic_workflow.root.messages.msg_to_child import AS_WRITTEN, msg_to_child
 from gpal.episodic_workflow.root.task_admit import RUN_ENTRY_PARTS, _admitter
 from gpal.episodic_workflow.root.task_view import _built, _GoContext
-from method_loop.episode_folder import loaded
-from method_loop.episode_folder_messages import message_problems
+from episode_runtime.episode_folder import loaded
+from episode_runtime.episode_folder_messages import message_problems
 
 TASK = "Count the files that hold the word. The result is judged on the share of files holding it."
 EXAMPLE = Path(__file__).parent / "episode_support" / "episode_folders" / "share_with_needs"

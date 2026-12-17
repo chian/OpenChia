@@ -1,10 +1,8 @@
-"""Codex model discovery from API and OpenChia's private cache/config."""
+"""Codex model discovery from the API, with a curated offline fallback."""
 
 from __future__ import annotations
 
-import json
 import logging
-from pathlib import Path
 from typing import List, Optional
 
 logger = logging.getLogger(__name__)
@@ -177,46 +175,13 @@ def _fetch_models_from_api(access_token: str, base_url: Optional[str] = None) ->
     return _finalize_codex_models(_ranked_slugs(entries))
 
 
-def _read_default_model(codex_home: Path) -> Optional[str]:
-    config_path = codex_home / "config.toml"
-    if not config_path.exists():
-        return None
-    try:
-        import tomllib
-        import tomllib
-        payload = tomllib.loads(config_path.read_text(encoding="utf-8-sig"))
-    except Exception:
-        return None
-    model = payload.get("model") if isinstance(payload, dict) else None
-    return model.strip() if isinstance(model, str) and model.strip() else None
-
-
-def _read_cache_models(codex_home: Path) -> List[str]:
-    cache_path = codex_home / "models_cache.json"
-    if not cache_path.exists():
-        return []
-    try:
-        raw = json.loads(cache_path.read_text(encoding="utf-8-sig"))
-    except Exception:
-        return []
-
-    entries = raw.get("models") if isinstance(raw, dict) else None
-    return _ranked_slugs(entries if isinstance(entries, list) else [])
-
-
 def get_codex_model_ids(access_token: Optional[str] = None, base_url: Optional[str] = None) -> List[str]:
-    """Available Codex model IDs: live API (if token) > config.toml default > local cache > defaults.
+    """Available Codex model IDs: live API (if token) > defaults.
 
     Pass the ``base_url`` resolved together with ``access_token`` (runtime/pool route) so live
     discovery asks the credential's own host."""
-    from openchia_cli.codex_runtime_home import resolve_codex_home
-
-    codex_home = resolve_codex_home()
     if access_token:
         api_models = _fetch_models_from_api(access_token, base_url=base_url)
         if api_models:
             return _finalize_codex_models(api_models)
-    default_model = _read_default_model(codex_home)
-    return _finalize_codex_models(_drop_undiscovered_astra(_dedupe([
-        *([default_model] if default_model else []), *_read_cache_models(codex_home),
-        *DEFAULT_CODEX_MODELS])))
+    return _finalize_codex_models(_drop_undiscovered_astra(_dedupe(DEFAULT_CODEX_MODELS)))

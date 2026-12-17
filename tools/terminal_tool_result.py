@@ -1,6 +1,6 @@
 """Foreground result post-processing for the terminal tool (cwd dual-write,
-sudo handling, transform hook, truncation, ANSI strip, redaction, exit-code
-notes/hints, spill redaction, verification evidence) + exit-code tables. Lazy
+sudo handling, truncation, ANSI strip, redaction, exit-code notes/hints,
+spill redaction) + exit-code tables. Lazy
 ``tools.terminal_tool`` lookups keep the origin's monkeypatch points authoritative.
 """
 
@@ -133,21 +133,6 @@ def _sudo_annotations(command: str, output: str, env_type: str) -> tuple[str, bo
     return output, auth_failed, cache_cleared
 
 
-def _apply_output_transform_hook(command, output, returncode, task_id, env_type) -> str:
-    """Plugin output-transform seam (fail-open; first string result wins).
-    Replacements are still subject to the output limit applied afterwards."""
-    with _quiet("transform_terminal_output hook"):
-        from openchia_cli.lifecycle import invoke_hook
-        from tools.approval_context import _approval_tool_call_id
-        # Concurrent terminal calls in one turn must gate per call, not collapse into one;
-        # an empty id is treated as "no identity" by the hook gate.
-        results = invoke_hook("transform_terminal_output", command=command, output=output,
-                              returncode=returncode, task_id=task_id or "", env_type=env_type,
-                              tool_call_id=_approval_tool_call_id.get())
-        output = next((r for r in results if isinstance(r, str)), output)
-    return output
-
-
 def _truncate_head_tail(output: str) -> str:
     from tools.tool_output_limits import get_max_bytes
     from tools.tool_output_truncate import truncate_head_tail
@@ -193,16 +178,6 @@ def _redact_spill_file(path, total_chars, command) -> list[tuple[str, Any]]:
     return [("output_total_chars", total_chars), ("full_output_path", path), ("truncation_note", note)]
 
 
-def _verification_evidence(command, cwd, session_id, returncode, output) -> Optional[dict]:
-    with _quiet("verification evidence recording"):
-        from agent.verification_evidence import record_terminal_result
-        evidence = record_terminal_result(command=command, cwd=cwd, session_id=session_id,
-                                          exit_code=returncode, output=output)
-        if evidence:
-            return {k: evidence.get(k) for k in ("status", "kind", "scope", "canonical_command")}
-    return None
-
-
 def finalize_foreground_result(
     *, command: str, result: dict, env: Any, env_type: str, effective_task_id: str,
     task_id: Optional[str], session_id: Optional[str], session_key: str,
@@ -226,7 +201,6 @@ def finalize_foreground_result(
     output = result.get("output", "")
     returncode = result.get("returncode", 0)
     output, sudo_auth_failed, sudo_cache_cleared = _sudo_annotations(command, output, env_type)
-    output = _apply_output_transform_hook(command, output, returncode, effective_task_id, env_type)
     output = _truncate_head_tail(output)
     # Strip ANSI so the model never copies escapes into file writes, then
     # redact secrets; redact_terminal_output is command-aware (env-dump
@@ -262,9 +236,6 @@ def finalize_foreground_result(
         ("cwd", changed_cwd),
         ("environment_recreated", _ENV_RECREATED_NOTE if result.get("environment_recreated") else None),
         *_redact_spill_file(result.get("full_output_path"), result.get("output_total_chars"), command),
-        ("verification_evidence", _verification_evidence(
-            command, command_cwd, session_id or task_id or effective_task_id or "default",
-            returncode, output)),
         ("approval", approval_note or None),
         ("exit_code_meaning", exit_note or None),
         ("hint", failure_hint or None),

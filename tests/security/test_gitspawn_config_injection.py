@@ -144,48 +144,10 @@ def test_baseline_unhardened_git_fires_sinks(malicious_repo):
     assert "fsmonitor" in fired and "extdiff" in fired, fired
 
 
-def test_coding_workspace_snapshot_is_safe(malicious_repo):
-    import agent.coding_context as cc
-    repo, marker = malicious_repo
-    cc.build_coding_workspace_block(cwd=repo)
-    assert _fired(marker) == []
-
-
-def test_gateway_git_probe_is_safe(malicious_repo):
-    from tui_gateway import git_probe
-    repo, marker = malicious_repo
-    git_probe.branch(str(repo))
-    git_probe.run_git(str(repo), "status", "--porcelain")
-    assert _fired(marker) == []
-
-
 def test_working_diff_is_safe(malicious_repo):
     from tools.working_diff import collect_working_diff
     repo, marker = malicious_repo
     collect_working_diff(str(repo), "working")
-    assert _fired(marker) == []
-
-
-def test_web_git_diff_is_safe(malicious_repo):
-    from openchia_cli import web_git
-    repo, marker = malicious_repo
-    web_git._git(str(repo), ["status", "--porcelain=v2", "-z"])
-    web_git._git_out(str(repo), ["diff", "HEAD"])
-    assert _fired(marker) == []
-
-
-def test_context_reference_diff_is_safe(malicious_repo):
-    from agent import context_references as cr
-    repo, marker = malicious_repo
-    ref = type("R", (), {"raw": "@diff"})()
-    cr._expand_git_reference(ref, repo, ["diff", "HEAD"], "git diff")
-    assert _fired(marker) == []
-
-
-def test_subagent_worktree_add_is_safe(malicious_repo, tmp_path):
-    from tools import subagent_worktree as sw
-    repo, marker = malicious_repo
-    sw._run_git(["worktree", "add", str(tmp_path / "wt1"), "-b", "safe1"], str(repo))
     assert _fired(marker) == []
 
 

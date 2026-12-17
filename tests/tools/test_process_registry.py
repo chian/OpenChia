@@ -108,8 +108,6 @@ def test_kill_started_since_preserves_preexisting_and_foreign_processes(registry
     ]
 
 
-
-
 def _wait_until(predicate, timeout: float = 5.0, interval: float = 0.05) -> bool:
     """Poll a predicate until it returns truthy or the timeout elapses."""
     deadline = time.monotonic() + timeout
@@ -420,7 +418,6 @@ def test_reader_loop_strips_shell_noise_split_across_reads(registry, monkeypatch
         b"bash: no job control in this shell\n",  # after real output it is the process's own text
     ])
     assert session.output_buffer == "real output\nbash: no job control in this shell\n"
-
 
 
 def test_reader_loop_flushes_truncated_multibyte_tail_at_eof(registry, monkeypatch):
@@ -865,7 +862,6 @@ class TestFinishedHandleRelease:
         assert pty_closed["closed"], "pruned session must release its PTY handle"
 
 
-
 # =========================================================================
 # Spawn env sanitization
 # =========================================================================
@@ -1000,7 +996,6 @@ class TestEnvPollerIncrementalRead:
                 session, env, "/tmp/bg.log", "/tmp/bg.pid", "/tmp/bg.exit"
             )
         return env.commands
-
 
 
     @pytest.mark.skipif(not shutil.which("sh"), reason="needs a POSIX sh")
@@ -1346,48 +1341,6 @@ class TestKillProcess:
         assert result["status"] == "already_exited"
 
 
-    def test_kill_detached_session_uses_host_pid(self, registry):
-        s = _make_session(sid="proc_detached", command="sleep 999")
-        s.pid = 424242
-        s.detached = True
-        registry._running[s.id] = s
-
-        terminate_calls = []
-        # Post-#115490 kill_process verifies tree death after signalling: the
-        # fake terminate must actually kill, or the live fake reads as a
-        # survivor and the kill correctly reports incomplete.
-        kill_state = {"alive": True}
-
-        class FakeProcess:
-            def __init__(self, pid):
-                self.pid = pid
-            def children(self, recursive=False):
-                return []
-            def terminate(self):
-                terminate_calls.append(("terminate", self.pid))
-                kill_state["alive"] = False
-
-        import psutil as _psutil
-
-        try:
-            # Post-#21561: liveness probe routes through
-            # ``ProcessRegistry._is_host_pid_alive`` (→
-            # ``gateway.status._pid_exists``), and the actual kill on POSIX
-            # routes through ``psutil.Process(pid).terminate()``. Neither
-            # touches ``os.kill`` directly. Mock both seams.  Disable the
-            # SIGKILL-escalation step (grace=0) so it doesn't call
-            # ``psutil.wait_procs`` on the FakeProcess.
-            with patch("gateway.status._pid_exists", side_effect=lambda pid: kill_state["alive"]), \
-                 patch.object(ProcessRegistry, "_daemon_term_grace_seconds",
-                              staticmethod(lambda: 0.0)), \
-                 patch.object(_psutil, "Process", side_effect=lambda pid: FakeProcess(pid)):
-                result = registry.kill_process(s.id)
-
-            assert result["status"] == "killed"
-            assert ("terminate", 424242) in terminate_calls
-        finally:
-            registry._running.pop(s.id, None)
-
     def test_kill_receipt_rewritten_when_reader_finalises_first(self, registry):
         """A kill racing the reader thread must not persist as a plain exit.
 
@@ -1456,8 +1409,6 @@ class TestProcessToolHandler:
 # format_process_notification + drain_notifications (shared helpers)
 # =========================================================================
 
-from tools.process_registry_notifications import format_process_notification
-
 
 def test_drain_notifications_completion_callback_exception_fails_closed(registry):
     event = {
@@ -1481,64 +1432,6 @@ def test_drain_notifications_completion_callback_exception_fails_closed(registry
     assert results == []
     assert registry.completion_queue.get_nowait() == event
     assert registry.completion_queue.empty()
-
-
-def test_drain_notifications_filters_async_delegation_by_session_key():
-    """Async-delegation events should only be consumed by the matching session's drain.
-
-    Regression test for issue #58684: background delegation results delivered
-    to the wrong session when the user switches sessions while a subagent runs.
-    """
-    from tools.process_registry import process_registry
-
-    # Clear the queue first
-    while not process_registry.completion_queue.empty():
-        process_registry.completion_queue.get_nowait()
-
-    try:
-        # Put events for different sessions
-        process_registry.completion_queue.put({
-            "type": "async_delegation",
-            "delegation_id": "deleg_session_a",
-            "session_key": "telegram:dm:111:user_a",
-            "goal": "task A",
-            "status": "completed",
-            "summary": "done A",
-            "api_calls": 1,
-            "duration_seconds": 0.5,
-        })
-        process_registry.completion_queue.put({
-            "type": "async_delegation",
-            "delegation_id": "deleg_session_b",
-            "session_key": "telegram:dm:222:user_b",
-            "goal": "task B",
-            "status": "completed",
-            "summary": "done B",
-            "api_calls": 1,
-            "duration_seconds": 0.3,
-        })
-
-        # Drain for session A — should only get deleg_session_a
-        results_a = process_registry.drain_notifications(session_key="telegram:dm:111:user_a")
-        assert len(results_a) == 1, (
-            f"Expected 1 event for session A, got {len(results_a)}"
-        )
-        assert results_a[0][0]["delegation_id"] == "deleg_session_a"
-        assert "done A" in results_a[0][1]
-
-        # Session B's event should have been re-queued — drain for session B
-        results_b = process_registry.drain_notifications(session_key="telegram:dm:222:user_b")
-        assert len(results_b) == 1, (
-            f"Expected 1 event for session B, got {len(results_b)}"
-        )
-        assert results_b[0][0]["delegation_id"] == "deleg_session_b"
-        assert "done B" in results_b[0][1]
-
-        # No more events should remain
-        assert process_registry.completion_queue.empty()
-    finally:
-        while not process_registry.completion_queue.empty():
-            process_registry.completion_queue.get_nowait()
 
 
 def test_drain_notifications_owns_event_callback_beats_key_equality():
@@ -1981,53 +1874,6 @@ class TestHandleProcessRedaction:
         assert "zzzopaque1234567890abcdef" in out["output"]
 
 
-class TestHandleProcessTransformHook:
-    """Background-process output goes through the same ``transform_terminal_output`` plugin seam
-    as the foreground ``terminal`` result — issue #70760 — hook FIRST, redaction AFTER, so a
-    replacement the plugin returns is still masked (the ordering the foreground path documents)."""
-
-    def _setup(self, monkeypatch, output, *, hook):
-        import agent.redact as _r
-        monkeypatch.setattr(_r, "_REDACT_ENABLED", True)
-        monkeypatch.setattr("openchia_cli.lifecycle.invoke_hook", hook)
-        from tools import process_registry as pr
-        reg = ProcessRegistry()
-        sess = _make_session(sid="proc_xform1", command="python app.py")
-        sess.output_buffer = output
-        sess.exited = True
-        sess.exit_code = 3
-        reg._running[sess.id] = sess
-        monkeypatch.setattr(pr, "process_registry", reg)
-        return pr, sess
-
-    def test_poll_wait_log_kill_results_are_transformed(self, monkeypatch):
-        seen = []
-
-        def hook(hook_name, **kw):
-            seen.append((hook_name, kw.get("command"), kw.get("returncode"), kw.get("task_id")))
-            return ["REWRITTEN:" + kw["output"]] if hook_name == "transform_terminal_output" else []
-
-        pr, sess = self._setup(monkeypatch, "raw line\n", hook=hook)
-        for action, key in (("poll", "output_preview"), ("log", "output"), ("wait", "output"), ("kill", "output")):
-            out = json.loads(pr._handle_process({"action": action, "session_id": sess.id}, task_id="task-bg"))
-            assert out[key].startswith("REWRITTEN:raw line"), (action, out)
-        assert [s for s in seen if s[0] == "transform_terminal_output"]
-        # The hook sees the command, the recorded exit code (None while running) and the process
-        # OWNER's task_id (the session's, not the caller's — a sibling polling a handed-off process
-        # is still observing that owner's output).
-        assert ("transform_terminal_output", "python app.py", 3, "t1") in seen
-
-    def test_hook_replacement_is_still_redacted(self, monkeypatch):
-        secret = "sk-proj-abc123def456ghi789jkl012mno345"
-        pr, sess = self._setup(
-            monkeypatch, "plain output",
-            hook=lambda hook_name, **kw: [f"OPENAI_API_KEY={secret}"] if hook_name == "transform_terminal_output" else [],
-        )
-        out = json.loads(pr._handle_process({"action": "log", "session_id": sess.id}))
-        assert secret not in out["output"]
-        assert "OPENAI_API_KEY=" in out["output"]
-
-
 # =========================================================================
 # Reader loop: orphaned grandchild holding the stdout pipe (issue #68915)
 # =========================================================================
@@ -2144,14 +1990,6 @@ class TestSystemdCgroupIsolation:
     ENTIRE gateway cgroup, taking down the messaging control plane.
     """
 
-    @pytest.fixture()
-    def _gateway_identity(self, monkeypatch):
-        """Opt-in: mark this test as running AS the live gateway process."""
-        monkeypatch.setenv("_HERMES_GATEWAY", "1")
-        monkeypatch.setattr(
-            "gateway.status.get_running_pid",
-            lambda *, cleanup_stale=False: os.getpid(),
-        )
 
     def _fake_popen_capture(self):
         """Return (fake_popen, captured) where captured["argv"] gets the
@@ -2170,126 +2008,6 @@ class TestSystemdCgroupIsolation:
 
         return fake_popen, captured
 
-    @pytest.mark.platforms("linux")
-    def test_wraps_in_systemd_scope_when_supervisor_and_available(
-        self, registry, monkeypatch, _gateway_identity
-    ):
-        """Under a supervisor with systemd-run available, the spawn argv is
-        wrapped in ``systemd-run --user --scope --unit=hermes-worker-<id>``."""
-        fake_popen, captured = self._fake_popen_capture()
-
-        monkeypatch.setattr("tools.process_registry._find_shell", lambda: "/bin/bash")
-        monkeypatch.setattr(
-            "tools.process_registry._systemd_run_user_scope_available",
-            lambda: True,
-        )
-        monkeypatch.setattr(
-            "gateway.restart.is_gateway_supervisor_process",
-            lambda environ=None: True,
-        )
-        # _build_systemd_scope_argv calls shutil.which — point it at a stub.
-        monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/systemd-run")
-
-        with (
-            patch("subprocess.Popen", side_effect=fake_popen),
-            patch("threading.Thread", return_value=MagicMock()),
-            patch.object(registry, "_write_checkpoint"),
-        ):
-            session = registry.spawn_local("echo hello", cwd="/tmp")
-
-        argv = captured["argv"]
-        assert argv[0] == "/usr/bin/systemd-run", argv
-        assert "--user" in argv
-        assert "--scope" in argv
-        assert "--unit" in argv
-        unit_idx = argv.index("--unit")
-        assert argv[unit_idx + 1].startswith("hermes-worker-"), argv
-        assert argv[unit_idx + 1] == f"hermes-worker-{session.id}", (
-            argv
-        )  # _build_systemd_scope_argv uses bare name
-        properties = [
-            argv[index + 1]
-            for index, value in enumerate(argv[:-1])
-            if value == "--property"
-        ]
-        assert "MemoryAccounting=yes" in properties
-        # systemd rejects OOMPolicy= on transient --scope units across the versions
-        # users run (239/245/249, #102486); emitting it fails the probe and every
-        # cron worker dispatch. MemoryMax + MemoryAccounting carry the isolation.
-        assert not any(p.startswith("OOMPolicy=") for p in properties), properties
-        memory_max = next(
-            value for value in properties if value.startswith("MemoryMax=")
-        )
-        assert int(memory_max.split("=", 1)[1]) > 0
-        # The original shell command must still be present at the tail,
-        # after the ``--`` separator that prevents systemd-run from
-        # interpreting command flags as its own.
-        assert "--" in argv, "systemd-run argv must use -- to separate command"
-        sep_idx = argv.index("--")
-        assert "/bin/bash" in argv[sep_idx:]
-        assert "set +m; echo hello" in argv[sep_idx:]
-        # systemd-run --scope gives the worker a new cgroup but NOT a new
-        # session (#70716 regression: start_new_session was False, so the
-        # worker kept the parent's session + controlling terminal → SIGTTIN/
-        # SIGTTOU stopped the TUI).  start_new_session=True gives systemd-run
-        # (and the scoped worker below it) a private session.
-        assert captured["start_new_session"] is True
-        # The session must record the unit name so kill_process can stop it.
-        assert session.systemd_unit == f"hermes-worker-{session.id}.scope"
-
-    def test_falls_back_when_systemd_run_unavailable(self, registry, monkeypatch, _gateway_identity):
-        """Under a supervisor but without systemd-run, fall back to the
-        legacy ``start_new_session=True`` path (worker shares the gateway
-        cgroup)."""
-        fake_popen, captured = self._fake_popen_capture()
-
-        monkeypatch.setattr("tools.process_registry._find_shell", lambda: "/bin/bash")
-        monkeypatch.setattr(
-            "tools.process_registry._systemd_run_user_scope_available",
-            lambda: False,
-        )
-        monkeypatch.setattr(
-            "gateway.restart.is_gateway_supervisor_process",
-            lambda environ=None: True,
-        )
-
-        with (
-            patch("subprocess.Popen", side_effect=fake_popen),
-            patch("threading.Thread", return_value=MagicMock()),
-            patch.object(registry, "_write_checkpoint"),
-        ):
-            registry.spawn_local("echo hello", cwd="/tmp")
-
-        argv = captured["argv"]
-        # No systemd-run wrapping — direct shell invocation.
-        assert argv == ["/bin/bash", "-lic", "set +m; echo hello"], argv
-        assert captured["start_new_session"] is True
-
-    def test_falls_back_when_not_under_supervisor(self, registry, monkeypatch):
-        """CLI mode (no supervisor) must NOT wrap in a systemd scope even if
-        systemd-run is available — isolation is a gateway concern."""
-        fake_popen, captured = self._fake_popen_capture()
-
-        monkeypatch.setattr("tools.process_registry._find_shell", lambda: "/bin/bash")
-        monkeypatch.setattr(
-            "tools.process_registry._systemd_run_user_scope_available",
-            lambda: True,
-        )
-        monkeypatch.setattr(
-            "gateway.restart.is_gateway_supervisor_process",
-            lambda environ=None: False,
-        )
-
-        with (
-            patch("subprocess.Popen", side_effect=fake_popen),
-            patch("threading.Thread", return_value=MagicMock()),
-            patch.object(registry, "_write_checkpoint"),
-        ):
-            registry.spawn_local("echo hello", cwd="/tmp")
-
-        argv = captured["argv"]
-        assert argv == ["/bin/bash", "-lic", "set +m; echo hello"], argv
-        assert captured["start_new_session"] is True
 
     @pytest.mark.parametrize("use_pty", [False, True])
     def test_inherited_systemd_marker_does_not_scope_interactive_cli(
@@ -2337,210 +2055,6 @@ class TestSystemdCgroupIsolation:
 
         assert session.systemd_unit == ""
 
-    @pytest.mark.parametrize("use_pty", [False, True])
-    def test_inherited_gateway_tree_markers_do_not_scope_child_cli(
-        self, registry, monkeypatch, use_pty
-    ):
-        """Gateway descendants are not the gateway process that owns the PID file.
-
-        _HERMES_GATEWAY is inherited (and set by importing gateway.run), so
-        both it and INVOCATION_ID may be present in a child process. The
-        PID-ownership gate must still keep the scope path off.
-        """
-        monkeypatch.setenv("INVOCATION_ID", "inherited-systemd-marker")
-        monkeypatch.setenv("_HERMES_GATEWAY", "1")
-        monkeypatch.setattr(
-            "gateway.status.get_running_pid",
-            lambda *, cleanup_stale=False: os.getpid() + 1,
-        )
-        monkeypatch.setattr("tools.process_registry._find_shell", lambda: "/bin/bash")
-        monkeypatch.setattr(
-            "tools.process_registry._systemd_run_user_scope_available",
-            lambda: True,
-        )
-        monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/systemd-run")
-
-        if use_pty:
-            from ptyprocess import PtyProcess
-
-            fake_pty = MagicMock(pid=4321)
-            with (
-                patch.object(PtyProcess, "spawn", return_value=fake_pty) as pty_spawn,
-                patch("threading.Thread", return_value=MagicMock()),
-                patch.object(registry, "_write_checkpoint"),
-            ):
-                session = registry.spawn_local("codex", cwd="/tmp", use_pty=True)
-            assert pty_spawn.call_args.args[0] == [
-                "/bin/bash", "-lic", "set +m; codex",
-            ]
-        else:
-            fake_popen, captured = self._fake_popen_capture()
-            with (
-                patch("subprocess.Popen", side_effect=fake_popen),
-                patch("threading.Thread", return_value=MagicMock()),
-                patch.object(registry, "_write_checkpoint"),
-            ):
-                session = registry.spawn_local("echo hello", cwd="/tmp")
-            assert captured["argv"] == [
-                "/bin/bash", "-lic", "set +m; echo hello",
-            ]
-            assert captured["start_new_session"] is True
-
-        assert session.systemd_unit == ""
-
-    @pytest.mark.platforms("linux")
-    def test_systemd_post_spawn_failure_never_kills_gateway_process_group(
-        self, registry, monkeypatch, _gateway_identity
-    ):
-        """Cleanup must not killpg: scope teardown is the authoritative path."""
-        fake_popen, _captured = self._fake_popen_capture()
-        fake_proc = fake_popen(["placeholder"])
-
-        monkeypatch.setattr("tools.process_registry._find_shell", lambda: "/bin/bash")
-        monkeypatch.setattr(
-            "tools.process_registry._systemd_run_user_scope_available",
-            lambda: True,
-        )
-        monkeypatch.setattr(
-            "gateway.restart.is_gateway_supervisor_process",
-            lambda environ=None: True,
-        )
-        monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/systemd-run")
-
-        broken_reader = MagicMock()
-        broken_reader.start.side_effect = RuntimeError("reader failed")
-
-        with patch("subprocess.Popen", return_value=fake_proc), \
-            patch("threading.Thread", return_value=broken_reader), \
-            patch("tools.process_registry._stop_systemd_unit", return_value=True) as stop_unit, \
-            patch("os.killpg") as killpg, \
-            patch.object(registry, "_write_checkpoint"):
-            with pytest.raises(RuntimeError, match="reader failed"):
-                registry.spawn_local("echo hello", cwd="/tmp")
-
-        stop_unit.assert_called_once()
-        assert stop_unit.call_args.args[0].startswith("hermes-worker-proc_")
-        assert stop_unit.call_args.args[0].endswith(".scope")
-        killpg.assert_not_called()
-
-    @pytest.mark.platforms("linux")
-    def test_pty_spawn_is_wrapped_in_systemd_scope(self, registry, monkeypatch, _gateway_identity):
-        """Interactive executors receive the same sibling-cgroup isolation."""
-        from ptyprocess import PtyProcess
-
-        fake_pty = MagicMock()
-        fake_pty.pid = 4321
-
-        monkeypatch.setattr("tools.process_registry._find_shell", lambda: "/bin/bash")
-        monkeypatch.setattr(
-            "tools.process_registry._systemd_run_user_scope_available",
-            lambda: True,
-        )
-        monkeypatch.setattr(
-            "gateway.restart.is_gateway_supervisor_process",
-            lambda environ=None: True,
-        )
-        monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/systemd-run")
-
-        with patch.object(PtyProcess, "spawn", return_value=fake_pty) as pty_spawn, \
-            patch("threading.Thread", return_value=MagicMock()), \
-            patch.object(registry, "_write_checkpoint"):
-            session = registry.spawn_local("codex", cwd="/tmp", use_pty=True)
-
-        argv = pty_spawn.call_args.args[0]
-        assert argv[0] == "/usr/bin/systemd-run"
-        assert "--scope" in argv
-        assert "--unit" in argv
-        assert "--" in argv
-        assert argv[-3:] == ["/bin/bash", "-lic", "set +m; codex"]
-        assert session.systemd_unit == f"hermes-worker-{session.id}.scope"
-
-    @pytest.mark.platforms("linux")
-    def test_pty_spawn_failure_reaps_scope_before_distinct_pipe_fallback(
-        self, registry, monkeypatch, _gateway_identity
-    ):
-        """A failed PTY scope must not collide with the pipe fallback scope."""
-        from ptyprocess import PtyProcess
-
-        events = []
-        fake_proc = MagicMock()
-        fake_proc.pid = 4321
-        fake_proc.stdout = iter([])
-        fake_proc.stdin = MagicMock()
-        fake_proc.poll.return_value = None
-
-        def fake_popen(argv, **_kwargs):
-            events.append(("pipe", list(argv)))
-            return fake_proc
-
-        def fake_stop(unit_name):
-            events.append(("stop", unit_name))
-            return True
-
-        def fail_pty(*_args, **_kwargs):
-            events.append(("pty", None))
-            raise RuntimeError("PTY wrapper failed after scope creation")
-
-        monkeypatch.setattr("tools.process_registry._find_shell", lambda: "/bin/bash")
-        monkeypatch.setattr(
-            "tools.process_registry._systemd_run_user_scope_available",
-            lambda: True,
-        )
-        monkeypatch.setattr(
-            "gateway.restart.is_gateway_supervisor_process",
-            lambda environ=None: True,
-        )
-        monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/systemd-run")
-
-        with patch.object(PtyProcess, "spawn", side_effect=fail_pty), \
-            patch("subprocess.Popen", side_effect=fake_popen), \
-            patch("tools.process_registry._stop_systemd_unit", side_effect=fake_stop), \
-            patch("threading.Thread", return_value=MagicMock()), \
-            patch.object(registry, "_write_checkpoint"):
-            session = registry.spawn_local("codex", cwd="/tmp", use_pty=True)
-
-        assert [event[0] for event in events] == ["pty", "stop", "pipe"]
-        stopped_unit = events[1][1]
-        fallback_argv = events[2][1]
-        assert stopped_unit == f"hermes-worker-{session.id}.scope"
-        unit_idx = fallback_argv.index("--unit")
-        assert fallback_argv[unit_idx + 1] == (
-            f"hermes-worker-{session.id}-pipe-fallback"
-        )
-        assert session.systemd_unit == (
-            f"hermes-worker-{session.id}-pipe-fallback.scope"
-        )
-
-    @pytest.mark.platforms("linux")
-    def test_pty_spawn_failure_does_not_fallback_when_scope_reap_fails(
-        self, registry, monkeypatch, _gateway_identity
-    ):
-        """Do not launch a duplicate command while the failed PTY scope may live."""
-        from ptyprocess import PtyProcess
-
-        monkeypatch.setattr("tools.process_registry._find_shell", lambda: "/bin/bash")
-        monkeypatch.setattr(
-            "tools.process_registry._systemd_run_user_scope_available",
-            lambda: True,
-        )
-        monkeypatch.setattr(
-            "gateway.restart.is_gateway_supervisor_process",
-            lambda environ=None: True,
-        )
-        monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/systemd-run")
-
-        with patch.object(
-            PtyProcess,
-            "spawn",
-            side_effect=RuntimeError("PTY wrapper failed after scope creation"),
-        ), patch("subprocess.Popen") as pipe_spawn, patch(
-            "tools.process_registry._stop_systemd_unit", return_value=False
-        ) as stop_unit:
-            with pytest.raises(RuntimeError, match="could not be reaped"):
-                registry.spawn_local("codex", cwd="/tmp", use_pty=True)
-
-        stop_unit.assert_called_once()
-        pipe_spawn.assert_not_called()
 
     def test_worker_memory_limit_honors_local_guard_mb_override(self, monkeypatch):
         import tools.process_registry as pr
@@ -2864,8 +2378,6 @@ class TestSystemdCgroupIsolation:
         assert pr._stop_systemd_unit("hermes-worker-gone.scope") is True
 
 
-
-
 class TestNotificationRedaction:
     """Background-process notification delivery (completion_queue) applies the
     same redaction as the explicit process tool — issue #43025 gap.
@@ -2989,154 +2501,3 @@ class TestGetByPrefix:
         result = registry.poll("4dae56ca")
         assert result["session_id"] == "proc_4dae56ca81f6"
         assert result["status"] == "running"
-
-
-# ---------------------------------------------------------------------------
-# Config-level model_not_found notice in delegation batch reports (#97654)
-# ---------------------------------------------------------------------------
-
-
-def _make_delegation_batch_evt(results):
-    """A batch async-delegation event carrying a per-task ``results`` list."""
-    return {
-        "type": "async_delegation",
-        "delegation_id": "deleg_97654",
-        "is_batch": True,
-        "results": results,
-        "goals": [r.get("goal") or "" for r in results],
-        "session_key": "agent:main:cli:dm:local",
-        "status": "completed",
-        "model": "upstage/solar-pro-4",
-    }
-
-
-def _patch_delegation_config(
-    monkeypatch, model="upstage/solar-pro-4", provider="openrouter", **over
-):
-    import tools.process_registry_notifications as _prn
-
-    cfg = {"model": model, "provider": provider}
-    cfg.update(over)
-    monkeypatch.setattr(_prn, "_delegation_config", lambda: cfg)
-    return cfg
-
-
-def _format_async(evt) -> str:
-
-    text = format_process_notification(evt)
-    assert text is not None, "format_process_notification returned None"
-    return text
-
-
-def test_model_not_found_notice_single_failure_once(monkeypatch):
-    evt = _make_delegation_batch_evt([
-        {
-            "task_index": 0,
-            "status": "failed",
-            "exit_reason": "error",
-            "goal": "Create bridge module",
-            "error": "HTTP 400: upstage/solar-pro-4 is not a valid model ID",
-            "summary": "HTTP 400: upstage/solar-pro-4 is not a valid model ID",
-        }
-    ])
-    _patch_delegation_config(monkeypatch)
-    text = _format_async(evt)
-    assert text is not None
-    assert text.count("SUBAGENT MODEL REJECTED") == 1
-    assert "upstage/solar-pro-4" in text
-    assert "openrouter" in text
-    assert "No fallback chain is configured" in text
-
-
-def test_model_not_found_notice_mixed_batch_named_model(monkeypatch):
-    evt = _make_delegation_batch_evt([
-        {
-            "task_index": 0,
-            "status": "failed",
-            "exit_reason": "error",
-            "goal": "A",
-            "error": "HTTP 400: upstage/solar-pro-4 is not a valid model ID",
-            "summary": "HTTP 400: upstage/solar-pro-4 is not a valid model ID",
-        },
-        {
-            "task_index": 1,
-            "status": "completed",
-            "goal": "B",
-            "summary": "ok",
-            "api_calls": 3,
-        },
-    ])
-    _patch_delegation_config(monkeypatch)
-    text = _format_async(evt)
-    assert text.count("SUBAGENT MODEL REJECTED") == 1
-    assert "upstage/solar-pro-4" in text
-
-
-def test_model_not_found_notice_absent_for_non_model_errors(monkeypatch):
-    evt = _make_delegation_batch_evt([
-        {
-            "task_index": 0,
-            "status": "failed",
-            "goal": "A",
-            "error": "HTTP 429: rate limit exceeded",
-        },
-        {
-            "task_index": 1,
-            "status": "failed",
-            "goal": "B",
-            "error": "Connection timed out",
-        },
-    ])
-    _patch_delegation_config(monkeypatch)
-    text = _format_async(evt)
-    assert "SUBAGENT MODEL REJECTED" not in text
-
-
-def test_model_not_found_notice_absent_when_configured_model_not_named(monkeypatch):
-    evt = _make_delegation_batch_evt([
-        {
-            "task_index": 0,
-            "status": "failed",
-            "goal": "A",
-            "error": "HTTP 400: gpt-99 is not a valid model ID",
-        }
-    ])
-    # Configured model is upstage/solar-pro-4; the rejection names gpt-99.
-    _patch_delegation_config(monkeypatch)
-    text = _format_async(evt)
-    assert "SUBAGENT MODEL REJECTED" not in text
-
-
-def test_model_not_found_notice_single_dispatch(monkeypatch):
-    evt = {
-        "type": "async_delegation",
-        "delegation_id": "deleg_single",
-        "session_key": "agent:main:cli:dm:local",
-        "goal": "task A",
-        "model": "upstage/solar-pro-4",
-        "status": "failed",
-        "error": "HTTP 400: upstage/solar-pro-4 is not a valid model ID",
-        "summary": "HTTP 400: upstage/solar-pro-4 is not a valid model ID",
-    }
-    _patch_delegation_config(monkeypatch)
-    text = _format_async(evt)
-    assert text.count("SUBAGENT MODEL REJECTED") == 1
-    assert "upstage/solar-pro-4" in text
-
-
-def test_model_not_found_notice_absent_when_fallback_chain_configured(monkeypatch):
-    evt = _make_delegation_batch_evt([
-        {
-            "task_index": 0,
-            "status": "failed",
-            "goal": "A",
-            "error": "HTTP 400: upstage/solar-pro-4 is not a valid model ID",
-        }
-    ])
-    _patch_delegation_config(
-        monkeypatch,
-        fallback_providers=[{"provider": "openrouter", "model": "upstage/solar-pro4"}],
-    )
-    text = _format_async(evt)
-    assert text.count("SUBAGENT MODEL REJECTED") == 1
-    assert "No fallback chain is configured" not in text

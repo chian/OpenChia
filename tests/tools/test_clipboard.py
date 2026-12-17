@@ -36,7 +36,6 @@ from openchia_cli.clipboard import (
     _pipe_to_file,
     _probe,
 )
-from cli import _should_auto_attach_clipboard_image_on_paste
 
 FAKE_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
 FAKE_BMP = b"BM" + b"\x00" * 100
@@ -46,7 +45,6 @@ FAKE_JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 100
 # ═════════════════════════════════════════════════════════════════════════
 # Level 1: Clipboard module — platform dispatch + tool interactions
 # ═════════════════════════════════════════════════════════════════════════
-
 
 
 class TestClipboardChildStdin:
@@ -158,10 +156,6 @@ class TestMacosClipboardFileUrl:
         with patch("openchia_cli.clipboard.subprocess.run", side_effect=self._furl_run(src)):
             assert _macos_osascript(dest) is True
         assert dest.read_bytes().startswith(b"\x89PNG")
-
-
-# ── WSL detection ────────────────────────────────────────────────────────
-
 
 
 # ── WSL (powershell.exe) ────────────────────────────────────────────────
@@ -431,136 +425,7 @@ class TestHasClipboardImage:
 # Level 2: _preprocess_images_with_vision — image → text via vision tool
 # ═════════════════════════════════════════════════════════════════════════
 
-class TestPreprocessImagesWithVision:
-    """Test vision-based image pre-processing for the CLI."""
-
-    @pytest.fixture
-    def cli(self):
-        """Minimal OpenChiaCLIBase with mocked internals."""
-        with patch("cli.load_cli_config") as mock_cfg:
-            mock_cfg.return_value = {
-                "model": {"default": "test/model", "base_url": "http://x", "provider": "auto"},
-                "terminal": {"timeout": 60},
-                "browser": {},
-                "compression": {"enabled": True},
-                "agent": {"max_turns": 10},
-                "display": {"compact": True},
-                "clarify": {},
-                "code_execution": {},
-                "delegation": {},
-            }
-            with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"}):
-                with patch("cli.CLI_CONFIG", mock_cfg.return_value):
-                    from cli import OpenChiaCLIBase
-                    cli_obj = OpenChiaCLIBase.__new__(OpenChiaCLIBase)
-                    # Manually init just enough state
-                    cli_obj._attached_images = []
-                    cli_obj._image_counter = 0
-                    return cli_obj
-
-    def _make_image(self, tmp_path, name="test.png", content=FAKE_PNG):
-        img = tmp_path / name
-        img.write_bytes(content)
-        return img
-
-    def _mock_vision_success(self, description="A test image with colored pixels."):
-        """Return an async mock that simulates a successful vision_analyze_tool call."""
-        import json
-        async def _fake_vision(**kwargs):
-            return json.dumps({"success": True, "analysis": description})
-        return _fake_vision
-
-    def test_single_image_with_text(self, cli, tmp_path):
-        img = self._make_image(tmp_path)
-        with patch("tools.vision_tools.vision_analyze_tool", side_effect=self._mock_vision_success()):
-            result = cli._preprocess_images_with_vision("Describe this", [img])
-
-        assert isinstance(result, str)
-        assert "A test image with colored pixels." in result
-        assert "Describe this" in result
-        assert str(img) in result
-        assert "base64," not in result  # no raw base64 image content
-
-
-    def test_vision_exception_includes_path(self, cli, tmp_path):
-        img = self._make_image(tmp_path)
-        async def _explode(**kwargs):
-            raise RuntimeError("API down")
-        with patch("tools.vision_tools.vision_analyze_tool", side_effect=_explode):
-            result = cli._preprocess_images_with_vision("check this", [img])
-        assert isinstance(result, str)
-        assert str(img) in result  # path still included for retry
-
 
 # ═════════════════════════════════════════════════════════════════════════
 # Level 3: _try_attach_clipboard_image — state management
 # ═════════════════════════════════════════════════════════════════════════
-
-class TestTryAttachClipboardImage:
-    """Test the clipboard → state flow."""
-
-    @pytest.fixture
-    def cli(self):
-        from cli import OpenChiaCLIBase
-        cli_obj = OpenChiaCLIBase.__new__(OpenChiaCLIBase)
-        cli_obj._attached_images = []
-        cli_obj._image_counter = 0
-        return cli_obj
-
-    def test_image_found_attaches(self, cli):
-        with patch("openchia_cli.clipboard.save_clipboard_image", return_value=True):
-            result = cli._try_attach_clipboard_image()
-        assert result is True
-        assert len(cli._attached_images) == 1
-        assert cli._image_counter == 1
-
-
-    def test_image_path_follows_naming_convention(self, cli):
-        with patch("openchia_cli.clipboard.save_clipboard_image", return_value=True):
-            cli._try_attach_clipboard_image()
-        path = cli._attached_images[0]
-        assert path.parent == Path(os.environ["HERMES_HOME"]) / "images"
-        assert path.name.startswith("clip_")
-        assert path.suffix == ".png"
-
-
-class TestAutoAttachClipboardImageOnPaste:
-    @pytest.mark.parametrize("pasted, expected", [
-        ("  hello world  ", False),   # real text paste — don't hijack it
-        ("   \n\t  ", True),          # whitespace-only paste may be an image
-    ])
-    def test_auto_attach_decision(self, pasted, expected):
-        assert _should_auto_attach_clipboard_image_on_paste(pasted) is expected
-
-
-class TestVoiceSubmission:
-    @pytest.fixture
-    def cli(self):
-        from cli import OpenChiaCLIBase
-        cli_obj = OpenChiaCLIBase.__new__(OpenChiaCLIBase)
-        cli_obj._attached_images = [Path("/tmp/stale.png")]
-        cli_obj._pending_input = queue.Queue()
-        cli_obj._voice_lock = MagicMock()
-        cli_obj._voice_processing = True
-        cli_obj._voice_recording = True
-        cli_obj._voice_continuous = False
-        cli_obj._no_speech_count = 0
-        cli_obj._voice_recorder = MagicMock()
-        cli_obj._voice_recorder.stop.return_value = "/tmp/fake.wav"
-        cli_obj._app = None
-        return cli_obj
-
-    def test_voice_transcript_clears_stale_attached_images(self, cli):
-        with patch("tools.voice_mode.play_beep"):
-            with patch("tools.voice_mode.transcribe_recording", return_value={"success": True, "transcript": "hello"}):
-                with patch("os.path.isfile", return_value=False):
-                    with patch("cli._cprint"):
-                        cli._voice_stop_and_transcribe()
-
-        assert cli._attached_images == []
-        queued = cli._pending_input.get_nowait()
-        # Voice transcripts are wrapped in the _VoiceInputMessage sentinel
-        # (#65827) so process_loop can distinguish STT output from typed text.
-        from cli import _VoiceInputMessage
-        assert isinstance(queued, _VoiceInputMessage)
-        assert queued.text == "hello"

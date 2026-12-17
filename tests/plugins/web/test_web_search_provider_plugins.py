@@ -48,10 +48,10 @@ def _clear_web_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _ensure_plugins_loaded() -> None:
-    """Idempotently load plugins so the registry is populated."""
-    from openchia_cli.plugins import _ensure_plugins_discovered
+    """Idempotently load the bundled web providers so the registry is populated."""
+    from agent.web_search_registry import load_bundled_providers
 
-    _ensure_plugins_discovered()
+    load_bundled_providers()
 
 
 # ---------------------------------------------------------------------------
@@ -242,5 +242,3 @@ class TestRegistryResolution:
         result = _resolve(None, capability="search")
         if result is not None:
             assert result.is_available() or result.is_keyless_available()
-
-

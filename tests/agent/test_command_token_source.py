@@ -15,7 +15,6 @@ behaviours that make the feature work:
 from __future__ import annotations
 
 import time
-from types import SimpleNamespace
 
 import pytest
 
@@ -153,7 +152,6 @@ class TestBuilder:
     def test_returns_none_when_unset(self):
         assert build_command_token_provider("") is None
         assert build_command_token_provider("   ") is None
-
 
 
 class TestResolutionYieldsACallable:
@@ -294,129 +292,3 @@ class TestAbsoluteExpiry:
         src._expires_at = time.monotonic() - 1  # simulate crossing it
         src()
         assert len(counter.read_text()) == 2, "expired cache must re-run the helper"
-
-
-class TestAuxiliaryResolverHonoursKeyCmd:
-    """Auxiliary tasks resolve credentials on their own path.
-
-    ``agent.auxiliary_client.resolve_provider_client`` does not go through
-    ``_resolve_named_custom_runtime``, so a key_cmd honoured only there leaves
-    title generation, compression, vision and embedding falling back to the
-    ``no-key-required`` placeholder — the main agent turn succeeds while every
-    auxiliary call 401s.
-    """
-
-    @staticmethod
-    def _resolve(monkeypatch, entry):
-        """Resolve *entry* as a named custom provider; return the api_key seen."""
-        import agent.auxiliary_client as ac
-        from openchia_cli import runtime_provider as rp
-
-        monkeypatch.setattr(
-            rp, "_get_named_custom_provider",
-            lambda name: dict(entry, name="dbx") if name == "dbx" else None,
-        )
-        seen = {}
-
-        def _spy(*, api_key, base_url, **kw):
-            seen["api_key"] = api_key
-            return SimpleNamespace(api_key=api_key, base_url=base_url)
-
-        monkeypatch.setattr(ac, "_create_openai_client", _spy)
-        ac.resolve_provider_client("dbx")
-        return seen.get("api_key")
-
-    BASE = {"base_url": "https://example.invalid/v1", "model": "m1"}
-
-    def test_key_cmd_resolves_to_a_callable(self, monkeypatch):
-        api_key = self._resolve(monkeypatch, {**self.BASE, "key_cmd": "printf minted-token"})
-        assert callable(api_key), "auxiliary tasks must mint per request too"
-        assert api_key() == "minted-token"
-
-    def test_key_cmd_beats_static_credentials(self, monkeypatch):
-        """Precedence matches the runtime resolver, so both agree on one entry."""
-        api_key = self._resolve(
-            monkeypatch,
-            {**self.BASE, "api_key": "stale-static", "key_cmd": "printf minted-token"},
-        )
-        assert callable(api_key) and api_key() == "minted-token"
-
-    def test_static_credentials_still_resolve(self, monkeypatch):
-        assert self._resolve(monkeypatch, {**self.BASE, "api_key": "static"}) == "static"
-
-    def test_blank_key_cmd_keeps_the_placeholder(self, monkeypatch):
-        """A blank command must not become a callable that mints nothing."""
-        assert self._resolve(
-            monkeypatch, {**self.BASE, "key_cmd": "   "}
-        ) == "no-key-required"
-
-
-class TestExplicitCallableSurvivesCustomResolution:
-    """Callers hand ``resolve_provider_client`` a callable (key_cmd token, or the
-    main runtime's callable credential via ``_try_main_provider_route``) and every
-    resolution branch must pass it through *uncalled*: ``.strip()`` on it raised
-    AttributeError (#88667); ``str()`` sent the object repr as the bearer.
-    Adapted from SiaoZeng's #107344.
-    """
-
-    TOK = CommandTokenSource("printf minted-token", "dbx")
-    BASE = "https://example.invalid/v1"
-
-    @staticmethod
-    def _spy_client(monkeypatch):
-        import agent.auxiliary_client as ac
-
-        seen = {}
-
-        def _spy(*, api_key, base_url, **kw):
-            seen["api_key"] = api_key
-            return SimpleNamespace(api_key=api_key, base_url=base_url)
-
-        monkeypatch.setattr(ac, "_create_openai_client", _spy)
-        return seen
-
-    def _resolve(self, monkeypatch, shape, key):
-        import agent.auxiliary_client as ac
-        from openchia_cli import auth as hauth
-        from openchia_cli import runtime_provider as rp
-
-        seen = self._spy_client(monkeypatch)
-        if shape == "bare_custom":
-            ac.resolve_provider_client("custom", explicit_base_url=self.BASE, explicit_api_key=key)
-        elif shape == "local_server_alias":
-            ac.resolve_provider_client("ollama", explicit_base_url=self.BASE, explicit_api_key=key)
-        elif shape == "main_runtime_reuse":
-            ac.resolve_provider_client(
-                "custom", main_runtime={"base_url": self.BASE, "api_key": key, "model": "m1"},
-            )
-        elif shape == "named_custom":
-            monkeypatch.setattr(
-                rp, "_get_named_custom_provider",
-                lambda name: {"base_url": self.BASE, "model": "m1", "name": "dbx"} if name == "dbx" else None,
-            )
-            ac.resolve_provider_client("dbx", explicit_api_key=key)
-        elif shape == "api_key_branch":
-            monkeypatch.setattr(hauth, "resolve_api_key_provider_credentials", lambda provider: {})
-            ac.resolve_provider_client("deepseek", explicit_base_url=self.BASE, explicit_api_key=key)
-        else:  # pragma: no cover
-            raise AssertionError(shape)
-        return seen
-
-    @pytest.mark.parametrize(
-        "shape",
-        ["bare_custom", "local_server_alias", "main_runtime_reuse", "named_custom", "api_key_branch"],
-    )
-    def test_callable_key_reaches_the_client_uncalled(self, monkeypatch, shape):
-        seen = self._resolve(monkeypatch, shape, self.TOK)
-        assert seen.get("api_key") is self.TOK, (
-            f"{shape}: an explicit callable must reach the client unchanged, not be "
-            "stripped (AttributeError) or stringified (repr-as-bearer)"
-        )
-
-    @pytest.mark.parametrize(
-        "shape",
-        ["bare_custom", "local_server_alias", "main_runtime_reuse", "named_custom", "api_key_branch"],
-    )
-    def test_string_key_is_still_stripped(self, monkeypatch, shape):
-        seen = self._resolve(monkeypatch, shape, " sk-x ")
-        assert seen.get("api_key") == "sk-x"

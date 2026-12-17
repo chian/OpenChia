@@ -16,10 +16,10 @@ cannot show what goes that were never made would have earned. So:
   settings would have ended it is said only as how many goes it would have had
   to earn anything; nothing is counted as kept or saved on it. Ending such a
   run sooner is never an improvement.
-- A run its own rule did not end (the time it was given ran out, or it was cut
-  off) did not stop there: the cut is never taken for a stop of the rule. When
-  these settings do not stop it within its goes, nothing is known of where they
-  would have.
+- A run its own rule did not end (a try ended at the bound in seconds or in
+  goes it was given, or a run cut off) did not stop there: the cut is never
+  taken for a stop of the rule. When these settings do not stop it within its
+  goes, nothing is known of where they would have.
 - Settings that stop a run later than its own rule did are not stopping it at
   all within the record, and the line says what goes past it would have earned
   is not known.
@@ -60,7 +60,7 @@ from episode_runtime.folder_runner import recorded_runs
 from gpal.episodic_workflow.episode_support.model_asking import Rejection
 from gpal.episodic_workflow.episode_support.settings_replay import held_credit, last_gain, measure, overlaid, replay
 from gpal.episodic_workflow.episode_support.version_tree import files_of, identity, read_tree, record_of_the_run, runs_of
-from method_loop.episode_folder import SETTINGS_FILE, EpisodeFolderError, loaded
+from episode_runtime.episode_folder import SETTINGS_FILE, EpisodeFolderError, loaded
 
 from .versions import REPLAYED as VERSIONS_REPLAYED
 
@@ -81,9 +81,9 @@ __all__ = [
     "summed_up",
 ]
 
-# How the runner says a run ended: its own stop rule, the time its commission gave it, a failure; a run with none of
-# these was still going when the record ends.
-OWN_STOP, TIME_GIVEN, FAILED = "yield_stop", "time_given", "failed"
+# How the runner says a run ended: its own stop rule, the bound its commission gave it (a try's, in seconds or in
+# goes), a failure; a run with none of these was still going when the record ends.
+OWN_STOP, TIME_GIVEN, GOES_GIVEN, FAILED = "yield_stop", "time_given", "goes_given", "failed"
 # What these settings did to one run: ended it while its credit was still coming; ended it at or after its last gain;
 # did not end it within its goes; nothing could be shown on it (it earned nothing, or failed, or made no go); the
 # rule raised under them.
@@ -92,6 +92,7 @@ LOSES, KEEPS, GOES_ON, SHOWED_NOTHING, COULD_NOT = "loses", "keeps", "goes_on", 
 ENDED_WORDS = {
     OWN_STOP: "ended by its own rule after go {last}",
     TIME_GIVEN: "cut off by the time it was given after go {last}",
+    GOES_GIVEN: "cut off by the goes it was given after go {last}",
     None: "still going when it was cut off after go {last}",
 }
 HEADING = "REPLAY OF THE STOP RULE UNDER OTHER SETTINGS"
@@ -133,7 +134,7 @@ def runs_in_record(record: str | Path, nodes: Sequence[Mapping[str, Any]], versi
     ``version_tree.runs_of`` ties a run to the versions it ran, in the order the record holds them, each ``{"label",
     "goes", "settings", "ended_by"}``: who made it and at which of its goes ("run from root go 8"), its goes as a
     parent is handed them, the settings its stop rule ran under, and how it ended (``"yield_stop"``,
-    ``"time_given"``, ``"failed"``, or None when it was still going where the record ends). Raises OSError when the
+    ``"time_given"``, ``"goes_given"``, ``"failed"``, or None when it was still going where the record ends). Raises OSError when the
     record cannot be read."""
 
     wanted = set(versions)

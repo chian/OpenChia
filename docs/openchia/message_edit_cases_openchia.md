@@ -8,6 +8,12 @@ edits in the working tree), `docs/adr/`, and the owner's prompts compiled in
 (-0500); the prompt timestamps in the sources file match them. Everything inside
 Trigger, Before and After is quoted word for word; "..." marks omitted lines.
 
+The files and pages these cases name are as they stood at the commit cited.
+Most of them were removed when OpenChia moved to the GPAL scheme
+([ADR 0012](../adr/0012-openchia-follows-the-gpal-scheme.md)); read one with
+`git show <commit>:<path>`. The cases are kept as evidence of what Episode
+messages needed, not as a description of current code.
+
 Directions: **down** = parent to child (assignment, what the child is told, the
 form wanted back); **go to go** = what one iteration's prompt shows of earlier
 iterations (history, rejection feedback); **up** = child to parent (report,

@@ -111,36 +111,3 @@ def read_breadcrumb() -> Optional[dict]:
     except Exception:
         return None
 
-
-def resolve_breadcrumb_session() -> Optional[str]:
-    """Resolve a bare ``-c`` for this terminal, or ``None`` to fall back. The breadcrumb's session
-    id counts only if it still exists in the DB, projected through the compression chain so the
-    resume lands on the live tip (same projection as ``main._resolve_session_by_name_or_id``)."""
-    if not is_enabled():
-        return None
-    crumb = read_breadcrumb()
-    if not crumb:
-        return None
-    session_id = str(crumb.get("session_id") or "").strip()
-    if not session_id:
-        return None
-    try:
-        from hermes_state import SessionDB
-
-        db = SessionDB(read_only=True)  # existence + lineage lookup only; no writer connection
-    except Exception:
-        return None
-    try:
-        if not db.get_session(session_id):
-            return None  # session was deleted — fall back to latest
-        try:
-            return db.get_compression_tip(session_id) or session_id
-        except Exception:
-            return session_id
-    except Exception:
-        return None
-    finally:
-        try:
-            db.close()
-        except Exception:
-            pass

@@ -1,37 +1,30 @@
-"""Reusable, typed LLM call mechanics for explicitly composed Episodes."""
+"""Typed model-call mechanics and the one transport boundary every model call crosses.
 
-from .calls import (
-    probability_judgment,
-    probability_vector_judgment,
-    structured_json_completion,
-)
+``structured_json_completion`` asks once and admits one JSON answer through the
+transport installed with ``model_transport_scope``. A transport is a Responses
+endpoint (``responses_transport``) or a provider's own wire format reached
+through its adapter (``adapter_transport``); ``provider_transport`` makes one
+from what the provider stack resolved.
+"""
+
+from .calls import structured_json_completion
 from .contracts import (
     CallFailure,
     CallFailureKind,
     CallOptions,
     CallTrace,
-    ModelRole,
-    ModelTier,
-    ProbabilityAdmission,
-    ProbabilityJudgmentRequest,
-    ProbabilityJudgmentResult,
-    ProbabilityVectorAdmission,
-    ProbabilityVectorJudgmentRequest,
-    ProbabilityVectorJudgmentResult,
     ResponseAdmission,
     StructuredJSONRequest,
     StructuredJSONResult,
 )
-from .definitions import (
-    PROBABILITY_JUDGMENT,
-    PROBABILITY_VECTOR_JUDGMENT,
-    STRUCTURED_JSON_COMPLETION,
-)
 from .transport import (
+    ModelCallFailed,
     ModelTransport,
     ModelTransportRequest,
     ModelTransportResponse,
+    NoModelTransport,
     call_model_transport,
+    model_call_scope,
     model_transport_scope,
 )
 
@@ -41,26 +34,16 @@ __all__ = [
     "CallFailureKind",
     "CallOptions",
     "CallTrace",
-    "ModelRole",
-    "ModelTier",
+    "ModelCallFailed",
     "ModelTransport",
     "ModelTransportRequest",
     "ModelTransportResponse",
-    "PROBABILITY_JUDGMENT",
-    "PROBABILITY_VECTOR_JUDGMENT",
-    "ProbabilityAdmission",
-    "ProbabilityJudgmentRequest",
-    "ProbabilityJudgmentResult",
-    "ProbabilityVectorAdmission",
-    "ProbabilityVectorJudgmentRequest",
-    "ProbabilityVectorJudgmentResult",
+    "NoModelTransport",
     "ResponseAdmission",
-    "STRUCTURED_JSON_COMPLETION",
     "StructuredJSONRequest",
     "StructuredJSONResult",
     "call_model_transport",
+    "model_call_scope",
     "model_transport_scope",
-    "probability_judgment",
-    "probability_vector_judgment",
     "structured_json_completion",
 ]

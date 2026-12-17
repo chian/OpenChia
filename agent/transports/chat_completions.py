@@ -15,9 +15,11 @@ from agent.reasoning_effort import (
 )
 from agent.message_sanitization import normalize_finish_reason as _normalize_finish_reason
 from agent.moonshot_schema import is_moonshot_model, sanitize_moonshot_tools
-from agent.prompt_builder import DEVELOPER_ROLE_MODELS
 from agent.transports.base import ProviderTransport
 from agent.transports.types import NormalizedResponse, ToolCall, Usage
+
+# Models whose system prompt is sent as the 'developer' role (stronger instruction-following weight).
+DEVELOPER_ROLE_MODELS = ("gpt-5", "codex")
 
 # xAI reserves ``tool_search`` for its server-side tool (HTTP 400 on client
 # declarations); aliased on the wire, mapped back in normalize_response.

@@ -48,7 +48,7 @@ from tests.gpal.test_design_child import ALL_MET, TINY, Designing, _write, desig
 from tests.gpal.test_design_child_tries import SOUND, Children, _good_run, _try
 
 REPO = Path(__file__).resolve().parents[2]
-EXAMPLE_CHILD = REPO / "tests" / "method_loop" / "episode_folder_example" / "parent" / "child"
+EXAMPLE_CHILD = REPO / "tests" / "episode_runtime" / "episode_folder_example" / "parent" / "child"
 GIVEN = {"settle": "the square root of a number", "needs": [], "known": "nothing yet", "directory": "", "name": "square_root"}
 HEAVY_TEST = next(name for name, test in TESTS.items() if test["worth"] >= HEAVY and test["level"] == "scripted")
 
@@ -72,7 +72,7 @@ def _tried(goes: int = 3) -> dict:
     """The outcome of a try whose real run made ``goes`` goes, ended by its own stop, with no real test failing."""
 
     taken = {"results": {}, "by_file": {}, "levels": {"real": 1.0}, "not_made": {}, "goes": goes, "seconds": 2.0, "ended_by": "yield_stop"}
-    return {"did": "try", "seconds": 240.0, "commission": [], "commissioned": [{"child": "square_root", "request": {}, "taken": taken}]}
+    return {"did": "try", "bound": {"seconds": 240.0}, "why": "to see its goes learn", "commission": [], "commissioned": [{"child": "square_root", "request": {}, "taken": taken}]}
 
 
 class Tree:
@@ -154,7 +154,7 @@ def _run_failed() -> dict:
     """The outcome of a try whose real run failed outright: the runner refused the folder's stop rule."""
 
     failed = "square_root failed: its yield_estimator gave no upper, which a run requires"
-    return {"did": "try", "seconds": 240.0, "commission": [], "commissioned": [{"child": "square_root", "request": {}, "failed": failed}]}
+    return {"did": "try", "bound": {"seconds": 240.0}, "why": "to see its goes learn", "commission": [], "commissioned": [{"child": "square_root", "request": {}, "failed": failed}]}
 
 
 HEAVY_REAL = next(name for name, test in TESTS.items() if test["worth"] >= HEAVY and test["level"] == "real")
@@ -166,7 +166,7 @@ def _ran_lower() -> dict:
 
     results = {HEAVY_REAL: {"level": "real", "made": True, "kept": False, "share": 0.0, "by_file": {"task.py": "it failed here"}}}
     taken = {"results": results, "by_file": {}, "levels": {"real": 0.1}, "not_made": {}, "goes": 9, "seconds": 200.0, "ended_by": "time_given"}
-    return {"did": "try", "seconds": 240.0, "commission": [], "commissioned": [{"child": "square_root", "request": {}, "taken": taken}]}
+    return {"did": "try", "bound": {"seconds": 240.0}, "why": "to see its goes learn", "commission": [], "commissioned": [{"child": "square_root", "request": {}, "taken": taken}]}
 
 
 def test_a_version_whose_run_failed_is_never_the_best_while_another_version_ran_without_failing(tmp_path):

@@ -186,7 +186,7 @@ def _ddgs_package_importable() -> bool:
 def _xai_available() -> bool:
     # Cheap probe only (env var OR auth.json OAuth): resolve_xai_http_credentials() may hit the network.
     try:
-        from tools.xai_http import has_xai_credentials
+        from plugins.web.xai.provider import has_xai_credentials
         return has_xai_credentials()
     except Exception:
         return False
@@ -253,23 +253,15 @@ _debug = DebugSession("web_tools", env_var="WEB_TOOLS_DEBUG")
 # - plugins/web/exa/provider.py - plugins/web/parallel/provider.py Both plugins register through
 # agent.web_search_registry and the dispatchers in this file resolve them via get_active_*_provider().
 def _ensure_web_plugins_loaded() -> None:
-    """Idempotently run plugin discovery so the web registry is populated. Dispatch is reachable from contexts
-    that never triggered discovery (subprocess agent runs, delegate children, scripts); without it a
-    configured backend yields a misleading "No web ... provider" error.
-
-    Every bundled web provider (brave-free, ddgs, searxng, exa, parallel, tavily, firecrawl, keenable)
-    registers itself via ``plugins/web/<vendor>/__init__.py`` during plugin discovery. Tool dispatch can be
-    reached from contexts that haven't already triggered discovery — subprocess agent runs, delegate
-    children, standalone scripts, certain test paths — and without it the registry is empty and
-    ``get_provider('firecrawl')`` returns ``None`` even when the user has ``web.extract_backend: firecrawl``
-    configured and ``FIRECRAWL_API_KEY`` set. See #27580.
-    """
+    """Idempotently register the bundled web providers. Dispatch is reachable from contexts that never
+    loaded them (subprocess runs, scripts); without it the registry is empty and a configured backend
+    yields a misleading "No web ... provider" error (#27580)."""
     try:
-        from openchia_cli.plugins import _ensure_plugins_discovered
-        _ensure_plugins_discovered()
+        from agent.web_search_registry import load_bundled_providers
+        load_bundled_providers()
     except Exception as exc:  # noqa: BLE001
-        # Warning, not debug: a broken plugin import is otherwise invisible.
-        logger.warning("Web plugin discovery failed (non-fatal): %s", exc)
+        # Warning, not debug: a broken provider import is otherwise invisible.
+        logger.warning("Web provider loading failed (non-fatal): %s", exc)
 
 
 def _finish_debug(call_name: str, debug_call_data: dict, error_msg: Optional[str] = None) -> Optional[str]:

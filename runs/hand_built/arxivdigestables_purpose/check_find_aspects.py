@@ -18,8 +18,8 @@ import json
 import re
 from pathlib import Path
 
-from method_loop.episode_folder import load, problems, release
-from method_loop.episode_folder_messages import message_problems, report_problems
+from episode_runtime.episode_folder import load, problems, release
+from episode_runtime.episode_folder_messages import message_problems, report_problems
 
 HERE = Path(__file__).resolve().parent
 FOLDER = HERE / "choose_columns" / "find_aspects"

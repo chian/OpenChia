@@ -1,0 +1,45 @@
+LESSON = {'topic': 'Identity and coverage numbers from a sheet, per alignment and across all of them',
+ 'use_when': 'the facts of one or more alignments between the same two sequences are in a sheet and an Episode needs '
+             'identity and coverage as measured numbers, each with the population it is a number of, so that a '
+             'higher-level score or answer is built on them',
+ 'files': ('task.py',),
+ 'says': 'calculate_correspondence_components(sheet) first rebuilds the sheet from its own inputs and refuses it if '
+         'the saved copy differs (saved_sheet_conflict), so a sheet that was edited by hand is not computed from. It '
+         'then gives back a record with four parts. rows: for each alignment the counts, paired identity (identical '
+         'over paired columns), alignment identity (identical over all columns, else the reported fraction supplied '
+         'for it), and for each side the paired, aligned and span coverage; a ratio whose numerator or denominator '
+         'is missing or whose denominator is zero is None, never 0. union: the residue pairs of all alignments taken '
+         'once each, with identity, how many alignments gave the same pair, and per side the observed coverage (of '
+         'what was supplied), the supplied-complete coverage (only if every supplied row has geometry) and the '
+         'original-complete coverage (also needs the original rows to be complete); two alignments that give '
+         'different identity for the same pair, or map one position to two different partners, are counted as '
+         'conflicts and the pooled identity is then None instead of a pick. selected: coverage inside the selected '
+         'interval of each side, kept apart as observed, complete, execution-qualified (not failed, not incomplete) '
+         'and execution-success (completed and complete, or an explicit zero result), because a population that may '
+         'be incomplete gives only a lower bound. definitions: what each field means, its inputs and when it is '
+         'null. The function weighs no hit and combines no native score into confidence: coverage and identity are '
+         'what it measures, and what they are worth to the task is for the Episode that reads them. Use it where the '
+         'evidence is residue correspondence between two sequences; the several coverages differ in population on '
+         'purpose, so read the one named for the claim being made.',
+ 'shows': 'from function_library.tools.alignment_correspondence import populate_correspondence_sheet, '
+          'calculate_correspondence_components, validate_correspondence_artifacts, ARTIFACT_SCHEMA\n'
+          'P = lambda a, b, i: {"query_start": a, "query_end": a + 1, "reference_start": b, "reference_end": b + 1, '
+          '"identical": i}\n'
+          'row = {"source_key": "a", "measurement_input": {"kind": "literal_columns", "query": "ACGT", "reference": '
+          '"ACGA"},\n'
+          '    "paired_lengths": {"query": 5, "reference": 5},\n'
+          '    "span_inputs": {"query": {"interval": [0, 4], "length": 5}, "reference": {"interval": [0, 4], '
+          '"length": 5}},\n'
+          '    "geometry_available": True, "pairs": [P(0, 0, True), P(1, 1, True), P(2, 2, True), P(3, 3, False)],\n'
+          '    "symbol_widths": {"query": 1, "reference": 1}, "reported_alignment_identity_fallback": None}\n'
+          'sheet = populate_correspondence_sheet(\n'
+          '    operands={"query": {"length": 5, "unit": "nt"}, "reference": {"length": 5, "unit": "nt"}, '
+          '"alignment_unit": "nt"},\n'
+          '    rows=[row], population={"original_rows_complete": True, "execution_state": "completed", '
+          '"producer_state": "complete", "explicit_zero_result": False},\n'
+          '    selected_intervals={"query": [0, 4], "reference": None})\n'
+          'components = calculate_correspondence_components(sheet)\n'
+          "assert components['rows'][0]['fractions']['paired_identity'] == 0.75\n"
+          "assert components['union']['fractions']['query_original_complete_coverage'] == 0.8\n"
+          "assert components['selected']['query']['execution_success_value'] == 1.0",
+ 'runs': 'python'}

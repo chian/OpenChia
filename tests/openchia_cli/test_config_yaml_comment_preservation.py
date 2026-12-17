@@ -125,22 +125,3 @@ class TestEveryWriterPreservesComments:
         assert (home / "config.yaml").read_text(encoding="utf-8").count("── Security ──") == 1
 
 
-class TestStaticGuard:
-
-    def test_guard_flags_pyyaml_dump_of_config_path(self, tmp_path):
-        sys.path.insert(0, str(REPO / "scripts"))
-        try:
-            import check_config_yaml_writers as guard
-        finally:
-            sys.path.pop(0)
-        bad = tmp_path / "openchia_cli" / "bad_writer.py"
-        bad.parent.mkdir()
-        bad.write_text(
-            "import yaml\nfrom utils import atomic_yaml_write\n"
-            "def a(config_path, cfg):\n    atomic_yaml_write(config_path, cfg)\n"
-            "def b(cfg_path, cfg):\n    cfg_path.write_text(yaml.safe_dump(cfg))\n"
-            "def c(other_path, cfg):\n    atomic_yaml_write(other_path, cfg)\n",
-            encoding="utf-8")
-        with patch.object(guard, "ROOT", tmp_path):
-            problems = guard.scan_file(bad)
-        assert [p.split(":")[1] for p in problems] == ["4", "6"], problems

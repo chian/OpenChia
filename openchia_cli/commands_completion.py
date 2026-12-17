@@ -10,39 +10,12 @@ import shutil
 import subprocess
 import time
 from collections.abc import Callable, Iterable, Mapping
-from itertools import chain
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from prompt_toolkit.auto_suggest import AutoSuggest, Suggestion
 from prompt_toolkit.completion import Completer, Completion
 
 from openchia_cli.commands import COMMANDS, SUBCOMMANDS
-
-# (config-file signature, personalities) memo for /personality completion.
-_personalities_memo: Optional[
-    Tuple[Tuple[Optional[str], Optional[int], Optional[int]], Dict[str, Any]]
-] = None
-
-
-def _personalities_from_cli_config() -> Dict[str, Any]:
-    """``available_personalities(load_cli_config())`` memoised on config path+signature:
-    load_cli_config() is a full YAML parse + deep merge and the completer runs per keystroke.
-    Falls back to a fresh load when the file cannot be stat'ed."""
-    global _personalities_memo
-    from cli import load_cli_config
-    from utils import file_signature
-    from openchia_cli.personality import available_personalities
-    try:
-        from openchia_cli.config import get_config_path
-        cfg_path = get_config_path()
-        st = cfg_path.stat()
-        sig = (str(cfg_path), *file_signature(st))
-    except Exception:
-        sig = (None, None, None, None, None)
-    if _personalities_memo is None or _personalities_memo[0] != sig:
-        _personalities_memo = (sig, available_personalities(load_cli_config()))
-    return _personalities_memo[1]
-
 
 def _file_size_label(path: str) -> str:
     """Return a compact human-readable file size, or '' on error."""
@@ -99,82 +72,10 @@ def _skin_completions(sub_text: str, sub_lower: str):
     yield from _prefix_completions(rows, sub_text)
 
 
-@_quiet
-def _personality_completions(sub_text: str, sub_lower: str):
-    """/personality — ``none`` plus configured personalities."""
-    from openchia_cli.personality import describe_personality
-    personalities = _personalities_from_cli_config()
-    rows = chain(
-        [("none", "clear personality overlay")],
-        ((name, describe_personality(prompt)) for name, prompt in personalities.items()))
-    yield from _prefix_completions(rows, sub_text)
-
-
-@_quiet
-def _tools_completions(sub_text: str, sub_lower: str):
-    """/tools — subcommand, then toolset / MCP-server names for enable|disable. Toolsets are
-    offered only when the subcommand would change their state; MCP server prefixes always."""
-    completed, partial = _split_args(sub_text)
-    if not completed:
-        yield from _prefix_completions(((s, None) for s in ("list", "disable", "enable")), partial)
-        return
-    subcommand = completed[0].lower()
-    if subcommand not in ("enable", "disable"):
-        return
-    already = set(completed[1:])
-    from openchia_cli.config import load_config_readonly
-    from openchia_cli.tools_config import (
-        CONFIGURABLE_TOOLSETS, _get_platform_tools, _get_plugin_toolset_keys)
-    # Readonly loader: per keystroke and never mutates, so skip load_config()'s deepcopy.
-    # Read-only path: the completer only inspects the config (toolset enable state + MCP server names) — it
-    # never mutates it. Use the readonly loader so the per-keystroke completion doesn't pay the defensive
-    # deepcopy (perf(agent) #74322 converted 29 call sites to the readonly loader; this per-keystroke site
-    # was missed).
-    config = load_config_readonly()
-    enabled = _get_platform_tools(config, "cli", include_default_mcp_servers=False)
-    mcp_servers = config.get("mcp_servers") or {}
-    want_enabled = subcommand != "enable"
-    rows = [(k, label) for k, label, _d in CONFIGURABLE_TOOLSETS]
-    rows += [(k, "plugin toolset") for k in sorted(_get_plugin_toolset_keys())]
-    rows = [(k, m) for k, m in rows if (k in enabled) == want_enabled]
-    if isinstance(mcp_servers, dict):
-        rows += [(f"{srv}:", f"MCP server '{srv}'") for srv in sorted(mcp_servers)]
-    yield from _prefix_completions(
-        ((k, m) for k, m in rows if k not in already), partial, skip_exact=False)
-
-
-def _handoff_completions(sub_text: str, sub_lower: str):
-    """/handoff — connected gateway platforms, first arg only. A home channel is not required
-    (often learned at runtime); the meta hints whether one is set."""
-    completed, partial = _split_args(sub_text)
-    if completed:
-        return
-    try:
-        from gateway.config import load_gateway_config
-        gw = load_gateway_config()
-        platforms = gw.get_connected_platforms()
-    except Exception:
-        return
-    for platform in platforms:
-        name = platform.value
-        if not name.startswith(partial.lower()):
-            continue
-        try:
-            home = gw.get_home_channel(platform)
-        except Exception:
-            home = None
-        home_name = getattr(home, "name", None) if home else None
-        yield _completion(
-            name, partial, name, f"→ {home_name}" if home_name else "send this session here")
-
-
 # base command -> (handler(sub_text, sub_lower), single_word_only). Single-word handlers only
-# run while the first argument is typed; /tools and /handoff parse multi-word input themselves.
+# run while the first argument is typed.
 _DYNAMIC_COMPLETIONS: dict[str, tuple[Callable[..., Any], bool]] = {
-    "/skin": (_skin_completions, True),
-    "/personality": (_personality_completions, True),
-    "/tools": (_tools_completions, False),
-    "/handoff": (_handoff_completions, False)}
+    "/skin": (_skin_completions, True)}
 
 
 def _extract_path_word(text: str) -> str | None:
@@ -257,26 +158,20 @@ def _score_path(filepath: str, query: str) -> int:
 
 
 class SlashCommandCompleter(Completer):
-    """Autocomplete for built-in slash commands, subcommands, and skill commands."""
+    """Autocomplete for built-in slash commands and their subcommands."""
 
     # Bare-run picker commands get no trailing space: "/model " would block the picker.
-    _PICKER_COMMANDS = frozenset({"model", "skin", "personality"})
+    _PICKER_COMMANDS = frozenset({"model", "skin"})
 
     # Module-level helpers exposed as staticmethods for existing callers/tests.
     _extract_path_word = staticmethod(_extract_path_word)
     _path_completions = staticmethod(_path_completions)
-    _personality_completions = staticmethod(_personality_completions)
-    _tools_completions = staticmethod(_tools_completions)
 
     def __init__(
         self,
-        skill_commands_provider: Callable[[], Mapping[str, dict[str, Any]]] | None = None,
         command_filter: Callable[[str], bool] | None = None,
-        skill_bundles_provider: Callable[[], Mapping[str, dict[str, Any]]] | None = None,
         surface_commands_provider: Callable[[], Mapping[str, dict[str, Any]]] | None = None) -> None:
-        self._skill_commands_provider = skill_commands_provider
         self._command_filter = command_filter
-        self._skill_bundles_provider = skill_bundles_provider
         self._surface_commands_provider = surface_commands_provider
         # Cached project file list for fuzzy @ completions
         self._file_cache: list[str] = []
@@ -295,44 +190,6 @@ class SlashCommandCompleter(Completer):
             return (provider() if provider is not None else None) or {}
         except Exception:
             return {}
-
-    def _iter_skill_commands(self) -> Mapping[str, dict[str, Any]]:
-        return self._call_provider(self._skill_commands_provider)
-
-    @staticmethod
-    def _normalize_skill_token(token: str) -> str:
-        """Canonical hyphenated /slug; mirrors resolve_skill_command_key() (``_`` == ``-``)."""
-        return "/" + token.lstrip("/").replace("_", "-").lower()
-
-    def _is_skill_command(self, token: str) -> bool:
-        return self._normalize_skill_token(token) in self._iter_skill_commands()
-
-    def _stacked_skill_completions(self, text: str):
-        """Skill-command completions for stacked invocations (``/skill-a /skill-b do XYZ``): only
-        while every completed token is a distinct skill command, the cap is not reached, and the
-        current word starts with ``/`` — instruction text must never get skill suggestions."""
-        try:
-            from agent.skill_commands import _MAX_STACKED_SKILLS as _cap
-        except Exception:
-            _cap = 5
-        completed, current_word = _split_args(text)
-        skill_cmds = self._iter_skill_commands()
-        seen: set[str] = set()
-        for token in completed:
-            key = self._normalize_skill_token(token)
-            if key not in skill_cmds or key in seen:
-                return
-            seen.add(key)
-        if len(seen) >= _cap or not current_word.startswith("/"):
-            return  # a bare space after the chain may start the instruction
-        word_key = self._normalize_skill_token(current_word)
-        for cmd, info in skill_cmds.items():
-            if cmd in seen or not cmd.startswith(word_key):
-                continue
-            # Exact match: trailing space keeps the dropdown open for the next stacked token.
-            yield _completion(
-                f"{cmd} " if cmd == word_key else cmd, current_word, cmd,
-                f"⚡ {info.get('description', 'Skill command')}")
 
     @staticmethod
     def _completion_text(cmd_name: str, word: str) -> str:
@@ -429,10 +286,6 @@ class SlashCommandCompleter(Completer):
             # Completing arguments: base command already typed.
             sub_text = parts[1] if len(parts) > 1 else ""
             first_arg = " " not in sub_text
-            # Stacked slash-skill chain (see split_stacked_skill_commands in agent/skill_commands).
-            if self._is_skill_command(base_cmd):
-                yield from self._stacked_skill_completions(text)
-                return
             handler, single_word = _DYNAMIC_COMPLETIONS.get(base_cmd, (None, False))
             if handler is not None and (not single_word or first_arg):
                 yield from handler(sub_text, sub_text.lower())
@@ -451,23 +304,6 @@ class SlashCommandCompleter(Completer):
         for cmd, info in self._call_provider(self._surface_commands_provider).items():
             if cmd not in COMMANDS and self._command_allowed(cmd) and cmd[1:].startswith(word):
                 yield _cmd_completion(cmd[1:], info.get("description", ""))
-        for cmd, info in self._call_provider(self._skill_bundles_provider).items():
-            if self._command_allowed(cmd) and cmd[1:].startswith(word):
-                skill_count = len(info.get("skills", []))
-                yield _cmd_completion(
-                    cmd[1:], f"▣ {info.get('description', 'Skill bundle')} ({skill_count} skills)")
-        for cmd, info in self._iter_skill_commands().items():
-            if self._command_allowed(cmd) and cmd[1:].startswith(word):
-                yield _cmd_completion(cmd[1:], f"⚡ {info.get('description', 'Skill command')}")
-        try:
-            from openchia_cli.plugins import get_plugin_commands
-            for cmd_name, cmd_info in get_plugin_commands().items():
-                slash_command = f"/{cmd_name}"
-                if self._command_allowed(slash_command) and cmd_name.startswith(word):
-                    yield _cmd_completion(
-                        cmd_name, f"🔌 {cmd_info.get('description', 'Plugin command')}")
-        except Exception:
-            pass
 
 
 class SlashCommandAutoSuggest(AutoSuggest):
@@ -502,13 +338,6 @@ class SlashCommandAutoSuggest(AutoSuggest):
 
         sub_text = parts[1] if len(parts) > 1 else ""
         sub_lower = sub_text.lower()
-        # Stacked skill chain: ghost the rest of the next skill name, else history fallback.
-        if self._completer is not None and self._completer._is_skill_command(base_cmd):
-            for completion in self._completer._stacked_skill_completions(text):
-                start = completion.start_position
-                remainder = completion.text[-start:] if start else completion.text
-                if remainder.strip():
-                    return Suggestion(remainder)
         if not self._allowed(base_cmd):
             return None
         if " " not in sub_text:

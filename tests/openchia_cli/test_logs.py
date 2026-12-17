@@ -2,17 +2,7 @@
 
 from datetime import datetime, timedelta
 
-from openchia_cli.logs import (
-    LOG_FILES,
-    _extract_level,
-    _extract_logger_name,
-    _line_matches_component,
-    _matches_filters,
-    _parse_line_timestamp,
-    _parse_since,
-    _read_last_n_lines,
-    _read_tail,
-)
+from openchia_cli.logs import _extract_level, _extract_logger_name, _line_matches_component, _matches_filters, _parse_line_timestamp, _parse_since, _read_last_n_lines, _read_tail
 
 # ---------------------------------------------------------------------------
 # Timestamp parsing
@@ -149,52 +139,3 @@ class TestReadTail:
         assert read(since=since, component_prefixes=COMPONENT_PREFIXES["gateway"]) == new_failure
         # No time/level filter: the orphan lines before the first stamp stay visible.
         assert read(session_filter="orphan") == "orphan tail of a record that started before the window\n"
-
-# ---------------------------------------------------------------------------
-# LOG_FILES registry
-# ---------------------------------------------------------------------------
-
-def _python_log_line(logger_name: str) -> str:
-    import logging
-
-    from agent.redact import RedactingFormatter
-    from hermes_logging import _LOG_FORMAT
-
-    record = logging.LogRecord(logger_name, logging.WARNING, __file__, 1, "sample", None, None)
-    record.session_tag = ""
-    return RedactingFormatter(_LOG_FORMAT).format(record)
-
-
-def _mcp_output_line() -> str:
-    import io
-
-    from tools.mcp_tool_config import _StderrTee
-
-    log = io.StringIO()
-    tee = _StderrTee(log)
-    tee.sink.write(b"server says hello\n")
-    tee.close()
-    return log.getvalue()
-
-
-def _log_file_samples() -> dict:
-    """One line per LOG_FILES entry, produced by that file's real writer where Python can run it."""
-    return {
-        "agent": _python_log_line("run_agent"),
-        "errors": _python_log_line("run_agent"),
-        "gateway": _python_log_line("gateway.run"),
-        "gui": _python_log_line("openchia_cli.web_server"),
-        # Written by TypeScript; apps/desktop/electron/desktop-log-line.test.ts pins the same shape.
-        "desktop": "2026-09-28 13:18:46,062 [hermes] [boot] ready",
-        "mcp": _mcp_output_line(),
-    }
-
-
-def test_every_log_file_writes_a_stamp_hermes_logs_since_can_read():
-    samples = _log_file_samples()
-    assert set(samples) == set(LOG_FILES), "add a real sample line for each new LOG_FILES entry"
-    for name, line in samples.items():
-        assert _parse_line_timestamp(line) is not None, (name, line)
-    # gateway.error.log (launchd stderr, not in LOG_FILES) uses the shared stamper.
-    from openchia_cli.stderr_timestamp import stamp_line
-    assert _parse_line_timestamp(stamp_line("raw gateway stderr")) is not None

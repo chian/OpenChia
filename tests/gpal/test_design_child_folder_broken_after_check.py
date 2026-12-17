@@ -15,7 +15,7 @@ import math
 
 from gpal.episodic_workflow.episode_support.episode_folder_checks_messages import COLUMN
 from gpal.episodic_workflow.root.design_child.versions import BEST, SAVED, VERSION, VERSIONS, WORKING, standings
-from method_loop.episode_folder import problems
+from episode_runtime.episode_folder import problems
 from tests.gpal.test_design_child import ALL_MET, ANSWERS, CHECK, COMMANDS, TINY, design, designing  # noqa: F401
 from tests.gpal.test_design_child_steps import TAKES_THE_ROOTS_MESSAGE
 

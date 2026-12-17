@@ -1,4 +1,4 @@
-"""Syntax-lint and LSP-diagnostics tier for ``tools.file_operations``.
+"""Syntax-lint tier for ``tools.file_operations``.
 
 ``ShellFileOperations`` inherits ``LintMixin``; module constants and in-process
 linters are pure functions importable from this module.
@@ -13,7 +13,7 @@ from typing import Callable, Dict, Optional
 from tools.file_operations_common import ExecuteResult, LintResult
 
 # Shell linters by extension (external toolchain). ``.tsx`` is deliberately absent:
-# it hits the "No linter" skip and LSP covers it when enabled.
+# it hits the "No linter" skip.
 LINTERS = {
     '.py': 'python -m py_compile {file} 2>&1',
     '.js': 'node --check {file} 2>&1',
@@ -26,12 +26,6 @@ LINTERS = {
 # never the user's: the terminal PATH puts the user's dirs first, and ``npx tsc``
 # re-execs ``env node`` through that PATH.
 _MANAGED_NODE_LINTERS = {'.js': ('node', '--check'), '.ts': ('npx', 'tsc', '--noEmit')}
-
-# Per-file shell linters that flood phantom errors on real projects (single-file
-# ``tsc`` ignores tsconfig, ``go vet`` fails outside a module, ``rustfmt --check``
-# is style-only): skipped when an LSP server claims the file. py_compile /
-# node --check are file-local and correct so always run.
-_SHELL_LINTER_LSP_REDUNDANT = frozenset({'.ts', '.go', '.rs'})
 
 # Output substrings (case-insensitive) meaning the linter binary exists but could
 # not run → ``skipped`` so the write isn't flagged and the LSP tier still runs.
@@ -131,7 +125,7 @@ _FAIL_CLOSED_INPROC_EXTS = frozenset({'.json', '.yaml', '.yml', '.toml'})
 
 
 class LintMixin:
-    """Post-write syntax lint + LSP diagnostics. Requires ``_exec``,
+    """Post-write syntax lint. Requires ``_exec``,
     ``_has_command``, ``_escape_shell_arg``, ``_escape_native_tool_arg`` and
     ``env`` from the host class."""
 
@@ -161,8 +155,6 @@ class LintMixin:
                 "use the LSP tier or `tsc -p tsconfig.json` for real "
                 "diagnostics)."
             ))
-        if ext in _SHELL_LINTER_LSP_REDUNDANT and self._lsp_will_handle(path):
-            return LintResult(skipped=True, message=f"LSP server handles {ext} — shell linter skipped")
         if ext in _MANAGED_NODE_LINTERS and self._lsp_local_only():
             base_cmd = _MANAGED_NODE_LINTERS[ext][0]
             result = self._run_managed_node_linter(ext, path)
@@ -211,8 +203,7 @@ class LintMixin:
     def _check_lint_delta(self, path: str, pre_content: Optional[str],
                           post_content: Optional[str] = None) -> LintResult:
         """Post-write lint; when it fails and ``pre_content`` is known, report only
-        errors this edit introduced (pre-existing lines filtered out). Semantic
-        (LSP) diagnostics are a separate channel — see ``_maybe_lsp_diagnostics``."""
+        errors this edit introduced (pre-existing lines filtered out)."""
         post = self._check_lint(path, content=post_content)
         if post.success or post.skipped or pre_content is None:
             return post
@@ -243,32 +234,6 @@ class LintMixin:
             return False
         return isinstance(env, LocalEnvironment)
 
-    def _lsp_service(self):
-        """The active LSPService, or None on a non-local backend / any failure.
-        LSP is an enrichment layer and must never break a write."""
-        if not self._lsp_local_only():
-            return None
-        try:
-            from agent.lsp import get_service
-            return get_service()
-        except Exception:  # noqa: BLE001
-            return None
-
-    def _lsp_handles_extension(self, ext: str) -> bool:
-        """True iff the active service (config-declared servers included) or, without one,
-        the static registry claims ``ext``. Decides whether pre-write content is worth
-        capturing for the line-shift map."""
-        if not ext:
-            return False
-        try:
-            svc = self._lsp_service()
-            if svc is not None:
-                return svc.handles_extension(ext)
-            from agent.lsp.servers import SERVERS
-        except Exception:  # noqa: BLE001
-            return False
-        return any(ext.lower() in srv.extensions for srv in SERVERS)
-
     def _has_ancestor_tsconfig(self, path: str) -> bool:
         """True iff a tsconfig.json exists in ``path``'s directory or any ancestor.
         Host-side walk, local backend only: on a remote backend this answers False so
@@ -286,52 +251,13 @@ class LintMixin:
         except Exception:  # noqa: BLE001
             return False
 
-    def _lsp_call(self, method: str, path: str, default):
-        """``svc.<method>(path)`` on the active service; ``default`` when there is
-        no service or the call raises (LSP never breaks a write)."""
-        svc = self._lsp_service()
-        if svc is None:
-            return default
-        try:
-            return getattr(svc, method)(path)
-        except Exception:  # noqa: BLE001
-            return default
-
-    def _lsp_will_handle(self, path: str) -> bool:
-        """True iff the LSP service is active AND ``enabled_for(path)`` (workspace
-        detection, disabled-server set, broken-pair short-circuit). Any failure →
-        False so the shell linter still runs."""
-        return bool(self._lsp_call("enabled_for", path, False))
+    # No LSP tier runs in OpenChia; ``file_operations`` still asks, and these answer "none".
+    def _lsp_handles_extension(self, ext: str) -> bool:
+        return False
 
     def _snapshot_lsp_baseline(self, path: str) -> None:
-        """Capture pre-edit LSP diagnostics so the post-write delta is correct. Silent on failure."""
-        self._lsp_call("snapshot_baseline", path, None)
+        return None
 
     def _maybe_lsp_diagnostics(self, path: str, *, pre_content: Optional[str] = None,
                                post_content: Optional[str] = None) -> str:
-        """Formatted LSP diagnostics introduced by this edit, or "" when LSP is
-        unavailable/disabled/clean. With both pre and post content a line-shift map
-        remaps baseline diagnostics into post-edit coordinates; otherwise every
-        pre-existing diagnostic below an inserted line would look new."""
-        svc = self._lsp_service()
-        if svc is None or not self._lsp_will_handle(path):
-            return ""
-        line_shift = None
-        if pre_content is not None and post_content is not None and pre_content != post_content:
-            try:
-                from agent.lsp.range_shift import build_line_shift
-                line_shift = build_line_shift(pre_content, post_content)
-            except Exception:  # noqa: BLE001
-                line_shift = None
-        try:
-            diagnostics = svc.get_diagnostics_sync(path, delta=True, line_shift=line_shift)
-        except Exception:  # noqa: BLE001
-            return ""
-        if not diagnostics:
-            return ""
-        try:
-            from agent.lsp.reporter import report_for_file, truncate
-            block = report_for_file(path, diagnostics)
-            return truncate("LSP diagnostics introduced by this edit:\n" + block) if block else ""
-        except Exception:  # noqa: BLE001
-            return ""
+        return ""

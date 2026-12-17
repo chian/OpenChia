@@ -60,9 +60,8 @@ import json
 from pathlib import Path
 
 from gpal.episodic_workflow.episode_support.example_lookup import TEXTS
-from gpal.episodic_workflow.episode_support.file_tools import COUNTED_AT_MOST
 from gpal.episodic_workflow.episode_support.folder_tests import CRITERIA, LEVELS
-from method_loop.episode_folder import PARTS, problems
+from episode_runtime.episode_folder import PARTS, problems
 
 from ..credit import scoring
 from ..versions import (
@@ -142,20 +141,38 @@ def _start(given: dict) -> tuple[dict[str, str], dict[str, bool]]:
 KINDS = ("write", "patch", "read", "search", "lookup", "check", "try", "replay", "nothing")
 # The kinds whose goes can move the credit, so each of their entries says what its goes added.
 MOVES_CREDIT = ("write", "patch", "check", "try")
+# Where the outcome of a copy, which changes the folder as a write does and is kept as one, names the library file
+# it copied.
+COPIED_FROM = "copied_from"
 # Where a read or a search looked, in words.
 PLACES = {"folder": "in the folder", "working_folder": "in the working folder", "examples": "among the examples"}
 
 
+def bound_words(bound: dict | None) -> str:
+    """The failsafe bound a try set, in words: "1 go", "600 seconds", or both joined by "or"."""
+
+    bound = bound or {}
+    said = []
+    if bound.get("goes") is not None:
+        said.append(f"{bound['goes']} go{'es' * (bound['goes'] != 1)}")
+    if bound.get("seconds") is not None:
+        said.append(f"{bound['seconds']:g} seconds")
+    return " or ".join(said)
+
+
 def _try_came(outcome: dict) -> str:
-    """What came of a try, in a few words."""
+    """What came of a try, in a few words: the bound it set, and why, then how its run went. A try an old record
+    holds was given only seconds, kept as "seconds"."""
 
     if "not_tried" in outcome:
         return "not made: the folder does not load (what the tests found says where)"
+    bound = outcome.get("bound") or ({"seconds": outcome["seconds"]} if "seconds" in outcome else None)
+    set_at = f"bounded at {bound_words(bound)}" + (f" ({outcome['why']})" if outcome.get("why") else "") + "; " if bound else ""
     came = (outcome.get("commissioned") or [{}])[0]
     if "failed" in came:
-        return f"given {outcome['seconds']:g} seconds; the run failed"
+        return f"{set_at}the run failed"
     taken = came.get("taken") or {}
-    return f"given {outcome['seconds']:g} seconds; the run made {taken.get('goes')} goes and ended {ENDED.get(taken.get('ended_by'), 'as it did')}"
+    return f"{set_at}the run made {taken.get('goes')} goes and ended {ENDED.get(taken.get('ended_by'), 'as it did')}"
 
 
 # The longest the reason no real go was made of a change's version is said in the list of what was tried.
@@ -211,6 +228,8 @@ def _thing(outcome: dict) -> tuple[tuple, str]:
     """What a go tried, as a key that is the same whenever the same thing is tried again, and in words."""
 
     did = outcome.get("did", "nothing")
+    if did == "write" and COPIED_FROM in outcome:
+        return (did, outcome["file"]), f"copy of the library's {outcome[COPIED_FROM]} as {outcome['file']}"
     if did in ("write", "patch"):
         return (did, outcome["file"]), f"{did} {outcome['file']}"
     if did == "read":
@@ -220,7 +239,8 @@ def _thing(outcome: dict) -> tuple[tuple, str]:
         return (did, outcome["where"], outcome["pattern"], outcome.get("name")), f"search {outcome['pattern']!r} {PLACES[outcome['where']]}{named}"
     if did == "lookup":
         names = tuple(example["name"] for example in outcome["found"]["examples"])
-        return (did, names), f"lookup that brought back {', '.join(names) or 'no example'}"
+        lessons = len(outcome["found"].get("lessons", ()))
+        return (did, names, outcome["about"]), f"lookup that brought back {', '.join(names) or 'no example'}" + (f" and {lessons} lesson{'s' * (lessons != 1)}" if lessons else "")
     if did in ("check", "try"):
         return (did,), did
     if did == "replay":
@@ -231,12 +251,6 @@ def _thing(outcome: dict) -> tuple[tuple, str]:
     return (did, "rejected"), "answers that could not be used"
 
 
-def counted(count: int) -> str:
-    """How many lines a search found, in words: a count the search tool stopped counting at is at least that."""
-
-    return f"at least {count} lines" if count >= COUNTED_AT_MOST else lines(count)
-
-
 def lines(count: int) -> str:
     return "1 line" if count == 1 else f"{count} lines"
 
@@ -244,14 +258,19 @@ def lines(count: int) -> str:
 def _search_came(found: dict) -> str:
     if found.get("error"):
         return f"it failed: {found['error']}"
+    if found.get("unfinished"):
+        return (
+            f"the search did not finish, so {lines(found['count'])} is only a lower bound; "
+            f"the tool said: {json.dumps(found['unfinished'], ensure_ascii=False)}"
+        )
     if not found["count"]:
         return "nothing found"
     matches = found["matches"]
     files = len({match["path"] for match in matches})
     if not matches:
-        return f"{counted(found['count'])}, none of them returned"
+        return f"{lines(found['count'])}, none of them returned"
     if found["count"] > len(matches):
-        return f"{counted(found['count'])}, the first {len(matches)} of them returned, in {files} files"
+        return f"{lines(found['count'])}, the first {len(matches)} of them returned, in {files} files"
     return f"{lines(found['count'])} in {files} file{'s' * (files != 1)}"
 
 
@@ -265,6 +284,8 @@ def _came(outcome: dict, tests: str) -> str:
     if did in ("write", "patch"):
         if outcome.get("error"):
             return f"it did not go through ({outcome['error']})"
+        if COPIED_FROM in outcome and not outcome.get("wrote") and outcome.get("kept"):
+            return f"the folder already held {', '.join(outcome['kept'])}, kept as it is; a patch or a write changes a copy"
         return "it changed nothing" if not outcome.get("wrote") else (tests + _real_go_came(outcome)).removeprefix("; ")
     if did == "read":
         read = outcome["read"]
@@ -306,15 +327,20 @@ def _returned(outcome: dict) -> dict | None:
         return {"did": did, "read": outcome["read"]}
     if did == "search" and outcome["found"]["matches"]:
         return {"did": did, "found": outcome["found"]}
-    if did == "lookup" and outcome["found"]["examples"]:
+    if did == "lookup" and (outcome["found"]["examples"] or outcome["found"].get("lessons")):
         return {"did": did, "about": outcome["about"], "found": outcome["found"]}
     if did == "replay":
         return {"did": did, "text": outcome["text"]}
     return None
 
 
-# How a real run of the folder ended, in words.
-ENDED = {"yield_stop": "by its own stop rule", "time_given": "when its time was up"}
+# How a real run of the folder ended, in words: by its own stop rule, or by the failsafe bound a try set, in seconds
+# or in goes, after which the runner ends it between goes.
+ENDED = {
+    "yield_stop": "by its own stop rule",
+    "time_given": "at the bound in seconds the try set",
+    "goes_given": "at the bound in goes the try set",
+}
 
 
 def _met(results: dict) -> dict[str, bool]:
@@ -434,8 +460,8 @@ def _latest(outcomes: list[dict], holds) -> tuple[int, dict] | tuple[None, None]
 
 def _real_run(outcomes: list[dict]) -> tuple[int | None, dict | None]:
     """The latest real run of the folder, by the go that made it (a try, or the real go of the version a change
-    saved): what read_from_child took of it (or how it failed), the seconds a try gave it (None for a real go), and
-    how many goes changed the folder since; (None, None) before any."""
+    saved): what read_from_child took of it (or how it failed) and how many goes changed the folder since; (None,
+    None) before any."""
 
     go, tried = _latest(outcomes, lambda outcome: "commissioned" in outcome)
     if tried is None:
@@ -446,7 +472,7 @@ def _real_run(outcomes: list[dict]) -> tuple[int | None, dict | None]:
     else:
         taken = came["taken"]
     since = sum(1 for outcome in outcomes[go:] if outcome.get("wrote"))
-    return go, {"go": go, "seconds_given": tried.get("seconds"), **taken, "changes_since": since}
+    return go, {"go": go, **taken, "changes_since": since}
 
 
 def internal_summary(given: dict, outcomes: list[dict]) -> dict:

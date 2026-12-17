@@ -226,65 +226,7 @@ def test_default_timeout_read_from_config(registry, monkeypatch):
 
 # ── CLI exit paths invoke the linger ─────────────────────────────────────────
 
-def test_finalize_single_query_lingers_before_teardown(monkeypatch):
-    """cli._finalize_single_query must call the registry wait BEFORE the
-    durable flush / cleanup so deliveries land while the parent is alive."""
-    import cli as cli_mod
 
-    order = []
-    from tools.process_registry import process_registry
-
-    monkeypatch.setattr(
-        process_registry,
-        "wait_for_pending_completions",
-        lambda *a, **k: order.append("wait") or {"waited": [], "completed": [], "timed_out": []},
-    )
-    monkeypatch.setattr(
-        cli_mod, "_flush_one_shot_session_store", lambda cli: order.append("flush")
-    )
-    monkeypatch.setattr(
-        cli_mod, "_notify_single_query_session_finalize", lambda cli, **k: order.append("finalize")
-    )
-    monkeypatch.setattr(cli_mod, "_run_cleanup", lambda **k: order.append("cleanup"))
-
-    class _FakeCli:
-        agent = None
-        session_id = "s1"
-
-        def _release_active_session(self):
-            order.append("release")
-
-    cli_mod._finalize_single_query(_FakeCli())
-    assert order[0] == "wait"
-
-def test_finalize_single_query_survives_wait_failure(monkeypatch):
-    """A raising wait must not break the durable flush path."""
-    import cli as cli_mod
-
-    order = []
-    from tools.process_registry import process_registry
-
-    def _boom(*a, **k):
-        raise RuntimeError("wait exploded")
-
-    monkeypatch.setattr(process_registry, "wait_for_pending_completions", _boom)
-    monkeypatch.setattr(
-        cli_mod, "_flush_one_shot_session_store", lambda cli: order.append("flush")
-    )
-    monkeypatch.setattr(
-        cli_mod, "_notify_single_query_session_finalize", lambda cli, **k: order.append("finalize")
-    )
-    monkeypatch.setattr(cli_mod, "_run_cleanup", lambda **k: order.append("cleanup"))
-
-    class _FakeCli:
-        agent = None
-        session_id = "s1"
-
-        def _release_active_session(self):
-            order.append("release")
-
-    cli_mod._finalize_single_query(_FakeCli())
-    assert "flush" in order and "release" in order
 
 # ── real-process E2E ─────────────────────────────────────────────────────────
 

@@ -55,10 +55,6 @@ def test_registered_pattern_masks_token():
     assert "nvapi-" in out and "..." in out
 
 
-
-
-
-
 def test_builtins_unaffected_by_registration():
     register_redaction_patterns([NVAPI_PATTERN], source="test")
     sk = "sk-proj-AbCdEf1234567890GhIjKl"
@@ -115,35 +111,6 @@ def test_reset_restores_baseline():
     # Built-ins still intact after reset.
     sk = "sk-proj-AbCdEf1234567890GhIjKl"
     assert sk not in redact_sensitive_text(sk, force=True)
-
-
-# ── PluginContext wiring ────────────────────────────────────────────────
-
-
-def test_plugin_context_method_registers():
-    import openchia_cli.plugins as plugins_mod
-
-    manager = plugins_mod.PluginManager()
-    manifest = plugins_mod.PluginManifest(name="test-redactor")
-    ctx = plugins_mod.PluginContext(manifest, manager)
-
-    assert ctx.register_redaction_patterns([NVAPI_PATTERN]) == 1
-    out = redact_sensitive_text(f"boom {NVAPI_KEY}", force=True)
-    assert NVAPI_KEY not in out
-
-
-def test_plugin_context_method_never_raises(monkeypatch):
-    import openchia_cli.plugins as plugins_mod
-
-    def _boom(patterns, source=""):
-        raise RuntimeError("registry exploded")
-
-    monkeypatch.setattr("agent.redact.register_redaction_patterns", _boom)
-
-    manager = plugins_mod.PluginManager()
-    manifest = plugins_mod.PluginManifest(name="test-redactor")
-    ctx = plugins_mod.PluginContext(manifest, manager)
-    assert ctx.register_redaction_patterns([NVAPI_PATTERN]) == 0
 
 
 # ── Top-level alternation guard ─────────────────────────────────────────
@@ -209,21 +176,6 @@ def _load_synthetic_plugin(tmp_path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-def test_plugin_register_end_to_end(tmp_path):
-    import openchia_cli.plugins as plugins_mod
-
-    demo = _load_synthetic_plugin(tmp_path)
-    manager = plugins_mod.PluginManager()
-    manifest = plugins_mod.PluginManifest(name="synthetic-redactor")
-    demo.register(plugins_mod.PluginContext(manifest, manager))
-
-    out = redact_sensitive_text(
-        f"NIM request failed: 401 for key {NVAPI_KEY}", force=True,
-    )
-    assert NVAPI_KEY not in out
-    assert "nvapi-" in out  # label survives for debuggability
 
 
 def test_registered_pattern_no_prose_false_positive(tmp_path):

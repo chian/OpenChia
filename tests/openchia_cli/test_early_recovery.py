@@ -19,15 +19,6 @@ from pm import recovery
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("prefix", [[], ["-p", "default"], ["--profile=default"]])
-def test_bootstrap_and_pm_cli_work_without_site_packages(tmp_path, prefix):
-    env = {**os.environ, "HERMES_HOME": str(tmp_path / "home"), "PYTHONPATH": str(REPO_ROOT)}
-    result = subprocess.run(
-        [sys.executable, "-S", "-m", "openchia_cli.main", *prefix, "pm", "repair", "--help"],
-        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
-    )
-    assert result.returncode == 0, result.stderr
-    assert "hermes pm repair" in result.stdout
 
 
 @pytest.mark.parametrize("marker_name", [".update-incomplete", ".lazy-refresh-incomplete"])

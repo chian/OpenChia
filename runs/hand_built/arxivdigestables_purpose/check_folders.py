@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 from gpal.episodic_workflow.episode_support.folder_tests import tests_after_change
-from method_loop.episode_folder import problems
+from episode_runtime.episode_folder import problems
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE / "choose_columns"

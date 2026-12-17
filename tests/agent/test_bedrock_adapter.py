@@ -298,8 +298,6 @@ class TestConvertMessagesToConverse:
         assert tr["toolResult"]["content"][0]["text"] == "file contents here"
 
 
-
-
 # ---------------------------------------------------------------------------
 # Response normalization: Converse → OpenAI
 # ---------------------------------------------------------------------------
@@ -960,12 +958,6 @@ class TestExtractProviderFromArn:
 
 
 # ---------------------------------------------------------------------------
-# Client cache management
-# ---------------------------------------------------------------------------
-
-
-
-# ---------------------------------------------------------------------------
 # Streaming with callbacks
 # ---------------------------------------------------------------------------
 
@@ -1213,7 +1205,6 @@ class TestBedrockContextProbe:
 # ---------------------------------------------------------------------------
 
 
-
 class TestBuildConverseKwargsToolStripping:
     """Test that tools are stripped for non-tool-calling models."""
 
@@ -1262,8 +1253,6 @@ class TestEmptyTextBlockFix:
         blocks = _convert_content_to_converse(None)
         assert blocks[0]["text"] == _EMPTY_TEXT_PLACEHOLDER
         assert blocks[0]["text"].strip()
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -1402,68 +1391,6 @@ class TestStreamingAccessDeniedDetection:
         ) is False
 
 
-class TestAgentBedrockStreamRecovery:
-    """The agent loop streams through ``chat_completion_helpers._bedrock_converse_call``;
-    pin the recovery ladder on that live path:
-    IAM streaming denial → ``_BedrockStream._fall_back_to_converse`` (non-streaming
-    converse, streaming disabled for the session, client kept), stale connection →
-    cached client evicted so the outer retry reconnects."""
-
-    _KW = {"__bedrock_region__": "us-east-1", "modelId": "anthropic.claude-3-sonnet-20240229-v1:0",
-           "messages": [{"role": "user", "content": [{"text": "hi"}]}]}
-
-    def test_streaming_denial_falls_back_to_converse_via_bedrock_stream(self):
-        pytest.importorskip("botocore.exceptions", reason="botocore (with working exceptions module) required")
-        from types import SimpleNamespace
-        from agent.bedrock_adapter import _bedrock_runtime_client_cache, reset_client_cache
-        from agent.chat_completion_helpers import _BedrockStream
-        from botocore.exceptions import ClientError
-
-        reset_client_cache()
-        client = MagicMock()
-        client.converse_stream.side_effect = ClientError(
-            error_response={"Error": {"Code": "AccessDeniedException", "Message": (
-                "User is not authorized to perform: bedrock:InvokeModelWithResponseStream")}},
-            operation_name="ConverseStream",
-        )
-        client.converse.return_value = {
-            "output": {"message": {"role": "assistant", "content": [{"text": "hi"}]}},
-            "stopReason": "end_turn",
-            "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
-        }
-        _bedrock_runtime_client_cache["us-east-1"] = client
-        agent = SimpleNamespace(_disable_streaming=False, _safe_print=MagicMock(), model="m", provider="bedrock")
-        stream = _BedrockStream(agent, dict(self._KW), on_first_delta=None)
-
-        result = stream._open_stream(dict(self._KW))
-
-        client.converse.assert_called_once()
-        assert "__bedrock_region__" not in client.converse.call_args.kwargs
-        assert result.choices[0].message.content == "hi"
-        assert agent._disable_streaming is True
-        assert "InvokeModelWithResponseStream" in agent._safe_print.call_args.args[0]
-        # Not a stale connection — client stays cached.
-        assert _bedrock_runtime_client_cache.get("us-east-1") is client
-
-    def test_stale_connection_evicts_client_on_agent_stream_path(self):
-        pytest.importorskip("botocore.exceptions", reason="botocore (with working exceptions module) required")
-        from agent.bedrock_adapter import _bedrock_runtime_client_cache, reset_client_cache
-        from agent.chat_completion_helpers import _bedrock_converse_call
-        from botocore.exceptions import ConnectionClosedError
-
-        reset_client_cache()
-        dead_client = MagicMock()
-        dead_client.converse_stream.side_effect = ConnectionClosedError(endpoint_url="https://bedrock.example")
-        _bedrock_runtime_client_cache["us-east-1"] = dead_client
-        denied = MagicMock()
-
-        with pytest.raises(ConnectionClosedError):
-            _bedrock_converse_call(dict(self._KW), stream=True, on_stream_denied=denied)
-
-        denied.assert_not_called()
-        assert "us-east-1" not in _bedrock_runtime_client_cache
-
-
 # ---------------------------------------------------------------------------
 # boto3 version check
 # ---------------------------------------------------------------------------
@@ -1499,7 +1426,6 @@ class TestRequireBoto3VersionCheck:
                 _require_boto3()
         assert str(restart) in str(excinfo.value)
         assert pm.install_hint("bedrock") not in str(excinfo.value)
-
 
 
 class TestImageBase64Decoding:

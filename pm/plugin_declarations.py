@@ -5,6 +5,9 @@ from dataclasses import dataclass
 from pathlib import Path
 import tomllib
 
+# Newest plugin manifest contract this installer understands.
+SUPPORTED_MANIFEST_VERSION = 2
+
 
 def native_manifest_file(plugin_dir: Path) -> Path | None:
     for path in (plugin_dir / "plugin.yaml", plugin_dir / "plugin.yml"):
@@ -33,11 +36,6 @@ def read_native_manifest(path: Path) -> dict:
 
 
 def manifest_version_error(manifest: dict, name: str) -> str | None:
-    from openchia_cli.plugins_manifest import SUPPORTED_MANIFEST_VERSION, requires_hermes_error
-
-    reason = requires_hermes_error(manifest)
-    if reason:
-        return f"Plugin '{name}' {reason}"
     version = manifest.get("manifest_version")
     if version is None:
         return None
@@ -118,17 +116,6 @@ def read_python_declaration(plugin_dir: Path) -> PythonDeclaration:
     native = native_manifest_file(plugin_dir)
     files = [native] if native is not None else []
     manifest = read_native_manifest(native) if native is not None else {}
-    if native is None:
-        portable = plugin_dir / "plugin.json"
-        try:
-            portable.lstat()
-        except FileNotFoundError:
-            pass
-        else:
-            from openchia_cli.agent_plugins import read_agent_plugin_manifest
-
-            manifest, _diagnostics = read_agent_plugin_manifest(plugin_dir)
-            files.append(portable)
     project = plugin_dir / "pyproject.toml"
     try:
         text = project.read_text(encoding="utf-8-sig")

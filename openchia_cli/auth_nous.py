@@ -78,18 +78,7 @@ _NOUS_EMPTY_AGENT_KEY_FIELDS: Dict[str, Any] = {
 _NOUS_STALE_PORTAL_HOSTS: FrozenSet[str] = frozenset({"api.nousresearch.com"})
 
 
-def _portal_entitlement_message(capability: str) -> str:
-    """Portal entitlement notice for *capability* (fresh account data), "" when unavailable."""
-    from openchia_cli.nous_account import (
-        format_nous_portal_entitlement_message, get_nous_portal_account_info)
-    account_info = get_nous_portal_account_info(force_fresh=True)
-    return format_nous_portal_entitlement_message(account_info, capability=capability) or ""
-
-
 def _format_nous_entitlement_auth_error(error: AuthError) -> str:
-    with suppress(Exception):
-        if message := _portal_entitlement_message("Nous model access"):
-            return message
     return f"{error} Check credits or billing in Nous Portal, then retry."
 
 
@@ -887,13 +876,10 @@ def _nous_effective_routing(state: Dict[str, Any]) -> tuple[str, str, str, str]:
                 "(host %r or scheme not allowed), using default",
                 portal_url, portal_host)
             portal_url = DEFAULT_NOUS_PORTAL_URL
-    # A guest never falls back to the paid host: the gateway cross-refuses an anonymous JWT there
-    # (400 naming the welcome host), so an absent or disallowed URL heals to the welcome literal.
-    from openchia_cli.anon_auth import is_guest_state
     stored_inference_url = (
         _validate_nous_inference_url_from_network(
             _optional_base_url(state.get("inference_base_url")))
-        or (DEFAULT_NOUS_WELCOME_URL if is_guest_state(state) else DEFAULT_NOUS_INFERENCE_URL))
+        or DEFAULT_NOUS_INFERENCE_URL)
     return (
         portal_url, stored_inference_url, _nous_inference_env_override() or stored_inference_url,
         str(state.get("client_id") or DEFAULT_NOUS_CLIENT_ID))
@@ -1013,17 +999,6 @@ class _NousRuntimeResolve:
 
     def ensure_usable_access_token(self, client: httpx.Client) -> None:
         """Merge from the shared store / refresh until the access token is a usable invoke JWT."""
-        from openchia_cli.anon_auth import is_guest_state, refresh_guest_state
-        if is_guest_state(self.state):
-            # Guest seam: the anon_ credential is the refresh material; re-exchange instead of
-            # redeeming a rotating refresh token. Quarantine never applies to a guest.
-            if self.force_refresh or self.invoke_jwt_status() is not None:
-                refresh_guest_state(self.state, client)
-                self.access_token = self.state["access_token"]
-                self.stored_inference_base_url = self.state.get("inference_base_url") or self.stored_inference_base_url
-                self.inference_base_url = _nous_inference_env_override() or self.stored_inference_base_url
-                self.persist("guest_exchange")
-            return
         if not self.has_access_token():
             with self.shared_lock():
                 if self.merge_shared():
@@ -1048,28 +1023,10 @@ def resolve_nous_runtime_credentials(
     *, timeout_seconds: float = 15.0, insecure: Optional[bool] = None,
     ca_bundle: Optional[str] = None, force_refresh: bool = False,
     stale_access_token: Optional[str] = None) -> Dict[str, Any]:
-    """Resolve Nous inference credentials for runtime use (refreshing under the auth-store lock).
-
-    A guest whose ``anon_`` credential NAS no longer knows (reaped or claimed) is retired and a new
-    identity is set up once, transparently -- the one client rule covering both reap and claim.
-    """
-    from openchia_cli.anon_auth import AnonCredentialDead, clear_dead_guest, ensure_portal_identity
-    try:
-        return _resolve_nous_runtime_credentials(
-            timeout_seconds=timeout_seconds, insecure=insecure, ca_bundle=ca_bundle,
-            force_refresh=force_refresh, stale_access_token=stale_access_token)
-    except AnonCredentialDead as dead_exc:
-        from openchia_cli.auth import get_provider_auth_state
-        from openchia_cli.anon_auth import ANON_ACCOUNT_LOCKED
-        dead = get_provider_auth_state("nous") or {}
-        clear_dead_guest(str(dead_exc.code or "anon_credential_dead"), dead_token=dead.get("anon_token"))
-        # A locked account is retired but never silently replaced: the way forward is a sign-in.
-        if dead_exc.code == ANON_ACCOUNT_LOCKED:
-            raise
-        if ensure_portal_identity(explicit=True, timeout_seconds=timeout_seconds) is None:
-            raise
-        return _resolve_nous_runtime_credentials(
-            timeout_seconds=timeout_seconds, insecure=insecure, ca_bundle=ca_bundle)
+    """Resolve Nous inference credentials for runtime use (refreshing under the auth-store lock)."""
+    return _resolve_nous_runtime_credentials(
+        timeout_seconds=timeout_seconds, insecure=insecure, ca_bundle=ca_bundle,
+        force_refresh=force_refresh, stale_access_token=stale_access_token)
 
 
 def _resolve_nous_runtime_credentials(
@@ -1176,7 +1133,6 @@ def _snapshot_nous_pool_status() -> Dict[str, Any]:
 def _nous_status_from_state(
     state: Dict[str, Any], *, logged_in: bool, source: str) -> Dict[str, Any]:
     """Auth-store-backed Nous status snapshot (shared by the live and refresh-free variants)."""
-    from openchia_cli.anon_auth import is_guest_state
     access_token = state.get("access_token")
     account_tier = state.get("account_tier")
     return {
@@ -1187,9 +1143,7 @@ def _nous_status_from_state(
         "has_refresh_token": bool(state.get("refresh_token")), "access_token": access_token,
         "inference_credential_present": bool(access_token or state.get("agent_key")),
         "credential_source": "auth_store", "source": source,
-        # Free tier: display surfaces render it with the free-tier copy, never as an account login.
-        "account_tier": account_tier if isinstance(account_tier, str) else None,
-        "free_tier": is_guest_state(state)}
+        "account_tier": account_tier if isinstance(account_tier, str) else None}
 
 
 def _compute_nous_auth_status() -> Dict[str, Any]:
@@ -1493,33 +1447,23 @@ def _pick_nous_model_after_login(
     print()
     unavailable_models: list = []
     unavailable_message = ""
-    _policy_narrowed = False
     if model_ids:
         pricing = get_pricing_for_provider("nous")
         # Force fresh account data so recent credit purchases are reflected immediately.
         free_tier = check_nous_free_tier(force_fresh=True)
         # Narrow before the tier split, so a rescued id still has to pass the free/paid predicate.
         _policy_allowed = nous_policy_allowed_ids()
-        if free_tier:
-            with suppress(Exception):
-                unavailable_message = _portal_entitlement_message("paid Nous models")
         # The Portal's free/paidRecommendedModels endpoint is the source of truth for what's
         # available *right now*: newly-launched models show without a CLI release.
         union = (
             union_with_portal_free_recommendations if free_tier
             else union_with_portal_paid_recommendations)
         model_ids, pricing = union(model_ids, pricing, _portal)
-        _before_policy = model_ids
         model_ids = restrict_to_nous_policy(model_ids, _policy_allowed, rescue_empty=True)
-        _policy_narrowed = model_ids != _before_policy
         if free_tier:
             model_ids, unavailable_models = partition_nous_models_by_tier(
                 model_ids, pricing, free_tier=True)
     if model_ids:
-        from openchia_cli.nous_account import nous_policy_notice
-        _policy_notice = nous_policy_notice(removed=_policy_narrowed)
-        if _policy_notice:
-            print(_policy_notice)
         print(
             f"Showing {len(model_ids)} curated models — "
             "use \"Enter custom model name\" for others.")
@@ -1543,11 +1487,8 @@ def _offer_shared_nous_import(timeout_seconds: float) -> Optional[Dict[str, Any]
     auth state when the user accepted and the import succeeded, else None.
     """
     from openchia_cli.auth import _prompt_yes_no, _read_shared_nous_state
-    from openchia_cli.anon_auth import is_guest_state
     shared = _read_shared_nous_state()
-    if not shared or is_guest_state(shared):
-        # A free-tier identity is not an OAuth credential to import; a real sign-in replaces it
-        # (persist_nous_credentials overwrites the singleton and the shared store).
+    if not shared:
         return None
     try:
         shared_path = _nous_shared_store_path()

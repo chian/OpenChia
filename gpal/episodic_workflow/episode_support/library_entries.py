@@ -230,14 +230,16 @@ FOR_DESIGN: tuple[Entry, ...] = (
             'the rule but "nothing_done" on a go that did nothing.'
         ),
         how=(
-            "from gpal.episodic_workflow.episode_support.stop_rules import finite_target\n\n"
+            "# after copying the library's yield_estimators/stop_rules.py into the folder, which puts it in\n"
+            "# support/stop_rules.py with the modules it imports\n"
+            "from .support.stop_rules import finite_target\n\n"
             "RULE = finite_target(target=1.0)\n"
             "FORMULA, SETTINGS, fit, should_stop = RULE.FORMULA, RULE.SETTINGS, RULE.fit, RULE.should_stop"
         ),
         example={
-            "finite_target": {"target": 1.0, "continuation_cost": 0.01, "uncertainty_alpha": 0.05},
-            "bounded_quality": {"most": 1.0, "continuation_cost": 0.005, "uncertainty_alpha": 0.05},
-            "open_search": {"initial_expectation": 1.0, "score_resolution": 0.035},
+            "finite_target": {"target": 1.0, "continuation_cost": 0.01, "uncertainty_alpha": 0.05, "time_limit_seconds": None},
+            "bounded_quality": {"most": 1.0, "continuation_cost": 0.005, "uncertainty_alpha": 0.05, "time_limit_seconds": None},
+            "open_search": {"initial_expectation": 1.0, "score_resolution": 0.035, "time_limit_seconds": None},
         },
         when=_writing_a_stop_rule,
         grader=None,

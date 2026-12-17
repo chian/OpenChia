@@ -5,8 +5,8 @@ from pathlib import Path
 
 from gpal.episodic_workflow.episode_support.functions_repeat import FILES, functions_repeat
 from gpal.episodic_workflow.episode_support.pieces_read import CREDIT_FILE, REPORT_FILE, SUMMARY_FILE
-from method_loop.episode_folder import loaded
-from method_loop.episode_folder_messages import report_problems
+from episode_runtime.episode_folder import loaded
+from episode_runtime.episode_folder_messages import report_problems
 
 READER_FILE = "messages/read_from_parent.py"
 ESTIMATOR_FILE = "yield_estimator.py"

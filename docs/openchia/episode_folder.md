@@ -1,5 +1,11 @@
 # Episode folders
 
+> This is the canonical folder contract. Beside it in `docs/openchia/`: what crosses an Episode's edge
+> ([`episode_communication.md`](episode_communication.md)) with its sources (`episode_message_*`, `message_edit_cases_*`),
+> the library's open-search estimator ([`accumulation_yield.md`](accumulation_yield.md)), the `openchia` interface
+> ([`openchia_interface.md`](openchia_interface.md)), and the plan of the move to GPAL ([`openchia_on_gpal.md`](openchia_on_gpal.md)).
+> The old Duet, EpisodeBuilder and campaign Refiner are gone ([ADR 0012](../adr/0012-openchia-follows-the-gpal-scheme.md)).
+
 An Episode is a bounded attempt to settle one question when nobody knows in
 advance how to settle it. It has to try something, look at what came back, and
 adjust. If nothing needs repeating and adjusting, the work is a procedure, not
@@ -21,8 +27,8 @@ stop it. An Episode is not that, and nothing of that picture is in the code.
 
 An Episode is one question with its own measure of progress and its own stop.
 Nobody supervises it: its credit and its yield estimator do. It is designed, not
-trusted or distrusted. What it can do is what its own files bind from the
-library, and what it knows is its goal and what its parent's message tells it.
+trusted or distrusted. What it can do is what its own files bind from its
+own copies of the library's tools, and what it knows is its goal and what its parent's message tells it.
 That is all the control there is.
 
 The parts of an Episode:
@@ -47,8 +53,9 @@ The parts of an Episode:
   not be settled and what was missing. To itself, only what its next choice
   needs.
 
-Every Episode owns its parts and can be tuned on its own. Episodes share only
-reusable library tools, each bound by name. An Episode is found by its folder,
+Every Episode owns its parts and can be tuned on its own. Episodes share no
+code: each holds its own copy of the library tools it uses, in its own support,
+each bound by name. An Episode is found by its folder,
 and its children are folders. The same shape holds at every depth.
 
 ## One message in, one report out
@@ -57,6 +64,13 @@ A child is sent one message when it is commissioned. It works until its own stop
 rule ends it, and then it sends one report, once, at its end. It can never ask
 its parent anything: there is no channel for a question. After the report that
 instance is dead.
+
+The one exception is a human in a parent's seat (the `openchia` interface,
+[`openchia_interface.md`](openchia_interface.md)): their further words to a run
+that is going on are recorded in its record by
+`episode_runtime.folder_runner.send_to_run`. A run does not take them yet; when it
+does, they reach the Episode at its next go through its own `read_from_parent`.
+No Episode sends a running child a further message.
 
 A report may say what could not be settled and what was missing. That is a
 statement in a finished report, not a question. The parent responds only by what
@@ -91,14 +105,14 @@ one of four words (`episode_support/outcome_words.py`): under `found`, the found
 thing itself, or `nothing_there` when the piece was looked at and holds nothing
 for what was asked; under `not_settled`, `not_looked` when it is known of and
 was not looked at, or `could_not_look` when the step that would have looked
-failed, the word first and then what the failure said. The four are kept apart
+failed, the word first and then what the failure said. Every way tried that could not be done goes under `needs` too, with what its failure said as the why, even when every asked piece is found: a failure is what the parent chooses its next step by. The four are kept apart
 because each calls for a different next choice by whoever reads them.
 
 ## The folder
 
 Every Episode, whether fixed in advance or written during a run, is a folder
 holding these files. The list of files and the names each must define is
-`PARTS` in `method_loop/episode_folder.py`, and nowhere else.
+`PARTS` in `episode_runtime/episode_folder.py`, and nowhere else.
 
 | File | Defines | What it supplies |
 |---|---|---|
@@ -111,7 +125,7 @@ holding these files. The list of files and the names each must define is
 | `messages/final_to_parent.py` | `OFFERS: dict`, `def final_to_parent(summary, asked) -> report` | The pieces it can report (piece to meaning), and the report it builds for the pieces asked. |
 | `messages/msg_to_child.py` | `def msg_to_child(child, summary, request) -> message` | Only when the Episode has or builds children. It makes the message sent down to a child, named by `child`. |
 | `messages/read_from_child.py` | `def read_from_child(child, report, summary, goes) -> dict` | Only when the Episode has or builds children. It decides what to take from a child's report. `goes` is what `children.goes(name)` gives (see below), for code that traces a number back to a command that printed it. |
-| `episode.py` | `TOOLS: dict` | Binds, by name, the library tools this Episode's task uses (name to function). |
+| `episode.py` | `TOOLS: dict` | Binds, by name, the tools this Episode's task uses (name to function): its own copies of library functions, in `support/` of its folder. |
 
 A folder's own files may import each other relatively (`from .credit import
 credit`). They import nothing of another Episode. A file that is not in `PARTS`
@@ -137,15 +151,17 @@ returned `fitted: True`, and its `True` is the only thing that ends an Episode.
 
 An estimator fits a formula to how credit has been coming in. It never counts
 goes. The library holds one for each kind of job:
-`numeric_control_library/completion.py` for a job with a finite target, and
-`numeric_control_library/accumulation.py` for an open search. A built Episode
+`completion.py` for a job with a finite target, and `accumulation.py` for an
+open search (GPAL's own copies in its support folder, the library's in
+`function_library/yield_estimators/`). A built Episode
 need not write its own: `stop_rules.py` (under Tools) gives three ready rules
-made of them, and its `yield_estimator.py` is then the few lines that bind one.
+made of them; the Episode copies it into its own support with the modules it
+imports, and its `yield_estimator.py` is then the few lines that bind one from
+that copy.
 
-A go on which nothing could happen is no observation, never a zero. The
-estimator leaves it out of the fit: it does not count among the goes, and the
-fit is what it would be without it. Every other go is registered with the credit
-it added, so an Episode whose own work has stopped paying is shown that, and for
+A go that brings nothing is a zero, however it came to nothing: an answer that
+could not be used, a request refused, a run that could not start. Every go is
+registered with the credit it added, so an Episode whose own work has stopped paying is shown that, and for
 how long. GPAL's two Episodes do this, and so do the ready stop rules. The
 designing Episode observes its writes, patches, checks, reads, searches,
 lookups, tries and replays, each at the real time it ended; a
@@ -188,6 +204,23 @@ The go's recorded outcome is the returned dict without `"commission"`, plus
 
 in the order of the commission.
 
+A commission entry may also bound its run: `"seconds"`, a number above 0,
+the time given to it, `"goes"`, a whole number from 1, the goes given to it,
+or both. It is the only way a run is ended from outside the Episode, and only
+the designing Episode's try uses it, as a failsafe it sets itself (below). The
+runner ends such a run between its goes once either bound is reached (a go in
+progress finishes, and the first go is always made), unless its own stop rule
+ends it first. Its `final_to_parent` is still called on its summary as it
+stands; its `report` event says `"ended_by": "time_given"` or
+`"goes_given"`, with what was given and what was taken (`seconds_given` and
+`seconds_taken`, `goes_given` and `goes_taken`, for each bound it carried);
+and its entry under `"commissioned"` says the same `"ended_by"`. Nothing gives
+a run a bound its commission does not carry: a commission with neither runs
+the child until its own stop rule ends it, and how long that is is set by that
+rule's parameters, its `SETTINGS`, which the folder's
+`yield_estimator_settings.json` may replace. A resumed run counts the seconds
+and the goes the record holds for it as already taken.
+
 **What `children` is.** `children` is information only:
 
 - `children.names()` lists the child Episodes there are: the folders inside the
@@ -213,10 +246,14 @@ in the order of the commission.
   only when looking that name up (the module in `sys.modules`, then the qualified
   name inside it) gives back the very same object as the bound function (after
   taking a `functools.partial`'s `func`); otherwise `None`
-  (`method_loop.episode_folder_run.library_name`, by which the folder checks
-  below tell where a tool comes from too). A function written in
+  (`episode_runtime.episode_folder_run.library_name`). A function written in
   the folder is the folder's own whatever name it is given, by `functools.wraps`
-  or by setting `__module__` and `__qualname__`.
+  or by setting `__module__` and `__qualname__`, so a built Episode's own copy of
+  a library function, in `support/` of its folder, is recorded with `None`.
+  GPAL's checks and readings know a tool by its key, its module's last name and
+  its own name (`terminal_command.run_command`), wherever the copy stands
+  (`episode_support/library_copies.py`); the scripted goes record a copy in
+  support as `support.<module>.<name>`.
 
 It has no way to run, start, wait for, stop or reach a child.
 
@@ -270,12 +307,11 @@ unchanged. It records, as events, every message, go, tool call (once when it is
 made and once when it returns, so an interrupted go shows what it had already
 done), commission, child failure, credit, fit, stop decision and report.
 
-The code that finds, loads and runs a folder lives in `method_loop` and
-`episode_runtime`. It adds modules beside OpenChia's method loop and runs on it: each go is a `Leaf`
+The code that finds, loads and runs a folder lives in `episode_runtime`, the runner package, apart from the method loop (`method_loop`), and runs on it: each go is a `Leaf`
 of an ordinary method-loop `Episode`, and the Episode folder's own `fit` and
 `should_stop` are its controller.
 
-### Loading: `method_loop/episode_folder.py`
+### Loading: `episode_runtime/episode_folder.py`
 
 - `PARTS` is the list of files and the names each defines.
 - `problems(path)` returns plain sentences, each naming the file and what is
@@ -285,9 +321,7 @@ of an ordinary method-loop `Episode`, and the Episode folder's own `fit` and
   `TOOLS` is not a dict of name to function, the sentence names each entry that
   is not a function and what it is; for a module it says so and that the function
   is imported from inside it, for example: TOOLS["run_command"] is the module
-  gpal.episodic_workflow.episode_support.terminal_command, not a function;
-  import the function from it: from
-  gpal.episodic_workflow.episode_support.terminal_command import run_command.
+  terminal_command, not a function; import the function from it.
   `problems` releases what it loaded.
 - `release(folder)` removes that load's private modules, so a long run does not
   pile them up. `loaded(path)` is a context manager that yields a loaded folder
@@ -305,7 +339,7 @@ of an ordinary method-loop `Episode`, and the Episode folder's own `fit` and
   during a run needs them too: a go that commissions a child without them fails
   as that Episode's own doing.
 
-### Messages: `method_loop/episode_folder_messages.py`
+### Messages: `episode_runtime/episode_folder_messages.py`
 
 `message_problems(folder, message)` checks a message against the receiver's
 `REQUIRED` and, for `asked`, its `OFFERS`. A piece `ACCEPTS` does not name is
@@ -325,7 +359,7 @@ list of sentences; an empty list means the message or report is well formed.
 `MessageRefused` and `ReportRefused` are what a run raises for a message or
 report that is not.
 
-### Running: `method_loop/episode_folder_run.py`
+### Running: `episode_runtime/episode_folder_run.py`
 
     result = await run_episode(folder, message, *, supplies, work_dir,
                                on_event=None, recorded=())
@@ -373,14 +407,43 @@ a narrower set than its parent or a wider one, and what it can do is what its ow
 
 ## Tools
 
-Tools are library functions that an Episode binds in `TOOLS`. A go calls every
+Tools are library functions that an Episode binds in `TOOLS`: a built Episode
+binds its own copies of them, an example Episode of the library the library's
+own, and GPAL's own Episodes GPAL's support. A go calls every
 tool the same way, `await tools["name"](...)`, whether the function bound under
 that name is a plain one or an async one. They return JSON values (most a dict)
 and reach the run's supplies through `supplied(name)`.
 
-The tools below are GPAL's reusable ones. They live in GPAL's support folder,
-`gpal/episodic_workflow/episode_support/`, one file each; code that only one
-Episode uses stays in that Episode's own folder.
+The tools below are GPAL's reusable ones. GPAL's own copies live in its support
+folder, `gpal/episodic_workflow/episode_support/`, one file each, private to
+GPAL; code that only one Episode uses stays in that Episode's own folder. The
+library, `function_library/` at the root of the repository, holds a standalone
+copy of each shared function and the example Episodes, kept by type
+(`episodes/`, `yield_estimators/`, `credit_assignors/`, `commands/`,
+`file_tools/`, `model_asking/`, `printed_numbers/`, `statistical_tests/`,
+`judging/`, `outcome_words/`, `clock/`, `reports/`, `versions/`,
+`web_reading/`), for lookup reference and inspiration; it imports nothing from
+`gpal/`. The library also holds functions GPAL's own Episodes do not bind and
+its support has no copy of: the column-volume credit
+(`credit_assignors/column_volume.py`), the paired-incidence,
+preferential-discovery and value-of-computation estimators
+(`yield_estimators/`), and one web search or page read
+(`web_reading/web_reading.py`).
+
+GPAL's support is private to GPAL and is no part of the library or of the
+lookup. When the designing Episode builds an Episode it copies what it needs
+from the library (its `copy` step, `library_copies.copy_from_library`): a
+shared function's module goes into that Episode's own support,
+`support/<module>.py` in its folder, an example Episode's file becomes the same
+file of the folder, and a credit function kept by type becomes `credit.py`.
+Every library module a copied file imports is copied into the support with it,
+and each import of the library is written as one of that support
+(`from .support.terminal_command import run_command` in `episode.py`,
+`from ..support.outcome_words import FOUND` in a file of `messages/`,
+`from .terminal_command import acting_in` inside the support), so the built
+Episode imports nothing of the library or of GPAL and loads on its own as the
+runner loads a folder, privately. A file the folder already holds is kept as it
+is, since its copy may have been changed on purpose.
 
 **The single command: `terminal_command.py`.** `run_command(command)` runs one
 exact command in the working folder and returns `{"command", "exit_code", "output"}`.
@@ -689,9 +752,11 @@ reads the text of the folder's `yield_estimator.py` (`DESIGN_FACTS`):
 one of its own, and the designing Episode shows it with the stop rule's part.
 
 **The ready stop rules: `stop_rules.py`.** A built Episode binds one in its
-`yield_estimator.py` instead of writing its own, and its whole file is then
+`yield_estimator.py` instead of writing its own, from its own copy of the
+library's `yield_estimators/stop_rules.py` in its support, and its whole file
+is then
 
-    from gpal.episodic_workflow.episode_support.stop_rules import finite_target
+    from .support.stop_rules import finite_target
 
     RULE = finite_target(target=1.0)
     FORMULA, SETTINGS, fit, should_stop = RULE.FORMULA, RULE.SETTINGS, RULE.fit, RULE.should_stop
@@ -715,7 +780,7 @@ below `score_resolution`; both numbers are in the credit's own units.
 
 Each reads the record alone: the credits and each entry's `"seconds"`, which
 the runner puts there, so a task writes nothing for its rule but
-`"nothing_done"` on a go that did nothing, which is left out of everything. A
+`"nothing_done"` on a go that did nothing, which counts as a go that added nothing. A
 go counts for the real time it took, in typical goes (the median seconds of the
 observed goes), so a long go that adds nothing weighs as the typical goes its
 time would have held; a go whose seconds are not known takes the mean of those
@@ -798,7 +863,49 @@ triggers each:
   `report_tells_looked_from_not_looked`,
   `report_is_the_same_whatever_surrounds_a_finding` (made only once the first
   pair is met) and `report_does_not_grow_with_goes` (made only once the third
-  is met). A pair not met says which file lost the difference.
+  is met). A pair not met says which file lost the difference. `report_carries_what_could_not_be_done` (the goes' files and final_to_parent, `failures_reported`: one scripted run with one way failing, made with `scripted_goes(..., one_way_failing=True)`: the first command, file step or child run comes back failed, printing `WAY_FAILURE_LINE` (a command with exit code 1), and so does that same step whenever it is taken again, while every other step comes back holding the planted findings, so the asked pieces can be found by other means; the report must hold the failure's words under found, not_settled or needs; when it does not, it says which file lost them, task, summary or report, and what was dropped).
+  Seven more, each a fault seen in real benchmark runs of hand-built designs,
+  each made on scripted runs of its own and saying, when not met, the file at
+  fault with what it saw. `scripted_goes` makes those runs with stand-ins
+  made for them: `no_hand_in` (every write or patch of a file, and every
+  command naming a file RESULT names, comes back failed with
+  `HAND_IN_FAILURE_LINE`), `last_go_only` and `then_planted` (where on the
+  goes the planted lines come back), `failing_quietly` (the first command,
+  and the same command again, exits 0 printing `QUIET_FAILURE_LINE`),
+  `records` (every command prints JSON objects run together on one line) and
+  `refusing` (every ask raises the `Rejection` beside the bound `ask_model`
+  with `REFUSED_ANSWER_LINE`, or its `RequestRefused` with
+  `REFUSED_ASK_LINE`). From `results_kept.py`:
+  `credit_pays_for_the_result_not_the_evidence` (goal.py, the goes' files and
+  credit.py; made when a scripted go writes a file or RESULT names one: of two
+  runs with nothing handed in, the one whose tools returned the planted
+  findings and a planted measurement earns no more credit after its last go
+  than the one that found nothing); `report_holds_what_the_last_go_returned`
+  (the goes' files and final_to_parent; made when the last go takes a step
+  that returns something: the planted findings come back only on the last
+  go, which no go after it reads, and the report holds them in an asked
+  piece); `report_carries_the_best_not_the_latest` (those and credit.py; two
+  planted results, each returned alone in a run of its own, are told better
+  and worse by the folder's own credit, and the test is made only when it
+  tells them apart: the report of a run that returns the better on the goes
+  of the first half and the worse later holds the better); and
+  `findings_held_are_reported_found` (goal.py, the goes' files and
+  final_to_parent: in the run of the first with evidence and nothing handed
+  in, each finding the last summary holds stands under found in the report
+  and not under not_settled). From `failures_said.py`:
+  `printed_output_is_read_whole` (the goes' files and final_to_parent; the
+  mean of two parts: an error printed with exit code 0 stands in the
+  report's needs and the report says could_not_look; and, where the folder
+  reads one JSON object a command printed as a record, its words standing in
+  an outcome or the last summary outside JSON text, each of three printed run
+  together is read so too); `refusal_reaches_the_next_ask_and_needs` (the
+  same files: in a run with every answer refused as unusable and one with
+  every ask refused by the service, the refusal's words stand in the next ask
+  shown to the model and in the report's needs, the share of those four
+  places reached); and `go_returns_when_the_model_refuses` (the goes' files:
+  in those two runs no go raises, since a go that raises ends a real run with
+  no report). A test with nothing to try in the folder waits and says for
+  what. Each weighs 2 in the scripted level but the last, which weighs 3.
 - criteria, a share beside the levels rather than one of them:
   `criteria_said_in_the_files` (any file: the criteria the request hands over,
   carried where they should be in the folder's text),
@@ -819,7 +926,7 @@ A Python file that is no part triggers every test, since any part may import
 it. A test that fails says, beside its sentence, a few lines of what it saw
 (`seen_lines`, under `"seen"` by file): the thing it planted or handed in, where
 that stood after the go that returned it, the same place in the last summary
-and the piece of the report where it should have been, each value cut short.
+and the piece of the report where it should have been, each value shown whole.
 They are made after the verdict, from the same readings, and change no share.
 The designing Episode makes them all by itself (see its section).
 
@@ -858,15 +965,20 @@ stand-ins do.
 
 - `folder_loads(path)` loads the folder as a run would. If it fails, `reason`
   holds the loader's sentences.
-- `binds_library_tools(path)` passes when every function in `TOOLS` is the very
-  object a module of GPAL's support library holds under its name (not a function
-  written in the folder and given the library's name, and not one from outside
-  the library, such as `os.getpid`) and every tool the task names as
-  `tools["name"]` is bound. `seen` holds where each tool comes from, the names
-  used but not bound, and `reach_a_model`, the bound names that are
-  `ask_model`. `reason` says that a function written in the folder does not act
-  through the run's terminal and nothing it returns is a command of the run, so
-  no number from it can become a row.
+- `binds_library_tools(path)` passes when every function in `TOOLS` is bound
+  from where the folder's tools come from and every tool the task names as
+  `tools["name"]` is bound. A built Episode binds its own copies: each function
+  is written in `support/<module>.py` of its folder and the library holds a
+  function of that name in its module of that name. An example Episode in
+  `function_library/` binds the library's own functions, and GPAL's own
+  Episodes bind GPAL's support (`library_copies.place_of`). A built Episode
+  that binds GPAL's private support, the library itself, a function written
+  elsewhere in the folder (whatever name or wrapper it is given) or one from
+  outside, such as `os.getpid`, does not pass, and `reason` names, for each
+  such tool, the library file to copy into its support and the line that binds
+  the copy. `seen` holds where each tool comes from, the names used but not
+  bound, and `reach_a_model`, the bound names that are `ask_model`, wherever
+  their copy stands.
 - `a_go_can_adjust(path, message=None, outcomes=())` sees whether a go actually
   reaches a model. Given the made-up `message` and `outcomes` that
   `a_go_can_be_made` takes, it makes the same two dry goes and passes only when
@@ -895,11 +1007,14 @@ stand-ins do.
   writes nothing). `ask_model`'s takes the real one's five arguments, so a call that gives
   no `form` does not fit; nor does one whose `form` is not a dict, or other
   mapping, that JSON can carry, and `reason` then says what a form is, with an
-  example. Only the support library's pure functions, the printed-number
-  functions and the statistical tests, are called for real. Any other bound
-  function is not called and gives back `{}`: one written in the folder, one
-  from outside the library, and any other of the library's (the clock, the
-  graders, the checks). Its call's record says so under `"not_called"`, with
+  example. A tool is known as the library function it is wherever its copy
+  stands (the folder's own support, the library, GPAL's support), and
+  `ask_model`'s stand-in raises the `Rejection` beside the bound `ask_model`, so
+  a task catches it as its own copy's. Only the library's functions that change
+  nothing, the printed-number functions, the statistical tests and the clock,
+  are called for real. Any other bound function is not called and gives back
+  `{}`: one written elsewhere in the folder, one from outside the library, and
+  any other of the library's (the graders, the checks). Its call's record says so under `"not_called"`, with
   `"written_in"`, the folder's file, for one of the folder's own, and `reason`
   names them.
   Each command a go hands the stand-in of `run_command` is read and not run. It
@@ -1115,7 +1230,8 @@ Episode is built around, and two questions about a grader of the folder's own
 when it holds one. Of `messages`, code answers whether `read_from_parent`'s
 `ACCEPTS` or `REQUIRED` names, as a piece under `"given"`, one of the parts
 every message carries as its own. Of `yield_estimator`, code answers whether
-the stop rule is one the library gives, bound from `stop_rules`, and not one
+the stop rule is one the library gives, bound from the Episode's own copy of
+`stop_rules` (or, in GPAL and the library's examples, from theirs), and not one
 written in the folder (a principle); for a folder that binds one, it answers the
 questions about its formula, its settings and what its fit reads from the rule
 it binds. Of `always_holds`, the question about a step
@@ -1284,8 +1400,19 @@ choices come in no fixed order, and each can be made at any go:
   own parts goes under `"given"` (one whose name `"given"` already holds with
   `_outside_given` after its name), and a piece under a name code also fills is
   kept beside code's with `_as_written` when the two differ.
+- `connect`: `{"episode", "measures"}`. From then on every traced task score
+  the built Episode named brings for those measures counts in the root's
+  credit, with no step of the root's, those its runs already brought included.
+  A built Episode may not be fully designed yet (its runs fail, or what it
+  prints does not measure the measure), so whether to trust it is the root's
+  judgment: code admits an Episode the root built and measures of the root's
+  not held by the judge, and refuses anything else with what would be
+  admitted. It may be made again for more measures. A revision is a new
+  Episode under a new name and is connected on its own.
 - `carry_out`: run one exact command itself with `run_command`, naming the truth
-  it asks and what it spends of a limit of uses, when it does.
+  it asks and what it spends of a limit of uses, when it does, and in
+  `"measures"` those of the root's measures (not held by the judge) the command
+  measures, whose task scores register by themselves (below).
 - `enter`: name measurements that one carried-out command printed (below).
 
 No choice ends the root; only its stop rule does.
@@ -1302,11 +1429,14 @@ every entry quoted from the statement: an entry of the subject is the
 statement's own words, and every other entry holds them in
 `"quoted_from_task"`:
 
-- measures: the quantities the work is judged on, each with `"better"`,
+- measures: what the work will be judged on, each with `"better"`,
   `"without_work"`, `"target"` (the best result the task could ask for: the
-  threshold the statement states when it states one, otherwise the best value
-  possible, not what the root expects to reach), `"change_that_matters"` and
-  `"weight"`;
+  best value possible, or a threshold the statement sets, not what the root
+  expects to reach), `"change_that_matters"` and `"weight"`. Where the statement
+  says how the work is judged, the measure quotes that; where it does not, the
+  root works it out from what the statement asks for (who will judge the work,
+  against what, and what they would count), and the words it reads that from
+  are the quote;
 - subject: runs of the statement's words that name the particular thing the
   result concerns (a study, a dataset, a file, a model, an experiment);
 - conditions: each condition the statement puts on what counts, `{"name",
@@ -1371,54 +1501,82 @@ as they are. An `enter` whose entry names a measure held by the judge is refused
 saying why; a number a built Episode reports for one is listed as written, with
 why, and a built Episode is not told the root counts one (`msg_to_child`).
 
-Its rows are made by code outside the root's choice. At the end of every go,
-whatever was chosen (a go that did nothing too), `task.judged` reads the judge's
-file through `read_file`, in parts to its end, so it works whatever the run's
-terminal is; when it holds content whose hash is not the one last asked about,
-the library's stand-in judge reads it (`episode_support/judging.py`,
-`judge_file`), each ask through the root's own `ask_model` binding, so recorded
-and answered from the record when a go is made again. Its asks are made by code
-with roles and instructions of their own, shown nothing of the root's reasoning:
-once a run, one ask shown only the statement and the judge for three different
-complete answers in the file's form, written without the run's evidence (as the
-`read_requirements` reader, one reply holds three, since the same model asked
-again is no second look), kept for the run; one ask that lists the separate
-statements the file makes (at most `SETTINGS["most_pieces"]`, the sheet saying
-when more were listed); for each statement, several to an ask, yes or no, does an
-answer written blind say the same; and yes or no, with the exact words of a
-passage, is it supported by what a command of the run printed. Each statement is
-shown the few printed passages that share most words with it: every line of the
-whole output of each command the root carried out, this go's among them, and each
-line a built Episode's report shows under a `"shown_by"` its command printed,
-leaving out a passage that stands whole in a text the run typed or in any content
-the file has had (the file read back is no evidence for itself). Code admits a yes
-only where the quoted words stand in the passage named and in no text the run
-typed: `judging.typed_in`, the one reading of "typed by the Episode, not printed",
-which `task_admit` reads a requirement's `"seen_in"` by too. The sheet holds how
-many statements, how many backed (the low end, as a share), how many backed or
-said blind (the high end), the value between them, how each count was made, what
-it assumes (the blind answers come from one model, so the high end is a ceiling;
-a backed statement is true of what was printed but need not be one the judge
-counts), what is missing (a cap, lines longer than the file tool reads), and the
-statements that failed each question. The reading stands in the go's outcome under
-`"judged"`, with a calculated row on each measure held by the judge, graded by
-the stand-in judge, whose certainty is read from the range between the two ends by
-the rule the statistical tests read a range by (`certainty_of_judging`: 1 less
-the range as a share of the scale, never below one measurement's). Only the rows
-of the latest reading made stand among the rows, so the measure is of the file as
-it is now and can fall when the file gets worse. An ask that fails or answers what
-cannot be used leaves the reading unmade with why, the go as it was, and the same
-content is not asked about again; the root is shown so, and it is read again when
-the file next changes. What an Episode a go commissions writes is read at the end
-of the next go, since the commission runs after the go's own code returns. The
-root is shown, on the sheet of a measure held by the judge, under `"judged"`: the
-go of the latest reading, its low and high ends, how many statements, the first
-few neither backed nor said blind, what is missing, and why the latest content could not
-be judged when it could not. A measure held by the judge reaches the stop rule as
-any other, through its rows: the yield estimator is unchanged. The root's words
-say the judge's line and give one invented example (`task_words.JUDGE_EXAMPLE`):
-a statement that states only the form of a file of bird species by pond, the
-judge read from it, and a measure held by the judge beside a measure of the form.
+Its rows are made by code outside the root's choice, and what they measure is
+decided by a model standing in for the judge, never by code. At the end of every
+go, whatever was chosen (a go that did nothing too), `task.judged` reads the
+judge's file through `read_text`, whole, so it works whatever the run's terminal
+is; when it holds content whose hash is not the one last asked about, the
+library's stand-in judge reads it (`episode_support/judging.py`, `judge_file`),
+each ask through the root's own `ask_model` binding, so recorded and answered from
+the record when a go is made again. Its asks are made by code with roles and
+instructions of their own, shown nothing of the root's reasoning. Once a run,
+when a measure held by the judge first has a file to read, one ask
+(`stand_in_judge.questions`), shown only the statement and the judge the root
+named, acts as that judge and writes down what it would check in the handed-in
+file: as many versions as judges of that kind differ in what they check, each as
+a different judge of that kind would write it, each a list of yes-or-no questions
+answerable from the file alone and each worth the same (as the `read_requirements`
+reader, one reply holds all of them, since the same model asked again is no second
+look). How many is the stand-in's judgment, not a number of code's; the certainty,
+read from how far the versions' scores differ, keeps it honest. The reply's form
+and its check allow any number of versions and of questions, so nothing of the reply
+is cut. The versions are kept for the whole run and never made again, so readings
+of different contents are made by the same questions. Each reading has every
+question answered yes or no of the content (`stand_in_judge.answers`, each ask shown
+the file whole and the questions), read in windows: the first ask takes every
+question, and an ask whose reply cannot be used or that the service refuses is made
+again over each half of its window, so the window follows what one ask can take;
+the sheet's `"answer_asks"` says how many asks it took. The file is read whole
+(`read_text` cuts nothing). When even one question cannot be asked of the whole
+file, it is read in windows, in order, and each of three things that go wrong at
+a seam is met. A window ends only at a natural boundary (a blank line, a line end,
+a sentence end, an item separator, a space; the coarsest one near the middle), so
+no row, cell or sentence is cut. The unit before the seam is given again at the
+start of the next window, when it is shorter than what is new there, so what a
+seam touches stands whole in one window; that repeated part is shown apart, as
+read already, so it is not counted twice. And each window's ask answers every
+question still open for the whole file in one of four ways: settled yes or
+settled no (true or false whatever the parts to come hold), resting on words of
+the window that code finds there (a settled answer whose words are not found is
+taken as an answer so far), or so far yes or no, with a note carried to the next
+window. A settled question is final and not asked again; one answered only so
+far takes its last answer. A window still too long is split again. The sheet
+says how many windows were read (`"file_windows"`) and, for each question, the
+window that settled it and its words, or that it was answered so far to the end
+(`"how"`). A version's score
+is its share of yes; the value is the mean of the versions' scores, and its range
+is the one that mean is expected to lie in, from how far those scores differ, by
+the rule of `statistical_tests.scores_over_splits`. The sheet says how each
+number was made and what it assumes (the versions come from one model, so they
+agree with each other more than with the real judge and the value runs high; a
+question the stand-in judge wrote may not be one the real judge asks; every
+question counts the same; a yes is the model's reading, checked against no
+source), what is missing (fewer versions than asked, a version cut, a file longer
+than the file tool reads), every answer, and the questions answered no, those
+that most versions ask in the same words (case and punctuation aside) first. The reading stands in the go's outcome under `"judged"`,
+with a calculated row on each measure held by the judge, graded by the stand-in
+judge, whose certainty is read from that range by the rule the statistical tests
+read a range by (`certainty_of_judging`: 1 less the range as a share of the
+scale, never below one measurement's). Only the rows of the latest reading made
+stand among the rows, so the measure is of the file as it is now and can fall
+when the file gets worse. An ask that fails or answers what cannot be used
+leaves the reading unmade with why, the go as it was, and the same content is not
+asked about again; the root is shown so, and it is read again when the file next
+changes (with the versions made then, when they were not made before). What an
+Episode a go commissions writes is read at the end of the next go, since the
+commission runs after the go's own code returns. The root is shown, on the sheet
+of a measure held by the judge, under `"judged"`: the go of the latest reading,
+its value, the lowest and highest score of a version, every question answered
+no with how many versions ask it, those most versions ask first, and why the latest
+content could not be judged when it could not; nothing else of the versions. A
+measure held by the judge reaches the stop rule as any other, through its rows:
+the yield estimator is unchanged. The root's first step holds its examples as
+data (`task_words.NAMING_EXAMPLES`), which code checks as it checks a naming: one
+statement that says how the work is judged, its measure quoting that, and one
+invented statement that asks for bird species by pond and says nothing of how
+they are judged, from which the root works out the judge, a measure of the form,
+and a measure of content held by that judge, both quoting the words that ask for
+what they measure.
 
 **What it susses out of its situation.** What the root establishes about what
 the task provides becomes items of its situation, beside its measures for the
@@ -1534,7 +1692,36 @@ part of, is counted once. Any other is listed as written with what would count.
 It is simulated when the row says `"way": "simulated"`, calculated otherwise; a
 child never asks a truth. Beside the rows, what the root takes holds what the
 report found, could not settle and needs, as it came: the runner has already
-checked that every asked piece stands in found or in not_settled. Or a task score comes from an `enter`. Each entry names a measure, a
+checked that every asked piece stands in found or in not_settled.
+
+Credit is not a step the root has to remember: task scores register by
+themselves, and the root chooses only whom it trusts. A built Episode's rows
+count only for the measures the root connected it to (`connect`, at any go of
+the run, so connecting counts the rows its earlier runs brought too; every
+later run's count with no further step). Until then `internal_summary` keeps
+them apart, under `"not_connected"`, and they move no credit. The view shows,
+under `"episodes"`, the measures each built Episode is connected to and, for
+each other measure it brought rows for, each score it would register with its
+run, and how each of its runs ended (its own stop, or failed with the words
+why), worked out by code, for the root to judge whether to
+connect it. When a connected Episode's run fails, or its report holds no traced
+score for a connected measure, it registers nothing for that measure, and its
+`"last_run"` says so and why under `"registered_nothing"`.
+
+The root's own commands register by themselves too. A `carry_out` that names
+`"measures"` registers, on its own go, for each measure named, the number of the
+last line the command printed that holds a JSON object `{"measure": <its
+name>, "value": <a number>}` (other keys ignored), as one measurement, through
+`task.entered`, the very check an enter's entry goes through: the number worked
+out and printed by the command, not written in its own text. Each requirement
+named stands `not_looked` on it, as on an entry that says nothing of it. A
+measure named that registers nothing (no such line, a value that is no
+number, or a number only written) is listed in the go's outcome under
+`"not_registered"` with why. Only the measures named are read: printing a built
+Episode's report, which holds row forms, registers nothing of it. Or a task score comes from an `enter`, which
+stays for a test of several measurements and for `"meets"`: when an enter's row
+is of the same go and measure as a row a `carry_out` registered, it stands in
+that row's place, one measurement counted once. Each entry names a measure, a
 statistical test (`single_measurement` when left out) and that test's
 measurements. A measurement counts when `printed_in` finds the carried-out
 command printed it worked out, not written in its own text. When every
@@ -1725,14 +1912,14 @@ each measure the root named, how far it is established toward its target: the
 sheet's `"established"` (above), from 0 to 1. The record the root is shown holds
 it after each go under `"established"`; the record the stop rule reads holds
 whole outcomes, and it is worked out of them through
-`internal_summary.established_by_go`. Every go that names a choice is
+`internal_summary.established_by_go`. Every go is
 registered. A go on which nothing could happen (its request refused before it
 reached the model, a choice that could not be used, a view too long to send)
-names no choice and is no observation: it is left out of everything, its
-seconds too, so the fit is what it would be without it.
+names no choice: it is a go that added nothing, counted as a zero with its
+seconds.
 
 Each measure has its own estimator, the library's completion estimator
-(`numeric_control_library/completion.py`, as the designing Episode binds it) on
+(`episode_support/completion.py`, as the designing Episode binds it) on
 that measure's established, from 0, with the target 1. Each registered go is an
 observation of the signed change in established it made, a zero included, at the
 real time it ended. That time is read from the `"seconds"` the runner hands with
@@ -1787,11 +1974,11 @@ registered goes are attempts of no way. The record of a way holds its goes, how
 many added credit, what they added to the credit (credit after less before, a
 zero and a fall included), what they added to each measure's established, and
 what one more is expected to add, `"expected_gain"`. That is the accumulation
-formula of the library (`numeric_control_library/accumulation.py`) on the way's
+formula of the library (`episode_support/accumulation.py`) on the way's
 own goes, with what was left to earn before each of them and what is left now,
 starting from `first_share` (0.25) of what was left before its first go: a way
 that keeps earning nothing loses what it is expected to add, and one that
-earned lifts it. The starting value stands for `first_share_goes` (2.6) goes,
+earned lifts it. The starting value stands for `first_share_goes` (2.0) goes,
 where the library's stands for one, so the root's estimator writes the formula
 out: after n goes that added nothing a way stands at `first_share_goes /
 (first_share_goes + n)` of where it started. A search by hand adds nothing
@@ -1914,14 +2101,28 @@ each: a
 task score (measure, value, range, test, certainty, way, go, and how many of the
 requirements named it shows met), and a built Episode
 (what it was built around, its needs by name, how many times it ran or
-that it never ran, its design as the designing Episode reported it (the share
+that it never ran, the measures it is connected to (`"connected"`) and, for
+each other measure it brought task scores for, each score it would register
+with its run (`"not_connected"`), with how each of its runs ended
+(`"runs_ended"`), its design as the designing Episode reported it (the share
 of each level of its tests, and `"ready"` with what showed it or `"not_ready"`
 with the parts that fail and how); and its latest run, every asked piece whole and as it came (the found thing or the
 word for how it came out), what it says it needs, the task scores it brought and
-`"credit_added"`, the credit that run added to the root's; how that run ended,
-`"last_run_ended"`, with `"by"` (its own stop or the time given), `"seconds"` and
+`"credit_added"`, the credit that run added to the root's, and under
+`"registered_nothing"` each connected measure it registered nothing for, with
+why; how that run ended,
+`"last_run_ended"`, with `"by"` (its own stop), `"seconds"` and
 `"after_last_gain"`, the share of those seconds after its credit last rose, and
-nothing more; and `"worth"`, its design's share). What the yield
+nothing more; under `"as_it_stands"`, every run of its folder since the go that
+designed it (a folder never changes under its name, so all of them ran the same
+folder): the credit each of their goes added (`"added_each_time"`) and, of those
+that added nothing, how many, at which goes and every line their reports said
+(each asked piece not settled with why, each need with why, or how it failed),
+each line once with how many of them said it, most said first, never cut; when
+some added nothing, `"send_back"`, a design choice holding its name in
+`"revise"` and all of that in `"went_wrong"`, which the root completes with a
+new name, what to settle, the needs and what is known if it chooses to have it
+revised; and `"worth"`, its design's share). What the yield
 estimator expects is its own `fit` on the record the stop rule read, with this
 go added as begun (`as_of_now`).
 
@@ -1945,7 +2146,7 @@ of built Episodes come down to one line; and the oldest lines of what was tried
 and of task scores are gathered into one line each. Every shortened
 place says so and how the whole is had again, and a `SHOWN SHORTER` part lists
 what was cut. When the service still refuses an ask as too long, that go does
-nothing (it is no observation for the estimator), and the next view is brought
+nothing (the estimator counts it as a go that added nothing), and the next view is brought
 under half of what was sent; the size is kept in the outcomes, so a continued
 run does the same.
 
@@ -1958,7 +2159,7 @@ whose reply is a page and not the service's own JSON error; the service's own
 403 is still `ModelUnavailable` and stops the run. A request that passed and
 the next that is refused differ by what the go between added, so when the
 root's or the designing Episode's own ask is refused this way the go does
-nothing (no observation), says why under `"refused"`, and lists under
+nothing (a go that added nothing), says why under `"refused"`, and lists under
 `"left_out_goes"` the go before it; each refusal in a row leaves out one go
 further back, and with none left the Episode's run fails, a child's parent
 getting `"failed"` with the reason and never the refused text. From then on
@@ -2006,8 +2207,8 @@ step had finished; the model is not shown them.
 in, the pieces that choice's check requires (`REQUIRED_PIECES`: a write's
 `file` and `text`, a patch's `file`, `old` and `new`, a read's `file`, a
 search's `pattern`, a lookup's `about`, a check's six made-up inputs, a
-replay's `settings`, nothing more for a try); and code carries it out with the
-file tools, or, for a try, commissions a longer real run; it runs no command
+replay's `settings`, a try's `bound` and `why`); and code carries it out with the
+file tools, or, for a try, commissions a real run; it runs no command
 itself. Any answer may also hold `"open"`, the part of the folder the next go
 shows in full, and `"version"`, the number of the version to work from
 (below); a name that is no part, or a number that is no version, refuses
@@ -2018,6 +2219,16 @@ nothing, and the next view says so in one line:
 - `patch`: in one file of the folder, the exact text `"old"` replaced by
   `"new"`; when `"old"` is not there nothing changes and the error is shown on
   the next go.
+- `copy`: one file of the library (`"file"`, its path inside
+  `function_library/`, such as `yield_estimators/stop_rules.py` or
+  `episodes/<name>/credit.py`) copied into the folder
+  with the library modules it imports, as Tools says (`"to"` puts it
+  elsewhere in the folder); a file the folder already holds is kept. It changes
+  the folder as a write does and is recorded as one (`"did": "write"`, with
+  `"copied_from"`), so its tests, checks and graders follow, and the list of
+  what was tried names it as a copy. A copy in `support/` that is still the
+  library's as copied is shown as one line, and once changed stands whole with
+  the tools' part.
 - `read`: a file or part of one (`"first_line"`, `"lines"`): of the folder, of
   the working folder (`"where": "working_folder"`), of the example Episodes
   (`"where": "examples"`, read-only), or by an absolute path, as the file an
@@ -2032,8 +2243,8 @@ nothing, and the next view says so in one line:
 - `lookup`: one call of `look_up_examples(about)`
   (`episode_support/example_lookup.py`), which ranks the registered example
   Episodes by the words of `"about"` found in each one's card, words in its
-  name, title or subject before words in what it is for, and returns at most 5
-  cards, the most alike first, each with why it came back and its files, to be
+  name, title or subject before words in what it is for, and returns every card
+  that matches, the most alike first, each with why it came back and its files, to be
   read or searched with `"where": "examples"`. The first comes with the text of
   its own files besides (`"texts"`; not those of an Episode folder nested in it),
   each line with its number as a read gives it, and they are shown from then on
@@ -2041,23 +2252,34 @@ nothing, and the next view says so in one line:
   round and in six live runs a lookup was followed by one read a go of the
   files of the example most alike, six to nine goes that earned nothing before
   the first write; one run was ended by its stop rule with nothing written. It
-  asks no model. Examples live in
-  `episode_support/example_episodes/<name>/`, each with a card in
-  `example_episodes/index.json`; an example that is another's child lies inside
-  its parent's folder. One worked parent and child is registered:
-  `why_jobs_fail` and its child `failure_in_logs`.
+  asks no model. Examples are the library's, in
+  `function_library/episodes/<name>/`, each with a card in
+  `function_library/episodes/index.json`; an example that is another's child lies inside
+  its parent's folder. None is registered at present.
 - `check`: the model makes up inputs (`asked`, `given`, `outcomes`,
   `more_established`, `unrelated_pairs` and `records`, and, each of which may be
   left out, `better_pairs`, `improving`, `commands`, `answers`,
   `grader_measurements` and `filled_pairs`, pairs of summaries the second of
   which fills one more need), and code tries the folder with the checks on them.
   Code keeps these inputs and uses them again after every later change.
-- `try`: a longer real run of the version it works from, given `TRY_SECONDS`
-  (240), the Episode's own choice when one go is not enough to see what the
-  folder does. The folder is copied into `children.folder` under its name, its
-  files are put in a place of their own in the folder's store for the reading
-  of the run (`versions.UNDER_TRY`), and the go returns a commission of it with
-  that time. The run is sent the message the root's code will send a run of it
+- `try`: a real run of the version it works from, the Episode's own choice,
+  with a failsafe bound the choice itself sets from what it is checking, so
+  that a folder that would run on forever cannot hold up the design:
+  `"bound"`, `{"goes": n}` (1 to see one go), `{"seconds": s}` (its estimate
+  of how long the goes it wants to see should take) or both, and `"why"`, what
+  it is checking that sets it. The bound is no constant of code's; a try
+  without one, or with one that is not a whole number of goes from 1 or a
+  number of seconds above 0, is an answer that cannot be used, refused in
+  words that say the try sets its own failsafe bound in goes or seconds from
+  what it is checking (`TRY_BOUND_WORDS`). The folder is copied into
+  `children.folder` under its name, its files are put in a place of their own
+  in the folder's store for the reading of the run (`versions.UNDER_TRY`),
+  with the bound beside them, and the go returns a commission of it carrying
+  that bound; the outcome says `"source": "try"`, with `"bound"` and `"why"`.
+  The runner ends the run between goes once the bound is reached, unless the
+  folder's own stop rule ends it first, and the designing Episode is shown the
+  run with which of the two ended it and the bound it set, so it can examine
+  the log. The run is sent the message the root's code will send a run of it
   (`msg_to_child`, through `run_message`, the function the check
   `needs_come_back` builds its message with, and the pieces of `pass_in`). A
   folder that does not load is not run: the go says so under `"not_tried"` and
@@ -2137,17 +2359,25 @@ the runs of the folder its record holds that no designing Episode commissioned
 made-up tool output; only a real go shows what its model really answers and
 what its command really prints. So when a change has been saved as a version
 that is whole, of which a scripted go could be made, and that has no real go of
-its own yet (`real_go_due.py`), the go that saved it also commissions one real
-go of it (`task_real_go.py`), given `REAL_GO_SECONDS` (0.001), the least time
-above 0, which the runner, ending a run given a time between its goes once the
-time has passed and always making the first go, turns into exactly one go
-(`real_go_request.py`). The designing Episode chooses nothing for it. It is sent
-the same message as a try, and its reading is kept on that version, with the
-go as it happened (`real_go_shown.py`): what its model was shown and answered,
-or the words its own check refused the answer with; each command that ran, how
-it ended and the first lines it printed; what the go added to the summary; and
-the report it would send had it ended there. A longer run is shown one line a
-go. The model sees both under REAL GO OF THE VERSION YOU WORK FROM. A version
+its own yet (`real_go_due.py`), the go that saved it also commissions the real
+go of it (`task_real_go.py`, `real_go_request.py`), and its outcome says
+`"source": "real_go"`. The real go is a whole run of the folder with no bound:
+its commission carries neither `"seconds"` nor `"goes"`, so it runs until the
+folder's own stop rule ends it, and how long it runs is set by that rule's
+parameters. The designing Episode chooses nothing for it. It is
+sent the same message as a try, and its reading is kept on that version, with
+the run as it happened (`real_go_shown.py`): for a run of one go, what its
+model was shown, by the size of each piece (instructions, text), and answered,
+or the words its own check refused the answer with; each command that ran,
+how it ended and, by its measure, what it printed (all of it when it failed or
+was cut off); what the go added to the summary; and the report it would send had
+it ended there. Every call's whole is in the run's `record.jsonl`, and the
+text names where, by go and call, so the designing Episode reads the part it
+wants with its file tools. A longer run is shown one line a go, with how it
+ended and its report; a run of one go says how it ended in its first line too. Which
+run each was is kept with its evidence (`"source"`), and the model sees the
+latest real go and the latest try of the version it works from under REAL GO OF
+THE VERSION YOU WORK FROM. A version
 that already has a real go of its own is never due another, so going back to an
 earlier version costs nothing. A real run that failed is never handed to
 `read_from_child`, so its failure reaches the store at the next go
@@ -2155,8 +2385,10 @@ earlier version costs nothing. A real run that failed is never handed to
 
 **What a try keeps.** When the run has ended, `read_from_child` keeps what
 `tests_of_real_run` read of it, with how many goes it made, the seconds they
-took and how it ended (read from its goes: its own stop rule ended it when its
-last go has `"stop": true`), and never the goes themselves. The reading is made
+took, how it ended and the bound it was given (read from its goes and that
+bound: its own stop rule ended it when its last go has `"stop": true`;
+otherwise the bound did, `"goes_given"` when it made the goes given, else
+`"time_given"`), and never the goes themselves. The reading is made
 there because what `read_from_child` returns is what the record keeps of the
 try: a finished go is never made again, so a continued run takes the reading
 from the recorded outcome; a go cut off after its child's run ended is made
@@ -2196,7 +2428,7 @@ credit is the score of its best-judged version (above).
 
 **Yield estimator.** Designing a folder is a job with a finite target, so the
 estimator is the library's completion estimator
-(`numeric_control_library.completion.CompletionYieldEstimator`). Progress is
+(`episode_support/completion.py`, `CompletionYieldEstimator`). Progress is
 `p = log(1 + credit) / log(1 + most)`, `most` the scoring sheet's with every
 column full, the levels and criteria included, so each column adds its own part; it
 runs from 0 to 1, and 1 is the target. Every action (a write, a patch, a check,
@@ -2208,8 +2440,9 @@ start to the latest action, divided by the actions so far), not in the span of
 the first: a design that opened with a read of one second and then made writes
 of a minute each was read as hours without gain, and was stopped on the go of
 its last gain. A
-go that did nothing is left out of everything, so a design whose every answer
-is unusable is never fitted and never stopped by its estimator. The estimator
+go that did nothing is observed as a go that added nothing, with its time, so
+a design whose every answer is unusable is fitted and stopped by its estimator
+like any other. The estimator
 forecasts the next action's gain as a band, limited by the progress left and
 exactly zero at the target; the design stops when the band is known and its
 upper bound is at or below `continuation_cost` (0.02), at the certainty
@@ -2303,12 +2536,21 @@ request puts on what counts; and which of the things that come back are
 results and which are there only to identify the thing or give context. A
 statement read from a source is a candidate until its quote and its conditions
 are shown; only then does the Episode's credit count it.
-Its words
-show, by excerpts read from the files of the worked example in the library's
-examples place (`why_jobs_fail` and its child `failure_in_logs`), so that what
-they show is what the tests of a folder pass: a credit, a parent's
-`read_from_child`, a stop rule, what a go keeps between goes, a report, and the
-asking of a model. They show, by smaller examples held as text that are tried
+Its words hold no file of an example Episode and name none: what the library
+holds for a part (each registered example's file like it with its card's
+words, each file kept by a type that serves the part with what the file says
+of itself) is read from the library when that part is shown, and the library's
+shared functions are listed and described from the library's own files, so an
+entry added to the library, changed or taken out changes what is shown and
+nothing in GPAL. What a designer is taught about a function or an example
+Episode is the library's too, kept as lessons in a fixed place of its folders
+(`function_library/<type>/lessons/<module>/<name>/<topic>.py`,
+`function_library/episodes/lessons/<folder>/<topic>.py`;
+`episode_support/lesson_lookup.py` says the format). With a part open, every
+lesson that bears on it is listed, and those pertinent to what is being
+designed (their own words hold words of the request, or the folder holds a copy
+of their function's file) stand whole; a `lookup` brings back every lesson that
+holds words of its request, each whole, with the examples. They show, by smaller examples held as text that are tried
 as they stand, a child that grades its own measurements with a
 library test and reports the sheet as `{"measure", "sheet", "go"}`, and a grader
 of a folder's own for a kind of result no library test covers. Of each check it
@@ -2380,7 +2622,10 @@ any level made or kept has a share under 1. Otherwise it is not settled, with
 at most three parts that fail and how, heaviest first, each the test's own
 sentence with its file; with `not_looked` first when no real go of the folder as
 it stands was made or it was changed after its last real go, `could_not_look`
-when its real run failed, and `nothing_there` when no file of it was written.
+when its real run failed or when the last `folder_loads` check of the version
+handed on did not pass (then with that check's own words: which file is missing
+or what raised, kept with the version's evidence in `versions.py`), and
+`nothing_there` when no file of it was written.
 Every check's result, every grader's sheet and the scoring sheet stay with this
 Episode, as does the trial itself with what was made up and what it produced.
 The root keeps the report under that Episode's `"design"` as facts to weigh,
@@ -2464,12 +2709,33 @@ record whose root had already reported gives back that report and nothing runs.
 It raises `FileNotFoundError` when there is no record, and `EpisodeFolderError`
 when the record holds no root run.
 
+**Following a run, and words sent to it.** The runner offers, beside
+`run_tree` and `continue_tree`:
+
+- `recorded_runs(record)`: the runs a record holds, read as continuing reads
+  them, without changing it.
+- `RecordTail(record).read()`: the events written since the last read, whole
+  lines only, each event once; a line still being written is handed at a
+  later read.
+- `event_line(event)`: the readable line `log.txt` holds for an event.
+- `send_to_run(record_dir, episode, said, by=...)`: a further message to the
+  latest run of `episode` that has neither reported nor failed, written to the
+  record as a `message` event holding `"said"` (the words as given), `"by"` and
+  `"after_go"`, where a run's opening message holds `"message"`. Reading a
+  record back skips these, so they change neither continuing nor what
+  `recorded_runs` returns. `ParentMessages(record).to(run)` hands the ones
+  for a run. No run takes them at its goes yet ("One message in, one report
+  out").
+- `supplying(supplies)`: a run's supplies for a block outside any run, so the
+  checks, tests and graders a human asks for between runs are supplied as a
+  run supplies them.
+
 ## One example, walked through
 
 A parent Episode settles the square root of a number. Its folder holds one child
 Episode folder, `child/`, which settles it by bisection. The child accepts a
 `number` and offers `root`. Both folders are in
-`tests/method_loop/episode_folder_example/parent/`.
+`tests/episode_runtime/episode_folder_example/parent/`.
 
 The root is started on -4:
 

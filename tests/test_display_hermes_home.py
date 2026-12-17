@@ -46,28 +46,6 @@ class TestDisplayHermesHomePosix(unittest.TestCase):
             out = hc.display_hermes_home()
         self.assertEqual(out, str(outside))
 
-    def test_no_serving_schema_carries_tilde_backslash_chimera(self):
-        """Fleet guard: no served tool schema string may combine '~/' with
-        a backslash — the class of bug, not the one site."""
-        from model_tools import get_tool_definitions
-
-        offenders = []
-
-        def walk(o, tool):
-            if isinstance(o, str):
-                if "~/" in o and "\\" in o:
-                    offenders.append((tool, o[:80]))
-            elif isinstance(o, dict):
-                for v in o.values():
-                    walk(v, tool)
-            elif isinstance(o, list):
-                for v in o:
-                    walk(v, tool)
-
-        for t in get_tool_definitions(quiet_mode=True):
-            walk(t, t["function"]["name"])
-        self.assertEqual(offenders, [])
-
 
 if __name__ == "__main__":
     unittest.main()

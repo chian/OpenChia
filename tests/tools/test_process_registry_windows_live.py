@@ -13,7 +13,6 @@ thread) — no mocked spawn.
 
 from __future__ import annotations
 
-import os
 import sys
 import time
 
@@ -57,40 +56,6 @@ class TestWindowsSpawnParity:
         # The systemd scope identity must never be recorded on Windows.
         assert done.systemd_unit == ""
 
-    def test_gateway_identity_never_reaches_systemd_path_on_windows(
-        self, registry, monkeypatch
-    ):
-        """Even with full (faked) gateway identity, the Windows spawn takes
-        the legacy path: no scope argv is built, no probe runs, and the job
-        behaves exactly as without the identity."""
-        import tools.process_registry as pr
-
-        monkeypatch.setenv("_HERMES_GATEWAY", "1")
-        monkeypatch.setattr(
-            "gateway.status.get_running_pid",
-            lambda *, cleanup_stale=False: os.getpid(),
-        )
-        monkeypatch.setattr(
-            "gateway.restart.is_gateway_supervisor_process", lambda: True
-        )
-        monkeypatch.setattr(pr, "_SYSTEMD_SCOPE_AVAILABLE", None)
-
-        scope_builds = []
-        monkeypatch.setattr(
-            pr,
-            "_build_systemd_scope_argv",
-            lambda *a, **k: scope_builds.append(a) or a[0],
-        )
-
-        session = registry.spawn_local("echo win-live-gateway; exit 3")
-        done = _wait_exit(registry, session.id)
-
-        assert done.exit_code == 3
-        assert "win-live-gateway" in done.output_buffer
-        assert done.systemd_unit == ""
-        assert scope_builds == [], "Windows must never build a systemd scope argv"
-        # The availability probe must not have flipped to True on Windows.
-        assert pr._SYSTEMD_SCOPE_AVAILABLE is not True
 
     def test_kill_process_windows_plain_path(self, registry):
         """kill_process on Windows works without any systemd unit cleanup."""

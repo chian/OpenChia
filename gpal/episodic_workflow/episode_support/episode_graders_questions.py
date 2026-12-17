@@ -21,7 +21,7 @@ from typing import Any, Callable, Mapping
 
 from gpal.episodic_workflow.episode_support.statistical_tests import TESTS
 from gpal.episodic_workflow.episode_support.stop_rules import bound_rule
-from method_loop.episode_folder import PARTS
+from episode_runtime.episode_folder import PARTS
 
 __all__ = ["OWN_GRADER", "PRINCIPLE", "QUESTIONS", "VIOLATION", "own_graders"]
 
@@ -357,7 +357,17 @@ def _says_not_to_take_the_step(files: Files, request: Mapping[str, Any]) -> Answ
     return _no('task.py\'s words never say "cannot be undone" or "uses up".')
 
 
-_LIBRARY = "gpal.episodic_workflow.episode_support"
+# Where an Episode's tools are imported from: its own support, a copy of the library's functions inside its folder
+# (from .support.<module> import <name>); an example Episode of the library imports the library's own.
+_OWN_SUPPORT = "support"
+_SHARED_LIBRARY = "function_library"
+
+
+def _from_own_support(each: ast.ImportFrom) -> bool:
+    module = each.module or ""
+    if each.level >= 1:
+        return module == _OWN_SUPPORT or module.startswith(f"{_OWN_SUPPORT}.")
+    return module.startswith(f"{_SHARED_LIBRARY}.")
 
 
 def _binds_the_library(files: Files, request: Mapping[str, Any]) -> Answer:
@@ -369,13 +379,13 @@ def _binds_the_library(files: Files, request: Mapping[str, Any]) -> Answer:
     imported = {
         alias.asname or alias.name
         for each in tree.body
-        if isinstance(each, ast.ImportFrom) and (each.module or "").startswith(f"{_LIBRARY}.")
+        if isinstance(each, ast.ImportFrom) and _from_own_support(each)
         for alias in each.names
     }
     outside = [name for name in tools if name not in imported]
     if not outside:
-        return _yes(_line(text, node), f"every function TOOLS binds is imported from {_LIBRARY}.")
-    return _no(f"TOOLS binds {', '.join(outside)}, not imported from a module of {_LIBRARY}.")
+        return _yes(_line(text, node), "every function TOOLS binds is imported from the Episode's own support.")
+    return _no(f"TOOLS binds {', '.join(outside)}, not imported from the Episode's own support (from .support.<module> import <name>).")
 
 
 def _literal_dict_names(text: str) -> tuple[list[str] | None, ast.AST | None]:
@@ -561,7 +571,8 @@ QUESTIONS: dict[str, list[dict[str, Any]]] = {
     ],
     "yield_estimator": [
         _question(
-            "Is the stop rule one the library gives (bound from episode_support.stop_rules), not one written in the folder?",
+            "Is the stop rule one the library gives (bound from the Episode's own copy of the library's stop_rules, "
+            "support/stop_rules.py), not one written in the folder?",
             PRINCIPLE, "yield_estimator.py", _binds_a_ready_rule,
         ),
         _question(
@@ -652,7 +663,8 @@ QUESTIONS: dict[str, list[dict[str, Any]]] = {
             PRINCIPLE, "task.py", _says_not_to_take_the_step,
         ),
         _question(
-            f"Does episode.py bind in TOOLS only functions imported from {_LIBRARY}?",
+            "Does episode.py bind in TOOLS only functions imported from the Episode's own support, its copies of the "
+            "library's functions (from .support.<module> import <name>)?",
             PRINCIPLE, "episode.py", _binds_the_library,
         ),
         _question("Does episode.py define a function or class of its own?", VIOLATION, "episode.py", _defines_its_own),

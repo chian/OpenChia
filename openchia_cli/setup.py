@@ -1,38 +1,38 @@
-"""Interactive setup wizard for Hermes Agent (config lives in ~/.hermes/).
+"""``openchia setup`` (and ``/setup`` in the conversation): what a GPAL run is started with.
 
-Independently-runnable sections: Model & Provider, Terminal Backend, Agent Settings, Messaging
-Platforms, Tools. Section bodies live in sibling setup_* modules and are re-exported here; they
-resolve shared prompt/config helpers lazily through this module so test patches on
-``openchia_cli.setup.<name>`` keep working.
+Four sections, each runnable alone: the model (through the borrowed provider
+picker), the terminal backend (``GPAL_TERMINAL``), the working directory
+(``GPAL_WORKING_DIRECTORY``) and where run records are kept. Each writes
+``config.yaml`` (``model:`` and the ``gpal:`` section, ``setup_gpal.py``);
+secrets a backend needs go to ``.env``. Nothing here starts, stops or changes
+an Episode: a run started afterwards is started with these settings.
+
+The prompt primitives and the Escape/Left navigation the curses menus share
+live here too; the provider picker uses them. Section bodies live in the
+``setup_*`` siblings and resolve these names through this module.
 """
 
-import importlib.util
+import copy
+import json
 import logging
-import os
 import re
 import sys
-import copy
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Callable
 
 from openchia_cli.curses_ui import MenuNavigationEvent, MenuNavigationStart
-# Config helpers are re-exported (tests patch them on this module). display_hermes_home is
-# imported lazily at call sites (stale-module safety during hermes update).
-from openchia_cli.config import (
-    cfg_get, DEFAULT_CONFIG, get_hermes_home, get_config_path, get_env_path, load_config, save_config,
-    save_env_value, remove_env_value, get_env_value, ensure_hermes_home,
-)
+from openchia_cli.config import get_config_path, load_config, save_config, ensure_hermes_home
+# Read by the setup_* siblings through this module (``_setup.<name>``).
+from openchia_cli.config import get_env_path, get_env_value, save_env_value, remove_env_value  # noqa: F401
 from openchia_cli.colors import Colors, color
 from openchia_cli.cli_output import print_error, print_info, print_success, print_warning
 from openchia_cli.secret_prompt import masked_secret_prompt
+from openchia_cli import setup_gpal
 
 logger = logging.getLogger(__name__)
 
-PROJECT_ROOT = Path(__file__).parent.parent.resolve()
-
-_DOCS_BASE = "https://hermes-agent.nousresearch.com/docs"
 _BRACKETED_PASTE_PATTERN = re.compile(r"\x1b\[\s*200~|\x1b\[\s*201~")
 
 
@@ -59,6 +59,7 @@ def _sub_dict(parent: dict, key: str) -> dict:
 
 
 def _current_reasoning_effort(config: dict) -> str:
+    """The effort the provider picker saved (``agent.reasoning_effort``); the run's model is asked with it."""
     agent_cfg = config.get("agent")
     if not isinstance(agent_cfg, dict):
         return ""
@@ -76,26 +77,29 @@ def _set_reasoning_effort(config: dict, effort: str) -> None:
 
 def is_interactive_stdin() -> bool:
     """Return True when stdin looks like a usable interactive TTY."""
-    try:
-        return bool(sys.stdin.isatty())
-    except Exception:
-        return False
+    return bool(sys.stdin.isatty())
+
+
+def is_noninteractive() -> bool:
+    """True when no human can answer a prompt (stdin is not a terminal); callers fall back to their default."""
+    return not is_interactive_stdin()
 
 
 def print_noninteractive_setup_guidance(reason: str | None = None) -> None:
-    """Print guidance for headless/non-interactive setup flows."""
+    """Say how to give a run its settings without the interactive prompts."""
     print()
-    print(color("☤ Hermes Setup — Non-interactive mode", Colors.CYAN, Colors.BOLD))
+    print(color("OpenChia setup: non-interactive", Colors.CYAN, Colors.BOLD))
     print()
     if reason:
         print_info(reason)
-    _info("The interactive wizard cannot be used here.", None,
-          "Configure Hermes using environment variables or config commands:",
-          "  hermes config set model.provider custom",
-          "  hermes config set model.base_url http://localhost:8080/v1",
-          "  hermes config set model.default your-model-name", None,
-          "Or set OPENROUTER_API_KEY (OpenRouter) / OPENAI_API_KEY (OpenAI) in your environment.",
-          "Run 'hermes setup' in an interactive terminal to use the full wizard.", None)
+    _info("A run reads its settings from these variables (gpal/config.py); set them in the environment,",
+          "or save them in config.yaml with `openchia config set`:", None,
+          "  GPAL_MODEL_URL, GPAL_MODEL_NAME     model.base_url, model.default",
+          "  GPAL_MODEL_EFFORT                   gpal.model_effort",
+          "  GPAL_MODEL_TOKEN_COMMAND            gpal.model_token_command (a JSON list)",
+          "  GPAL_WORKING_DIRECTORY              gpal.working_directory",
+          "  GPAL_TERMINAL                       gpal.terminal (a JSON object, e.g. {\"backend\": \"docker\"})",
+          None, "Run `openchia doctor` afterwards to check the model answers and the terminal runs.", None)
 
 
 def _sanitize_pasted_input(value: str) -> str:
@@ -128,7 +132,7 @@ class _SetupControlFlow(BaseException):
 
 
 class _SetupCancelled(_SetupControlFlow):
-    """Internal control flow for cancelling the interactive setup wizard."""
+    """Internal control flow for cancelling setup."""
 
 
 class _SetupGoBack(_SetupControlFlow):
@@ -140,14 +144,14 @@ class _SetupGoBack(_SetupControlFlow):
 
 
 class _SetupNavigationState:
-    """Per-invocation navigation state for the synchronous setup wizard."""
+    """Per-invocation navigation state for the synchronous setup prompts."""
 
     def __init__(self, *, section_index: int = -1, prompt_index: int = 0):
         self.reset(section_index)
         self.prompt_index = prompt_index
 
     def reset(self, section_index: int = -1, replay: list | None = None) -> None:
-        """Rewind per-section counters (entering a section, or leaving the wizard)."""
+        """Rewind per-section counters (entering a section, or leaving setup)."""
         self.section_index = section_index
         self.prompt_index = 0
         self.active_prompt_index = -1
@@ -155,7 +159,7 @@ class _SetupNavigationState:
         self.replay_choices: list[object] = copy.deepcopy(replay or [])
 
 
-_SETUP_NAVIGATION: ContextVar[_SetupNavigationState | None] = ContextVar("hermes_setup_navigation", default=None)
+_SETUP_NAVIGATION: ContextVar[_SetupNavigationState | None] = ContextVar("openchia_setup_navigation", default=None)
 
 
 def _handle_setup_menu_navigation(event: MenuNavigationEvent, value: object = None) -> MenuNavigationStart | None:
@@ -245,8 +249,7 @@ def _run_setup_steps(steps: list[tuple[str, Callable[[], None]]]) -> None:
 def run_setup_action_with_navigation(
     label: str, action: Callable[[], None], *, cancelled_message: str = "Setup cancelled."
 ) -> None:
-    """Run a setup-style menu flow with Escape and nested Left navigation — for commands such as
-    ``hermes model`` that use the wizard's pickers outside ``run_setup_wizard``."""
+    """Run one menu flow with Escape and nested Left navigation, for ``/model`` outside setup."""
     with _setup_navigation_scope():
         try:
             _run_setup_steps([(label, action)])
@@ -264,9 +267,8 @@ def _curses_prompt_choice(question: str, choices: list, default: int = 0, descri
 
 
 def prompt_choice(question: str, choices: list, default: int = 0, description: str | None = None) -> int:
-    """Prompt for a choice from a list with arrow key navigation. Escape cancels an active setup
-    wizard; outside setup it keeps the default (the curses component owns its own numbered
-    fallback, so a cancel result must never open another prompt). Ctrl+C exits the wizard."""
+    """Prompt for a choice from a list with arrow key navigation. Escape cancels setup; outside
+    setup it keeps the default. Ctrl+C exits."""
     idx = _curses_prompt_choice(question, choices, default, description=description)
     if idx < 0:
         return default
@@ -277,20 +279,11 @@ def prompt_choice(question: str, choices: list, default: int = 0, description: s
     return idx
 
 
-def is_noninteractive() -> bool:
-    """True when no human is available to answer a prompt: the dashboard/desktop spawn CLI actions
-    with ``stdin=DEVNULL`` and ``HERMES_NONINTERACTIVE=1`` (``openchia_cli/web_server.py``), where a
-    prompt that aborts on EOF would kill the spawned action — callers fall back to their default."""
-    return os.environ.get("HERMES_NONINTERACTIVE", "").strip().lower() in {"1", "true", "yes", "on"}
-
-
 def prompt_yes_no(question: str, default: bool = True) -> bool:
-    """Prompt for yes/no. Ctrl+C exits; empty input, ``HERMES_NONINTERACTIVE=1`` or a
-    closed/redirected stdin return ``default`` instead of aborting the whole process."""
+    """Prompt for yes/no. Ctrl+C exits; empty input or a closed stdin returns ``default``."""
     if is_noninteractive():
         return default
-    # Inside setup, route binary selections through the curses menu so ESC and left-arrow work
-    # consistently; every other caller keeps the traditional line prompt.
+    # Inside setup, binary choices go through the curses menu so Escape and Left work there too.
     if _SETUP_NAVIGATION.get() is not None:
         return _curses_prompt_choice(question, ["Yes", "No"], 0 if default else 1) == 0
     default_str = "Y/n" if default else "y/N"
@@ -301,8 +294,6 @@ def prompt_yes_no(question: str, default: bool = True) -> bool:
             print()
             sys.exit(1)
         except EOFError:
-            # No stdin (closed/redirected, e.g. stdin=DEVNULL): accept the default so the caller
-            # proceeds unattended instead of failing the whole command.
             print()
             return default
         answer = {"": default, "y": True, "yes": True, "n": False, "no": False}.get(value)
@@ -319,47 +310,8 @@ def prompt_checklist(title: str, items: list, pre_selected: list = None) -> list
     return sorted(curses_checklist(title, items, pre, cancel_returns=pre))
 
 
-def _section_rule(title: str) -> None:
-    """Blank-padded cyan ``─── title ───`` divider used by the key-entry screens."""
-    print()
-    print(color(f"  ─── {title} ───", Colors.CYAN))
-    print()
-
-
-def _prompt_api_key(var: dict):
-    """Display a nicely formatted API key input screen for a single env var."""
-    tools = var.get("tools", [])
-    tools_str = ", ".join(tools[:3])
-    if len(tools) > 3:
-        tools_str += f", +{len(tools) - 3} more"
-    _section_rule(var.get("description", var["name"]))
-    if tools_str:
-        print_info(f"  Enables: {tools_str}")
-    if var.get("url"):
-        print_info(f"  Get your key at: {var['url']}")
-    print()
-    _prompt_and_save_env_var(var, "  ✓ Saved", "  Skipped (configure later with 'hermes setup')")
-
-
-def _prompt_and_save_env_var(var: dict, saved_msg: str, skipped_msg: str) -> None:
-    """Prompt for one env-var value (masked when secret); persist and confirm, or report the skip."""
-    value = prompt(f"  {var.get('prompt', var['name'])}", password=bool(var.get("password")))
-    if value:
-        save_env_value(var["name"], value)
-        print_success(saved_msg)
-    else:
-        print_warning(skipped_msg)
-
-
-def _module_installed(name: str) -> bool:
-    try:
-        return importlib.util.find_spec(name) is not None
-    except Exception:
-        return False
-
-
 def _print_banner(*lines: str) -> None:
-    """Print the magenta box banner: top border, the given body lines, bottom border."""
+    """Print the boxed banner: top border, the given body lines, bottom border."""
     print()
     print(color("┌─────────────────────────────────────────────────────────┐", Colors.MAGENTA))
     for line in lines:
@@ -368,221 +320,116 @@ def _print_banner(*lines: str) -> None:
 
 
 # =============================================================================
-# Section 1: Model & Provider Configuration
+# Section: the model
 # =============================================================================
 
 
-def setup_model_provider(config: dict, *, quick: bool = False):
-    """Configure the inference provider and default model via the ``hermes model`` flow (one code
-    path — any provider added there is available here). *quick* is accepted for the first-time
-    quick setup caller; rotation, vision and TTS keep safe defaults either way."""
-    from openchia_cli.config import load_config, save_config
-    print_header("Inference Provider")
-    _info("Choose how to connect to your main chat model.",
-          f"   Guide: {_DOCS_BASE}/integrations/providers", None)
-    from openchia_cli.main import select_provider_and_model
+def setup_model_provider(config: dict):
+    """Choose the run's model through the borrowed provider picker, then an optional token command.
+
+    The picker saves ``model:`` (and the effort, through ``_set_reasoning_effort``) by its own
+    load/save cycle, so ``config`` is re-read from disk afterwards.
+    """
+    print_header("Model")
+    _info("Every Episode of a run asks this model, through one transport. The model is",
+          "swappable: changing it changes no Episode.", None)
+    from openchia_cli.main_provider_setup import select_provider_and_model
     try:
         select_provider_and_model()
     except (SystemExit, KeyboardInterrupt):
-        _info(None, "Provider setup skipped.")
-    except Exception as exc:
-        logger.debug("select_provider_and_model error during setup: %s", exc)
-        from openchia_cli.auth_error_copy import provider_setup_failure_lines
-        lead, *rest = provider_setup_failure_lines(exc, retry_command="hermes model")
-        print_warning(lead)
-        for line in rest:
-            print_info(line)
-
-    # Re-sync from disk in place: cmd_model saved via its own load/save cycle and the wizard's
-    # final save_config(config) must not clobber it with stale values. Rotation, vision and TTS
-    # keep safe defaults (configure via `hermes auth add` / `hermes setup tts`).
+        _info(None, "Model choice skipped.")
     config.clear()
     config.update(load_config())
-    save_config(config)
 
-
-# =============================================================================
-# Section 3: Agent Settings
-# =============================================================================
-
-
-def _apply_default_agent_settings(config: dict):
-    """Apply recommended defaults for all agent settings without prompting."""
-    config.setdefault("agent", {})["max_turns"] = 150
-    # config.yaml is authoritative for max_turns (the gateway bridges it into HERMES_MAX_ITERATIONS);
-    # a stale .env entry silently shadowing it caused the 60-vs-500 bug, so drop it.
-    remove_env_value("HERMES_MAX_ITERATIONS")
-    config.setdefault("compression", {})["enabled"] = True
-    config["compression"]["threshold"] = 0.50
-    save_config(config)
-    print_success("Applied recommended defaults:")
-    _info("  Max iterations: 150", "  Compression threshold: 0.50",
-          "  Run `hermes setup agent` later to customize.")
-
-
-def _prompt_number(label: str, current, cast=int):
-    """Prompt for a number; ``None`` when the answer does not parse."""
-    try:
-        return cast(prompt(label, str(current)))
-    except ValueError:
-        return None
-
-
-def _prompt_int_setting(section: dict, key: str, label: str, current, accept) -> None:
-    """Prompt for an int; store it under *key* only when it parses and *accept* holds."""
-    value = _prompt_number(label, current)
-    if value is not None and accept(value):
-        section[key] = value
-
-
-_TOOL_PROGRESS_HELP = (
-    "Tool Progress Display", "Controls how much tool activity is shown (CLI and messaging).",
-    "  off     — Silent, just the final response",
-    "  new     — Show tool name only when it changes (less noise)",
-    "  all     — Show every tool call with a short preview",
-    "  verbose — Full args, results, and debug logs",
-    "  log     — Silent in chat; write every tool call to ~/.hermes/logs/tool_calls.log (gateway only)",
-)
-def setup_agent_settings(config: dict):
-    """Configure agent behavior: iterations, progress display and compression."""
-    print_header("Agent Settings")
-    _info(f"   Guide: {_DOCS_BASE}/user-guide/configuration", None)
-
-    # ── Max Iterations ── (config.yaml is authoritative; never surface a stale legacy .env value)
-    # If a legacy .env entry is still around (from pre-PR#18413 setups), prefer the config value so we don't
-    # surface a stale number to the user.
-    current_max = str(cfg_get(config, "agent", "max_turns", default=90))
-    _info("Maximum tool-calling iterations per conversation.",
-          "Higher = more complex tasks, but costs more tokens.",
-          f"Press Enter to keep {current_max}. Use 90 for most tasks or 150+ for open exploration.")
-    max_iter = _prompt_number("Max iterations", current_max)
-    if max_iter is None:
-        print_warning("Invalid number, keeping current value")
-    elif max_iter > 0:
-        # config.yaml only; gateway/run.py derives HERMES_MAX_ITERATIONS from agent.max_turns.
-        config.setdefault("agent", {})["max_turns"] = max_iter
-        config.pop("max_turns", None)
-        remove_env_value("HERMES_MAX_ITERATIONS")
-        print_success(f"Max iterations set to {max_iter}")
-
-    # ── Tool Progress Display ──
-    _info("", *_TOOL_PROGRESS_HELP)
-    # Unset = each platform keeps its own default (CLI all, Telegram/Slack off). Enter on an unset key must keep
-    # that: a global display.tool_progress beats every platform tier (#121230).
-    current_mode = cfg_get(config, "display", "tool_progress")
-    mode = prompt("Tool progress mode" if current_mode else "Tool progress mode (Enter keeps per-platform defaults)",
-                  current_mode)
-    if not mode and not current_mode:
-        print_info("Keeping each platform's default tool progress")
-    elif mode.lower() in {"off", "new", "all", "verbose", "log"}:
-        config.setdefault("display", {})["tool_progress"] = mode.lower()
-        save_config(config)
-        print_success(f"Tool progress set to: {mode.lower()}")
-    else:
-        print_warning(f"Unknown mode '{mode}', keeping '{current_mode or 'per-platform defaults'}'")
-
-    # ── Context Compression ──
-    print_header("Context Compression")
-    _info("Automatically summarizes old messages when context gets too long.",
-          "Higher threshold = compress later (use more context). Lower = compress sooner.")
-    config.setdefault("compression", {})["enabled"] = True
-    current_threshold = cfg_get(config, "compression", "threshold", default=0.50)
-    threshold = _prompt_number("Compression threshold (0.5-0.95)", current_threshold, float)
-    if threshold is not None and 0.5 <= threshold <= 0.95:
-        config["compression"]["threshold"] = threshold
-    print_success(f"Context compression threshold set to {config['compression'].get('threshold', 0.50)}")
-
-    save_config(config)
-
-
-# ── Section 5: Tool Configuration (delegates to unified tools_config.py) ──
-
-
-def setup_tools(config: dict, first_install: bool = False):
-    """`hermes setup tools` == `hermes tools`: platform selection → toolset toggles → provider keys.
-    ``first_install`` selects the simplified flow (no platform menu, prompts for all missing keys)."""
-    from openchia_cli.tools_config import tools_command
-    tools_command(first_install=first_install, config=config)
-
-
-# ── Shared Metrics ──
-
-
-_SEND_CONSENT_EXPLAINER = (
-    "", "Sending uploads each daily package to the Nous telemetry",
-    "service. Packages carry your profile-scoped install ID, a",
-    "stable random UUID that identifies this profile across days",
-    "(it contains no personal information and is reset by deleting",
-    "the shared-metrics directory). Only packages whose entire",
-    "collection period falls inside a recorded consent window are",
-    "ever sent — data from before you opt in, or from any gap",
-    "while sending was off, stays on this machine. Sending can be", "turned off again at any time.",
-)
-
-
-def setup_telemetry(config: dict):
-    """Configure the local shared-metrics subscriber and optional sending."""
-    print_header("Shared Metrics")
-    _info("Shared metrics contain only bounded counters and histograms.",
-          "Collection is local. Sending them to Nous is a separate opt-in.")
-    shared_metrics = _sub_dict(_sub_dict(config, "telemetry"), "shared_metrics")
-    current = shared_metrics.get("enabled") is True
-    shared_metrics["enabled"] = prompt_yes_no("Enable local shared metrics?", default=current)
-    if not shared_metrics["enabled"]:
-        print_info("Local shared metrics disabled.")
-        # Sending cannot outlive collection (send=true would log an error every run, never send).
-        if shared_metrics.get("send") is True:
-            shared_metrics["send"] = False
-            print_info("Sending shared metrics disabled as well.")
-        # Turning collection off withdraws send consent too. Recorded unconditionally: the send
-        # key may already be false while the consent window is still open, and it must close.
-        _record_send_consent_change(enabled=False)
+    resolved, failure = setup_gpal.resolved_model()
+    if resolved is None:
+        print_warning(f"The chosen model cannot be reached with what is configured: {failure}")
         return
-    print_success("Local shared metrics enabled.")
-    _info(*_SEND_CONSENT_EXPLAINER)
-    shared_metrics["send"] = prompt_yes_no("Send shared metrics to Nous?", default=shared_metrics.get("send") is True)
-    _record_send_consent_change(enabled=shared_metrics["send"])
-    if shared_metrics["send"]:
-        print_success("Sending shared metrics enabled.")
+    shown = resolved.shown()
+    _info(f"Runs will ask {shown['model']} at {shown['provider'] or shown['base_url']} ({shown['wire']}).")
+    if "GPAL_MODEL_URL" not in setup_gpal.model_environment(resolved):
+        return  # a provider with its own credential: the run's process resolves it, no token command applies
+    settings = setup_gpal.writable_section(config)
+    current = settings.get("model_token_command") or []
+    _info(None, "This endpoint is asked with no credential of its own. A token command prints a bearer token;",
+          "it is run afresh before each model request. Leave it empty when the endpoint needs none",
+          "(or sits behind a gateway that holds the credentials).")
+    answer = prompt("Token command, as a JSON list", json.dumps(current) if current else "")
+    if not answer:
+        settings.pop("model_token_command", None)
     else:
-        print_info("Sending shared metrics disabled (collection stays local).")
+        try:
+            command = json.loads(answer)
+        except ValueError:
+            command = None
+        if isinstance(command, list) and command and all(isinstance(part, str) and part for part in command):
+            settings["model_token_command"] = command
+        else:
+            print_warning("Not a non-empty JSON list of non-empty strings; the token command is left as it was.")
+    save_config(config)
 
 
-def _record_send_consent_change(*, enabled: bool) -> None:
-    """Reconcile consent windows at the moment the user decides — same single writer as the relay
-    and the sender, so wizard, relay and mid-pass callers cannot disagree."""
-    try:
-        from openchia_cli.observability.shared_metrics import SharedMetricsStore
-        from openchia_cli.observability.shared_metrics_sender import reconcile_send_consent
-        from openchia_cli.sqlite_util import write_txn
-        with SharedMetricsStore()._connection() as connection, write_txn(connection):
-            reconcile_send_consent(connection, enabled)
-    except Exception:
-        # Never block the wizard on telemetry bookkeeping; the relay reconciles on the next hook.
-        logger.debug("Unable to record shared-metrics consent change", exc_info=True)
+# =============================================================================
+# Section: the working directory and the records
+# =============================================================================
 
 
-# Extracted sections, re-exported so callers and test patches keep resolving through
-# openchia_cli.setup. They import this module lazily inside bodies, so this is cycle-free.
+def setup_working_directory(config: dict):
+    """Set ``GPAL_WORKING_DIRECTORY``: where every command and file tool of a run acts."""
+    print_header("Working Directory")
+    settings = setup_gpal.writable_section(config)
+    backend = str((settings.get("terminal") or {}).get("backend") or "local")
+    _info("Where every single command and every file tool of a run act.",
+          "With the local backend it is a directory on this machine; with another, the directory there",
+          "(such as a path inside the container).", None)
+    current = str(settings.get("working_directory") or "")
+    chosen = prompt("Working directory", current or str(Path.cwd()))
+    if backend == "local":
+        path = Path(chosen).expanduser().resolve()
+        if not path.is_dir():
+            if not prompt_yes_no(f"{path} does not exist. Create it?", True):
+                print_warning("Working directory left as it was.")
+                return
+            path.mkdir(parents=True)
+        chosen = str(path)
+    settings["working_directory"] = chosen
+    save_config(config)
+    print_success(f"Working directory: {chosen}")
 
-from openchia_cli.setup_tts import setup_tts  # noqa: E402
+
+def setup_records(config: dict):
+    """Set where the interface puts each new run's directory; it must be inside the repository."""
+    print_header("Run Records")
+    settings = setup_gpal.writable_section(config)
+    _info("Each run keeps its record, log, working files and result in a directory of its own,",
+          f"inside the repository ({setup_gpal.REPOSITORY}), untracked.", None)
+    current = str(settings.get("records_directory") or setup_gpal.DEFAULT_RECORDS)
+    chosen = prompt("Directory for run records (relative to the repository)", current)
+    path = Path(chosen).expanduser()
+    resolved = (path if path.is_absolute() else setup_gpal.REPOSITORY / path).resolve()
+    if not resolved.is_relative_to(setup_gpal.REPOSITORY):
+        print_warning(f"{resolved} is outside the repository; run records are kept inside it. Left as it was.")
+        return
+    settings["records_directory"] = chosen
+    save_config(config)
+    print_success(f"Run records: {resolved}")
+
+
+# Extracted sections, re-exported so callers resolve them through openchia_cli.setup. They import
+# this module lazily inside bodies, so this is cycle-free.
+
 from openchia_cli.setup_terminal import setup_terminal_backend  # noqa: E402
-from openchia_cli.setup_platforms import setup_gateway  # noqa: E402
-from openchia_cli.setup_summary import _print_setup_summary  # noqa: E402,F401
-from openchia_cli.setup_migration import _offer_openclaw_migration, _skip_configured_section  # noqa: E402
-from openchia_cli.setup_quick import _run_portal_one_shot, _run_quick_setup  # noqa: E402
+from openchia_cli.setup_summary import _print_setup_summary  # noqa: E402
+from openchia_cli.setup_quick import _run_quick_setup  # noqa: E402
 
 
-# ── Main Wizard Orchestrator ──
-
+# (key, label, section) in the order a full setup runs them: the backend before the working
+# directory, whose meaning depends on it.
 SETUP_SECTIONS = [
-    ("model", "Model & Provider", setup_model_provider),
-    ("tts", "Text-to-Speech", setup_tts),
+    ("model", "Model", setup_model_provider),
     ("terminal", "Terminal Backend", setup_terminal_backend),
-    ("gateway", "Messaging Platforms (Gateway)", setup_gateway),
-    ("tools", "Tools", setup_tools),
-    ("telemetry", "Shared Metrics", setup_telemetry),
-    ("agent", "Agent Settings", setup_agent_settings),
+    ("working_directory", "Working Directory", setup_working_directory),
+    ("records", "Run Records", setup_records),
 ]
 
 
@@ -597,142 +444,48 @@ def run_setup_wizard(args):
 
 
 def _run_setup_section(config: dict, section: str) -> None:
-    """``hermes setup <section>``: run one SETUP_SECTIONS entry under the banner."""
+    """``openchia setup <section>``: run one SETUP_SECTIONS entry."""
     entry = next(((label, func) for key, label, func in SETUP_SECTIONS if key == section), None)
     if entry is None:
         print_error(f"Unknown setup section: {section}")
         print_info(f"Available sections: {', '.join(k for k, _, _ in SETUP_SECTIONS)}")
         return
     label, func = entry
-    _print_banner(f"│     ☤ Hermes Setup — {label:<34s} │")
+    _print_banner(f"│     OpenChia Setup: {label:<36s}│")
     _run_setup_steps([(label, lambda: func(config))])
     save_config(config)
     print()
-    print_success(f"{label} configuration complete!")
-
-
-def _run_full_setup(config: dict, hermes_home, *, is_existing: bool, migration_ran: bool) -> None:
-    """Full Setup — run all sections, honoring post-migration skips."""
-    print_header("Configuration Location")
-    _info(f"Config file:  {get_config_path()}", f"Secrets file: {get_env_path()}",
-          f"Data folder:  {hermes_home}", f"Install dir:  {PROJECT_ROOT}", None,
-          "You can edit these files directly or use 'hermes config edit'")
-    if migration_ran:
-        _info(None, "Settings were imported from OpenClaw.",
-              "Each section below will show what was imported — press Enter to keep,",
-              "or choose to reconfigure if needed.")
-
-    # Agent Settings are not prompted: first installs get defaults, existing keep theirs.
-    if not is_existing:
-        _apply_default_agent_settings(config)
-
-    def _skip(key: str, label: str) -> bool:
-        return migration_ran and _skip_configured_section(config, key, label)
-
-    def _gateway_step() -> None:
-        if not _skip("gateway", "Messaging Platforms"):
-            setup_gateway(config)
-            return
-        # A skipped (migrated) gateway section still needs its service so imported platforms
-        # and cron jobs become active.
-        from openchia_cli.gateway import ensure_gateway_service
-        ensure_gateway_service(context="setup")
-
-    def _step(key: str, label: str, run) -> tuple:
-        return label, lambda: None if _skip(key, label) else run()
-
-    _run_setup_steps([
-        _step("model", "Model & Provider", lambda: setup_model_provider(config)),
-        _step("terminal", "Terminal Backend", lambda: setup_terminal_backend(config)),
-        ("Messaging Platforms", _gateway_step),
-        _step("tools", "Tools", lambda: setup_tools(config, first_install=not is_existing))])
-
-
-# First-time mode picker: (menu label, setup_quick runner name) — None falls through to Full Setup.
-_FIRST_TIME_MODES = (
-    ("Quick Setup (Nous Portal) — free OAuth login, no API keys, model + tools (recommended)",
-     "_run_first_time_quick_setup"),
-    ("Full setup — configure every provider, tool & option yourself (bring your own keys)", None),
-    ("Blank Slate — everything off except the bare minimum; opt in to each capability", "_run_blank_slate_setup"),
-)
+    print_success(f"{label} saved.")
 
 
 def _run_setup_wizard_impl(args):
-    """Run the interactive setup wizard: full/quick (auto-detected), ``--portal``, or one
-    ``hermes setup <section>`` from SETUP_SECTIONS."""
+    """Full setup, ``--quick`` (only what is missing), or one ``openchia setup <section>``."""
     from openchia_cli.config import is_managed, managed_error
     if is_managed():
-        managed_error("run setup wizard")
+        managed_error("run setup")
         return
     ensure_hermes_home()
-    # Back up BEFORE --reset: save_config below overwrites the very file we copy (#3522, #77299).
     config_path = get_config_path()
     from openchia_cli.config_backups import backup_config
-    _backup_path = backup_config(config_path, "pre-setup")
-    if getattr(args, "reset", False):
-        save_config(copy.deepcopy(DEFAULT_CONFIG))
-        print_success("Configuration reset to defaults.")
-        if _backup_path:  # --reset may exit before the end-of-wizard notice
-            _info(f"Previous config backed up to: {_backup_path}")
-    reconfigure_requested = bool(getattr(args, "reconfigure", False))
-    quick_requested = bool(getattr(args, "quick", False))
+    backup_path = backup_config(config_path, "pre-setup")
     config = load_config()
-    hermes_home = get_hermes_home()
 
-    # Non-interactive environments (headless SSH, Docker, CI/CD)
-    if getattr(args, 'non_interactive', False) or not is_interactive_stdin():
-        print_noninteractive_setup_guidance("Running in a non-interactive environment (no TTY detected).")
-        return
-    if getattr(args, "portal", False):  # one-shot Nous Portal setup; skips the rest
-        _run_portal_one_shot(config)
+    if getattr(args, "non_interactive", False) or not is_interactive_stdin():
+        print_noninteractive_setup_guidance("Running without a terminal to answer prompts.")
         return
     section = getattr(args, "section", None)
     if section:
         _run_setup_section(config, section)
         return
-
-    # Existing installation == a provider is configured
-    from openchia_cli.auth import get_active_provider
-    is_existing = bool(get_env_value("OPENROUTER_API_KEY") or get_env_value("OPENAI_BASE_URL")
-                       or get_active_provider() is not None)
-    _print_banner("│             ☤ Hermes Agent Setup Wizard                │",
+    _print_banner("│                    OpenChia Setup                       │",
                   "├─────────────────────────────────────────────────────────┤",
-                  "│  Let's configure your Hermes Agent installation.       │",
-                  "│  Press Ctrl+C at any time to exit.                     │")
-    migration_ran = False
-    if is_existing:
-        # Full reconfigure wizard is the default (Enter keeps each current value); `--quick`
-        # narrows it to missing items (partial OpenClaw import, cleared key). --reconfigure is a
-        # backwards-compatible no-op here.
-        if quick_requested:
-            _run_setup_steps([("Quick Setup", lambda: _run_quick_setup(config, hermes_home))])
-            return
-        print_header("Reconfigure", gap=True)
-        print_success("You already have Hermes configured.")
-        _info("Running the full wizard — each prompt shows your current value.",
-              "Press Enter to keep it, or type a new value to change it.", "",
-              "Tip: jump straight to a section with 'hermes setup model|terminal|",
-              "     gateway|tools|agent', or fill only missing items with --quick.")
-    else:
-        # First-time setup (--reconfigure / --quick are meaningless here; fall through)
-        print()
-        if reconfigure_requested or quick_requested:
-            _info("No existing configuration found — running first-time setup.", None)
-        migration_ran = _offer_openclaw_migration(hermes_home)  # before configuration begins
-        if migration_ran:
-            config = load_config()
-        setup_mode = prompt_choice("How would you like to set up Hermes?", [label for label, _ in _FIRST_TIME_MODES], 0)
-        label, runner = _FIRST_TIME_MODES[setup_mode]
-        if runner is not None:
-            from openchia_cli import setup_quick
-            _run_setup_steps([(label, lambda: getattr(setup_quick, runner)(config, hermes_home, is_existing))])
-            return
-    _run_full_setup(config, hermes_home, is_existing=is_existing, migration_ran=migration_ran)
-
-    # Save and show summary
+                  "│  What every GPAL run is started with: the model, the    │",
+                  "│  terminal backend, the working directory, the records.  │")
+    if getattr(args, "quick", False):
+        _run_setup_steps([("Quick Setup", lambda: _run_quick_setup(config))])
+        return
+    _run_setup_steps([(label, (lambda func=func: func(config))) for _key, label, func in SETUP_SECTIONS])
     save_config(config)
-    if _backup_path and _backup_path.exists():
-        _info(f"Previous config backed up to: {_backup_path}",
-              "If setup changed a value you customized, restore it with:",
-              f"  cp {_backup_path} {config_path}")
-    _print_setup_summary(config, hermes_home)
+    if backup_path and backup_path.exists():
+        _info(f"Previous config backed up to: {backup_path}")
+    _print_setup_summary(config)
