@@ -30,4 +30,7 @@ LESSON = {'topic': 'The offset product over evidence axes: progress on one axis 
                'what depends on them'),
               ('episodes/lessons/gene_annotation/a_two_level_scoring_sheet_merged_by_code.py',
                "the score side: how the axes' rows on one annotation line are built before the offset "
-               'product merges them'))}
+               'product merges them'),
+              ('episodes/lessons/choose_columns/a_part_earns_by_what_it_says_times_how_well_it_groups.py',
+               'A plain product, for two measures that pull against each other, where either at nothing '
+               'should leave nothing.'))}

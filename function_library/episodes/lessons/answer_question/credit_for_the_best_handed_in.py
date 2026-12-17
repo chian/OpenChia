@@ -77,4 +77,7 @@ LESSON = {'topic': 'The task score ranks the reports handed in and the best is k
                'the one go a written report is held for'),
               ('episodes/lessons/gene_annotation/sequence_homology_evidence/the_same_evidence_is_paid_once_whatever_way_it_comes_back.py',
                "every way the same evidence can come back and how each is paid once, of which this credit's "
-               'quoted words counted once and its one judging of a report text are two'))}
+               'quoted words counted once and its one judging of a report text are two'),
+              ('episodes/lessons/choose_columns/keep_every_part_made_and_try_the_whole_many_ways.py',
+               'The other design: an answer put together from parts that are each made once, held, and tried '
+               'in many wholes.'))}

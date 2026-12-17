@@ -114,4 +114,6 @@ LESSON = {'topic': "Handing in and grading done by the Episode's own code on the
               ('episodes/lessons/gene_annotation/graded_or_handed_in_by_code_where_the_result_arrives.py',
                'the whole path this is one step of: where grading goes by where the result arrives, in the '
                'step that brings it or in the parent on the next go, and how the stop is kept out of the gap '
-               'between, beside the gene annotation Episodes'))}
+               'between, beside the gene annotation Episodes'),
+              ('episodes/lessons/choose_columns/handed_in_on_the_go_that_makes_the_answer.py',
+               'Which go hands in: the same one when the Episode puts the answer together itself.'))}

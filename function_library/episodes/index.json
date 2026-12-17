@@ -30,6 +30,35 @@
    "shown_by": "a real run on 2026-12-14 with inkling-2-small on one research question, with handing in done by code: the parent made 9 goes and its own stop rule ended it on the 9th. think wrote the first report on go 3 and go 4 handed it in and had it judged, by code, taking credit from 0 to 0.981; three different reports were handed in and judged (goes 4, 7 and 9), credit never fell and ended at 0.9997 on the last go, and the answer file holds a report of 20 sections with 104 citations. think ran 3 times and find 15 times (241 goes), each ended by its own stop rule; find's model had 9 answers refused over a quote or an address."
   },
   {
+   "name": "choose_columns",
+   "title": "A comparison table whose columns are made one by one and tried together",
+   "subject": "a parent Episode that holds parts (columns), each made once by a child, puts many wholes (tables) together from them, and lets code score every whole and hand in the best",
+   "description": "Makes a table that compares given papers, when the task does not say which columns it should have. Its model first says what the table is for and writes the checks it will be scored by. Each go it then chooses: explore (a child looks through the papers for what they can be compared on), add_columns (a child fills each new column from the papers' own words), assemble (a table is put together from columns held, with no search), or a revision of the purpose and the checks, which only evidence from the papers pays for. Code scores every table by what its columns establish times how well they sort the papers into groups, and hands in the best on the go that makes it.",
+   "use_when": "the answer is a combination of parts that can each be made and checked by itself; which parts go well together is not known beforehand; the task does not say what makes the answer good; the best level of detail lies between too fine and too coarse",
+   "do_not_use_when": "the answer is one text that each version replaces whole; the parts are given by the task and only need filling",
+   "shown_by": "two real runs on 2026-12-17 with inkling-2-small, each on one table of five papers, each ended by its own stop rule. In the first the root made 56 goes: it held 27 columns, put 21 different tables together and handed in 12 times, the best score rising from 19.95 to 45.18; find_aspects ran 4 times (79 goes) and fill_cells 17 times (81 goes). In the second the root made 51 goes: 24 columns, 18 tables, 6 handed in, the best score rising from 23.46 to 39.96; find_aspects ran 4 times (69 goes) and fill_cells 13 times (40 goes). In both every filling ended with all its cells filled and its checks answered, and about 93 in 100 of the facts in the cells rested on words code found."
+  },
+  {
+   "name": "find_aspects",
+   "inside": "choose_columns",
+   "title": "What several sources can be compared on, found in their own text",
+   "subject": "an Episode that searches for and reads the given papers with an open question, and keeps each aspect it meets with each paper's own words on it",
+   "description": "Each go its model searches the web, reads pages, or reads again the text of earlier steps. Each page brought is read by an ask of its own, which names the aspects it shows with the paper's words copied from it. Code checks that the words stand in the pages read of that paper and in no other paper's. Its credit counts each aspect by the papers it has checked words from, each further one adding less, and leaves out what the parent already holds. It reports the aspects.",
+   "use_when": "parts, questions or columns have to be chosen from sources nobody has read yet; what is found must serve later steps as evidence; the same child may be sent again and should not bring back what is known",
+   "do_not_use_when": "what to look for in each source is already fixed",
+   "shown_by": "two real runs on 2026-12-17 with inkling-2-small, each on one table of five papers, each ended by its own stop rule. In the first the root made 56 goes: it held 27 columns, put 21 different tables together and handed in 12 times, the best score rising from 19.95 to 45.18; find_aspects ran 4 times (79 goes) and fill_cells 17 times (81 goes). In the second the root made 51 goes: 24 columns, 18 tables, 6 handed in, the best score rising from 23.46 to 39.96; find_aspects ran 4 times (69 goes) and fill_cells 13 times (40 goes). In both every filling ended with all its cells filled and its checks answered, and about 93 in 100 of the facts in the cells rested on words code found."
+  },
+  {
+   "name": "fill_cells",
+   "inside": "choose_columns",
+   "title": "Given columns filled for every paper from the paper's own words",
+   "subject": "an Episode that fills every cell of the columns it is given, each entry with a category and the facts it states, each fact resting on words code finds in that paper",
+   "description": "Each go its model searches, reads pages, fills cells, or has the checks of its parent's scoring answered for each column and paper. A cell is filled once one of its facts rests on words found in that paper's own text and in no other paper's, and is then kept as it is. Words the parent already holds as found count too, so a column can often be filled with no search. Its credit is the share of cells filled and of columns whose checks are answered, and it ends when both are whole or when goes stop adding.",
+   "use_when": "the same questions are asked of each of several sources and every answer must be tied to the right source's own words; the parent needs each part back complete, so that it can be used many times without more work",
+   "do_not_use_when": "what to ask of the sources is still open",
+   "shown_by": "two real runs on 2026-12-17 with inkling-2-small, each on one table of five papers, each ended by its own stop rule. In the first the root made 56 goes: it held 27 columns, put 21 different tables together and handed in 12 times, the best score rising from 19.95 to 45.18; find_aspects ran 4 times (79 goes) and fill_cells 17 times (81 goes). In the second the root made 51 goes: 24 columns, 18 tables, 6 handed in, the best score rising from 23.46 to 39.96; find_aspects ran 4 times (69 goes) and fill_cells 13 times (40 goes). In both every filling ended with all its cells filled and its checks answered, and about 93 in 100 of the facts in the cells rested on words code found."
+  },
+  {
    "name": "gene_annotation",
    "title": "The features of one bare sequence, what each feature is and which organism it is from, with one best annotation and one genome score",
    "subject": "A parent Episode that only decides and merges. Each go its model picks one commission from a numbered list: feature calling, organism identification, the sequence-homology Episode on one feature call, or the experimental-activity Episode on one claim. Code then merges what comes back into one scoring sheet with two levels.",

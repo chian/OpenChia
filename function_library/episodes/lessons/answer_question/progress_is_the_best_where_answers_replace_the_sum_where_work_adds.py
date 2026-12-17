@@ -230,4 +230,7 @@ LESSON = {'topic': 'Credit counts progress and the task score picks the answer; 
                'result lowers, and credit as the rise of the strongest evidence in each independent group'),
               ('episodes/lessons/answer_question/grading_and_handing_in_done_by_code.py',
                'why a credit kept at the best needs every version graded by code as soon as it is made, and '
-               'how the go after a report is written hands it in and has it judged'))}
+               'how the go after a report is written hands it in and has it judged'),
+              ('episodes/lessons/choose_columns/small_shares_for_the_groundwork_beside_the_best_answer.py',
+               'Both kinds of progress in the credit of one Episode: shares that add up for groundwork, '
+               'beside the best answer.'))}

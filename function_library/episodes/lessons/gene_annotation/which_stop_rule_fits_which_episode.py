@@ -185,4 +185,6 @@ LESSON = {'topic': 'Which stop rule fits which Episode: a completion toward a kn
                "commission's smallest unit winds down a job that failed or stays running"),
               ('episodes/lessons/answer_question/the_cost_of_one_more_go_and_the_go_a_written_report_waits.py',
                'the bounded-quality case: how small a gain is still worth a go, and the one go a written '
-               'report is held for'))}
+               'report is held for'),
+              ('episodes/lessons/choose_columns/a_stop_for_a_best_score_that_has_no_most.py',
+               'The stop for an Episode that improves one answer whose score can always be higher.'))}

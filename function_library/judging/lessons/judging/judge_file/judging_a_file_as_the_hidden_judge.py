@@ -29,4 +29,7 @@ LESSON = {'topic': 'Judging a handed-in file with a stand-in judge when the real
                'judging that failed as a need rather than dropping it'),
               ('episodes/lessons/gene_annotation/sequence_homology_evidence/a_tool_called_in_the_go_or_put_in_a_child_for_its_iterating.py',
                'why this call, though it makes many model asks, is a tool called as one step of a go and not '
-               'a child Episode of its own: nothing about it is tried several ways and summed up'))}
+               'a child Episode of its own: nothing about it is tried several ways and summed up'),
+              ('episodes/lessons/choose_columns/work_out_what_the_answer_is_for_and_score_from_that.py',
+               "Checks written from what the answer is for, each yes shown by a source's own words, when "
+               'there are sources to show it by.'))}

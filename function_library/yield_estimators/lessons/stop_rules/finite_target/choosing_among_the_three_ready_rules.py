@@ -63,4 +63,7 @@ LESSON = {'topic': 'Choosing which ready stop rule to bind, by what credit.py co
                'it.'),
               ('episodes/lessons/gene_annotation/which_stop_rule_fits_which_episode.py',
                'The stops the ready rules do not cover, a forecast of each offered step against its seconds '
-               'among them, set beside these by what credit counts and what one go is.'))}
+               'among them, set beside these by what credit counts and what one go is.'),
+              ('episodes/lessons/choose_columns/a_stop_for_a_best_score_that_has_no_most.py',
+               'open_search bound to a best answer with no declared most, and how its two numbers are set '
+               'there.'))}

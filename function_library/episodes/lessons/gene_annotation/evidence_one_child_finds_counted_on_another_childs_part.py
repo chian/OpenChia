@@ -225,4 +225,7 @@ LESSON = {'topic': "Evidence one child finds that bears on another child's part 
                'the parent, and how each sister is passed only what its own item stands on'),
               ('episodes/lessons/answer_question/two_children_chosen_each_go.py',
                'the third case: two sisters whose evidence reaches the answer only through the next '
-               'commission of the one that writes it'))}
+               'commission of the one that writes it'),
+              ('episodes/lessons/choose_columns/find_aspects/look_before_choosing_and_let_every_later_step_draw_on_it.py',
+               "One child's checked words used by the next child as they stand, so that it need not "
+               'search.'))}

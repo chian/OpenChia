@@ -94,4 +94,6 @@ LESSON = {'topic': 'A parent whose model chooses each go between two kinds of ch
                'out of order, and how the order of the work comes from credit and what is shown instead'),
               ('yield_estimators/lessons/stop_rules/observations/which_goes_task_py_marks_nothing_done.py',
                "why a cut or a read_on is marked nothing done and left out of the stop's fit while a refused "
-               'answer counts as a go spent, and why every marked go must lead to one that counts'))}
+               'answer counts as a go spent, and why every marked go must lead to one that counts'),
+              ('episodes/lessons/choose_columns/find_aspects/look_before_choosing_and_let_every_later_step_draw_on_it.py',
+               'Two children where one looks through the sources and the other works from what it found.'))}

@@ -98,4 +98,6 @@ LESSON = {'topic': 'Readings of the whole object are alternatives: one value is 
                'the credit of feature calls, which can step down when another reading comes to be held'),
               ('episodes/lessons/gene_annotation/coherence_is_how_the_whole_picture_scores.py',
                'where this share sits among the kinds of coherence: why a part is multiplied by its '
-               'agreement, and when the factor is a floor, a pure multiple, a share or an offset product'))}
+               'agreement, and when the factor is a floor, a pure multiple, a share or an offset product'),
+              ('episodes/lessons/choose_columns/criteria_that_change_during_a_run_are_pulled_to_where_they_started.py',
+               'The same pull toward what is held, put on criteria an Episode may change.'))}

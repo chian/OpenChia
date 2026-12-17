@@ -25,4 +25,6 @@ LESSON = {'topic': 'Keeping a finding only when its quote is words of the text i
               ('episodes/lessons/answer_question/find/never_code_that_looks_for_words_to_decide_what_counts.py',
                'why exact words are matched only where the task is itself about exact words, as a copied '
                "quote is: what a finding is worth is the model's bears, and the quote check only tells "
-               'whether words were copied'))}
+               'whether words were copied'),
+              ('episodes/lessons/choose_columns/fill_cells/words_that_belong_to_one_source_and_to_no_other.py',
+               'What to check besides when several similar sources are compared: whose words they are.'))}
