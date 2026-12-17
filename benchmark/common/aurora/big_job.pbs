@@ -1,0 +1,17 @@
+#!/bin/bash -l
+#PBS -A BioReason-Aurora-Test
+#PBS -l filesystems=home:flare
+#PBS -j oe
+# Every problem of the plan, one on each node, and MLE-bench training problems on the nodes that are done:
+#   qsub -q prod -l select=256 -l walltime=12:00:00 -N gpal-all -o OUT -v LABEL=,CODE=,FOLDER=,JOB_SECONDS=43200 - < big_job.pbs
+# Submitted again with the same LABEL it takes up whatever has no result yet (see node_work.sh). Each node unpacks the
+# repository CODE names (node_setup.sh) and runs node_work.sh from it.
+W=/lus/flare/projects/BioReason-Aurora-Test/chian/gpal-bench
+ALL=$W/results/$LABEL
+[ -s "$ALL/problems.tsv" ] && [ -s "$ALL/mle.txt" ] || { echo "no plan in $ALL"; exit 1; }
+nodes=$(sort -u "$PBS_NODEFILE" | wc -l)
+deadline=$(( $(date +%s) + ${JOB_SECONDS:-43200} - 120 ))
+echo "$nodes nodes; $(wc -l < "$ALL/problems.tsv") AstaBench problems, $(wc -l < "$ALL/mle.txt") MLE-bench problems"
+export LABEL CODE FOLDER STAGGER ASTA_AFTER ASTA_LEAST MLE_LEAST MLE_KEEP   # the last four only for a short trial
+mpiexec -n "$nodes" --ppn 1 --cpu-bind none bash -lc '. <(tar -xzOf "$0" ./benchmark/common/aurora/node_setup.sh) && exec bash "$REPO/benchmark/common/aurora/node_work.sh" "$1"' "$W/code/$CODE" "$deadline"
+/usr/bin/python3 <(tar -xzOf "$W/code/$CODE" ./benchmark/common/aurora/report.py) "$ALL"

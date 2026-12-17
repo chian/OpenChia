@@ -1,0 +1,6 @@
+CORE-Bench is scored by the harness in the run, not afterwards by grade.sh. Its scorer reads report.json from the
+sample's container, as the run left it (inspect_evals/core_bench/scorer.py, evaluate_task_questions:
+sandbox().read_file("report.json")); the harness removes that container when the sample ends, and Inspect's scoring
+of a finished log makes none (inspect_ai/_eval/score.py, _run_score_task). The scorer is also made inside the task
+function (astabench/evals/inspect_eval_wrappers/core_bench.py, score_with_stderr), so it is not found by its name
+afterwards. grade.sh takes the scores the harness made, as they are.

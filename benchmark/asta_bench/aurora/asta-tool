@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Call one of the tools the benchmark gives this task. Standard library only; it runs in the task's container.
+
+  asta-tool list                      each tool's name, its own description and its arguments, as JSON
+  asta-tool NAME '{"arg": value}'     call tool NAME with these arguments; prints what the tool returned
+
+The tools live in the benchmark's own harness, which runs the benchmark's own tool code for this sample; this
+command reaches them on the unix socket the variable ASTA_TOOL_SOCKET names. A tool's error (no such tool included)
+is printed on standard error and the exit code is 1; a call written wrong exits 2.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import sys
+
+
+
+def ask(request: dict) -> dict:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.connect(os.environ["ASTA_TOOL_SOCKET"])
+        connection.sendall(json.dumps(request).encode() + b"\n")
+        connection.shutdown(socket.SHUT_WR)
+        reply = b""
+        while chunk := connection.recv(65536):
+            reply += chunk
+    return json.loads(reply)
+
+
+def main(argv: list[str]) -> int:
+    if argv == ["list"]:
+        print(json.dumps(ask({"list": True})["tools"], indent=2))
+        return 0
+    if len(argv) not in (1, 2) or argv[0].startswith("-"):
+        print(__doc__, file=sys.stderr)
+        return 2
+    try:
+        arguments = json.loads(argv[1]) if len(argv) == 2 else {}
+    except ValueError as bad:
+        print(f"asta-tool: the arguments are not JSON: {bad}", file=sys.stderr)
+        return 2
+    if not isinstance(arguments, dict):
+        print("asta-tool: the arguments must be one JSON object", file=sys.stderr)
+        return 2
+    reply = ask({"tool": argv[0], "arguments": arguments})
+    if reply.get("error"):
+        print(reply["error"], file=sys.stderr)
+        return 1
+    print(reply["text"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

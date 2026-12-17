@@ -1,0 +1,15 @@
+#!/bin/bash -l
+#PBS -A BioReason-Aurora-Test
+#PBS -l filesystems=home:flare
+#PBS -j oe
+# Prepare MLE-bench competitions on one node, AT_ONCE at a time (prepare.sh): -v CODE=,IDS=id:id:...
+export began=$(date +%s)
+. <(tar -xzOf "/lus/flare/projects/BioReason-Aurora-Test/chian/gpal-bench/code/$CODE" ./benchmark/common/aurora/node_setup.sh)
+[ -d "${REPO:-}/benchmark" ] || { echo "the code $CODE could not be set up"; exit 1; }
+say "the competitions"
+for id in ${IDS//:/ }; do
+  while [ "$(jobs -rp | wc -l)" -ge "${AT_ONCE:-8}" ]; do sleep 2; done
+  bash "$REPO/benchmark/mle_bench/aurora/prepare.sh" "$id" &
+done
+wait
+say "done"; df -h /tmp | tail -1

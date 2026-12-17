@@ -1,0 +1,32 @@
+#!/bin/bash -l
+#PBS -A BioReason-Aurora-Test
+#PBS -l filesystems=home:flare
+#PBS -j oe
+# Try the MLE-bench rooms on one node: each problem of IDS (id.draw:id.draw:...) is run for FIRST seconds and cut, as
+# the end of a job cuts it, taken up again from what was kept until its TOTAL_SECONDS are used, and graded. All of them
+# at once, each on its own processors.   -v LABEL=,CODE=,FOLDER=,CLUSTER=,IDS=,TOTAL_SECONDS=900,FIRST=450
+export began=$(date +%s)
+. <(tar -xzOf "/lus/flare/projects/BioReason-Aurora-Test/chian/gpal-bench/code/$CODE" ./benchmark/common/aurora/node_setup.sh)
+[ -d "${REPO:-}/benchmark" ] || { echo "the code $CODE could not be set up"; exit 1; }
+OUT=$W/results/$LABEL; mkdir -p "$OUT"
+S=$REPO/benchmark/mle_bench/aurora
+export CLUSTER TOTAL_SECONDS KEEP_EVERY=120 PATIENCE=600
+deadline=$(( began + ${JOB_SECONDS:-3420} ))
+k=0
+say "the problems"
+for it in ${IDS//:/ }; do
+  id=${it%.*}; n=${it##*.}; trial=$OUT/$id-$n
+  launch=(env -C "$INSIDE" "$INSIDE/.venv/bin/python" -B -m episode_runtime --episodes "$INSIDE/$FOLDER" --problem /task/instruction.md
+          --work /home --out "$trial/gpal" --model-url http://127.0.0.1:8081/v1 --model "${MODEL:-inkling-2-small}" --effort "${EFFORT:-high}")
+  (
+    export CPU_FROM=$(( 8 + 4 * k ))
+    RUN_SECONDS=$FIRST bash "$S/setup.sh" "$id" "$n" "$trial" "$deadline" -- "${launch[@]}" > "$trial.first" 2>&1; a=$?
+    bash "$S/setup.sh" "$id" "$n" "$trial" "$deadline" -- "${launch[@]}" > "$trial.second" 2>&1; b=$?
+    c=-; if [ $b = 0 ]; then bash "$S/grade.sh" "$id" "$n" "$trial" > "$trial.grade" 2>&1; c=$?; fi
+    echo "$id-$n | first: code $a, $(tail -1 "$trial.first" | cut -c1-90) | second: code $b, $(grep 'taken up' "$trial.second" | cut -c1-90) | grade: code $c, $(tail -1 "$trial.grade" 2> /dev/null | cut -c1-200)"
+  ) &
+  k=$((k+1))
+done
+wait
+say "done"; free -g | sed -n 2p; df -h /tmp | tail -1
+"$(command -v python3.11 || echo python3)" "$COMMON/aurora/tokens.py" "$OUT"/*/gateway.log

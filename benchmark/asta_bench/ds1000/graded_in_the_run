@@ -1,0 +1,5 @@
+DS-1000 is scored by the harness in the run, not afterwards by grade.sh. Its scorer runs the sample's tests in the
+sample's container (inspect_evals/ds1000/ds1000.py, ds1000_scorer: env = sandbox(); env.exec(["python", test_file])),
+and Inspect's scoring of a finished log makes no container (inspect_ai/_eval/score.py, _run_score_task: it sets up
+the model and the store, never a sandbox), so sandbox() there has none to give. grade.sh takes the scores the
+harness made, as they are.

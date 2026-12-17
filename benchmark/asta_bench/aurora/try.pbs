@@ -1,0 +1,22 @@
+#!/bin/bash -l
+#PBS -A BioReason-Aurora-Test
+#PBS -l filesystems=home:flare
+#PBS -j oe
+# Samples of one AstaBench task that gives its agent a container, on one compute node: set up and run (setup.sh), then
+# graded as its own step (grade.sh). The Episode folder FOLDER, a path inside the repository, is launched beside each
+# sample's container by the one launch command.
+#
+#   qsub -q debug -l select=1 -l walltime=00:59:00 -N NAME -o OUT \
+#        -v TASK=<file under astabench/evals>@<task>,LIMIT=2,AT_ONCE=2,LABEL=...,CODE=<tarball in $W/code>,FOLDER=gpal/episodic_workflow/root try.pbs
+#   (and any of setup.sh's further settings: SAMPLES, TARGS, ANSWER, STEPS, OFFLINE, LOCAL_CACHE, MODEL, RUN_SECONDS)
+export began=$(date +%s)
+. <(tar -xzOf "/lus/flare/projects/BioReason-Aurora-Test/chian/gpal-bench/code/$CODE" ./benchmark/common/aurora/node_setup.sh)
+[ -d "${REPO:-}/benchmark" ] || { echo "the code $CODE could not be set up"; exit 1; }
+S=$REPO/benchmark/asta_bench/aurora
+OUT=$W/results/$LABEL
+export AT_ONCE=${AT_ONCE:-1}
+launch=(env -C "$INSIDE" "$INSIDE/.venv/bin/python" -B -m episode_runtime --episodes "$INSIDE/$FOLDER" --problem "{trial}/wall/task/instruction.md"
+        --work "{work}" --out "{trial}/gpal" --model-url http://127.0.0.1:8081/v1 --model "${MODEL:-inkling-2-small}" --effort "${EFFORT:-high}")
+bash "$S/setup.sh" "$TASK" "$OUT" -- "${launch[@]}"
+bash "$S/grade.sh" "$OUT"
+say "done; results in $OUT"

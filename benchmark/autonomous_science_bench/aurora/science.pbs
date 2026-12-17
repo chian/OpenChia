@@ -1,0 +1,42 @@
+#!/bin/bash -l
+#PBS -A BioReason-Aurora-Test
+#PBS -l filesystems=home:flare
+#PBS -j oe
+# One task of the Autonomous Science Bench on one Aurora node: its setup with the one launch command, then its grading.
+#   qsub -q capacity -l select=1 -l walltime=09:00:00 -N asb-propylene -o OUT -v LABEL=,CODE=,TASK=propylene_active_learning,CLUSTER=tara science.pbs
+# CODE is the repository's tarball under $W/code, unpacked once on the node; the Episodes run from there. TASK is a
+# folder of benchmark/autonomous_science_bench. MODEL and EFFORT may be given too (inkling-2-small and high when not).
+# What is left goes to $W/results/LABEL: the grade, the record, the logs and the memory the run held.
+export began=$(date +%s)
+. <(tar -xzOf "/lus/flare/projects/BioReason-Aurora-Test/chian/gpal-bench/code/$CODE" ./benchmark/common/aurora/node_setup.sh)
+[ -d "${REPO:-}/benchmark" ] || { echo "the code $CODE could not be set up"; exit 1; }
+OUT=$W/results/$LABEL; mkdir -p "$OUT"
+export W CLUSTER HOST_PY=$(command -v python3.11 || command -v python3) SCIENCE=$R/science
+# The room's image is the one MLE-bench's setup builds and keeps (benchmark/mle_bench/aurora/node.sh).
+say "the room"; podman image exists mle-room || podman load -q -i "$W/images/mle-room.tar" | tail -n 1
+say "the benchmark"
+mkdir -p "$SCIENCE" && tar xzf "$W/science/as-bench.tgz" -C "$SCIENCE" || exit 1
+[ -d "$SCIENCE/repos" ] || { mkdir -p "$SCIENCE/repos" && mv "$SCIENCE/as-bench" "$SCIENCE/repos/as-bench"; }
+# The name the checkout's .venv finds its interpreter by is a link beside the folder that was shipped.
+for real in "$SCIENCE"/python/cpython-3.13.*; do ln -sfn "$(basename "$real")" "$SCIENCE/python/cpython-3.13-linux-x86_64-gnu"; done
+A=$REPO/benchmark/autonomous_science_bench; shared=$COMMON/aurora
+. "$A/places.sh"   # REPO, B and UVPY: where the containers show the repository, the checkout and its Python
+trial=$R/science-trial
+E=$REPO/gpal/episodic_workflow/root
+
+say "the run"
+bash "$shared/memory.sh" run "-m episode_runtime" "$trial/gpal/record.jsonl" "$OUT/memory.tsv" &
+bash "$A/aurora/setup.sh" "$TASK" "$trial" -- env -C $REPO $REPO/.venv/bin/python -B -m episode_runtime --episodes $E --problem /task/instruction.md --work /app --out $trial/gpal --model-url http://127.0.0.1:8081/v1 --model ${MODEL:-inkling-2-small} --effort ${EFFORT:-high} > "$OUT/setup.out" 2>&1
+echo "the run ended with code $? after $(( $(date +%s) - began )) seconds"
+
+say "the grade"
+# grade.sh on the checkout's interpreter, which the container shows at its own path, with no network. As root in
+# the container the verifier runs the delivered model as its own model user, in /tmp/model-run (asb_verify/js_sandbox.py).
+podman run --rm --network none -v "$A:$REPO/benchmark/autonomous_science_bench:ro" \
+  -v "$SCIENCE/repos/as-bench:$B:ro" -v "$SCIENCE/python:$UVPY:ro" -v "$trial:$trial" \
+  -e HOME=/tmp -e LANG=C.UTF-8 -w /tmp mle-room \
+  bash -c 'mkdir -p /tmp/model-run && exec bash "$0" "$@"' "$REPO/benchmark/autonomous_science_bench/grade.sh" "$TASK" "$trial" > "$OUT/grade.out" 2>&1
+tail -n 20 "$OUT/grade.out"
+cp -r "$trial/grade" "$OUT/" 2>/dev/null; cp "$trial/gpal/log.txt" "$trial/wall/gateway.log" "$trial/wall/lab.log" "$OUT/" 2>/dev/null
+gzip -1 < "$trial/gpal/record.jsonl" > "$OUT/record.jsonl.gz"
+"$HOST_PY" "$shared/tokens.py" "$OUT/gateway.log"; tail -n 3 "$OUT/memory.tsv"
